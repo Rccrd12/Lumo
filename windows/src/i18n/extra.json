@@ -12551,6 +12551,19 @@
    "id": "Batas penggunaan tercapai: tulis lagi setelah batasnya direset.",
    "it": "Limite di utilizzo raggiunto: scrivigli quando i limiti si ripristinano."
   },
+  "It reached the limit of {count} tool rounds of one turn: Lumo lets it go on.": {
+   "zh-Hans": "它达到了单轮 {count} 次工具调用的上限：Lumo 让它继续。",
+   "hi": "यह एक बारी में {count} टूल दौर की सीमा तक पहुँच गया: Lumo इसे आगे बढ़ने देता है।",
+   "es": "Llegó al límite de {count} rondas de herramientas de un turno: Lumo le deja continuar.",
+   "ar": "بلغ حد {count} جولة من الأدوات في الدور الواحد: يتركه Lumo يتابع.",
+   "fr": "Il a atteint la limite de {count} tours d'outils par tour : Lumo le laisse continuer.",
+   "bn": "এটি এক পালায় {count} রাউন্ড টুলের সীমায় পৌঁছেছে: Lumo একে চালিয়ে যেতে দেয়।",
+   "pt-BR": "Atingiu o limite de {count} rodadas de ferramentas de um turno: o Lumo o deixa continuar.",
+   "ru": "Достигнут предел в {count} раундов инструментов за один ход: Lumo даёт ему продолжить.",
+   "id": "Mencapai batas {count} putaran alat dalam satu giliran: Lumo membiarkannya lanjut.",
+   "it": "Ha raggiunto il limite di {count} giri di strumenti per turno: Lumo lo fa continuare."
+  },
+
   "Projects": {
    "zh-Hans": "项目",
    "hi": "प्रोजेक्ट",

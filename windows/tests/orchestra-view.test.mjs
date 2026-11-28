@@ -675,6 +675,18 @@ test("a member stopped by a usage limit says when it goes on", async () => {
   assert.equal($(".orc-stop").textContent, "Stop thread", "a paused member can be stopped");
 });
 
+test("a member Lumo let go on says why, in a grey line", async () => {
+  await flush();
+  const next = structuredClone(SNAP);
+  next.threads[0].messages.push(
+    { id: "g1", at: 9, kind: "note", from: "lumo", text: "25", note: "went-on" },
+  );
+  emit("orchestra-update", next);
+  item("t1").fire("click");
+  const notes = [...view.el.querySelectorAll(".orc-note")].map((n) => n.textContent);
+  assert.ok(notes.includes("It reached the limit of 25 tool rounds of one turn: Lumo lets it go on."), notes.join(" | "));
+});
+
 test("the normal chat is untouched with the projects off; its empty chat leads to them", async () => {
   await flush();
   calls.length = 0;

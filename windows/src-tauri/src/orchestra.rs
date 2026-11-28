@@ -59,6 +59,12 @@ const LIMIT_RETRY: u64 = 15 * 60;
 pub const QUIET: &str = "[quiet]";
 /// What a member stopped by a usage limit is told when they reset.
 const RESUMED: &str = "The usage limits have reset: go on with your task from where you stopped.";
+/// How many times in a row a member goes on by itself (`goes_on`) before it
+/// waits for someone to write to it: a message from the user, the
+/// coordinator or a thread counts again from 0.
+const GO_ON_MAX: u8 = 8;
+/// What a member whose turn reached its last round of tools is told.
+const GO_ON_ROUNDS: &str = "(Lumo: your last answer reached the limit of tool rounds of one turn, so its last tool calls did not run. Go on with your task from where you stopped.)";
 
 // ── What is kept ──────────────────────────────────────────────────────────────
 
@@ -218,6 +224,9 @@ pub struct Member {
     pub mail: Vec<Mail>,
     /// It said its task is done (message_coordinator with done).
     pub done: bool,
+    /// How many times in a row it went on by itself (`goes_on`), since someone last wrote to it.
+    #[serde(skip)]
+    pub went_on: u8,
     /// Stopped by a usage limit: when it goes on by itself (ms since the epoch).
     pub resume_at: Option<u64>,
     /// When Lumo wakes it (ms since the epoch) and what for, as it asked (wake_me_later).
@@ -377,6 +386,17 @@ impl Member {
 
     fn waits_for_user(&self) -> bool {
         self.messages.iter().any(|m| m.kind == "card" && m.card.as_ref().is_some_and(Card::open))
+    }
+
+    /// The steps of its plan done, and how many there are.
+    fn plan_done(&self) -> (usize, usize) {
+        (self.plan.iter().filter(|s| s.status == "completed").count(), self.plan.len())
+    }
+
+    /// Its plan has steps it has not done, and it did not say its task is done.
+    fn plan_left(&self) -> bool {
+        let (done, total) = self.plan_done();
+        !self.done && done < total
     }
 
     /// Its state once no turn runs.
@@ -629,6 +649,14 @@ impl Orchestra {
             mail.push_str(&format!("The user had written to it:\n{}\n\nIt answered:\n", clip(asked, READ_CLIP)));
         }
         mail.push_str(&clip(text, READ_CLIP * 2));
+        // Its turn is over with its plan unfinished: it does nothing more by
+        // itself, so the coordinator knows to write to it if it should go on.
+        if let Some(m) = self.member(thread).filter(|m| m.plan_left() && !m.waits_for_user()) {
+            let (done, total) = m.plan_done();
+            mail.push_str(&format!(
+                "\n\n(Its turn is over with its plan at {done} of {total} steps, and it does nothing more until it is written to: if it should go on, tell it with message_thread.)"
+            ));
+        }
         let c = &mut self.coordinator;
         c.mail.push(Mail { from: thread.into(), text: mail, line });
         !c.running && c.state != "stopped" && c.state != "paused"
@@ -1232,6 +1260,10 @@ fn run(app: AppHandle, id: String, member: String) -> Pin<Box<dyn Future<Output 
             let next = with(Some(&app), &id, |o| {
                 // Only the user's words woke it: the coordinator reads them with its answer.
                 let asked_by_user = o.member(&member).is_some_and(|m| !m.mail.is_empty() && m.mail.iter().all(|x| x.from == "user"));
+                // Someone wrote to it (not only Lumo telling it to go on): it may go on by itself as many times again.
+                if let Some(m) = o.member_mut(&member).filter(|m| m.mail.iter().any(|x| !is_go_on(x))) {
+                    m.went_on = 0;
+                }
                 let query = o.take_mail(&member, "woke");
                 let m = o.member_mut(&member)?;
                 m.wrote_coordinator = false;
@@ -1303,7 +1335,12 @@ fn run(app: AppHandle, id: String, member: String) -> Pin<Box<dyn Future<Output 
                 let mut resume = None;
                 match reply {
                     Ok(r) => {
-                        let text = r.text.trim().to_string();
+                        let go = !r.stopped && !command && o.member(&member).is_some_and(|m| goes_on(m, &r));
+                        // Going on by itself: the line that asks the user to say continue is not shown.
+                        let text = match r.capped.filter(|_| go) {
+                            Some(rounds) => without_capped_note(&r.text, rounds),
+                            None => r.text.trim().to_string(),
+                        };
                         // The coordinator with nothing to say: kept in its conversation, not shown.
                         let quiet = member == COORDINATOR && text.starts_with(QUIET);
                         if !text.is_empty() && !quiet {
@@ -1325,7 +1362,8 @@ fn run(app: AppHandle, id: String, member: String) -> Pin<Box<dyn Future<Output 
                         let text = if text.is_empty() && !r.stopped { o.answer_from_report(&member, started).unwrap_or(text) } else { text };
                         // A thread's answer reaches the coordinator by itself, unless it wrote to it meanwhile.
                         let wrote = o.member(&member).is_some_and(|m| m.wrote_coordinator);
-                        if member != COORDINATOR && !r.stopped && !wrote && !command {
+                        // Going on by itself, it says what came of it once it stops.
+                        if member != COORDINATOR && !r.stopped && !wrote && !command && !go {
                             tell_coordinator = o.forward_reply(&member, &text, asked_by_user.then_some(query.as_str()));
                         }
                         if let Some(m) = o.member_mut(&member) {
@@ -1337,6 +1375,15 @@ fn run(app: AppHandle, id: String, member: String) -> Pin<Box<dyn Future<Output 
                         }
                         if r.stopped {
                             o.push(&member, Message { kind: "note".into(), from: "lumo".into(), note: Some("stopped".into()), ..Default::default() });
+                        }
+                        // Lumo stopped its turn at the last round of tools: it tells it to go on, and its next turn reads that.
+                        if go {
+                            if let Some(m) = o.member_mut(&member) {
+                                m.went_on += 1;
+                                m.mail.push(Mail { from: "lumo".into(), text: GO_ON_ROUNDS.into(), line: String::new() });
+                            }
+                            let shown = r.capped.unwrap_or_default().to_string();
+                            o.push(&member, Message { kind: "note".into(), from: "lumo".into(), note: Some("went-on".into()), text: shown, ..Default::default() });
                         }
                     }
                     Err(e) => match limit_wait(&e, now() / 1000, local_minute()) {
@@ -1382,6 +1429,27 @@ fn run(app: AppHandle, id: String, member: String) -> Pin<Box<dyn Future<Output 
             }
         }
     })
+}
+
+/// Whether `m`, whose turn just answered `r`, goes on by itself: only when
+/// Lumo cut its turn at the last round of tools (its last calls never ran),
+/// not when it said its task is done, asks the user with a card, or went on
+/// GO_ON_MAX times in a row already. A turn the model ended itself, even
+/// with its plan unfinished, is its own choice: the coordinator is told
+/// (`forward_reply`) and decides.
+fn goes_on(m: &Member, r: &chat::ChatReply) -> bool {
+    r.capped.is_some() && !m.done && !m.waits_for_user() && m.went_on < GO_ON_MAX
+}
+
+/// Lumo's own message telling a member to go on.
+fn is_go_on(mail: &Mail) -> bool {
+    mail.from == "lumo" && mail.text == GO_ON_ROUNDS
+}
+
+/// A capped answer (`claude::capped_answer`) without its last line, which asks the user to say continue.
+fn without_capped_note(text: &str, rounds: usize) -> String {
+    let text = text.trim();
+    text.strip_suffix(crate::claude::capped_note(rounds).as_str()).unwrap_or(text).trim_end().to_string()
 }
 
 /// The member's turns go on at `until` (ms), when it is still waiting for the
@@ -3008,6 +3076,50 @@ mod tests {
         assert!(!o.forward_reply(COORDINATOR, "x", None));
         // The coordinator is told how to say nothing.
         assert!(note_for(&o, COORDINATOR, false).contains(QUIET));
+    }
+
+    fn step(text: &str, status: &str) -> Step {
+        Step { step: text.into(), status: status.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn a_turn_stopped_at_its_last_round_of_tools_goes_on_by_itself_a_few_times() {
+        let mut o = orchestra();
+        o.start_thread("Test", "prova il gioco").unwrap();
+        let capped = chat::ChatReply { capped: Some(25), ..chat::ChatReply::answer("Uso il browser.".into(), None) };
+        let plain = chat::ChatReply::answer("Uso il browser di Lumo.".into(), None);
+        let m = o.member_mut("t1").unwrap();
+        m.mail.clear();
+        m.plan = vec![step("a", "completed"), step("b", "in_progress"), step("c", "pending")];
+        assert!(goes_on(m, &capped));
+        assert!(!goes_on(m, &plain), "it ended its turn itself, plan or not: the coordinator decides");
+        m.went_on = GO_ON_MAX;
+        assert!(!goes_on(m, &capped), "not forever: it waits for someone to write");
+        m.went_on = 0;
+        m.done = true;
+        assert!(!goes_on(m, &capped), "it said its task is done");
+        // Lumo's own message does not count as someone writing to it; any other does.
+        assert!(is_go_on(&Mail { from: "lumo".into(), text: GO_ON_ROUNDS.into(), line: String::new() }));
+        assert!(!is_go_on(&Mail { from: "lumo".into(), text: RESUMED.into(), line: String::new() }));
+        assert!(!is_go_on(&Mail { from: "user".into(), text: GO_ON_ROUNDS.into(), line: String::new() }));
+        // The line asking the user to say continue goes when it goes on by itself.
+        let text = crate::claude::capped_answer(vec!["Provo Chrome.".into()], Some("Uso il browser di Lumo.".into()), 25);
+        assert_eq!(without_capped_note(&text, 25), "Provo Chrome.\n\nUso il browser di Lumo.");
+        assert_eq!(without_capped_note("Solo testo.", 25), "Solo testo.");
+    }
+
+    #[test]
+    fn the_coordinator_hears_when_a_thread_stops_with_its_plan_unfinished() {
+        let mut o = orchestra();
+        o.start_thread("Test", "prova il gioco").unwrap();
+        o.take_mail(COORDINATOR, "woke");
+        o.member_mut("t1").unwrap().plan = vec![step("a", "completed"), step("b", "in_progress")];
+        o.forward_reply("t1", "Uso il browser di Lumo.", None);
+        let mail = o.take_mail(COORDINATOR, "woke").unwrap();
+        assert!(mail.contains("its plan at 1 of 2 steps") && mail.contains("message_thread"), "{mail}");
+        o.member_mut("t1").unwrap().plan[1].status = "completed".into();
+        o.forward_reply("t1", "Fatto.", None);
+        assert!(!o.take_mail(COORDINATOR, "woke").unwrap().contains("its plan at"), "finished: nothing to add");
     }
 
     #[test]
