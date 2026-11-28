@@ -1063,6 +1063,13 @@ fn chat_commands() -> Option<Vec<String>> {
     claude_code::commands()
 }
 
+/// The chat's /context, asked of its Claude Code without a line in the chat
+/// (the usage menu opening): None when it has none waiting between two turns.
+#[tauri::command]
+async fn chat_context_report(app: tauri::AppHandle, chat: String) -> Option<String> {
+    tauri::async_runtime::spawn_blocking(move || claude_code::context_report(&app, &chat)).await.ok().flatten()
+}
+
 /// One turn of a chat from the history, as the island keeps it.
 #[derive(serde::Deserialize)]
 struct SavedTurn {
@@ -1648,6 +1655,7 @@ pub fn run() {
             chat_compact,
             chat_title::chat_title,
             chat_commands,
+            chat_context_report,
             chat_stop,
             chat_stop_agent,
             chat_computer_first,

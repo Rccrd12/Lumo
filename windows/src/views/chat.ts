@@ -1102,7 +1102,10 @@ export function buildPrompt(
     if (!line) return;
     // The context as one split bar, then the limits as bars (views/usage-panel.ts).
     usageTitle.textContent = local ? t(CONTEXT_STRINGS.title) : USAGE_TEXT.title;
-    const report = scope.orchestra ? null : lastContextReport(State.chatHistory);
+    // A project's member: the /context it answered in its own chat, as a chat's;
+    // else the one Lumo asked by itself as the menu opened, while no answer came since.
+    const messages = scope.orchestra ? orchestra.memberMessages() : State.chatHistory;
+    const report = lastContextReport(messages) ?? askedContext(chatId, messages);
     // Claude Code's answers say how full the conversation is (claude_code.rs, chat-usage).
     const filled = local ? null : seenContext.get(chatId)?.context ?? null;
     // Antigravity CLI says only the tokens: its model's window comes from its name, and the figure is about.
@@ -1111,9 +1114,12 @@ export function buildPrompt(
     const fill = filled && total > 0 ? { used: filled.used, total, estimate: agy } : null;
     drawNewUsage(usageList, {
       line, local, report, fill,
-      askContext: !scope.orchestra && settings.chatProvider === "claude-code" && !report?.fresh ? () => {
+      // A member at work would read it mid-turn as words: only between its turns.
+      askContext: settings.chatProvider === "claude-code" && !report?.fresh && !(scope.orchestra && orchestra.answering()) && !askingContext.has(chatId) ? () => {
         closeUsage();
-        void submit("/context");
+        // A project's member is asked in its own chat; it answers to it, not to the coordinator.
+        if (scope.orchestra) void orchestra.send("/context");
+        else void submit("/context");
       } : null,
     });
     // Taller while it holds the context (the menu may be open as /context lands).
@@ -1127,6 +1133,40 @@ export function buildPrompt(
     }
   }
 
+  /** The /context Lumo asked by itself, by chat, with how many answers the chat had then. */
+  const contextAsked = new Map<string, { text: string; answers: number }>();
+  /** Chats whose /context is being asked now: the menu shows the total meanwhile. */
+  const askingContext = new Set<string>();
+  const answersIn = (messages: readonly { role: string }[]) => messages.filter((m) => m.role === "assistant").length;
+  /** The /context asked by Lumo for `chatId`, while no answer came since. */
+  function askedContext(chatId: string, messages: readonly { role: string; content: string }[]) {
+    const asked = contextAsked.get(chatId);
+    if (!asked || asked.answers !== answersIn(messages)) return null;
+    const report = lastContextReport([{ role: "assistant", content: asked.text }]);
+    return report ? { report: report.report, fresh: true } : null;
+  }
+  /**
+   * Claude Code says only how full the conversation is with each answer: what
+   * fills it comes from its /context. Asked by Lumo as the menu opens, with no
+   * line in the chat, when the chat's Claude Code waits between two turns.
+   */
+  function askContextQuietly() {
+    const scope = usageScope();
+    const { settings, chatId } = scope;
+    if (settings.chatProvider !== "claude-code" || !chatId || askingContext.has(chatId)) return;
+    const messages = scope.orchestra ? orchestra.memberMessages() : State.chatHistory;
+    if (messages.length === 0 || lastContextReport(messages)?.fresh || askedContext(chatId, messages)) return;
+    if (scope.orchestra ? orchestra.answering() : runs.has(chatId)) return;
+    const answers = answersIn(messages);
+    askingContext.add(chatId);
+    void Bridge.chatContextReport(chatId).then((text) => {
+      if (text) contextAsked.set(chatId, { text, answers });
+    }).finally(() => {
+      askingContext.delete(chatId);
+      if (body.classList.contains("metering")) drawUsageMenu();
+    });
+  }
+
   function openUsage() {
     const { settings } = usageScope();
     // Asked of Anthropic when turned on (at most every 3 minutes).
@@ -1138,6 +1178,7 @@ export function buildPrompt(
     closeScreen();
     closePermissions();
     closeListening();
+    askContextQuietly();
     drawUsageMenu();
     coverLog();
     body.classList.add("metering");

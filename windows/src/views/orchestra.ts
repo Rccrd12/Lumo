@@ -126,6 +126,8 @@ export interface OrchestraView {
   editSend(text: string): boolean;
   /** Escape while editing: the edit is dropped. True when there was one. */
   cancelEdit(): boolean;
+  /** The conversation of the member on screen as a chat's messages (its /context answers for the usage menu); empty with none. */
+  memberMessages(): { role: string; content: string }[];
   /** A panel of the chat's is about to hide the conversation, or all of them went: its place kept and put back, as a chat's. */
   coverLog(): void;
   uncoverLog(): void;
@@ -1696,6 +1698,12 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
     },
     coverLog,
     uncoverLog,
+    memberMessages() {
+      const m = page === "project" ? current() : undefined;
+      return (m?.messages ?? [])
+        .filter((x) => x.kind === "assistant" || (x.kind === "user" && x.delivered !== "queued"))
+        .map((x) => ({ role: x.kind, content: x.text }));
+    },
     answering() {
       // Stop pressed: until that member's turn is over (it stays so when another is on screen).
       const [pid, pm] = stoppingTurn.split("/");

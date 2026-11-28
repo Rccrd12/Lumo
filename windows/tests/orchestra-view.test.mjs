@@ -737,6 +737,33 @@ test("the usage ring shows the context of the member on screen, by its own chat"
   assert.match($(".chat-usage").title, /16(\.|,)4K/);
 });
 
+test("a Claude Code member's usage menu shows what fills its context, asked of it quietly as it opens", async () => {
+  const CC = { provider: "claude-code", model: "opus", effort: "high" };
+  const snap = structuredClone(SNAP);
+  snap.threads[1].pick = CC;
+  answers.orchestra_open = snap;
+  const report = "## Context Usage\n\n**Model:** claude-opus-5-5  \n**Tokens:** 58k / 1m (6%)\n\n### Estimated usage by category\n\n| Category | Tokens | Percentage |\n|----------|--------|------------|\n| System prompt | 5.8k | 0.6% |\n| Messages | 30.6k | 3.1% |\n| Free space | 909k | 90.9% |\n";
+  answers.chat_context_report = report;
+  State.settings = { ...State.settings, chatShowUsage: true, planRelayInstalled: true };
+  State.planUsage = { fiveHour: { usedPct: 24, resetsAt: Date.now() + 3_600_000 }, sevenDay: { usedPct: 42, resetsAt: Date.now() + 86_400_000 }, updatedAt: Date.now() };
+  view.sync();
+  await flush();
+  emit("orchestra-update", snap);
+  await flush();
+  item("t2").fire("click");
+  view.sync();
+  emit("chat-usage", { provider: "claude-code", context: { chat: "orc-o1-t2", used: 58_000, total: 1_000_000 } });
+  await flush();
+  view.sync();
+  assert.notEqual($(".chat-usage").style.display, "none");
+  $(".chat-usage").fire("click");
+  await flush();
+  assert.deepEqual(sent("chat_context_report"), [{ chat: "orc-o1-t2" }]);
+  assert.ok($(".ctx-legend"), "its categories, as a chat's after /context");
+  assert.ok(!$(".usage-ask-context"));
+  State.planUsage = null;
+});
+
 test("the closed island says how many work and the plan, who waits for you, and that it finished", async () => {
   await flush();
   view.sync();

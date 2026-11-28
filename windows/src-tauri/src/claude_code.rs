@@ -728,7 +728,7 @@ pub(crate) fn is_command(query: &str) -> bool {
 }
 
 /// The command `query` is, when it is one ("/compact", "/review 12"): its name.
-fn command_of(query: &str) -> Option<&str> {
+pub(crate) fn command_of(query: &str) -> Option<&str> {
     let rest = query.trim().strip_prefix('/')?;
     let name = rest.split_whitespace().next()?;
     is_command_name(name).then_some(name)
@@ -2823,6 +2823,86 @@ fn live_for(
     })
 }
 
+/// Chats whose Claude Code answers a /context Lumo asked by itself
+/// (`context_report`): a message to them waits for it (`live_turn`).
+static ASIDE: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// How long a /context asked by Lumo may take before it is given up.
+const ASIDE_LIMIT: Duration = Duration::from_secs(20);
+
+fn aside_has(chat_id: &str) -> bool {
+    ASIDE.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|c| c == chat_id)
+}
+
+/// The chat's /context, asked by Lumo itself as the usage menu opens, with no
+/// line in the chat: of its Claude Code waiting between two turns only (not
+/// answering by itself, no background task nor agent at work), so it starts
+/// nothing and waits for nothing. Its Markdown (views/usage-panel.ts reads
+/// it), or None.
+pub fn context_report(app: &AppHandle, chat_id: &str) -> Option<String> {
+    let mut live = lives(|all| {
+        let live = all.get(chat_id)?;
+        let busy = live.between.busy.load(Ordering::SeqCst) || live.between.tasks.load(Ordering::SeqCst) > 0 || live.link.open() > 0;
+        let mut aside = ASIDE.lock().unwrap_or_else(|e| e.into_inner());
+        if busy || aside.iter().any(|c| c == chat_id) {
+            return None;
+        }
+        // Marked while the chats are held: a message sent meanwhile waits for it, never starting another.
+        aside.push(chat_id.to_string());
+        all.remove(chat_id)
+    })?;
+    struct Unmark<'a>(&'a str);
+    impl Drop for Unmark<'_> {
+        fn drop(&mut self) {
+            ASIDE.lock().unwrap_or_else(|e| e.into_inner()).retain(|c| c != self.0);
+        }
+    }
+    let _unmark = Unmark(chat_id);
+    let own = {
+        let (app, chat_id) = (app.clone(), chat_id.to_string());
+        move |run: Run| own_answer(&app, &chat_id, run)
+    };
+    if !matches!(live.child.try_wait(), Ok(None)) {
+        return None;
+    }
+    let stop = Arc::new(Stop::default());
+    {
+        let stop = stop.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(ASIDE_LIMIT);
+            stop.stop();
+        });
+    }
+    if !live.take_output(&stop) || live.rx.is_none() || write_stdin(&live.stdin, &user_line_with("/context", &[])).is_err() {
+        live.park(chat_id, own);
+        return None;
+    }
+    let rx = live.rx.take()?;
+    let stdin = live.stdin.clone();
+    let mut asked = 0u64;
+    let (state, ended) = read_turn(
+        &rx,
+        &stop,
+        || {
+            asked += 1;
+            write_stdin(&stdin, &interrupt_line(asked)).is_ok()
+        },
+        |_| {},
+        |_| {},
+        |_| {},
+        |_, _| {},
+        None,
+    );
+    live.rx = Some(rx);
+    if ended == Ended::Closed {
+        return None;
+    }
+    live.park(chat_id, own);
+    match state.result {
+        Some(Ok(text)) => Some(chat::turn_answer(&state.shown, &state.visible, &text)).filter(|t| t.contains("Context Usage")),
+        _ => None,
+    }
+}
+
 /// One turn of the chat `chat_id` through its own Claude Code (started, or
 /// started again, as needed), blocking. `session`: the chat's Claude Code
 /// session, resumed by `args` when a new process starts. `own` gets each turn
@@ -2847,6 +2927,11 @@ fn live_turn(
     tell: Tell,
 ) -> Result<Run, String> {
     let key = live_key(&exe, &args);
+    // A /context Lumo asked by itself (`context_report`) ends first: a moment.
+    let since = Instant::now();
+    while aside_has(chat_id) && since.elapsed() < ASIDE_LIMIT + Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
     // Another model, effort, mode, folder or tools would end the agents it
     // left at work: not without the user (chat_agents.rs WOULD_STOP).
     if let Some(open) = agents_in_the_way(chat_id, &key, session.as_deref()) {

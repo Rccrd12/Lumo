@@ -1273,7 +1273,10 @@ fn run(app: AppHandle, id: String, member: String) -> Pin<Box<dyn Future<Output 
             }
             // What the member is sent, its role first for a CLI's first message: kept as it is, so
             // the conversation given back after a restart has it too.
-            let sent = if cli && !role.is_empty() { format!("{}\n\n---\n\n{query}", role.trim()) } else { query.clone() };
+            // One of Claude Code's commands ("/context"), the user's alone: it goes as typed, its role
+            // with the next message, and its answer stays in the member's chat (not sent on to the coordinator).
+            let command = settings.chat_provider == crate::claude_code::PROVIDER && asked_by_user && crate::claude_code::command_of(&query).is_some();
+            let sent = if cli && !role.is_empty() && !command { format!("{}\n\n---\n\n{query}", role.trim()) } else { query.clone() };
             let reply = if cli && member == COORDINATOR && settings.chat_provider != crate::claude_code::PROVIDER {
                 // Only Claude Code's own tools can be taken away: another CLI would do the work itself.
                 Err(crate::i18n::t("The coordinator can be an API model, a local model or Claude Code: pick one of them for it."))
@@ -1322,11 +1325,13 @@ fn run(app: AppHandle, id: String, member: String) -> Pin<Box<dyn Future<Output 
                         let text = if text.is_empty() && !r.stopped { o.answer_from_report(&member, started).unwrap_or(text) } else { text };
                         // A thread's answer reaches the coordinator by itself, unless it wrote to it meanwhile.
                         let wrote = o.member(&member).is_some_and(|m| m.wrote_coordinator);
-                        if member != COORDINATOR && !r.stopped && !wrote {
+                        if member != COORDINATOR && !r.stopped && !wrote && !command {
                             tell_coordinator = o.forward_reply(&member, &text, asked_by_user.then_some(query.as_str()));
                         }
                         if let Some(m) = o.member_mut(&member) {
-                            m.history.push((sent, r.kept.filter(|k| !k.trim().is_empty()).unwrap_or(text)));
+                            if !command {
+                                m.history.push((sent, r.kept.filter(|k| !k.trim().is_empty()).unwrap_or(text)));
+                            }
                             m.cli = conversation.cli_state();
                             m.state = if r.stopped { "stopped".into() } else { "working".into() };
                         }
