@@ -18,6 +18,8 @@ pub const MESSAGE_THREAD: &str = "message_thread";
 pub const READ_THREAD: &str = "read_thread";
 pub const LIST_THREADS: &str = "list_threads";
 pub const STOP_THREAD: &str = "stop_thread";
+pub const RESOLVE_THREAD: &str = "resolve_thread";
+pub const REOPEN_THREAD: &str = "reopen_thread";
 pub const ASK_USER: &str = "ask_user";
 pub const MESSAGE_COORDINATOR: &str = "message_coordinator";
 pub const SHARE_FILE: &str = "share_file";
@@ -25,8 +27,11 @@ pub const READ_MESSAGES: &str = "read_messages";
 pub const WAKE_ME: &str = "wake_me_later";
 pub const REMEMBER: &str = "save_memory";
 /// Every tool of the orchestra (the plan tool is the chat's own, `update_plan`).
-pub const NAMES: [&str; 11] =
-    [START_THREAD, MESSAGE_THREAD, READ_THREAD, LIST_THREADS, STOP_THREAD, ASK_USER, MESSAGE_COORDINATOR, SHARE_FILE, READ_MESSAGES, WAKE_ME, REMEMBER];
+/// None deletes a thread: only the user can, from the island.
+pub const NAMES: [&str; 13] = [
+    START_THREAD, MESSAGE_THREAD, READ_THREAD, LIST_THREADS, STOP_THREAD, RESOLVE_THREAD, REOPEN_THREAD, ASK_USER, MESSAGE_COORDINATOR, SHARE_FILE, READ_MESSAGES,
+    WAKE_ME, REMEMBER,
+];
 /// The longest a member may sleep before Lumo wakes it (`wake_me_later`), in seconds.
 pub const MAX_WAKE_SECONDS: u64 = 24 * 3600;
 
@@ -144,6 +149,18 @@ pub fn coordinator_tools() -> Vec<Value> {
             json!({ "thread": { "type": "string", "description": "The thread's id or title." } }),
             &["thread"],
         ),
+        tool(
+            RESOLVE_THREAD,
+            "Resolves a thread that has nothing left to do: it is put away under Resolved in the user's list, its chat kept, and stopped if it was working. You can't delete a thread: only the user can. Reopen it with reopen_thread; a message to it (message_thread) reopens it too.",
+            json!({ "thread": { "type": "string", "description": "The thread's id or title." } }),
+            &["thread"],
+        ),
+        tool(
+            REOPEN_THREAD,
+            "Reopens a resolved thread: it is back among the open threads. It doesn't start working until it gets a message.",
+            json!({ "thread": { "type": "string", "description": "The thread's id or title." } }),
+            &["thread"],
+        ),
         ask_tool(),
         read_messages_tool(),
         wake_tool(),
@@ -198,6 +215,10 @@ mod tests {
         let names = |chat: &str| tools_for(chat).iter().map(|t| t["name"].as_str().unwrap_or("").to_string()).collect::<Vec<_>>();
         let coordinator = names("orch-abc-m-coordinator");
         assert!(coordinator.contains(&START_THREAD.to_string()) && !coordinator.contains(&SHARE_FILE.to_string()));
+        // The coordinator resolves and reopens threads, never deletes one; a thread does neither.
+        assert!(coordinator.contains(&RESOLVE_THREAD.to_string()) && coordinator.contains(&REOPEN_THREAD.to_string()));
+        assert!(!coordinator.iter().chain(&names("orch-abc-m-t2")).any(|n| n.contains("delete") || n.contains("remove")));
+        assert!(!names("orch-abc-m-t2").contains(&RESOLVE_THREAD.to_string()));
         let thread = names("orch-abc-m-t2");
         assert!(thread.contains(&MESSAGE_COORDINATOR.to_string()) && !thread.contains(&START_THREAD.to_string()));
         assert!(names("chat-123").is_empty());

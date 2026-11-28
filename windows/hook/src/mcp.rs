@@ -126,7 +126,7 @@ list_listening says what Lumo listens to.";
 
 /// A member of an orchestra: what its tools are for (its role comes with its first message).
 const ORCHESTRA_INSTRUCTIONS: &str = "You are a member of an orchestra in Lumo: start_thread, message_thread, message_coordinator, \
-read_thread, list_threads, stop_thread, ask_user, share_file and read_messages are how you work with the others and the user. \
+read_thread, list_threads, stop_thread, resolve_thread, reopen_thread, ask_user, share_file and read_messages are how you work with the others and the user. \
 Messages for you also come with the answers of these tools; call read_messages between the steps of a long task.";
 
 const PLAN_INSTRUCTIONS: &str = "Lumo's update_plan tool shows the user your plan on Lumo's Plan island: \

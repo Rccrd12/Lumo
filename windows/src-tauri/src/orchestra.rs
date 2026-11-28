@@ -40,7 +40,7 @@ use crate::island::WINDOW_LABEL;
 
 pub use crate::orchestra_tool_defs::{
     parse_chat, ASK_USER, COORDINATOR, LIST_THREADS, MAX_WAKE_SECONDS, MESSAGE_COORDINATOR, MESSAGE_THREAD, NAMES, READ_MESSAGES, READ_THREAD, REMEMBER,
-    SHARE_FILE, START_THREAD, STOP_THREAD, WAKE_ME,
+    REOPEN_THREAD, RESOLVE_THREAD, SHARE_FILE, START_THREAD, STOP_THREAD, WAKE_ME,
 };
 use crate::orchestra_tool_defs::{MEMBER, PREFIX};
 
@@ -233,10 +233,22 @@ pub struct Member {
     /// It wrote to the coordinator during this turn: its answer is not sent on too.
     #[serde(skip)]
     pub wrote_coordinator: bool,
+    /// Resolved (a thread only): put away by the user or the coordinator,
+    /// nothing left to do; reopened by either, or by a message to it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resolved: Option<Resolved>,
     /// Messages had come for it that it had not read yet when Lumo closed:
     /// it reads them once Lumo has started again (`go_on`).
     #[serde(skip)]
     pub unread: bool,
+}
+
+/// When a thread was resolved (ms since the epoch), and by whom: "user" or "coordinator".
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Resolved {
+    pub at: u64,
+    pub by: String,
 }
 
 /// A file of the shared folder a thread is changing.
@@ -280,6 +292,8 @@ pub struct Orchestra {
     pub memory: Vec<MemoryNote>,
     /// The last id given to a line.
     pub next: u64,
+    /// The highest thread number given (t1, t2…): a thread deleted never gives its id to a new one.
+    pub last_thread: u32,
     #[serde(skip)]
     pub locks: Vec<Lock>,
 }
@@ -454,9 +468,9 @@ impl Orchestra {
             "working"
         } else if members.iter().any(|m| m.state == "paused") {
             "paused"
-        } else if !self.threads.is_empty() && self.threads.iter().all(|t| t.state == "done") {
+        } else if !self.threads.is_empty() && self.threads.iter().all(|t| t.state == "done" || t.resolved.is_some()) {
             "done"
-        } else if members.iter().any(|m| m.state == "stopped" || m.state == "failed") {
+        } else if members.iter().any(|m| m.resolved.is_none() && (m.state == "stopped" || m.state == "failed")) {
             "stopped"
         } else {
             "idle"
@@ -571,12 +585,66 @@ impl Orchestra {
             ));
         }
         member.mail.push(Mail { from: from.into(), text: read, line });
-        // A new message: a thread that was done or stopped is not any more.
+        // A new message: a thread that was done or stopped is not any more, and one resolved is open again.
         member.done = false;
         if member.state == "stopped" || member.state == "done" || member.state == "failed" {
             member.state = "idle".into();
         }
+        let reopened = member.resolved.take().is_some();
+        if reopened {
+            self.note_resolved(to, "reopened", from);
+        }
         Ok(!running)
+    }
+
+    /// The coordinator's log says thread `thread` was resolved or reopened (`note`) by `by`.
+    fn note_resolved(&mut self, thread: &str, note: &str, by: &str) {
+        let title = self.member(thread).map(|m| m.title.clone()).unwrap_or_default();
+        self.push(COORDINATOR, Message { kind: "note".into(), from: thread.into(), note: Some(note.into()), text: title, holder: Some(by.into()), ..Default::default() });
+    }
+
+    /// Thread `thread` resolved (`on`) or reopened by `by` ("user" or "coordinator"): a resolved
+    /// thread is put away, stopped if it was working, its open cards closed. Only a thread. The
+    /// coordinator reads it in the list of threads it is given at each turn (`note_for`).
+    pub fn resolve(&mut self, thread: &str, on: bool, by: &str) -> Result<(), String> {
+        if thread == COORDINATOR {
+            return Err("Only a thread can be resolved.".into());
+        }
+        let m = self.member(thread).ok_or_else(|| format!("There is no thread {thread}."))?;
+        if m.resolved.is_some() == on {
+            return Err(format!("{thread} is already {}.", if on { "resolved" } else { "open" }));
+        }
+        if on {
+            stop_member(self, thread);
+            let m = self.member_mut(thread).expect("checked above");
+            for card in m.messages.iter_mut().filter_map(|l| l.card.as_mut()).filter(|c| c.open()) {
+                card.words = true;
+            }
+            if m.state == "waiting" {
+                m.state = m.settled().into();
+            }
+            m.resolved = Some(Resolved { at: now(), by: by.into() });
+        } else {
+            self.member_mut(thread).expect("checked above").resolved = None;
+        }
+        self.note_resolved(thread, if on { "resolved" } else { "reopened" }, by);
+        self.updated = now();
+        Ok(())
+    }
+
+    /// The user deletes thread `thread` for good: its chat, its messages, its place. Only the
+    /// user can (the coordinator has no tool for it). Nothing shows in the coordinator's log: the
+    /// thread is gone from the list of threads it is given at each turn (`note_for`), and a
+    /// message to it is answered with the threads there are.
+    pub fn delete_thread(&mut self, thread: &str) -> Result<String, String> {
+        if thread == COORDINATOR {
+            return Err("The coordinator can't be deleted.".into());
+        }
+        let at = self.threads.iter().position(|t| t.id == thread).ok_or_else(|| format!("There is no thread {thread}."))?;
+        stop_member(self, thread);
+        let gone = self.threads.remove(at);
+        self.updated = now();
+        Ok(gone.chat)
     }
 
     /// A thread whose turn ended with nothing in its chat, having written to
@@ -746,10 +814,14 @@ impl Orchestra {
         if title.is_empty() || task.is_empty() {
             return Err("A thread needs a title and a task.".into());
         }
-        if self.threads.len() >= MAX_THREADS {
-            return Err(format!("An orchestra has at most {MAX_THREADS} threads: give the work to one that is done, with message_thread."));
+        // Resolved threads don't count: they are put away.
+        if self.threads.iter().filter(|t| t.resolved.is_none()).count() >= MAX_THREADS {
+            return Err(format!(
+                "An orchestra has at most {MAX_THREADS} open threads: give the work to one that is done, with message_thread, or resolve one that has nothing left to do (resolve_thread)."
+            ));
         }
-        let n = self.threads.iter().filter_map(|t| t.id.strip_prefix('t')?.parse::<u32>().ok()).max().unwrap_or(0) + 1;
+        let n = self.threads.iter().filter_map(|t| t.id.strip_prefix('t')?.parse::<u32>().ok()).max().unwrap_or(0).max(self.last_thread) + 1;
+        self.last_thread = n;
         let id = format!("t{n}");
         let thread = Member::new(&id, &self.id.clone(), &clip(title, 60), task, self.thread_pick.clone());
         self.threads.push(thread);
@@ -856,6 +928,7 @@ impl Orchestra {
                 "state": m.state, "activity": m.activity, "plan": m.plan, "queued": m.mail.len(),
                 "messages": m.messages, "resumeAt": m.resume_at, "wakeAt": m.wake_at.as_ref().map(|w| w.0),
                 "context": m.context.map(|(used, total)| json!({ "used": used, "total": total })),
+                "resolved": m.resolved,
             })
         };
         json!({
@@ -1604,7 +1677,7 @@ fn note_for(o: &Orchestra, member: &str, cli: bool) -> String {
     let threads = if o.threads.is_empty() {
         "There are no threads yet.".to_string()
     } else {
-        o.threads.iter().map(|t| format!("- {} \"{}\": {} ({})", t.id, t.title, clip(&t.task, 160), t.state)).collect::<Vec<_>>().join("\n")
+        o.threads.iter().map(|t| format!("- {} \"{}\": {} ({}{})", t.id, t.title, clip(&t.task, 160), t.state, resolved_words(t))).collect::<Vec<_>>().join("\n")
     };
     let project = project_words(o, member, cli);
     if member == COORDINATOR {
@@ -1612,6 +1685,7 @@ fn note_for(o: &Orchestra, member: &str, cli: bool) -> String {
             "\n\nYou are the coordinator of a project in Lumo. You never do the work yourself: you have no file, terminal or browser tools, only your own. \
 You understand what the user wants, make a plan (update_plan), split the work into threads (start_thread), each with a clear, self-contained task, and follow them: \
 you can write to them (message_thread), read them (read_thread, list_threads) and stop them (stop_thread). \
+When a thread has nothing left to do, resolve it (resolve_thread): the user finds it under Resolved, and you can reopen it (reopen_thread). You can never delete a thread: only the user can. \
 Threads share one folder for what they make (some of them, the CLIs, also work on the user's files directly), and hand finished files over with share_file. \
 Two threads never change the same file at once: Lumo tells you when one tries. \
 Messages from threads, from Lumo and the user's answers to your cards come to you as new messages that start with [From …]. While you are working they may also come inside a tool's result, between <lumo-messages> tags: read them and change your plan if needed. \
@@ -1757,7 +1831,7 @@ pub fn call(app: &AppHandle, chat_id: &str, name: &str, input: &Value) -> Option
                 let t = o.find_thread(&s("thread")).ok_or_else(|| format!("There is no thread {}.", s("thread")))?;
                 let last = input.get("last").and_then(Value::as_u64).unwrap_or(6).clamp(1, 30) as usize;
                 let t = o.member(&t).ok_or("No such thread.")?;
-                let mut out = format!("{} \"{}\": {}{}\nTask: {}\n", t.id, t.title, t.state, activity_words(t), t.task);
+                let mut out = format!("{} \"{}\": {}{}{}\nTask: {}\n", t.id, t.title, t.state, resolved_words(t), activity_words(t), t.task);
                 for m in t.messages.iter().rev().take(last).collect::<Vec<_>>().into_iter().rev() {
                     let who = if m.kind == "assistant" { "it said".to_string() } else if let Some(to) = &m.to { format!("it wrote to {to}") } else { format!("from {}", m.from) };
                     out.push_str(&format!("\n[{} — {who}]\n{}\n", m.kind, clip(&m.text, READ_CLIP)));
@@ -1773,10 +1847,16 @@ pub fn call(app: &AppHandle, chat_id: &str, name: &str, input: &Value) -> Option
                     .map(|t| {
                         let files: Vec<&str> = o.locks.iter().filter(|l| l.member == t.id).map(|l| l.path.as_str()).collect();
                         let files = if files.is_empty() { String::new() } else { format!("; changing {}", files.join(", ")) };
-                        format!("- {} \"{}\": {}{}{files}\n  Task: {}", t.id, t.title, t.state, activity_words(t), clip(&t.task, 300))
+                        format!("- {} \"{}\": {}{}{}{files}\n  Task: {}", t.id, t.title, t.state, resolved_words(t), activity_words(t), clip(&t.task, 300))
                     })
                     .collect::<Vec<_>>()
                     .join("\n"))
+            }
+            RESOLVE_THREAD | REOPEN_THREAD if coordinator => {
+                let t = o.find_thread(&s("thread")).ok_or_else(|| format!("There is no thread {}.", s("thread")))?;
+                let on = name == RESOLVE_THREAD;
+                o.resolve(&t, on, COORDINATOR)?;
+                Ok(if on { format!("{t} resolved: put away under Resolved, its chat kept.") } else { format!("{t} reopened.") })
             }
             STOP_THREAD if coordinator => {
                 let t = o.find_thread(&s("thread")).ok_or_else(|| format!("There is no thread {}.", s("thread")))?;
@@ -2091,6 +2171,15 @@ pub fn with_mail(app: &AppHandle, chat_id: &str, text: String) -> String {
     }
 }
 
+/// ", resolved by the user" for a resolved thread, in what the coordinator reads; "" otherwise.
+fn resolved_words(t: &Member) -> String {
+    match &t.resolved {
+        Some(r) if r.by == "user" => ", resolved by the user".into(),
+        Some(_) => ", resolved".into(),
+        None => String::new(),
+    }
+}
+
 fn stop_member(o: &mut Orchestra, member: &str) {
     let Some(m) = o.member_mut(member) else { return };
     m.mail.clear();
@@ -2374,6 +2463,22 @@ pub fn orchestra_stop(app: AppHandle, id: String, member: Option<String>) -> Res
     .ok_or_else(not_found)
 }
 
+/// The user resolves thread `member` (`on`) or reopens it.
+#[tauri::command]
+pub fn orchestra_resolve(app: AppHandle, id: String, member: String, on: bool) -> Result<(), String> {
+    with(Some(&app), &id, |o| o.resolve(&member, on, "user")).ok_or_else(not_found)?
+}
+
+/// The user deletes thread `member` for good: only the user can, the coordinator has no tool for it.
+#[tauri::command]
+pub fn orchestra_delete_thread(app: AppHandle, id: String, member: String) -> Result<(), String> {
+    let chat = with(Some(&app), &id, |o| o.delete_thread(&member)).ok_or_else(not_found)??;
+    if let Some(map) = CHATS.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        map.remove(&chat);
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub fn orchestra_delete(id: String) {
     let o = with(None, &id, |o| {
@@ -2451,6 +2556,69 @@ mod tests {
         assert_eq!(o.coordinator.messages[0].note.as_deref(), Some("started"));
         assert_eq!(o.start_thread("Grafici", "x").unwrap(), "t2");
         assert!(o.start_thread("", "x").is_err());
+    }
+
+    #[test]
+    fn a_thread_is_resolved_and_reopened_by_the_coordinator_or_the_user() {
+        let mut o = orchestra();
+        o.start_thread("A", "a").unwrap();
+        o.take_mail("t1", "woke");
+        o.member_mut("t1").unwrap().state = "done".into();
+        // The coordinator resolves it: put away, a line in its own log, nothing for it to read.
+        o.resolve("t1", true, COORDINATOR).unwrap();
+        let t = o.member("t1").unwrap();
+        assert_eq!(t.resolved.as_ref().map(|r| r.by.as_str()), Some(COORDINATOR));
+        assert_eq!(o.coordinator.messages.last().unwrap().note.as_deref(), Some("resolved"));
+        assert!(o.coordinator.mail.is_empty());
+        assert_eq!(o.snapshot()["threads"][0]["resolved"]["by"], COORDINATOR);
+        assert!(o.resolve("t1", true, "user").is_err(), "already resolved");
+        assert!(o.resolve(COORDINATOR, true, "user").is_err(), "only a thread");
+        // A message to it reopens it.
+        o.deliver(COORDINATOR, "t1", "un'ultima cosa").unwrap();
+        assert!(o.member("t1").unwrap().resolved.is_none());
+        assert!(o.coordinator.messages.iter().any(|m| m.note.as_deref() == Some("reopened")));
+        // The user resolves it: the coordinator reads it in its list of threads, nothing wakes it.
+        o.resolve("t1", true, "user").unwrap();
+        assert!(o.coordinator.mail.is_empty());
+        assert!(note_for(&o, COORDINATOR, false).contains("- t1 \"A\": a (idle, resolved by the user)"), "a message reopened it, so it waits");
+        o.resolve("t1", false, "user").unwrap();
+        assert!(o.member("t1").unwrap().resolved.is_none());
+    }
+
+    #[test]
+    fn a_resolved_thread_leaves_its_place_and_closes_its_cards() {
+        let mut o = orchestra();
+        for n in 0..MAX_THREADS {
+            o.start_thread(&format!("T{n}"), "x").unwrap();
+        }
+        assert!(o.start_thread("Uno di troppo", "x").is_err());
+        let card = Card { question: "?".into(), options: vec![Opt::default(), Opt::default()], ..Default::default() };
+        o.push("t1", Message { kind: "card".into(), from: "t1".into(), card: Some(card), ..Default::default() });
+        o.member_mut("t1").unwrap().state = "waiting".into();
+        o.resolve("t1", true, COORDINATOR).unwrap();
+        let t = o.member("t1").unwrap();
+        assert!(!t.waits_for_user() && t.state != "waiting", "its card is closed");
+        // Resolved threads don't count against the open ones.
+        assert_eq!(o.start_thread("Al suo posto", "x").unwrap(), format!("t{}", MAX_THREADS + 1));
+    }
+
+    #[test]
+    fn only_the_user_deletes_a_thread_and_its_id_is_never_given_again() {
+        let mut o = orchestra();
+        o.start_thread("A", "a").unwrap();
+        o.start_thread("B", "b").unwrap();
+        let chat = o.delete_thread("t2").unwrap();
+        assert_eq!(chat, "orch-abc-m-t2");
+        assert!(o.member("t2").is_none() && o.threads.len() == 1);
+        // No line in the coordinator's log, nothing that wakes it: it is gone from its list of threads.
+        assert!(!o.coordinator.messages.iter().any(|m| m.from == "t2" && m.note.as_deref() != Some("started")));
+        assert!(o.coordinator.mail.is_empty());
+        assert!(!note_for(&o, COORDINATOR, false).contains("\"B\""));
+        assert!(o.delete_thread(COORDINATOR).is_err());
+        assert!(o.delete_thread("t9").is_err());
+        assert_eq!(o.start_thread("C", "c").unwrap(), "t3", "t2 is never given again");
+        // The coordinator has no tool to delete a thread.
+        assert!(!NAMES.iter().any(|n| n.contains("delete") || n.contains("remove")));
     }
 
     #[test]

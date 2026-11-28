@@ -800,3 +800,44 @@ test("the closed island says how many work and the plan, who waits for you, and 
   await flush();
   assert.equal(State.chatActivity, null);
 });
+
+test("resolved threads fold under Resolved; the … menu resolves, reopens and deletes with two clicks", async () => {
+  const snap = structuredClone(SNAP);
+  snap.threads.push(member("t4", "Pine St", "done", [{ id: "p1", at: 1, kind: "assistant", from: "t4", text: "Done." }], { resolved: { at: Date.now(), by: "coordinator" } }));
+  snap.coordinator.messages.push({ id: "c10", at: 10, kind: "note", from: "t4", text: "Pine St", note: "resolved", holder: "coordinator" });
+  await flush();
+  emit("orchestra-update", snap);
+  // The open threads, then Resolved folded with its count.
+  assert.deepEqual(texts(".orc-item-title"), ["Coordinator", "Main St", "Elm St", "Oak St"]);
+  assert.equal($(".orc-sec-fold").querySelector(".orc-sec-n").textContent, "1");
+  assert.ok(texts(".orc-act").includes("Resolved the thread Pine St"));
+  // The coordinator has no … menu: nothing to resolve or delete.
+  assert.equal($(".orc-more"), null);
+  $(".orc-sec-fold").fire("click");
+  assert.deepEqual(texts(".orc-item-title"), ["Coordinator", "Main St", "Elm St", "Oak St", "Pine St"]);
+  assert.ok(item("t4").classList.contains("resolved"));
+  assert.equal(item("t4").querySelector(".orc-item-step").textContent, "Resolved by the coordinator");
+  item("t4").fire("click");
+  view.sync();
+  // Resolved: its pill, the strip above the field with Reopen.
+  assert.equal($(".orc-pill.resolved").textContent, "Resolved");
+  assert.match($(".orc-resolved").textContent, /^The coordinator resolved this thread at .*Writing to it reopens it\.Reopen thread$/);
+  $(".orc-resolved-btn").fire("click");
+  await flush();
+  assert.deepEqual(sent("orchestra_resolve"), [{ id: "o1", member: "t4", on: false }]);
+  // The … menu of an open thread: Resolve, and Delete only at the second click.
+  item("t2").fire("click");
+  $(".orc-more").fire("click");
+  assert.deepEqual(texts(".orc-actions-row"), ["Resolve thread", "Delete thread"]);
+  view.el.find(".orc-actions-row")[0].fire("click");
+  await flush();
+  assert.deepEqual(sent("orchestra_resolve")[1], { id: "o1", member: "t2", on: true });
+  assert.equal($(".orc-actions"), null, "the menu closes");
+  $(".orc-more").fire("click");
+  $(".orc-actions-row.danger").fire("click");
+  assert.deepEqual(sent("orchestra_delete_thread"), []);
+  assert.equal($(".orc-actions-row.danger").textContent, "Click again to delete it");
+  $(".orc-actions-row.danger").fire("click");
+  await flush();
+  assert.deepEqual(sent("orchestra_delete_thread"), [{ id: "o1", member: "t2" }]);
+});
