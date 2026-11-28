@@ -36,6 +36,16 @@
 //   an API or local model's agent is known to the call itself; the other
 //   CLIs' tabs are the conversation's.
 //
+// A tab also opens the files of its chat's folder of copies (workspace.rs
+// `dir`; in a project, the folder its threads share): an HTML page an agent wrote
+// there, a game, a report. Its path (or its name in that folder) becomes
+// `https://files.lumo.example/…` (FILES_HOST, a name the web can never
+// have), which WebView2 serves from that one folder for that one tab
+// (`map_files`): no other folder, and no web page can reach it, not even
+// as an image or a script (DENY), nor send a tab there on its own
+// (`page_may_go`). Its JavaScript errors are kept for browser_read
+// (ERRORS_JS), so an agent that tests its page sees what broke.
+//
 // The island sees the tabs as `browser-tabs` (each tab's chat, agent and
 // site), sent only when they change: one timer runs while a tab is open,
 // asleep until the next one is due to close. A tab is never on screen: Watch
@@ -249,7 +259,7 @@ impl Tabs {
                 return false;
             }
             let Some(url) = input.get("url").and_then(Value::as_str) else { return false };
-            let url = normalize(url).map(|u| u.to_string()).unwrap_or_else(|_| url.trim().to_string());
+            let url = target(chat, url).map(|u| u.to_string()).unwrap_or_else(|_| url.trim().to_string());
             let recent = |tab: &Tab| tab.chat == chat && tab.asked == url && now.duration_since(tab.opened) < CLAIM_LIFE;
             // Told again (agy repeats a step): the tab is the agent's already.
             if self.open.iter().any(|tab| recent(tab) && tab.agent == agent) {
@@ -360,6 +370,83 @@ fn show(app: &AppHandle) {
 /// The site of an address, as the Agents card says it ("example.com").
 fn host_of(url: &str) -> String {
     Url::parse(url).ok().and_then(|u| u.host_str().map(|h| h.trim_start_matches("www.").to_string())).unwrap_or_default()
+}
+
+// ── The chat's own files ────────────────────────────────────────────────────
+
+/// The host a tab shows the files of its chat's folder of copies under:
+/// `.example` is kept for examples (RFC 2606), so no site on the web has it.
+pub const FILES_HOST: &str = "files.lumo.example";
+
+/// Whether `url` is one of the chat's own files (FILES_HOST).
+fn is_files(url: &Url) -> bool {
+    url.host_str().is_some_and(|h| h.trim_end_matches('.').eq_ignore_ascii_case(FILES_HOST))
+}
+
+/// The folder whose files the tabs of chat `chat` show: its folder of
+/// copies, the one a project's threads share.
+fn files_folder(chat: &str) -> std::path::PathBuf {
+    crate::workspace::dir(chat)
+}
+
+/// A file of `folder` that `raw` names, as a tab opens it: a full path (also
+/// `\\?\C:\…` or `file:///C:/…`) inside it, or a path in it relative to it
+/// (`gioco.html`, `sito/index.html`) that exists. None: not a file
+/// (`example.com` is a site, unless the folder has a file of that name).
+/// An error: a path, but not one a tab may show.
+fn file_target(folder: &std::path::Path, raw: &str) -> Option<Result<Url, String>> {
+    let raw = raw.trim();
+    let given = if raw.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("file:")) {
+        match Url::parse(raw).ok().and_then(|u| u.to_file_path().ok()) {
+            Some(path) => path,
+            None => return Some(Err(format!("{raw} is not a path Lumo can read."))),
+        }
+    } else {
+        std::path::PathBuf::from(raw.strip_prefix(r"\\?\").unwrap_or(raw))
+    };
+    let full_path = given.is_absolute() || raw.starts_with('\\') || raw.get(1..3) == Some(":\\") || raw.get(1..3) == Some(":/");
+    if raw.is_empty() || (!full_path && raw.contains("://")) {
+        return None;
+    }
+    let outside = || {
+        format!(
+            "{raw} is not in this chat's folder ({}): only its files open in the browser. Copy the file there first (workspace_copy), then open it by its name.",
+            folder.display()
+        )
+    };
+    let full = if full_path { given } else { folder.join(&given) };
+    let (Ok(full), Ok(root)) = (std::fs::canonicalize(&full), std::fs::canonicalize(folder)) else {
+        // A name that is no file of the folder: a site, as before.
+        return full_path.then(|| Err(if full.starts_with(folder) { format!("There is no file {raw} in this chat's folder.") } else { outside() }));
+    };
+    if !full.starts_with(&root) {
+        return Some(Err(outside()));
+    }
+    if !full.is_file() {
+        return if full_path { Some(Err(format!("{raw} is a folder: give the file to open, e.g. its index.html."))) } else { None };
+    }
+    let mut url = Url::parse(&format!("https://{FILES_HOST}/")).ok()?;
+    {
+        let mut segments = url.path_segments_mut().ok()?;
+        segments.clear();
+        for part in full.strip_prefix(&root).ok()?.components() {
+            segments.push(&part.as_os_str().to_string_lossy());
+        }
+    }
+    Some(Ok(url))
+}
+
+/// Where browser_open for chat `chat` goes: one of its files, or a web page (`normalize`).
+fn target(chat: &str, raw: &str) -> Result<Url, String> {
+    let folder = files_folder(chat);
+    match file_target(&folder, raw) {
+        Some(found) => found,
+        // A page's name with no site before it: a file that isn't there, not a site.
+        None if !raw.contains("://") && !raw.contains('/') && [".html", ".htm", ".svg"].iter().any(|e| raw.trim().to_ascii_lowercase().ends_with(e)) => {
+            Err(format!("There is no file {} in this chat's folder ({}).", raw.trim(), folder.display()))
+        }
+        None => normalize(raw),
+    }
 }
 
 // ── Addresses ───────────────────────────────────────────────────────────────
@@ -490,6 +577,9 @@ fn local_by_name(url: &Url) -> bool {
 /// name home). A name that doesn't resolve in time counts as public: its
 /// page won't load anyway.
 async fn local_address(url: &Url) -> bool {
+    if is_files(url) {
+        return false;
+    }
     if local_by_name(url) {
         return true;
     }
@@ -535,7 +625,8 @@ enum Go {
 fn page_may_go(label: &str, url: &Url) -> Go {
     let chat = with_tabs(|t| t.open.iter().find(|tab| tab.label == label).map(|tab| tab.chat.clone()));
     let allowed = chat.is_some_and(|chat| local_allowed(&chat, url));
-    if local_by_name(url) {
+    // The chat's own files: only once its agent opened one of them in the chat (`open`).
+    if local_by_name(url) || is_files(url) {
         return if allowed { Go::Yes } else { Go::No };
     }
     if allowed || known_public(url) || url.host_str().is_none() {
@@ -597,8 +688,8 @@ const DENIED_LOCAL: &str =
     "The user said no to opening this address on their PC or local network. Don't try it another way: ask them what to do.";
 
 /// The address browser_open is asked to go to, if it is one a tab may show.
-fn open_url(tool: &str, input: &Value) -> Option<Url> {
-    (tool == "browser_open").then(|| normalize(input.get("url").and_then(Value::as_str).unwrap_or("")).ok()).flatten()
+fn open_url(chat: &str, tool: &str, input: &Value) -> Option<Url> {
+    (tool == "browser_open").then(|| target(chat, input.get("url").and_then(Value::as_str).unwrap_or("")).ok()).flatten()
 }
 
 // ── What the hook and the island ask ────────────────────────────────────────
@@ -606,7 +697,7 @@ fn open_url(tool: &str, input: &Value) -> Option<Url> {
 /// An agent of `chat` is about to open `url` (the chat's PreToolUse hook,
 /// lumo-hook --browser-claim): the tab that call opens is that agent's.
 pub fn claim(chat: &str, agent: &str, url: &str) {
-    let url = normalize(url).map(|u| u.to_string()).unwrap_or_else(|_| url.trim().to_string());
+    let url = target(chat, url).map(|u| u.to_string()).unwrap_or_else(|_| url.trim().to_string());
     let agent = if agent.trim().is_empty() { MAIN } else { agent.trim() };
     with_tabs(|t| t.add_claim(chat, agent, url, Instant::now()));
 }
@@ -992,7 +1083,7 @@ pub async fn ask(app: &AppHandle, asks: Asks, agent: Option<&str>, chat: &str, t
         return Ok(());
     }
     if asks != Asks::LookOnly {
-        if let Some(url) = open_url(tool, input) {
+        if let Some(url) = open_url(chat, tool, input) {
             if !local_allowed(chat, &url) && local_address(&url).await {
                 return ask_local_card(app, chat, agent, &url).await;
             }
@@ -1076,6 +1167,15 @@ pub async fn serve(app: &AppHandle, request: &Value) -> Value {
 /// What the island's typing line says of a browser call: the site it opens, else "web".
 pub fn activity(input: &Value) -> crate::claude_code::Activity {
     // As browser_open reads it: "example.com" is https://example.com/.
+    // A file of the chat's folder by its path: its name.
+    let raw = input.get("url").and_then(Value::as_str).unwrap_or("").trim();
+    let path = raw.starts_with('\\') || raw.get(1..3) == Some(":\\") || raw.get(1..3) == Some(":/") || raw.starts_with("file:");
+    if path {
+        let name = raw.rsplit(['\\', '/']).next().unwrap_or("").trim();
+        if !name.is_empty() {
+            return crate::claude_code::Activity::new("read", name);
+        }
+    }
     let url = input.get("url").and_then(Value::as_str).map(|u| normalize(u).map(|u| u.to_string()).unwrap_or_else(|_| u.to_string()));
     match url.as_deref().map(host_of).filter(|h| !h.is_empty()) {
         Some(h) => crate::claude_code::Activity::new("read", h),
@@ -1223,17 +1323,26 @@ fn changed(before: &Page, after: &Page) -> String {
 }
 
 async fn open(app: &AppHandle, chat: &str, agent: Option<&str>, input: &Value) -> Result<Value, String> {
-    let url = normalize(input.get("url").and_then(Value::as_str).unwrap_or(""))?;
-    // This PC or the local network: the user's word first, whatever asked
-    // before (Claude Code's own card, or none in Auto). Asked already by `ask`
-    // on Lumo's own card: allowed by now, so never asked twice.
-    ask_local(app, chat, None, &url).await?;
+    let url = target(chat, input.get("url").and_then(Value::as_str).unwrap_or(""))?;
+    let file = is_files(&url);
+    if file {
+        // The chat's own files: its pages may link to one another from now on (`page_may_go`).
+        allow_local(chat, &url);
+    } else {
+        // This PC or the local network: the user's word first, whatever asked
+        // before (Claude Code's own card, or none in Auto). Asked already by `ask`
+        // on Lumo's own card: allowed by now, so never asked twice.
+        ask_local(app, chat, None, &url).await?;
+    }
     if input.get("tab").is_some_and(|t| !t.is_null()) {
         // A tab that has its agent: a claim made for this call (lumo-hook
         // makes none now) is not left for another agent's new tab.
         with_tabs(|t| t.take_claim(chat, url.as_str(), Instant::now()));
         let (n, win) = tab_window(app, chat, input)?;
         note_act(win.label(), Act::new("open", host_of(url.as_str()), None, None, 0.0));
+        if file {
+            map_files(&win, &files_folder(chat)).await?;
+        }
         load(&win, &url).await?;
         let now = page(&win).await;
         note_page(app, win.label(), &now);
@@ -1291,6 +1400,9 @@ async fn open(app: &AppHandle, chat: &str, agent: Option<&str>, input: &Value) -
     let ready = async {
         kept(app, &label)?;
         setup(&win).await?;
+        if file {
+            map_files(&win, &files_folder(chat)).await?;
+        }
         load(&win, &url).await?;
         kept(app, &label)
     }
@@ -1404,6 +1516,7 @@ async fn setup(win: &WebviewWindow) -> Result<(), String> {
     cdp(win, "Network.enable", json!({}), STEP).await?;
     cdp(win, "Network.setBlockedURLs", json!({ "urls": blocked_urls() }), STEP).await?;
     cdp(win, "Page.enable", json!({}), STEP).await?;
+    cdp(win, "Page.addScriptToEvaluateOnNewDocument", json!({ "source": ERRORS_JS }), STEP).await?;
     cdp(win, "Emulation.setFocusEmulationEnabled", json!({ "enabled": true }), STEP).await?;
     Ok(())
 }
@@ -1480,6 +1593,11 @@ fn read_text(n: u32, found: &Value, max: usize) -> String {
             "\n… {} more characters left out: scroll down and read again, or read with a larger max_chars.",
             total - max
         ));
+    }
+    // A page of the chat's own files: what broke in its JavaScript (ERRORS_JS).
+    let errors: Vec<String> = found["errors"].as_array().into_iter().flatten().filter_map(Value::as_str).map(quoted_page).collect();
+    if !errors.is_empty() {
+        out.push_str(&format!("\n\nJavaScript errors on this page («»):\n«\n{}\n»", errors.join("\n")));
     }
     out
 }
@@ -1832,7 +1950,8 @@ const READ_JS: &str = r#"(function () {
     y: window.scrollY,
     height: document.documentElement.scrollHeight,
     viewport: window.innerHeight,
-    text: lines.join('\n')
+    text: lines.join('\n'),
+    errors: window.__lumoErrors ? window.__lumoErrors.slice() : []
   };
 })()"#;
 
@@ -2004,6 +2123,61 @@ async fn mute(_win: &WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 
+/// Serves `folder` to the tab as FILES_HOST, for itself alone: no other
+/// origin may load from it (DENY: not a page, a frame, an image, a script
+/// or a fetch of a web page), so a site the tab opens can't reach the
+/// chat's files.
+#[cfg(windows)]
+async fn map_files(win: &WebviewWindow, folder: &std::path::Path) -> Result<(), String> {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2_3, COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_DENY};
+    use wv2_core::{Interface, HSTRING};
+
+    let _ = std::fs::create_dir_all(folder);
+    // WebView2 takes a plain path, not the long form.
+    let path = folder.to_string_lossy();
+    let path = path.strip_prefix(r"\\?\").unwrap_or(&path).to_string();
+    let (tx, rx) = tokio::sync::oneshot::channel::<Result<(), String>>();
+    let queued = win.with_webview(move |webview| {
+        // SAFETY: WebView2's own calls, on the main thread with_webview runs us on.
+        let done = unsafe {
+            webview.controller().CoreWebView2().and_then(|core| core.cast::<ICoreWebView2_3>()).and_then(|core| {
+                core.SetVirtualHostNameToFolderMapping(&HSTRING::from(FILES_HOST), &HSTRING::from(path.as_str()), COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_DENY)
+            })
+        };
+        let _ = tx.send(done.map_err(|err| format!("The chat's files could not be opened in the tab: {}", err.message())));
+    });
+    if let Err(err) = queued {
+        return Err(format!("The tab could not be reached: {err}"));
+    }
+    match tokio::time::timeout(STEP, rx).await {
+        Ok(Ok(done)) => done,
+        Ok(Err(_)) => Err("The tab closed.".into()),
+        Err(_) => Err(format!("The tab didn't answer within {} s (files).", STEP.as_secs())),
+    }
+}
+
+#[cfg(not(windows))]
+async fn map_files(_win: &WebviewWindow, _folder: &std::path::Path) -> Result<(), String> {
+    Ok(())
+}
+
+/// Before any script of a page of the chat's own files (FILES_HOST): its
+/// errors are kept (uncaught errors, rejected promises, console.error), at
+/// most 20, for browser_read. Web pages are left as they are.
+const ERRORS_JS: &str = r#"(function () {
+  if (location.hostname !== 'files.lumo.example') return;
+  var kept = [];
+  Object.defineProperty(window, '__lumoErrors', { value: kept });
+  function keep(s) { if (kept.length < 20) kept.push(String(s).slice(0, 500)); }
+  window.addEventListener('error', function (e) {
+    var where = e.filename ? ' (' + e.filename.split('/').pop() + ':' + e.lineno + ':' + e.colno + ')' : '';
+    keep((e.message || (e.target && e.target.src ? 'Could not load ' + e.target.src : 'Error')) + where);
+  }, true);
+  window.addEventListener('unhandledrejection', function (e) { keep('Unhandled promise rejection: ' + (e.reason && e.reason.message || e.reason)); });
+  var said = console.error;
+  console.error = function () { keep('console.error: ' + Array.prototype.map.call(arguments, String).join(' ')); return said.apply(console, arguments); };
+})();"#;
+
 /// Refuses every permission a page in a tab asks for (camera, microphone,
 /// location, notifications, the clipboard, local fonts, sensors, downloads,
 /// windows…) at once: nobody sees the tab to answer WebView2's own prompt,
@@ -2092,6 +2266,75 @@ mod tests {
         assert_eq!(allowed(&url("http://127.0.0.1:1420/settings.html")), !cfg!(debug_assertions));
         assert!(blocked_urls().contains(&"*://*.localhost/*") && blocked_urls().contains(&"*://*.localhost:*/*"));
         assert_eq!(blocked_urls().iter().any(|u| u.contains("1420")), cfg!(debug_assertions));
+    }
+
+    #[test]
+    fn a_file_of_the_chats_folder_opens_under_its_own_host_and_nothing_outside_it() {
+        let root = std::env::temp_dir().join(format!("lumo-files-{}", std::process::id()));
+        let folder = root.join("orch-abc");
+        std::fs::create_dir_all(folder.join("sito")).unwrap();
+        std::fs::write(folder.join("gravità rotante.html"), "<p>gioco</p>").unwrap();
+        std::fs::write(folder.join("città.html"), "<p>città</p>").unwrap();
+        std::fs::write(folder.join("sito").join("index.html"), "<p>sito</p>").unwrap();
+        std::fs::write(root.join("altro.html"), "<p>fuori</p>").unwrap();
+        let open = |raw: &str| file_target(&folder, raw);
+        let url = |raw: &str| open(raw).unwrap().unwrap().to_string();
+        // By its name, its path in the folder, or its full path (also the long form and file:///).
+        assert_eq!(url("gravità rotante.html"), "https://files.lumo.example/gravit%C3%A0%20rotante.html");
+        assert_eq!(url("sito/index.html"), "https://files.lumo.example/sito/index.html");
+        assert_eq!(url("città.html"), "https://files.lumo.example/citt%C3%A0.html", "a letter of two bytes where file: would end");
+        let full = folder.join("sito").join("index.html");
+        assert_eq!(url(&full.to_string_lossy()), "https://files.lumo.example/sito/index.html");
+        let canonical = std::fs::canonicalize(&full).unwrap();
+        assert_eq!(url(&canonical.to_string_lossy()), "https://files.lumo.example/sito/index.html", "\\\\?\\ too");
+        assert_eq!(url(Url::from_file_path(&full).unwrap().as_str()), "https://files.lumo.example/sito/index.html");
+        // Nothing outside the folder, by any way round.
+        assert!(open(&root.join("altro.html").to_string_lossy()).unwrap().unwrap_err().contains("not in this chat's folder"));
+        assert!(open("../altro.html").is_none_or(|r| r.is_err()), "never served");
+        assert!(open(&folder.join("sito").to_string_lossy()).unwrap().unwrap_err().contains("folder"));
+        assert!(open(&folder.join("manca.html").to_string_lossy()).unwrap().unwrap_err().contains("no file"));
+        // A site stays a site.
+        assert!(open("example.com").is_none());
+        assert!(open("https://example.com/index.html").is_none());
+        assert!(is_files(&Url::parse("https://FILES.lumo.example./x").unwrap()));
+        assert!(!is_files(&Url::parse("https://files.lumo.example.com/x").unwrap()));
+        assert!(allowed(&Url::parse("https://files.lumo.example/x.html").unwrap()));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_page_reaches_the_chats_files_only_once_its_agent_opened_one() {
+        let url = Url::parse("https://files.lumo.example/gioco.html").unwrap();
+        with_tabs(|t| {
+            t.open.retain(|tab| tab.label != "agent-browser-files");
+            t.open.push(Tab {
+                n: 900,
+                chat: "chat-files".into(),
+                agent: MAIN.into(),
+                label: "agent-browser-files".into(),
+                url: "https://example.com/".into(),
+                asked: "https://example.com/".into(),
+                title: String::new(),
+                used: Instant::now(),
+                opened: Instant::now(),
+                seen: false,
+                acts: Vec::new(),
+                loading: false,
+            });
+        });
+        assert_eq!(page_may_go("agent-browser-files", &url), Go::No, "a site can't send the tab there");
+        allow_local("chat-files", &url);
+        assert_eq!(page_may_go("agent-browser-files", &url), Go::Yes, "its pages link to one another");
+        with_tabs(|t| t.open.retain(|tab| tab.label != "agent-browser-files"));
+    }
+
+    #[test]
+    fn browser_read_lists_the_javascript_errors_of_the_chats_page() {
+        let found = json!({ "title": "Gioco", "url": "https://files.lumo.example/gioco.html", "text": "Punti 0", "errors": ["Uncaught TypeError: board is undefined (gioco.html:120:5)"] });
+        let text = read_text(1, &found, 1000);
+        assert!(text.contains("JavaScript errors on this page") && text.contains("board is undefined (gioco.html:120:5)"), "{text}");
+        let none = read_text(1, &json!({ "title": "x", "url": "https://example.com/", "text": "y" }), 1000);
+        assert!(!none.contains("JavaScript errors"));
     }
 
     #[test]
