@@ -25,6 +25,9 @@ pub const MORE: &str = "lumo_tools";
 pub enum Doing {
     /// The model reads the prompt (streamed: until anything of the answer comes).
     Prompt,
+    /// The same, with how much of it is read, in percent, as the server says
+    /// (llama.cpp, Maya: `Seen::Reading`).
+    Reading { percent: u8 },
     /// The model is at work, with nothing more said: it answers whole.
     Thinking,
     /// The model reasons (its reasoning stays hidden).
@@ -76,6 +79,10 @@ pub trait Hooks {
     /// up (the prompt's tokens: the last round's), and the seconds since the
     /// turn began: a few times a second while it streams (transport.rs `Seen::Made`).
     fn made(&mut self, _made: Made) {}
+    /// How full the context is while a streamed request runs, before the
+    /// server says at its end (`used`): the prompt as far as it is read, then
+    /// the tokens the model makes on top of it. A few times a second at most.
+    fn filling(&mut self, _now: Filling) {}
     /// The system message for a request with no tools (a model that refused them).
     fn without_tools(&mut self) -> String;
     /// More tools for `name` called with `input`: `lumo_tools`, or a tool of
@@ -107,6 +114,45 @@ pub trait Hooks {
 /// whole answer does, a minute or more on a slow model) says it is alive.
 pub const WHOLE_HEARTBEAT: Duration = Duration::from_secs(10);
 
+/// How full the context is, live (`Hooks::filling`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Filling {
+    /// The tokens it takes now.
+    pub used: u64,
+    /// The prompt's size is Lumo's guess (the server says it only at the
+    /// end): about this many.
+    pub estimate: bool,
+    /// While the server reads the prompt (llama.cpp, Maya): how much of what
+    /// it had to read is read, out of how much (`Progress::new_part`).
+    pub reading: Option<(u64, u64)>,
+}
+
+/// Characters a token stands for, about, in Lumo's guesses (local_chat.rs's too).
+const CHARS_PER_TOKEN: usize = 3;
+
+/// The characters of a message the model reads as text: its words, its
+/// calls' names and arguments. Not its pictures (base64, nothing like their tokens).
+fn text_chars(message: &Value) -> usize {
+    let content = match &message["content"] {
+        Value::String(s) => s.len(),
+        Value::Array(parts) => parts.iter().filter_map(|p| p["text"].as_str()).map(str::len).sum(),
+        _ => 0,
+    };
+    let calls: usize = message["tool_calls"].as_array().map_or(0, |c| c.iter().map(|c| c.pointer("/function/name").and_then(Value::as_str).map_or(0, str::len) + c.pointer("/function/arguments").and_then(Value::as_str).map_or(0, str::len)).sum());
+    content + calls
+}
+
+/// About how many tokens the prompt of `body` takes: `known` tokens for its
+/// first messages (the conversation as the server last counted it, and how
+/// many messages that was), and a guess for the rest. With nothing known,
+/// a guess for all of it, its tools included.
+fn prompt_guess(body: &Value, known: Option<(u64, usize)>) -> u64 {
+    let messages = body["messages"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let (tokens, from) = known.unwrap_or_else(|| (body.get("tools").map_or(0, |t| (t.to_string().len() / CHARS_PER_TOKEN) as u64), 0));
+    let rest: usize = messages.iter().skip(from).map(text_chars).sum();
+    tokens + (rest / CHARS_PER_TOKEN) as u64
+}
+
 /// What a turn goes by.
 pub struct Rules<'a> {
     /// Names the server and the model, for what this session remembers of them.
@@ -126,6 +172,9 @@ pub struct Rules<'a> {
     pub text_only: Option<Value>,
     /// The chat's plan as an earlier turn left it, when it isn't done.
     pub plan: Option<Plan>,
+    /// The tokens the conversation took as the server last said, before this
+    /// turn's message (its last message): where the live guess starts from.
+    pub before: Option<u64>,
 }
 
 /// How the turn ended.
@@ -260,6 +309,9 @@ pub async fn run<H: Hooks>(to: &Endpoint, body: &mut Value, rules: &Rules<'_>, h
     // What the rounds before this one made, and when the turn began.
     let mut made_so_far = Made::default();
     let turn_began = Instant::now();
+    // The conversation as the server last counted it: its tokens, and how
+    // many of the messages they cover (all but this turn's question).
+    let mut counted: Option<(u64, usize)> = rules.before.map(|t| (t, body["messages"].as_array().map_or(0, |m| m.len().saturating_sub(1))));
     loop {
         // This round's, as the stream says them.
         let mut round = Made::default();
@@ -311,13 +363,31 @@ pub async fn run<H: Hooks>(to: &Endpoint, body: &mut Value, rules: &Rules<'_>, h
             }
             answer
         } else {
+            // The prompt's tokens: as the server says while it reads, else guessed.
+            let guess = prompt_guess(body, counted);
+            let mut read: Option<u64> = None;
+            let mut percent_told: Option<u8> = None;
             stream(to, body, |seen| match seen {
                 // Still moving, even while nothing shows.
                 Seen::Chunk => hooks.signal(),
+                // The context fills as the prompt is read (unseen during the plan's check).
+                Seen::Reading(p) if !hushed => {
+                    read = Some(p.total);
+                    hooks.filling(Filling { used: p.processed, estimate: false, reading: Some(p.new_part()) });
+                    // The words say it as it moves on, once a percent; not
+                    // once it is all read (what comes next says what it does).
+                    let (done, of) = p.new_part();
+                    let percent = if of == 0 { 100 } else { (done * 100 / of).min(100) as u8 };
+                    if percent < 100 && percent_told != Some(percent) {
+                        percent_told = Some(percent);
+                        hooks.doing(Doing::Reading { percent });
+                    }
+                }
                 // The plan's check is unseen: its tokens too.
                 Seen::Made(now) if !hushed => {
                     round = now;
                     hooks.made(added(&made_so_far, &now, turn_began));
+                    hooks.filling(Filling { used: read.unwrap_or(guess) + now.tokens, estimate: read.is_none(), reading: None });
                 }
                 // Nothing new yet in this round: the text so far isn't sent
                 // again, or the island would drop the dots that say what the
@@ -331,7 +401,7 @@ pub async fn run<H: Hooks>(to: &Endpoint, body: &mut Value, rules: &Rules<'_>, h
                 }
                 Seen::Reasoning => hooks.doing(Doing::Reasoning),
                 Seen::Calling(name) => hooks.doing(Doing::Calling(name)),
-                Seen::Made(_) => {}
+                Seen::Made(_) | Seen::Reading(_) => {}
             })
             .await
         };
@@ -439,6 +509,8 @@ pub async fn run<H: Hooks>(to: &Endpoint, body: &mut Value, rules: &Rules<'_>, h
         if let Some(tokens) = answer.used {
             used = Some(tokens);
             hooks.used(tokens);
+            // All of it counted, the answer coming next included.
+            counted = Some((tokens, body["messages"].as_array().map_or(0, Vec::len) + 1));
         }
         let tools = body.get("tools").is_some();
         if hushed {

@@ -114,6 +114,43 @@ pub fn usage_counts(line: &str) -> Option<UsageCounts> {
     })
 }
 
+/// How far the server has read the prompt (llama.cpp's `prompt_progress`,
+/// which Maya sends too), on the chunks it sends while it reads when the
+/// request asks with `return_progress`: the prompt's tokens (`total`), those
+/// the conversation it kept already held (`cache`), and the position reached
+/// (`processed`, the cached ones included).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Progress {
+    pub total: u64,
+    pub cache: u64,
+    pub processed: u64,
+}
+
+impl Progress {
+    /// What it had to read (the prompt past what was kept), and how much of
+    /// it is read: (read, of).
+    pub fn new_part(&self) -> (u64, u64) {
+        let of = self.total.saturating_sub(self.cache);
+        (self.processed.saturating_sub(self.cache).min(of), of)
+    }
+}
+
+/// The prompt's progress an event line carries, whatever else it does.
+pub fn progress_of(line: &str) -> Option<Progress> {
+    let payload = line.strip_prefix("data:").map(str::trim_start)?;
+    if !payload.contains("prompt_progress") {
+        return None;
+    }
+    let json = serde_json::from_str::<Value>(payload).ok()?;
+    let p = json.get("prompt_progress")?;
+    let total = p.get("total").and_then(Value::as_u64).filter(|t| *t > 0)?;
+    Some(Progress {
+        total,
+        cache: p.get("cache").and_then(Value::as_u64).unwrap_or(0).min(total),
+        processed: p.get("processed").and_then(Value::as_u64)?.min(total),
+    })
+}
+
 /// The tool calls of an answer, put together from their pieces: each one's
 /// id, name and arguments (a JSON text), in order.
 #[derive(Default)]
@@ -319,6 +356,22 @@ mod tests {
         assert_eq!(usage_of(text), Some(121));
         assert_eq!(parse_sse_line(r#"data: {"choices":[{"delta":{"content":""}}],"usage":{"total_tokens":122}}"#), Some(Event::Usage(122)));
         assert_eq!(usage_of(r#"data: {"choices":[{"delta":{"content":"total_tokens"}}]}"#), None);
+    }
+
+    #[test]
+    fn the_prompt_s_progress_is_read_from_its_own_field() {
+        // llama.cpp's chunk while it reads (and Maya's, the same field).
+        let line = r#"data: {"choices":[{"finish_reason":null,"index":0,"delta":{}}],"object":"chat.completion.chunk","prompt_progress":{"total":23400,"cache":5200,"processed":14600,"time_ms":14012}}"#;
+        let p = progress_of(line).unwrap();
+        assert_eq!(p, Progress { total: 23400, cache: 5200, processed: 14600 });
+        assert_eq!(p.new_part(), (9400, 18200));
+        // Not an answer's piece: nothing to show, nothing counted.
+        assert_eq!(parse_sse_line(line), None);
+        // The word in the text is not it; nor a progress without its numbers.
+        assert_eq!(progress_of(r#"data: {"choices":[{"delta":{"content":"prompt_progress"}}]}"#), None);
+        assert_eq!(progress_of(r#"data: {"prompt_progress":{"total":0,"processed":0}}"#), None);
+        // A position past the prompt is the prompt read.
+        assert_eq!(progress_of(r#"data: {"prompt_progress":{"total":100,"processed":140}}"#).unwrap().new_part(), (100, 100));
     }
 
     #[test]

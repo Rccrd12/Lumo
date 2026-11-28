@@ -930,6 +930,43 @@ async fn get_quick(server: &Server, url: Url) -> Option<Value> {
     serde_json::from_slice(&bytes).ok()
 }
 
+// How far a server has read the prompt, while it reads (`return_progress`,
+// llama.cpp's `prompt_progress` on the chunks of the stream): Maya always
+// says it, llama.cpp's llama-server as the custom server too. Other servers
+// may refuse a field they don't know, so it is asked only of those two:
+// llama-server is the custom server whose `GET /props` says its slots and
+// its settings, asked once a session for each address. Unsloth Studio runs
+// llama-server too, behind an API of its own that may not pass it on: not asked.
+
+/// What each custom server's address said it is: llama-server or not.
+static LLAMA_SERVERS: Mutex<Option<HashMap<String, bool>>> = Mutex::new(None);
+
+/// llama-server's `/props`: its slots and its generation settings.
+fn is_llama_props(props: &Value) -> bool {
+    props.get("total_slots").is_some_and(Value::is_u64) && props.get("default_generation_settings").is_some_and(Value::is_object)
+}
+
+/// Whether `server` says how far it has read the prompt while it reads.
+pub async fn tells_progress(server: &Server, model: &str) -> bool {
+    match server.id {
+        "maya" => true,
+        "custom" => {
+            let Ok(base) = local_chat::base_url(server) else { return false };
+            let key = base.to_string();
+            if let Some(known) = LLAMA_SERVERS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&key).copied()) {
+                return known;
+            }
+            let Some(url) = safe_name(model).and_then(|m| with_model(&base, "props", m)) else { return false };
+            // No answer (a server that serves no /props, or not now): asked again next time.
+            let Some(props) = get_quick(server, url).await else { return false };
+            let llama = is_llama_props(&props);
+            LLAMA_SERVERS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(key, llama);
+            llama
+        }
+        _ => false,
+    }
+}
+
 /// What `server` says of the answers it writes at once for `model`; None
 /// when it says nothing (the agents then run one at a time).
 pub async fn slots(server: &Server, model: &str) -> Option<Slots> {
@@ -1126,6 +1163,13 @@ mod tests {
         let text = json!({ "data": [{ "id": "inkling-2-mini", "context_length": 16384, "architecture": { "input_modalities": ["text"] } }] });
         assert_eq!(parse_maya_caps("inkling-2-mini", &text).vision, Some(false));
         assert_eq!(parse_maya_caps("inkling-2-mini", &json!({})), Caps::default());
+    }
+
+    #[test]
+    fn llama_server_is_known_by_its_props() {
+        assert!(is_llama_props(&json!({ "total_slots": 1, "default_generation_settings": { "n_ctx": 8192 }, "build_info": "b6000" })));
+        assert!(!is_llama_props(&json!({ "total_slots": 1 })));
+        assert!(!is_llama_props(&json!({ "error": "not found" })));
     }
 
     #[test]

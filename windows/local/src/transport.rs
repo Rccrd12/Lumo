@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use reqwest::Client;
 use serde_json::{json, Value};
 
-use crate::sse::{filter_thinking_blocks, usage_counts, finish_reason_of, parse_sse_line, progressive_filter, usage_of, without_half_tag, CallParts, Event};
+use crate::sse::{filter_thinking_blocks, usage_counts, finish_reason_of, parse_sse_line, progress_of, progressive_filter, usage_of, without_half_tag, CallParts, Event, Progress};
 
 /// The tokens a model made, and how long it took.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -128,6 +128,9 @@ pub enum Seen {
     /// streams, and once more at the end, with the server's own counts when
     /// it gave them (`usage`).
     Made(Made),
+    /// How far the server has read the prompt, before the answer: llama.cpp
+    /// and Maya say it when the request asks (`return_progress`).
+    Reading(Progress),
 }
 
 /// The body of `reply`, refused past `limit` bytes.
@@ -336,6 +339,9 @@ pub async fn stream(to: &Endpoint, body: &Value, mut on: impl FnMut(Seen)) -> Re
             if let Some(p) = u.prompt {
                 said_prompt.store(p.min(NONE - 1), Ordering::Relaxed);
             }
+        }
+        if let Some(progress) = progress_of(line) {
+            on(Seen::Reading(progress));
         }
         let event = parse_sse_line(line);
         if matches!(event, Some(Event::Text(_) | Event::Reasoning | Event::Calls(..))) {

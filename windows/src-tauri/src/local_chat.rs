@@ -502,6 +502,30 @@ pub(crate) fn endpoint(server: &Server, base: &Url) -> Result<Endpoint, String> 
     })
 }
 
+/// What the server last said each chat's conversation takes, after an
+/// answer with no tools: its tokens, and how many messages go before the next
+/// question (the system message, the history, then this question and its
+/// answer). The ring's live guess starts from there (`Rules::before`); a
+/// conversation that changed since (compacted, rewound, stopped halfway) has
+/// another length, and is guessed whole.
+static COUNTED: std::sync::Mutex<Option<std::collections::HashMap<String, (u64, usize)>>> = std::sync::Mutex::new(None);
+
+/// The tokens `chat`'s conversation took, when it is the same `messages` long as then.
+fn counted_before(chat: &str, messages: usize) -> Option<u64> {
+    COUNTED.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.get(chat).filter(|(_, n)| *n == messages).map(|(t, _)| *t)
+}
+
+/// What a turn left counted: the tokens and the messages before the next
+/// question, or nothing to start from (its tools ran: their rounds aren't kept as sent).
+fn note_counted(chat: &str, counted: Option<(u64, usize)>) {
+    let mut map = COUNTED.lock().unwrap_or_else(|e| e.into_inner());
+    let map = map.get_or_insert_with(std::collections::HashMap::new);
+    match counted {
+        Some(c) => map.insert(chat.to_string(), c),
+        None => map.remove(chat),
+    };
+}
+
 /// The app, for a turn (lumo-local's `Hooks`): the island shows the answer
 /// and what it is doing, and Lumo's tools run and load.
 struct Island<'a, P> {
@@ -597,6 +621,7 @@ async fn agent_turn(app: &AppHandle, chat_id: &str, l: &Launch<'_>, task: crate:
         pause: Duration::from_secs(1),
         text_only: None,
         plan: None,
+        before: None,
     };
     let names: Vec<String> = l.tools.iter().map(|(id, _, _)| id.clone()).collect();
     let mut hooks = AgentHooks { app, chat_id, server: l.server.id, names, asking: l.asking, sandbox_high: l.sandbox_high, sink, pictures: Pictures::default(), sees: l.sees };
@@ -719,6 +744,21 @@ impl<P: Fn(&[String], bool) -> String + Sync> lumo_local::Hooks for Island<'_, P
         let _ = self.app.emit("chat-usage", usage);
     }
 
+    /// The ring while the answer runs (concepts/contesto-locale-dal-vivo):
+    /// the prompt as far as the server has read it, then the tokens made on
+    /// top; about, where the prompt's size is guessed. `live`: the count at
+    /// the end replaces it, and the chat isn't compacted by it.
+    fn filling(&mut self, now: lumo_local::Filling) {
+        let mut context = json!({ "chat": self.chat.id(), "used": now.used, "total": self.context, "live": true });
+        if now.estimate {
+            context["estimate"] = json!(true);
+        }
+        if let Some((read, of)) = now.reading {
+            context["reading"] = json!([read, of]);
+        }
+        let _ = self.app.emit("chat-usage", json!({ "provider": self.server, "context": context }));
+    }
+
     /// The tokens the model made in this turn and how fast: the line under
     /// the answer (views/chat.ts, Settings → Chat → Local models).
     fn made(&mut self, made: lumo_local::Made) {
@@ -742,6 +782,7 @@ impl<P: Fn(&[String], bool) -> String + Sync> lumo_local::Hooks for Island<'_, P
         self.events.signal(self.app);
         self.events.activity(self.app, match doing {
             Doing::Prompt => Activity::new("prompt", ""),
+            Doing::Reading { percent } => Activity::new("prompt", percent.to_string()),
             Doing::Thinking => Activity::thinking(),
             Doing::Reasoning => Activity::new("reasoning", ""),
             Doing::Calling(name) => Activity::new("calling", crate::claude_code::pretty_tool(&name)),
@@ -1079,6 +1120,10 @@ pub async fn send(
         if matches!(server.id, "ollama" | "lmstudio" | "unsloth") {
             body["stream_options"] = json!({ "include_usage": true });
         }
+        // And while the prompt is read, from a server that says how far (the ring, live).
+        if crate::local_models::tells_progress(server, model).await {
+            body["return_progress"] = json!(true);
+        }
         let to = endpoint(server, &base)?;
         let rules = lumo_local::Rules {
             key: format!("{}\u{0}{model}", server.id),
@@ -1089,6 +1134,7 @@ pub async fn send(
             pause: Duration::from_secs(1),
             text_only: (text_only != user).then_some(text_only),
             plan: open_plan.clone(),
+            before: counted_before(chat.id(), 1 + turn.history.len()),
         };
         let effort_level = crate::local_models::reasoning_effort(&caps, effort);
         let launch = Launch {
@@ -1140,6 +1186,8 @@ pub async fn send(
         }
         Err(e) => return Err(e),
     };
+    // Where the next turn's live ring starts from (an answer with no tools).
+    note_counted(chat.id(), outcome.used.filter(|_| outcome.rounds == 0).map(|used| (used, 1 + turn.history.len() + 2)));
     // How full the context is, out of what the model is loaded with now.
     if let Some(used) = outcome.used {
         let now = crate::local_models::caps(server, model).await;

@@ -875,6 +875,8 @@ export const ACTIVITY_STRINGS = {
   loading: N_("Loading the model…"),
   loadingAt: N_("Loading the model: {percent}%"),
   prompt: N_("Processing the prompt…"),
+  /** How much of it is read, as llama.cpp and Maya say (lumo-local's Doing::Reading). */
+  promptAt: N_("Processing the prompt: {percent}%"),
   // A local model asked again after its server dropped the request, or sent
   // back once (lumo-local's Doing). Its reasoning and the calls it writes say
   // Thinking… and Using {tool}, as every provider's do.
@@ -1036,7 +1038,7 @@ export function activityLabel(activity: ChatActivity | null): string {
     case "loading":
       return /^\d{1,3}$/.test(detail) ? t(ACTIVITY_STRINGS.loadingAt, { percent: detail }) : t(ACTIVITY_STRINGS.loading);
     case "prompt":
-      return t(ACTIVITY_STRINGS.prompt);
+      return /^\d{1,3}$/.test(detail) ? t(ACTIVITY_STRINGS.promptAt, { percent: detail }) : t(ACTIVITY_STRINGS.prompt);
     case "calling":
       return detail ? t(ACTIVITY_STRINGS.tool, { tool: detail }) : t(ACTIVITY_STRINGS.thinking);
     case "retry": {

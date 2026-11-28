@@ -1418,6 +1418,9 @@ test("each activity has its words, with a file name, a host or a tool", () => {
     [{ kind: "loading", detail: "42" }, "Loading the model: 42%"],
     [{ kind: "loading", detail: "<b>" }, "Loading the model…"],
     [{ kind: "prompt", detail: "" }, "Processing the prompt…"],
+    // How much of it is read, as llama.cpp and Maya say (lumo-local's Doing::Reading).
+    [{ kind: "prompt", detail: "52" }, "Processing the prompt: 52%"],
+    [{ kind: "prompt", detail: "<b>" }, "Processing the prompt…"],
     // What a local model is doing (lumo-local's Doing), in every provider's words.
     [{ kind: "reasoning", detail: "" }, "Thinking…"],
     [{ kind: "calling", detail: "workspace edit" }, "Using workspace edit"],

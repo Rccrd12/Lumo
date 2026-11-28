@@ -9,7 +9,7 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use lumo_local::{Doing, Endpoint, Hooks, Loaded, Made, MORE};
+use lumo_local::{Doing, Endpoint, Filling, Hooks, Loaded, Made, MORE};
 use serde_json::{json, Value};
 
 pub enum Reply {
@@ -160,6 +160,11 @@ pub fn usage(total: u64) -> String {
     json!({ "choices": [], "usage": { "prompt_tokens": total - 10, "completion_tokens": 10, "total_tokens": total } }).to_string()
 }
 
+/// llama.cpp's (and Maya's) chunk while it reads the prompt, with `return_progress`.
+pub fn progress(total: u64, cache: u64, processed: u64) -> String {
+    json!({ "choices": [{ "index": 0, "delta": {}, "finish_reason": null }], "object": "chat.completion.chunk", "prompt_progress": { "total": total, "cache": cache, "processed": processed, "time_ms": 1000 } }).to_string()
+}
+
 pub const DONE: &str = "[DONE]";
 
 /// A streamed answer of `s`, as LM Studio and Ollama end one.
@@ -225,6 +230,8 @@ pub struct Island {
     pub made: Vec<(u64, f64)>,
     /// All the turn said of them, the last time.
     pub made_last: Option<Made>,
+    /// How full the context was said to be while the answers streamed.
+    pub filling: Vec<Filling>,
     /// The plans Lumo made of a list in the answer.
     pub plans: Vec<Value>,
     /// When the island was hushed and when it spoke again.
@@ -256,6 +263,10 @@ impl Hooks for Island {
     fn made(&mut self, made: Made) {
         self.made.push((made.tokens, made.secs));
         self.made_last = Some(made);
+    }
+
+    fn filling(&mut self, now: Filling) {
+        self.filling.push(now);
     }
 
     fn without_tools(&mut self) -> String {
