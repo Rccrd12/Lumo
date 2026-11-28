@@ -259,7 +259,7 @@ impl Tabs {
                 return false;
             }
             let Some(url) = input.get("url").and_then(Value::as_str) else { return false };
-            let url = target(chat, url).map(|u| u.to_string()).unwrap_or_else(|_| url.trim().to_string());
+            let url = open_target(chat, url).map(|u| u.to_string()).unwrap_or_else(|_| url.trim().to_string());
             let recent = |tab: &Tab| tab.chat == chat && tab.asked == url && now.duration_since(tab.opened) < CLAIM_LIFE;
             // Told again (agy repeats a step): the tab is the agent's already.
             if self.open.iter().any(|tab| recent(tab) && tab.agent == agent) {
@@ -437,7 +437,7 @@ fn file_target(folder: &std::path::Path, raw: &str) -> Option<Result<Url, String
 }
 
 /// Where browser_open for chat `chat` goes: one of its files, or a web page (`normalize`).
-fn target(chat: &str, raw: &str) -> Result<Url, String> {
+fn open_target(chat: &str, raw: &str) -> Result<Url, String> {
     let folder = files_folder(chat);
     match file_target(&folder, raw) {
         Some(found) => found,
@@ -689,7 +689,7 @@ const DENIED_LOCAL: &str =
 
 /// The address browser_open is asked to go to, if it is one a tab may show.
 fn open_url(chat: &str, tool: &str, input: &Value) -> Option<Url> {
-    (tool == "browser_open").then(|| target(chat, input.get("url").and_then(Value::as_str).unwrap_or("")).ok()).flatten()
+    (tool == "browser_open").then(|| open_target(chat, input.get("url").and_then(Value::as_str).unwrap_or("")).ok()).flatten()
 }
 
 // ── What the hook and the island ask ────────────────────────────────────────
@@ -697,7 +697,7 @@ fn open_url(chat: &str, tool: &str, input: &Value) -> Option<Url> {
 /// An agent of `chat` is about to open `url` (the chat's PreToolUse hook,
 /// lumo-hook --browser-claim): the tab that call opens is that agent's.
 pub fn claim(chat: &str, agent: &str, url: &str) {
-    let url = target(chat, url).map(|u| u.to_string()).unwrap_or_else(|_| url.trim().to_string());
+    let url = open_target(chat, url).map(|u| u.to_string()).unwrap_or_else(|_| url.trim().to_string());
     let agent = if agent.trim().is_empty() { MAIN } else { agent.trim() };
     with_tabs(|t| t.add_claim(chat, agent, url, Instant::now()));
 }
@@ -1323,7 +1323,7 @@ fn changed(before: &Page, after: &Page) -> String {
 }
 
 async fn open(app: &AppHandle, chat: &str, agent: Option<&str>, input: &Value) -> Result<Value, String> {
-    let url = target(chat, input.get("url").and_then(Value::as_str).unwrap_or(""))?;
+    let url = open_target(chat, input.get("url").and_then(Value::as_str).unwrap_or(""))?;
     let file = is_files(&url);
     if file {
         // The chat's own files: its pages may link to one another from now on (`page_may_go`).
