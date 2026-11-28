@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use reqwest::Client;
 use serde_json::{json, Value};
 
-use crate::sse::{filter_thinking_blocks, usage_counts, finish_reason_of, parse_sse_line, progressive_filter, usage_of, without_half_note, without_half_tag, without_notes, CallParts, Event};
+use crate::sse::{filter_thinking_blocks, usage_counts, finish_reason_of, parse_sse_line, progressive_filter, usage_of, without_half_tag, CallParts, Event};
 
 /// The tokens a model made, and how long it took.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -197,7 +197,7 @@ pub fn whole_answer(bytes: &[u8]) -> Result<Answer, Failure> {
         return Err(Failure::Server(e.pointer("/message").or(Some(e)).and_then(Value::as_str).unwrap_or_default().to_string()));
     }
     let message = json.pointer("/choices/0/message").ok_or(Failure::CutShort)?;
-    let text = without_notes(&filter_thinking_blocks(message.get("content").and_then(Value::as_str).unwrap_or_default()));
+    let text = crate::sse::without_notes(&filter_thinking_blocks(message.get("content").and_then(Value::as_str).unwrap_or_default()));
     let calls = message
         .get("tool_calls")
         .and_then(Value::as_array)
@@ -449,8 +449,8 @@ pub async fn stream(to: &Endpoint, body: &Value, mut on: impl FnMut(Seen)) -> Re
         if last.elapsed() >= DELTA_INTERVAL {
             last = Instant::now();
             // Lumo's notes a model writes again (sse.rs without_notes) never show.
-            let visible = without_notes(without_half_tag(&progressive_filter(&text)));
-            let visible = without_half_note(&visible);
+            let visible = crate::sse::without_notes(without_half_tag(&progressive_filter(&text)));
+            let visible = crate::sse::without_half_note(&visible);
             if visible != shown {
                 visible.clone_into(&mut shown);
                 on(Seen::Text(shown.clone()));
@@ -466,7 +466,7 @@ pub async fn stream(to: &Endpoint, body: &Value, mut on: impl FnMut(Seen)) -> Re
         return Err(Failure::CutShort);
     }
     // The last state always goes out, whatever the throttle skipped.
-    on(Seen::Text(without_notes(&progressive_filter(&text))));
+    on(Seen::Text(crate::sse::without_notes(&progressive_filter(&text))));
     // The count as it ended: the server's own when it gave one, over the
     // time from the first token to the last (not the wait for `[DONE]`).
     let first = first_token.load(Ordering::Relaxed);
@@ -485,5 +485,5 @@ pub async fn stream(to: &Endpoint, body: &Value, mut on: impl FnMut(Seen)) -> Re
             total_secs: 0.0,
         }));
     }
-    Ok(Answer { text: without_notes(&filter_thinking_blocks(&text)), calls: calls.done(), used, cut: cut.load(Ordering::Relaxed), made: None })
+    Ok(Answer { text: crate::sse::without_notes(&filter_thinking_blocks(&text)), calls: calls.done(), used, cut: cut.load(Ordering::Relaxed), made: None })
 }
