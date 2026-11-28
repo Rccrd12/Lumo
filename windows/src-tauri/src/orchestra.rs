@@ -1680,6 +1680,7 @@ fn note_for(o: &Orchestra, member: &str, cli: bool) -> String {
         o.threads.iter().map(|t| format!("- {} \"{}\": {} ({}{})", t.id, t.title, clip(&t.task, 160), t.state, resolved_words(t))).collect::<Vec<_>>().join("\n")
     };
     let project = project_words(o, member, cli);
+    let language = language_words(member);
     if member == COORDINATOR {
         return format!(
             "\n\nYou are the coordinator of a project in Lumo. You never do the work yourself: you have no file, terminal or browser tools, only your own. \
@@ -1692,6 +1693,7 @@ Messages from threads, from Lumo and the user's answers to your cards come to yo
 Every answer a thread writes in its own chat comes to you by itself, marked \"Its answer in its own chat\": the user sees it there, and talks to each thread directly. Most of them need nothing from you (progress, or the user and the thread talking): then answer only {QUIET}, which the user never sees. Write to the user only when a thread finished its task (one or two sentences on what came of it, never its text again), needs the user, or failed; when several threads work together, wait for them and write one summary. \
 A message a thread sends you itself (message_coordinator) is a request: do what it needs (start a thread, pass something on to another, unblock it). \
 Keep your answers to the user short: what is going on, what you decided, what you need. Use ask_user for a decision that changes the user's goal. \
+{language} \
 Don't start threads for a simple question you can answer yourself, and don't start the same work twice: check list_threads first.{project}\n\nThe threads:\n{threads}"
         );
     }
@@ -1713,8 +1715,27 @@ Don't start threads for a simple question you can answer yourself, and don't sta
 What you answer in your chat reaches the coordinator by itself, and the user sees it: you don't need to write to the coordinator to report. Write to it with message_coordinator only when you need something from it (another thread, a decision about your task, help when you are blocked), and with done true when your task is finished, saying what you did and where the results are. You may write to another thread with message_thread. \
 The user can write to you directly: do what they ask, and tell the coordinator when it changes your task. Use ask_user only for a decision the user must make. \
 Messages from the coordinator, other threads, Lumo and the user come as new messages that start with [From …]. While you are working they may also come inside a tool's result, between <lumo-messages> tags: read them at once and change what you do if needed. \
-Lumo stops you from changing a file another thread is changing right now, and says who: then don't change it, write to that thread or work on something else.{project}\n\nThe threads:\n{threads}"
+Lumo stops you from changing a file another thread is changing right now, and says who: then don't change it, write to that thread or work on something else. \
+{language}{project}\n\nThe threads:\n{threads}"
     )
+}
+
+/// The language a member writes to the user in: the user's own, whatever the
+/// language of its task or of the messages from the others (a thread's first
+/// message is the coordinator's, which a model takes for the user's language).
+/// Until the user has written, the one Lumo shows.
+fn language_words(member: &str) -> String {
+    let lang = crate::i18n::english_name();
+    let known = format!("the language they write in (their messages and the project's goal show it; {lang}, the language Lumo shows, until they have written)");
+    if member == COORDINATOR {
+        format!(
+            "Write in the user's language, {known}: your answers, your plan and your cards, and also each thread's task and your messages to the threads, which the user reads in the threads' chats and which set the language a thread answers in. File names, code and commands stay as they are."
+        )
+    } else {
+        format!(
+            "Talk to the user in their language, {known}, even when your task, the coordinator or another thread is written in another one: your answers, your plan, your cards and your messages to the coordinator and the threads. File names, code and commands stay as they are."
+        )
+    }
 }
 
 /// The project a member works for: its name, what the user wants (its goal), and its folder.
@@ -3033,6 +3054,23 @@ mod tests {
         assert!(note_for(&o, "t1", true).contains("work on the files there"), "a CLI works in it");
         let bare = orchestra();
         assert!(!note_for(&bare, COORDINATOR, false).contains("project's folder"));
+    }
+
+    #[test]
+    fn every_member_writes_to_the_user_in_the_users_language() {
+        crate::i18n::set_for_test("it");
+        let mut o = orchestra();
+        o.start_thread("Gioco", "Build a complete game in one HTML file.").unwrap();
+        let coord = note_for(&o, COORDINATOR, false);
+        assert!(coord.contains("Write in the user's language") && coord.contains("Italian, the language Lumo shows"), "{coord}");
+        assert!(coord.contains("each thread's task and your messages to the threads"), "the tasks it writes too");
+        for cli in [false, true] {
+            let thread = note_for(&o, "t1", cli);
+            assert!(thread.contains("Talk to the user in their language") && thread.contains("Italian, the language Lumo shows"), "{thread}");
+            assert!(thread.contains("even when your task, the coordinator or another thread is written in another one"));
+        }
+        crate::i18n::set_for_test("en");
+        assert!(note_for(&o, "t1", false).contains("English, the language Lumo shows"));
     }
 
     #[test]
