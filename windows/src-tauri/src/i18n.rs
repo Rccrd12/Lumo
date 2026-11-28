@@ -140,6 +140,24 @@ pub fn current() -> &'static str {
     state().read().unwrap_or_else(|e| e.into_inner()).resolved
 }
 
+/// The shown language's name in English, for what an AI is told to write in
+/// (a tool's review, a project's members).
+pub fn english_name() -> &'static str {
+    match current() {
+        "it" => "Italian",
+        "es" => "Spanish",
+        "fr" => "French",
+        "pt-BR" => "Brazilian Portuguese",
+        "ru" => "Russian",
+        "ar" => "Arabic",
+        "hi" => "Hindi",
+        "bn" => "Bengali",
+        "id" => "Indonesian",
+        "zh-Hans" => "Simplified Chinese",
+        _ => "English",
+    }
+}
+
 // Tests run in parallel and many check English text: each test thread has its
 // own language, English unless the test picks another.
 #[cfg(test)]
