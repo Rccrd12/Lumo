@@ -437,6 +437,8 @@ export const Bridge = {
   chatStop: (chatId: string) => call<void>("chat_stop", { chatId }),
   /** The commands Claude Code's last chat turn said it has (claude_code.rs); null before one. */
   chatCommands: () => call<string[] | null>("chat_commands"),
+  /** The chat's /context, asked of its Claude Code with no line in the chat (claude_code.rs `context_report`); null when it can't be now. */
+  chatContextReport: (chat: string) => call<string | null>("chat_context_report", { chat }),
   /** An edited message: the conversation goes back to its first `keep` turns (`ChatReply.turns`). */
   chatRewind: (chatId: string, keep: number) => call<void>("chat_rewind", { chatId, keep }),
   /** One of the chat's files taken out of its context (its ×): the AI is told with the next question. */
