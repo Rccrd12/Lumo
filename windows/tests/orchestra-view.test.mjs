@@ -503,6 +503,13 @@ test("a member's dots say how long it has been thinking, as a chat's, and stop c
     emit("chat-activity", { chat: "orc-o1-t1", activity: { kind: "prompt", detail: "3618/8772/0/15012" } });
     mock.timers.tick(1_000);
     assert.match(label(), / 41% · 4 s · 3,618 of 8,772 tokens · 241 tok\/sec$/);
+    // The tokens made in an earlier round never stand beside "Processing the prompt…".
+    emit("chat-tokens", { chat: "orc-o1-t1", tokens: 212, secs: 5.7 });
+    assert.equal($(".orc-now").querySelector(".typing-tokens"), null);
+    emit("chat-activity", { chat: "orc-o1-t1", activity: { kind: "reasoning", detail: "" } });
+    assert.equal($(".orc-now").querySelector(".typing-tokens")?.textContent, "212 tokens · 37 tok/sec");
+    emit("chat-activity", { chat: "orc-o1-t1", activity: { kind: "prompt", detail: "" } });
+    assert.equal($(".orc-now").querySelector(".typing-tokens"), null);
     // A tool: not timed, as in a chat.
     emit("chat-activity", { chat: "orc-o1-t1", activity: { kind: "edit", detail: "summary.csv" } });
     mock.timers.tick(5_000);

@@ -281,7 +281,8 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
     }
     const label = nowEl?.querySelector(".typing-label");
     let span = nowEl?.querySelector(".typing-tokens") ?? null;
-    if (!speed || !label || liveEl) {
+    // A new round reading its prompt (after a tool): the tokens made so far aren't what it does now.
+    if (!speed || !label || liveEl || stepOf(m).kind === "prompt") {
       span?.remove();
       return;
     }
@@ -1832,6 +1833,8 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
       drawRail();
       const label = nowEl?.querySelector(".typing-label");
       if (label && m.id === selected) label.textContent = said;
+      // The tokens next to the dots follow what it does (none while it reads the prompt).
+      drawLiveSpeed(m);
       tickSeconds();
       return true;
     },

@@ -3395,7 +3395,8 @@ export function buildPrompt(
     }
     const label = log.querySelector(".typing-label");
     let span = log.querySelector(".typing-tokens");
-    if (!speed || !label || run.text) {
+    // A new round reading its prompt (after a tool): the tokens made so far aren't what it does now.
+    if (!speed || !label || run.text || run.activity.kind === "prompt") {
       span?.remove();
       return;
     }
@@ -3427,6 +3428,8 @@ export function buildPrompt(
     const label = log.querySelector(".typing-label");
     if (label) label.textContent = runLabel(run);
     else if (again && live) log.append(typingDots(runLabel(run)));
+    // The tokens next to the dots follow what it does (none while it reads the prompt).
+    drawSpeed(run);
     follow();
   }
 

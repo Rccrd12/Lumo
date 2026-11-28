@@ -310,6 +310,13 @@ test("a local model's tokens: by the dots, then under the text, on its chat only
   emit("chat-tokens", { chat: asked, tokens: 40, secs: 1 });
   assert.equal($(".typing-tokens").textContent, "40 tokens · 40 tok/sec");
   assert.equal(speeds().length, 0);
+  // A tool, then the next round reads its prompt: the tokens made so far don't stand beside "Processing the prompt…".
+  emit("chat-activity", { chat: asked, activity: { kind: "prompt", detail: "" } });
+  assert.match($(".typing-label").textContent, /^Processing the prompt…/);
+  assert.equal($(".typing-tokens"), null);
+  // It writes again: they are back.
+  emit("chat-activity", { chat: asked, activity: { kind: "reasoning", detail: "" } });
+  assert.equal($(".typing-tokens").textContent, "40 tokens · 40 tok/sec");
   // The text comes: under it, the dots and their count gone.
   emit("chat-delta", { chat: asked, text: "Fa 4." });
   assert.equal($(".typing-tokens"), null);
