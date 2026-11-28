@@ -3282,7 +3282,7 @@ export function buildPrompt(
     // The closed island draws its segments after the words (island/compact.ts).
     setIslandAgents(agentsLine?.peek ?? null);
     const next = run
-      ? { ...runSpeaker(run), label: run.text === "" || run.dots ? timedLabel(islandActivityLabel(run.activity), run.provider, run.activity, run.since) : null, chatId: run.chatId }
+      ? { ...runSpeaker(run), label: run.text === "" || run.dots ? timedLabel(islandActivityLabel(run.activity), run.provider, run.activity, run.since, Date.now(), true) : null, chatId: run.chatId }
       : compactingLabel != null ? { ...chatSpeaker(), label: compactingLabel, chatId: State.chatId }
       : agentsLine ? { who: agentsLine.island.who, color: agentsLine.chat.color, label: agentsLine.island.label, chatId: agentsLine.chat.chatId }
       // The orchestra: how many work, who waits for the user, or that it finished (views/orchestra.ts).

@@ -746,6 +746,8 @@ impl<P: Fn(&[String], bool) -> String + Sync> lumo_local::Hooks for Island<'_, P
         self.events.signal(self.app);
         self.events.activity(self.app, match doing {
             Doing::Prompt => Activity::new("prompt", ""),
+            // "read/total/cache/ms": the percentage, the tokens and how fast (views/chat-messages.ts timedLabel).
+            Doing::Reading { read, total, cache, ms } => Activity::new("prompt", format!("{read}/{total}/{cache}/{ms}")),
             Doing::Thinking => Activity::thinking(),
             Doing::Reasoning => Activity::new("reasoning", ""),
             Doing::Calling(name) => Activity::new("calling", crate::claude_code::pretty_tool(&name)),
@@ -1082,6 +1084,11 @@ pub async fn send(
         // How much of the context the chat fills comes with the last event (the ring).
         if matches!(server.id, "ollama" | "lmstudio" | "unsloth") {
             body["stream_options"] = json!({ "include_usage": true });
+        }
+        // How far it has read the prompt, while it reads it: llama.cpp's llama-server says so when
+        // asked (Unsloth Studio serves its endpoints), Maya too; LM Studio and Ollama have no such field.
+        if matches!(server.id, "maya" | "unsloth" | "custom") {
+            body["return_progress"] = json!(true);
         }
         let to = endpoint(server, &base)?;
         let rules = lumo_local::Rules {

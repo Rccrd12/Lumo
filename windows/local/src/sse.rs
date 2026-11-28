@@ -26,6 +26,10 @@ pub enum Event {
     Reasoning,
     /// An error event.
     Error(String),
+    /// How far the server has read the prompt (llama.cpp's and Maya's
+    /// `prompt_progress`, sent when the request asks with `return_progress`):
+    /// `read` of `total` tokens, `cache` of them already held, in `ms`.
+    Progress { read: u64, total: u64, cache: u64, ms: u64 },
 }
 
 /// Whether an event line says the answer is over (`finish_reason` set): only
@@ -59,6 +63,15 @@ pub fn parse_sse_line(line: &str) -> Option<Event> {
     // LM Studio and llama.cpp also say it as `{"error": "…"}`.
     if let Some(error) = json.get("error").filter(|e| !e.is_null()) {
         return Some(Event::Error(error.as_str().map(str::to_string).unwrap_or_default()));
+    }
+    // The prompt read so far: a chunk with nothing of the answer in it.
+    if let Some(p) = json.get("prompt_progress").filter(|p| p.is_object()) {
+        let n = |k: &str| p.get(k).and_then(Value::as_f64).filter(|v| v.is_finite() && *v >= 0.0).map(|v| v as u64);
+        if let (Some(read), Some(total)) = (n("processed"), n("total")) {
+            let read = read.min(total);
+            return Some(Event::Progress { read, total, cache: n("cache").unwrap_or(0).min(read), ms: n("time_ms").unwrap_or(0) });
+        }
+        return None;
     }
     // What the answer says comes first: the calls and the text of a chunk
     // that also carries the usage (vLLM's continuous usage, a server that
@@ -319,6 +332,16 @@ mod tests {
         assert_eq!(usage_of(text), Some(121));
         assert_eq!(parse_sse_line(r#"data: {"choices":[{"delta":{"content":""}}],"usage":{"total_tokens":122}}"#), Some(Event::Usage(122)));
         assert_eq!(usage_of(r#"data: {"choices":[{"delta":{"content":"total_tokens"}}]}"#), None);
+    }
+
+    #[test]
+    fn the_prompt_read_so_far_is_its_own_event() {
+        let line = r#"data: {"choices":[{"index":0,"delta":{}}],"prompt_progress":{"total":8772,"cache":120,"processed":3618,"time_ms":15012}}"#;
+        assert_eq!(parse_sse_line(line), Some(Event::Progress { read: 3618, total: 8772, cache: 120, ms: 15012 }));
+        // No more read than there is, no more held than read; none without its two counts.
+        let over = r#"data: {"choices":[],"prompt_progress":{"total":100,"cache":500,"processed":900}}"#;
+        assert_eq!(parse_sse_line(over), Some(Event::Progress { read: 100, total: 100, cache: 100, ms: 0 }));
+        assert_eq!(parse_sse_line(r#"data: {"choices":[],"prompt_progress":{"processed":5}}"#), None);
     }
 
     #[test]

@@ -25194,6 +25194,18 @@
    "ru": "Забыть",
    "id": "Lupakan",
    "it": "Dimentica"
+  },
+  "{read} of {total} tokens": {
+   "zh-Hans": "{read} / {total} 个 token",
+   "hi": "{total} में से {read} टोकन",
+   "es": "{read} de {total} tokens",
+   "ar": "{read} من {total} رمزًا",
+   "fr": "{read} sur {total} tokens",
+   "bn": "{total}টির মধ্যে {read}টি টোকেন",
+   "pt-BR": "{read} de {total} tokens",
+   "ru": "{read} из {total} токенов",
+   "id": "{read} dari {total} token",
+   "it": "{read} di {total} token"
   }
  }
 }

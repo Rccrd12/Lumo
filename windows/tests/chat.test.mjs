@@ -1440,6 +1440,14 @@ test("each activity has its words, with a file name, a host or a tool", () => {
   assert.equal(timedLabel("Starting Unsloth Studio…", "unsloth", { kind: "starting", detail: "6" }, 0, 6_200), "Starting Unsloth Studio… 6 s");
   assert.equal(timedLabel("Thinking…", "claude-code", { kind: "thinking", detail: "" }, 0, 9_000), "Thinking… 9 s");
   assert.equal(timedLabel("Using x", "ollama", { kind: "calling", detail: "x" }, 0, 9_000), "Using x");
+  // A server that says how far it has read the prompt (Maya, llama.cpp): the percentage at once,
+  // then the seconds, the tokens read and how fast (those the cache already held left out).
+  const reading = { kind: "prompt", detail: "3618/8772/0/15012" };
+  assert.equal(timedLabel("Processing the prompt…", "maya", reading, 0, 15_400), "Processing the prompt… 41% · 15 s · 3,618 of 8,772 tokens · 241 tok/sec");
+  assert.equal(timedLabel("Processing the prompt…", "maya", { kind: "prompt", detail: "603/8772/0/300" }, 0, 300), "Processing the prompt… 6% · 603 of 8,772 tokens");
+  assert.equal(timedLabel("Processing the prompt…", "maya", { kind: "prompt", detail: "6000/8000/4000/4000" }, 0, 4_100), "Processing the prompt… 75% · 4 s · 6,000 of 8,000 tokens · 500 tok/sec");
+  assert.equal(timedLabel("Processing the prompt…", "maya", reading, 0, 15_400, true), "Processing the prompt… 41% · 15 s", "the closed island: shorter");
+  assert.equal(timedLabel("Processing the prompt…", "maya", { kind: "prompt", detail: "1/0/0/5" }, 0, 3_000), "Processing the prompt… 3 s", "nothing to read: as before");
 
   const file = { kind: "file", name: "a.pdf", path: "/inbox/a.pdf" };
   const shots = { windows: [], shots: [{ name: "Screen 1", path: "/inbox/s.png" }] };

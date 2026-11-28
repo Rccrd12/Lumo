@@ -49,6 +49,29 @@ fn thinking_stays_hidden_and_says_the_prompt_is_read() {
 }
 
 #[test]
+fn the_prompt_read_so_far_is_said_until_the_answer_starts() {
+    // Maya (and llama.cpp) asked with return_progress: chunks with only how far the prompt is read.
+    let progress = |read: u64, ms: u64| json!({ "choices": [{ "index": 0, "delta": {} }], "prompt_progress": { "total": 8772, "cache": 0, "processed": read, "time_ms": ms } }).to_string();
+    let mut island = Island::default();
+    let replies = vec![Reply::Events(vec![progress(603, 2500), progress(3618, 15000), reasoning("hmm"), progress(8772, 36000), text("Fa 4."), finish("stop"), DONE.into()])];
+    let (outcome, _) = turn(replies, &mut question("Quanto fa 2+2?", &[]), &rules("progress", ""), &mut island);
+    let outcome = outcome.unwrap();
+    assert_eq!(outcome.text, "Fa 4.");
+    assert_eq!(
+        island.doing,
+        [
+            Doing::Prompt,
+            Doing::Reading { read: 603, total: 8772, cache: 0, ms: 2500 },
+            Doing::Reading { read: 3618, total: 8772, cache: 0, ms: 15000 },
+            Doing::Reasoning,
+        ],
+        "said while it reads, never once the answer started"
+    );
+    // Not a token the model made.
+    assert_eq!(island.made_last.map(|m| m.tokens), Some(2));
+}
+
+#[test]
 fn an_answer_opened_empty_is_still_reading_the_prompt() {
     // LM Studio opens the stream with an empty role delta before it has read the prompt.
     let mut island = Island::default();
