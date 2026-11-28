@@ -224,6 +224,9 @@ pub struct Member {
     pub mail: Vec<Mail>,
     /// It said its task is done (message_coordinator with done).
     pub done: bool,
+    /// How many times in a row it went on by itself (`goes_on`), since someone last wrote to it.
+    #[serde(skip)]
+    pub went_on: u8,
     /// Stopped by a usage limit: when it goes on by itself (ms since the epoch).
     pub resume_at: Option<u64>,
     /// When Lumo wakes it (ms since the epoch) and what for, as it asked (wake_me_later).
@@ -239,9 +242,6 @@ pub struct Member {
     /// It wrote to the coordinator during this turn: its answer is not sent on too.
     #[serde(skip)]
     pub wrote_coordinator: bool,
-    /// How many times in a row it went on by itself (`goes_on`), since someone last wrote to it.
-    #[serde(skip)]
-    pub went_on: u8,
     /// Messages had come for it that it had not read yet when Lumo closed:
     /// it reads them once Lumo has started again (`go_on`).
     #[serde(skip)]
