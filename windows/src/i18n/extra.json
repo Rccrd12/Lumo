@@ -12191,18 +12191,7 @@
    "id": "Mencapai batas {count} putaran alat dalam satu giliran: Lumo membiarkannya lanjut.",
    "it": "Ha raggiunto il limite di {count} giri di strumenti per turno: Lumo lo fa continuare."
   },
-  "Its turn ended with steps of its list still to do ({done} of {total} done): Lumo asked it to go on.": {
-   "zh-Hans": "它的这一轮结束了，但清单上还有步骤未完成（已完成 {done}/{total}）：Lumo 让它继续。",
-   "hi": "इसकी बारी खत्म हुई पर सूची के कदम अभी बाकी हैं ({total} में से {done} पूरे): Lumo ने इसे आगे बढ़ने को कहा।",
-   "es": "Su turno terminó con pasos de su lista por hacer ({done} de {total} hechos): Lumo le pidió que continuara.",
-   "ar": "انتهى دوره وما زالت في قائمته خطوات ({done} من {total} منجزة): طلب منه Lumo المتابعة.",
-   "fr": "Son tour s'est terminé avec des étapes de sa liste à faire ({done} sur {total} faites) : Lumo lui a demandé de continuer.",
-   "bn": "এর পালা শেষ হয়েছে, তালিকার ধাপ এখনও বাকি ({total}টির মধ্যে {done}টি শেষ): Lumo একে চালিয়ে যেতে বলেছে।",
-   "pt-BR": "O turno terminou com passos da lista por fazer ({done} de {total} feitos): o Lumo pediu que continuasse.",
-   "ru": "Его ход закончился, а в списке ещё есть шаги (сделано {done} из {total}): Lumo попросил его продолжить.",
-   "id": "Gilirannya berakhir dengan langkah daftar yang belum selesai ({done} dari {total} selesai): Lumo memintanya lanjut.",
-   "it": "Il suo turno è finito con passi della lista ancora da fare ({done} di {total} fatti): Lumo gli ha chiesto di continuare."
-  },
+
   "Projects": {
    "zh-Hans": "项目",
    "hi": "प्रोजेक्ट",

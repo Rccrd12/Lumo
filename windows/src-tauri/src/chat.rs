@@ -75,7 +75,7 @@ pub struct ChatReply {
     pub fix: Option<&'static str>,
     /// Its tools still running when the turn reached its last round (this many):
     /// the text ends with `claude::capped_note`. A project's member goes on
-    /// by itself from there (orchestra.rs `go_on`); a chat waits for the user.
+    /// by itself from there (orchestra.rs `goes_on`); a chat waits for the user.
     #[serde(skip)]
     pub capped: Option<usize>,
 }

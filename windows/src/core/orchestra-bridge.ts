@@ -95,9 +95,9 @@ export interface OrchestraMessage {
    * line with "answer" is the user's answer to a card, which the card itself shows. "cloned" (`text` a
    * repository of the environment, `holder` its folder) and "clone-failed" (`text` "owner/name: why"). A
    * relay with "reply" is a thread's answer sent on to the coordinator. "went-on" (`text` the rounds of a
-   * turn) and "went-on-plan" (`text` "done/total"): its turn ended before its task did, and Lumo told it to go on.
+   * turn): Lumo cut its turn at the last round of tools and told it to go on.
    */
-  note?: "lock" | "started" | "stopped" | "error" | "answer" | "limit" | "cloned" | "clone-failed" | "reply" | "compacted" | "compact-nothing" | "compact-failed" | "went-on" | "went-on-plan";
+  note?: "lock" | "started" | "stopped" | "error" | "answer" | "limit" | "cloned" | "clone-failed" | "reply" | "compacted" | "compact-nothing" | "compact-failed" | "went-on";
   /** A "limit" note: when the member goes on, seconds since the epoch. */
   until?: number;
   /** A "lock" note: the member changing the file. */

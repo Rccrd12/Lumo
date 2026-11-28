@@ -74,10 +74,8 @@ export const ORCHESTRA_STRINGS = {
   /** A usage limit stopped a member: the project goes on by itself at {time}. */
   limitResumes: N_("Usage limit reached: it goes on by itself at {time}."),
   limitStops: N_("Usage limit reached: write to it once the limits reset."),
-  /** A member's turn reached its last round of tools: Lumo told it to go on (orchestra.rs go_on). */
+  /** A member's turn reached its last round of tools: Lumo told it to go on (orchestra.rs goes_on). */
   wentOn: N_("It reached the limit of {count} tool rounds of one turn: Lumo lets it go on."),
-  /** A thread's turn ended with its plan unfinished: Lumo told it to go on, once for each step it gets done. */
-  wentOnPlan: N_("Its turn ended with steps of its list still to do ({done} of {total} done): Lumo asked it to go on."),
 
   // ── The projects (views/projects.ts)
   projects: N_("Projects"),
