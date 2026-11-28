@@ -73,6 +73,11 @@ pub struct ChatReply {
     /// FIX_AGY_HOOKS, agy skipped a command it needed the user's OK for.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fix: Option<&'static str>,
+    /// Its tools still running when the turn reached its last round (this many):
+    /// the text ends with `claude::capped_note`. A project's member goes on
+    /// by itself from there (orchestra.rs `go_on`); a chat waits for the user.
+    #[serde(skip)]
+    pub capped: Option<usize>,
 }
 
 /// A problem under an answer: what kind ("malformed": the model sent a tool
@@ -115,11 +120,11 @@ pub fn with_fix(error: String, fix: &str) -> String {
 
 impl ChatReply {
     pub fn answer(text: String, session: Option<String>) -> Self {
-        ChatReply { text, session, stopped: false, turns: 0, kept: None, cli: None, computer: None, warning: None, fix: None }
+        ChatReply { text, session, stopped: false, turns: 0, kept: None, cli: None, computer: None, warning: None, fix: None, capped: None }
     }
 
     pub fn stopped(text: String, session: Option<String>) -> Self {
-        ChatReply { text, session, stopped: true, turns: 0, kept: None, cli: None, computer: None, warning: None, fix: None }
+        ChatReply { text, session, stopped: true, turns: 0, kept: None, cli: None, computer: None, warning: None, fix: None, capped: None }
     }
 
     /// The CLI answered with nothing: the island shows `why`, the

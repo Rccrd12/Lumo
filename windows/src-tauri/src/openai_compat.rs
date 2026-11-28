@@ -548,7 +548,7 @@ pub async fn send(
         let last = json.pointer("/choices/0/message/content").and_then(Value::as_str).map(str::to_string);
         let text = crate::claude::capped_answer(said, last, MAX_TOOL_ROUNDS);
         chat.commit(&turn, user, json!({ "role": "assistant", "content": text }), &plain, &text);
-        return Ok(ChatReply::answer(text, None));
+        return Ok(ChatReply { capped: Some(MAX_TOOL_ROUNDS), ..ChatReply::answer(text, None) });
     }
     // An empty last word after the tools (Gemini does it): what was said
     // before them, and that they ran, stay; the turn is not thrown away.
