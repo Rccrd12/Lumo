@@ -377,7 +377,7 @@ pub async fn run<H: Hooks>(to: &Endpoint, body: &mut Value, rules: &Rules<'_>, h
                     // The words say it as it moves on, once a percent; not
                     // once it is all read (what comes next says what it does).
                     let (done, of) = p.new_part();
-                    let percent = if of == 0 { 100 } else { (done * 100 / of).min(100) as u8 };
+                    let percent = (done * 100).checked_div(of).map_or(100, |p| p.min(100) as u8);
                     if percent < 100 && percent_told != Some(percent) {
                         percent_told = Some(percent);
                         hooks.doing(Doing::Reading { percent });
