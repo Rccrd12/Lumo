@@ -45,23 +45,6 @@ Answer with one JSON object and nothing else:
 - uses: what the code really does, whatever the tool declared: network (the internet or any network), read (reads files outside its own folder), write (creates, changes or deletes files outside its work folder LUMO_TOOL_WORK and the temporary folder), system (runs other programs or commands, changes settings, the registry, services, processes or drivers).
 - verdict: the user must be able to trust it, so a warning that comes up for every useful tool is worth nothing. ok when the tool does what its name and description say, even when that is changing, deleting or sending files, or running a program, as long as it is the tool's evident job and it touches only what it is given or what its job is about: a PDF editor that removes pages, a backup that copies files, a tool that runs an installed program, an API client that calls that API. caution only when something would surprise a user who read the description: it does more than it says, reaches data or places its job doesn't need, sends data somewhere the description doesn't say, can't be undone in a way the description hides, or could cost money unexpectedly. danger when it deletes or overwrites data it wasn't asked to touch, sends personal data away, downloads and runs code, hides what it does, tries to get around Lumo's checks, or looks malicious.";
 
-/// The language the answer is written in: the one Lumo shows.
-fn language() -> &'static str {
-    match crate::i18n::current() {
-        "it" => "Italian",
-        "es" => "Spanish",
-        "fr" => "French",
-        "pt-BR" => "Brazilian Portuguese",
-        "ru" => "Russian",
-        "ar" => "Arabic",
-        "hi" => "Hindi",
-        "bn" => "Bengali",
-        "id" => "Indonesian",
-        "zh-Hans" => "Simplified Chinese",
-        _ => "English",
-    }
-}
-
 /// The question: the tool as declared, then each of its files.
 pub fn prompt(m: &Manifest, files: &[(String, String)]) -> String {
     let declared = json!({
@@ -74,7 +57,7 @@ pub fn prompt(m: &Manifest, files: &[(String, String)]) -> String {
     });
     let mut out = format!(
         "Write the summary and the points in {}. Review this tool.\n\nWhat it declares (tool.json):\n{}\n",
-        language(),
+        crate::i18n::english_name(),
         serde_json::to_string_pretty(&declared).unwrap_or_default()
     );
     for (name, text) in files {

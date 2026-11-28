@@ -123,7 +123,7 @@ pub fn coordinator_tools() -> Vec<Value> {
             "Starts a thread: a worker with its own chat and model that does one part of the job. It does not see this conversation: give it everything it needs in the task. It reports to you with a message when it is done or blocked.",
             json!({
                 "title": { "type": "string", "description": "A short name for the thread, 2 to 4 words." },
-                "task": { "type": "string", "description": "The whole task: goal, context, files, constraints, and what to report." },
+                "task": { "type": "string", "description": "The whole task, in the user's language (the user reads it in the thread's chat, and the thread answers in it): goal, context, files, constraints, and what to report." },
             }),
             &["title", "task"],
         ),
