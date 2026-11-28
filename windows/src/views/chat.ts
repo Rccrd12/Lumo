@@ -3340,6 +3340,7 @@ export function buildPrompt(
     // Text that comes is a sign of life too.
     noteSignal(agentStore, chat);
     const fresh = !run.text;
+    const back = run.dots;
     run.text = text;
     run.dots = false;
     // The closed island says it is writing now.
@@ -3356,7 +3357,7 @@ export function buildPrompt(
     noteChecklists(chat, run.history, text);
     writeAnswer(chat, live, text, fresh, messageScope(chat, nextMessage(run.history)));
     // The tokens so far go under the text from now on, not next to the dots.
-    if (fresh) drawSpeed(run);
+    if (fresh || back) drawSpeed(run);
     follow();
   });
 
@@ -3381,7 +3382,8 @@ export function buildPrompt(
     if (run.chatId !== State.chatId) return;
     const speed = State.settings.chatTokenSpeed === false ? undefined : run.speed;
     const row = log.querySelector<HTMLElement>(".reply-speed-row");
-    if (!speed || !live || !run.text) row?.remove();
+    // Under the text while it is written; back next to the dots when they come back (a new round, a tool).
+    if (!speed || !live || !run.text || run.dots) row?.remove();
     else if (row) {
       const text = row.querySelector(".reply-speed-text");
       const said = speedText(speed);
@@ -3396,7 +3398,7 @@ export function buildPrompt(
     const label = log.querySelector(".typing-label");
     let span = log.querySelector(".typing-tokens");
     // A new round reading its prompt (after a tool): the tokens made so far aren't what it does now.
-    if (!speed || !label || run.text || run.activity.kind === "prompt") {
+    if (!speed || !label || (run.text && !run.dots) || run.activity.kind === "prompt") {
       span?.remove();
       return;
     }

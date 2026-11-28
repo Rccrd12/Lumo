@@ -267,7 +267,9 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
     if (m.id !== selected || !on() || page !== "project") return;
     const speed = State.settings.chatTokenSpeed === false || m.state !== "working" ? undefined : turnExtras.get(m.chat)?.speed;
     const row = log.querySelector<HTMLElement>(".reply-speed-row");
-    if (!speed || !liveEl) row?.remove();
+    // Under the text while it is written; next to the dots again when it stopped for what comes next.
+    const writing = liveEl != null && !paused.has(m.chat);
+    if (!speed || !writing) row?.remove();
     else if (row) {
       const text = row.querySelector(".reply-speed-text");
       const said = speedText(speed);
@@ -276,13 +278,13 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
       const line = speedLine(speed);
       if (line) {
         line.style.setProperty("--speed-accent", providerDef(pickOf(m).provider).accent);
-        liveEl.parentElement?.after(h("div", { class: "chat-row reply-speed-row" }, line));
+        liveEl?.parentElement?.after(h("div", { class: "chat-row reply-speed-row" }, line));
       }
     }
     const label = nowEl?.querySelector(".typing-label");
     let span = nowEl?.querySelector(".typing-tokens") ?? null;
     // A new round reading its prompt (after a tool): the tokens made so far aren't what it does now.
-    if (!speed || !label || liveEl || stepOf(m).kind === "prompt") {
+    if (!speed || !label || writing || stepOf(m).kind === "prompt") {
       span?.remove();
       return;
     }
@@ -353,6 +355,8 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
   /** Each member's answer as far as it is written, and what it is doing, by its chat id. */
   const live = new Map<string, string>();
   const acts = new Map<string, ChatActivity>();
+  /** The members whose text stopped for what they do next (a new round, a tool): their dots have the tokens again. */
+  const paused = new Set<string>();
   /** When what each member's turn does now began (its label then), by its chat: the seconds next to its dots. */
   const stepSince = new Map<string, { label: string; since: number }>();
   /** The messages between members opened by a click: they show only who from (or to) until then. */
@@ -1431,6 +1435,7 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
       reading = null;
       live.clear();
       acts.clear();
+      paused.clear();
       stepSince.clear();
       remember("");
     }
@@ -1547,6 +1552,7 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
       selected = COORDINATOR;
       live.clear();
       acts.clear();
+      paused.clear();
       stepSince.clear();
       reading = null;
       error = "";
@@ -1576,6 +1582,7 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
         } else if (extras && m.state !== "working") turnExtras.delete(m.chat);
         if (m.state !== "working") {
           acts.delete(m.chat);
+          paused.delete(m.chat);
           stepSince.delete(m.chat);
         }
       }
@@ -1717,6 +1724,7 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
       if (!text) return true;
       const fresh = !live.has(chat);
       live.set(chat, text);
+      paused.delete(chat);
       if (m.id !== selected || !on() || quietText(m, text)) return true;
       const atEnd = stuck();
       if (!liveEl) {
@@ -1827,6 +1835,8 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
       const m = snap ? memberByChat(snap, chat) : undefined;
       if (!m) return false;
       if (activity) acts.set(chat, activity);
+      // After some text: it stopped writing for this.
+      if (activity && live.has(chat)) paused.add(chat);
       // Its seconds start again from now when what it does changes, on screen or not.
       const said = timedStep(m);
       if (!on()) return true;

@@ -531,10 +531,27 @@ test("a member's answer streams in under its chat id; the next update has it who
   await flush();
   item("t1").fire("click");
   emit("chat-delta", { chat: "orc-o1-t1", text: "The deposit is **three** months" });
-  emit("chat-activity", { chat: "orc-o1-t1", activity: { kind: "edit", detail: "summary.csv" } });
   // A local model's speed, under the text being written, as in a chat.
   emit("chat-tokens", { chat: "orc-o1-t1", tokens: 120, secs: 3 });
-  assert.equal($(".orc-log").querySelector(".reply-speed-text")?.textContent, "120 tokens · 40 tok/sec");
+  const row = () => $(".orc-log").querySelector(".reply-speed-row");
+  const byDots = () => $(".orc-now").querySelector(".typing-tokens");
+  assert.equal(row()?.textContent, "120 tokens · 40 tok/sec");
+  assert.equal(byDots(), null);
+  // The text stops for a tool (or a new round): the count goes on next to the dots, not under words no longer written.
+  emit("chat-activity", { chat: "orc-o1-t1", activity: { kind: "edit", detail: "summary.csv" } });
+  assert.equal(row(), null);
+  assert.equal(byDots()?.textContent, "120 tokens · 40 tok/sec");
+  emit("chat-tokens", { chat: "orc-o1-t1", tokens: 150, secs: 3.75 });
+  assert.equal(row(), null);
+  assert.equal(byDots()?.textContent, "150 tokens · 40 tok/sec");
+  // It writes again: under the text once more.
+  emit("chat-delta", { chat: "orc-o1-t1", text: "The deposit is **three** months, paid" });
+  emit("chat-tokens", { chat: "orc-o1-t1", tokens: 120, secs: 3 });
+  assert.equal(row()?.textContent, "120 tokens · 40 tok/sec");
+  assert.equal(byDots(), null);
+  // Drawn again (another member and back): still under the text.
+  item("t1").fire("click");
+  assert.equal(row()?.textContent, "120 tokens · 40 tok/sec");
   // A file it changed meanwhile: under its answer when it comes, as in a chat.
   emit("chat-file", { chat: "orc-o1-t1", kind: "edited", path: "C:\\Leases\\summary.csv" });
   assert.match($(".orc-log").querySelector(".reply").textContent, /The deposit is three months/);

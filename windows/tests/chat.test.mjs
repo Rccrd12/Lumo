@@ -324,6 +324,17 @@ test("a local model's tokens: by the dots, then under the text, on its chat only
   assert.ok(speeds()[0].classList.contains("live"));
   emit("chat-tokens", { chat: asked, tokens: 80, secs: 2 });
   assert.equal(speeds()[0].textContent, "80 tokens · 40 tok/sec");
+  // The text stops for a new round (after a tool): the count goes on next to the dots, not under the words already written.
+  emit("chat-activity", { chat: asked, activity: { kind: "reasoning", detail: "" } });
+  emit("chat-tokens", { chat: asked, tokens: 100, secs: 2.5 });
+  assert.equal(speeds().length, 0);
+  assert.equal($(".typing-tokens").textContent, "100 tokens · 40 tok/sec");
+  // It writes again: under the text once more.
+  emit("chat-delta", { chat: asked, text: "Fa 4. Sì." });
+  emit("chat-tokens", { chat: asked, tokens: 80, secs: 2 });
+  assert.equal($(".typing-tokens"), null);
+  assert.equal(speeds().length, 1);
+  assert.equal(speeds()[0].textContent, "80 tokens · 40 tok/sec");
   // Another chat on screen: its count isn't drawn there, and is back with its chat.
   const history = State.chatHistory;
   State.chatId = "elsewhere";
