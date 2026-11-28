@@ -62,7 +62,11 @@ const MMPROJ: &str = "models/mmproj-BF16.gguf";
 const FULL_CONTEXT_DRAFTER: u64 = 262_144;
 const FULL_CONTEXT: u64 = 344_064;
 /// The most a smaller card takes: the experts' cache shrinks as the context grows.
-const SMALL_CONTEXT: u64 = 65_536;
+/// On an RTX 5070 Laptop 8 GB, 128K answers about as fast as 64K but reads a
+/// prompt at half the speed (a 5.6K-token one in ~20 s, not ~10); past 64K
+/// an engine without eager kernel loading (maya-inkling-mini PR #1) could
+/// end mid-prompt for want of VRAM for a kernel's code.
+const SMALL_CONTEXT: u64 = 131_072;
 /// A smaller card's context unless the user picks another.
 const SMALL_DEFAULT: u64 = 16_384;
 /// The least context Lumo asks for.
@@ -656,7 +660,8 @@ mod tests {
         assert_eq!(context(&with("24", 32_768, true)), 32_768);
         assert_eq!(context(&with("24", 344_064, true)), 262_144, "the drafter takes room: 262K at most");
         assert_eq!(context(&with("8", 0, false)), 16_384);
-        assert_eq!(context(&with("16", 131_072, false)), 65_536);
+        assert_eq!(context(&with("16", 131_072, false)), 131_072);
+        assert_eq!(context(&with("8", 262_144, false)), 131_072, "a smaller card: 128K at most");
         assert_eq!(context(&with("12", 1, false)), 4_096);
     }
 

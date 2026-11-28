@@ -827,9 +827,11 @@ async fn chat_models(app: AppHandle, shared: State<'_, Shared>, provider: String
     if provider == "unsloth" {
         unsloth_studio::ensure(&app, &settings, |_| {}).await?;
     }
-    // Maya picked while it is off: started first too.
-    if provider == "maya" {
-        maya::ensure(&app, &settings, |_| {}).await?;
+    // Lumo's own Maya: its one model, named without starting it. A look at the
+    // picker (a chat restored when Lumo opens) started an engine that holds
+    // ~23 GB of RAM and the card's memory; the first message starts it (chat.rs).
+    if provider == "maya" && settings.maya_auto_start && !settings.maya_url.trim().is_empty() {
+        return Ok(vec![ModelInfo { id: maya::MODEL.into(), label: maya::MODEL.into(), ..Default::default() }]);
     }
     chat::models(&settings, &provider).await
 }

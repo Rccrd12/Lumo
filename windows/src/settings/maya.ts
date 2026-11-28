@@ -68,7 +68,8 @@ const fullCard = () => !["8", "12", "16"].includes(settings.mayaVram);
 function contexts(): [number, string][] {
   if (!fullCard()) {
     // The guide's numbers on an 8 GB card (RTX 5070 Laptop): a bigger card's cache does better.
-    return [[16_384, "41"], [32_768, "36"], [65_536, "32"]].map(([n, speed]) => [n as number, t(STRINGS.contextSmall, { size: size(n as number), speed })]);
+    // 128K measured there: about as fast as 64K, its prompts read at half the speed.
+    return [[16_384, "41"], [32_768, "36"], [65_536, "32"], [131_072, "30"]].map(([n, speed]) => [n as number, t(STRINGS.contextSmall, { size: size(n as number), speed })]);
   }
   const all = [32_768, 65_536, 131_072, 262_144, ...(settings.mayaDrafter ? [] : [344_064])];
   return all.map((n) => [n, size(n)]);
