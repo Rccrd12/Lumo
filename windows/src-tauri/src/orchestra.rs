@@ -233,6 +233,10 @@ pub struct Member {
     /// It wrote to the coordinator during this turn: its answer is not sent on too.
     #[serde(skip)]
     pub wrote_coordinator: bool,
+    /// A local model's tokens in the turn running and how fast (local_chat.rs
+    /// `made`): kept with its answer, as a chat's, whatever the island shows meanwhile.
+    #[serde(skip)]
+    pub speed: Option<Value>,
     /// Messages had come for it that it had not read yet when Lumo closed:
     /// it reads them once Lumo has started again (`go_on`).
     #[serde(skip)]
@@ -589,9 +593,19 @@ impl Orchestra {
         }
         let m = self.member_mut(member)?;
         let at = m.messages.iter().rposition(|x| x.kind == "relay" && x.from == member && x.to.as_deref() == Some(COORDINATOR) && x.at >= since)?;
+        let speed = m.speed.take();
         let line = &mut m.messages[at];
         line.kind = "assistant".into();
         line.to = None;
+        // The turn's tokens and how fast go under it, as under an answer in its chat.
+        if let Some(s) = speed {
+            let mut kept = match line.answer.take() {
+                Some(Value::Object(k)) => k,
+                _ => serde_json::Map::new(),
+            };
+            kept.insert("speed".into(), s);
+            line.answer = Some(Value::Object(kept));
+        }
         Some(line.text.clone())
     }
 
@@ -1235,6 +1249,8 @@ fn run(app: AppHandle, id: String, member: String) -> Pin<Box<dyn Future<Output 
                 let query = o.take_mail(&member, "woke");
                 let m = o.member_mut(&member)?;
                 m.wrote_coordinator = false;
+                // The tokens counted are this turn's from now on.
+                m.speed = None;
                 // What the messages it reads now brought with them goes with this turn.
                 let taken = std::mem::take(&mut m.attached);
                 m.last_attached = taken.clone();
@@ -1317,6 +1333,10 @@ fn run(app: AppHandle, id: String, member: String) -> Pin<Box<dyn Future<Output 
                             }
                             if let Some(f) = r.fix {
                                 extra.insert("fix".into(), json!(f));
+                            }
+                            // A local model's tokens and how fast, under it as under a chat's answer.
+                            if let Some(s) = o.member_mut(&member).and_then(|m| m.speed.take()) {
+                                extra.insert("speed".into(), s);
                             }
                             let answer = (!extra.is_empty()).then_some(Value::Object(extra));
                             o.push(&member, Message { kind: "assistant".into(), from: member.clone(), text: text.clone(), answer, ..Default::default() });
@@ -2060,6 +2080,20 @@ pub fn waiting(app: &AppHandle, chat_id: &str, waits: bool) {
     });
 }
 
+/// A local model member's tokens so far in its turn and how fast (the
+/// `chat-tokens` event local_chat.rs sends): kept in memory until its answer,
+/// which keeps them, so they go under it even when its project is not on
+/// screen. Nothing is sent to the island nor written here: a few times a second.
+pub fn made(chat_id: &str, speed: &Value) {
+    let Some((id, member)) = parse_chat(chat_id) else { return };
+    let (id, member) = (id.to_string(), member.to_string());
+    with(None, &id, |o| {
+        if let Some(m) = o.member_mut(&member).filter(|m| m.running) {
+            m.speed = Some(speed.clone());
+        }
+    });
+}
+
 /// Whether `chat_id` is the chat of a project's member.
 pub fn is_member_chat(chat_id: &str) -> bool {
     parse_chat(chat_id).is_some()
@@ -2698,9 +2732,13 @@ mod tests {
         o.deliver(COORDINATOR, "t1", "Perché la C è passata da 44 a 10?").unwrap();
         let since = now();
         o.deliver("t1", COORDINATOR, "La C misura un'altra cosa: ecco perché.").unwrap();
+        // A local model's turn: its tokens and how fast go under that answer, as under a chat's.
+        o.member_mut("t1").unwrap().speed = Some(json!({ "tokens": 7404, "secs": 274.2, "totalSecs": 301.0 }));
         assert_eq!(o.answer_from_report("t1", since).as_deref(), Some("La C misura un'altra cosa: ecco perché."));
         let last = o.member("t1").unwrap().messages.last().unwrap().clone();
         assert_eq!((last.kind.as_str(), last.to.as_deref()), ("assistant", None));
+        assert_eq!(last.answer, Some(json!({ "speed": { "tokens": 7404, "secs": 274.2, "totalSecs": 301.0 } })));
+        assert!(o.member("t1").unwrap().speed.is_none(), "kept once, with that answer");
         // The coordinator's chat still has it from the thread; nothing written this turn: nothing.
         assert!(o.coordinator.messages.iter().any(|m| m.kind == "relay" && m.from == "t1"));
         assert!(o.answer_from_report("t1", now() + 1).is_none());

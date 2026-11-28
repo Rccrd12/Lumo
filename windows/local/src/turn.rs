@@ -25,9 +25,9 @@ pub const MORE: &str = "lumo_tools";
 pub enum Doing {
     /// The model reads the prompt (streamed: until anything of the answer comes).
     Prompt,
-    /// The same, with how much of it is read, in percent, as the server says
-    /// (llama.cpp, Maya: `Seen::Reading`).
-    Reading { percent: u8 },
+    /// How far it has read it, when the server says (`return_progress`):
+    /// `read` of `total` tokens, `cache` of them already held, in `ms`.
+    Reading { read: u64, total: u64, cache: u64, ms: u64 },
     /// The model is at work, with nothing more said: it answers whole.
     Thinking,
     /// The model reasons (its reasoning stays hidden).
@@ -366,22 +366,16 @@ pub async fn run<H: Hooks>(to: &Endpoint, body: &mut Value, rules: &Rules<'_>, h
             // The prompt's tokens: as the server says while it reads, else guessed.
             let guess = prompt_guess(body, counted);
             let mut read: Option<u64> = None;
-            let mut percent_told: Option<u8> = None;
             stream(to, body, |seen| match seen {
                 // Still moving, even while nothing shows.
                 Seen::Chunk => hooks.signal(),
-                // The context fills as the prompt is read (unseen during the plan's check).
-                Seen::Reading(p) if !hushed => {
-                    read = Some(p.total);
-                    hooks.filling(Filling { used: p.processed, estimate: false, reading: Some(p.new_part()) });
-                    // The words say it as it moves on, once a percent; not
-                    // once it is all read (what comes next says what it does).
-                    let (done, of) = p.new_part();
-                    let percent = (done * 100).checked_div(of).map_or(100, |p| p.min(100) as u8);
-                    if percent < 100 && percent_told != Some(percent) {
-                        percent_told = Some(percent);
-                        hooks.doing(Doing::Reading { percent });
-                    }
+                // How far the prompt is read, and the context filling with it
+                // (unseen during the plan's check, as all of it).
+                Seen::Reading { read: at, total, cache, ms } if !hushed => {
+                    read = Some(total);
+                    let of = total.saturating_sub(cache);
+                    hooks.filling(Filling { used: at, estimate: false, reading: Some((at.saturating_sub(cache).min(of), of)) });
+                    hooks.doing(Doing::Reading { read: at, total, cache, ms });
                 }
                 // The plan's check is unseen: its tokens too.
                 Seen::Made(now) if !hushed => {
@@ -401,7 +395,7 @@ pub async fn run<H: Hooks>(to: &Endpoint, body: &mut Value, rules: &Rules<'_>, h
                 }
                 Seen::Reasoning => hooks.doing(Doing::Reasoning),
                 Seen::Calling(name) => hooks.doing(Doing::Calling(name)),
-                Seen::Made(_) | Seen::Reading(_) => {}
+                Seen::Made(_) | Seen::Reading { .. } => {}
             })
             .await
         };

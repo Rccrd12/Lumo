@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use reqwest::Client;
 use serde_json::{json, Value};
 
-use crate::sse::{filter_thinking_blocks, usage_counts, finish_reason_of, parse_sse_line, progress_of, progressive_filter, usage_of, without_half_tag, CallParts, Event, Progress};
+use crate::sse::{filter_thinking_blocks, usage_counts, finish_reason_of, parse_sse_line, progressive_filter, usage_of, without_half_tag, CallParts, Event};
 
 /// The tokens a model made, and how long it took.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -119,6 +119,8 @@ pub enum Seen {
     Text(String),
     /// The model reasons, before any text: the prompt is read. Once.
     Reasoning,
+    /// How far the server has read the prompt, while it reads it (`sse::Event::Progress`).
+    Reading { read: u64, total: u64, cache: u64, ms: u64 },
     /// The model prepares a call of this tool (each new one, once its name comes).
     Calling(String),
     /// A piece of the stream came, whatever it holds (reasoning, a call's
@@ -128,9 +130,6 @@ pub enum Seen {
     /// streams, and once more at the end, with the server's own counts when
     /// it gave them (`usage`).
     Made(Made),
-    /// How far the server has read the prompt, before the answer: llama.cpp
-    /// and Maya say it when the request asks (`return_progress`).
-    Reading(Progress),
 }
 
 /// The body of `reply`, refused past `limit` bytes.
@@ -340,9 +339,6 @@ pub async fn stream(to: &Endpoint, body: &Value, mut on: impl FnMut(Seen)) -> Re
                 said_prompt.store(p.min(NONE - 1), Ordering::Relaxed);
             }
         }
-        if let Some(progress) = progress_of(line) {
-            on(Seen::Reading(progress));
-        }
         let event = parse_sse_line(line);
         if matches!(event, Some(Event::Text(_) | Event::Reasoning | Event::Calls(..))) {
             made.fetch_add(1, Ordering::Relaxed);
@@ -399,6 +395,9 @@ pub async fn stream(to: &Endpoint, body: &Value, mut on: impl FnMut(Seen)) -> Re
                 tell_calls(&calls, false, &mut told, &mut told_tool, on);
             }
             Some(Event::Error(message)) => return Err(Failure::Server(message)),
+            // Only while nothing of the answer came: the prompt is still being read.
+            Some(Event::Progress { read, total, cache, ms }) if first_token.load(Ordering::Relaxed) == NONE => on(Seen::Reading { read, total, cache, ms }),
+            Some(Event::Progress { .. }) => {}
         }
         Ok(())
     };

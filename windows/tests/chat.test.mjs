@@ -310,12 +310,30 @@ test("a local model's tokens: by the dots, then under the text, on its chat only
   emit("chat-tokens", { chat: asked, tokens: 40, secs: 1 });
   assert.equal($(".typing-tokens").textContent, "40 tokens · 40 tok/sec");
   assert.equal(speeds().length, 0);
+  // A tool, then the next round reads its prompt: the tokens made so far don't stand beside "Processing the prompt…".
+  emit("chat-activity", { chat: asked, activity: { kind: "prompt", detail: "" } });
+  assert.match($(".typing-label").textContent, /^Processing the prompt…/);
+  assert.equal($(".typing-tokens"), null);
+  // It writes again: they are back.
+  emit("chat-activity", { chat: asked, activity: { kind: "reasoning", detail: "" } });
+  assert.equal($(".typing-tokens").textContent, "40 tokens · 40 tok/sec");
   // The text comes: under it, the dots and their count gone.
   emit("chat-delta", { chat: asked, text: "Fa 4." });
   assert.equal($(".typing-tokens"), null);
   assert.equal(speeds().length, 1);
   assert.ok(speeds()[0].classList.contains("live"));
   emit("chat-tokens", { chat: asked, tokens: 80, secs: 2 });
+  assert.equal(speeds()[0].textContent, "80 tokens · 40 tok/sec");
+  // The text stops for a new round (after a tool): the count goes on next to the dots, not under the words already written.
+  emit("chat-activity", { chat: asked, activity: { kind: "reasoning", detail: "" } });
+  emit("chat-tokens", { chat: asked, tokens: 100, secs: 2.5 });
+  assert.equal(speeds().length, 0);
+  assert.equal($(".typing-tokens").textContent, "100 tokens · 40 tok/sec");
+  // It writes again: under the text once more.
+  emit("chat-delta", { chat: asked, text: "Fa 4. Sì." });
+  emit("chat-tokens", { chat: asked, tokens: 80, secs: 2 });
+  assert.equal($(".typing-tokens"), null);
+  assert.equal(speeds().length, 1);
   assert.equal(speeds()[0].textContent, "80 tokens · 40 tok/sec");
   // Another chat on screen: its count isn't drawn there, and is back with its chat.
   const history = State.chatHistory;
@@ -1418,9 +1436,6 @@ test("each activity has its words, with a file name, a host or a tool", () => {
     [{ kind: "loading", detail: "42" }, "Loading the model: 42%"],
     [{ kind: "loading", detail: "<b>" }, "Loading the model…"],
     [{ kind: "prompt", detail: "" }, "Processing the prompt…"],
-    // How much of it is read, as llama.cpp and Maya say (lumo-local's Doing::Reading).
-    [{ kind: "prompt", detail: "52" }, "Processing the prompt: 52%"],
-    [{ kind: "prompt", detail: "<b>" }, "Processing the prompt…"],
     // What a local model is doing (lumo-local's Doing), in every provider's words.
     [{ kind: "reasoning", detail: "" }, "Thinking…"],
     [{ kind: "calling", detail: "workspace edit" }, "Using workspace edit"],
@@ -1443,6 +1458,14 @@ test("each activity has its words, with a file name, a host or a tool", () => {
   assert.equal(timedLabel("Starting Unsloth Studio…", "unsloth", { kind: "starting", detail: "6" }, 0, 6_200), "Starting Unsloth Studio… 6 s");
   assert.equal(timedLabel("Thinking…", "claude-code", { kind: "thinking", detail: "" }, 0, 9_000), "Thinking… 9 s");
   assert.equal(timedLabel("Using x", "ollama", { kind: "calling", detail: "x" }, 0, 9_000), "Using x");
+  // A server that says how far it has read the prompt (Maya, llama.cpp): the percentage at once,
+  // then the seconds, the tokens read and how fast (those the cache already held left out).
+  const reading = { kind: "prompt", detail: "3618/8772/0/15012" };
+  assert.equal(timedLabel("Processing the prompt…", "maya", reading, 0, 15_400), "Processing the prompt… 41% · 15 s · 3,618 of 8,772 tokens · 241 tok/sec");
+  assert.equal(timedLabel("Processing the prompt…", "maya", { kind: "prompt", detail: "603/8772/0/300" }, 0, 300), "Processing the prompt… 6% · 603 of 8,772 tokens");
+  assert.equal(timedLabel("Processing the prompt…", "maya", { kind: "prompt", detail: "6000/8000/4000/4000" }, 0, 4_100), "Processing the prompt… 75% · 4 s · 6,000 of 8,000 tokens · 500 tok/sec");
+  assert.equal(timedLabel("Processing the prompt…", "maya", reading, 0, 15_400, true), "Processing the prompt… 41% · 15 s", "the closed island: shorter");
+  assert.equal(timedLabel("Processing the prompt…", "maya", { kind: "prompt", detail: "1/0/0/5" }, 0, 3_000), "Processing the prompt… 3 s", "nothing to read: as before");
 
   const file = { kind: "file", name: "a.pdf", path: "/inbox/a.pdf" };
   const shots = { windows: [], shots: [{ name: "Screen 1", path: "/inbox/s.png" }] };

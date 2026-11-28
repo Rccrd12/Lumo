@@ -763,18 +763,24 @@ impl<P: Fn(&[String], bool) -> String + Sync> lumo_local::Hooks for Island<'_, P
     /// the answer (views/chat.ts, Settings → Chat → Local models).
     fn made(&mut self, made: lumo_local::Made) {
         if !self.hushed {
-            let _ = self.app.emit(
-                "chat-tokens",
-                json!({
-                    "chat": self.chat.id(),
-                    "tokens": made.tokens,
-                    "secs": made.secs,
-                    "reasoning": made.reasoning,
-                    "promptTokens": made.prompt_tokens,
-                    "promptSecs": made.prompt_secs,
-                    "totalSecs": made.total_secs,
-                }),
-            );
+            let speed = json!({
+                "chat": self.chat.id(),
+                "tokens": made.tokens,
+                "secs": made.secs,
+                "reasoning": made.reasoning,
+                "promptTokens": made.prompt_tokens,
+                "promptSecs": made.prompt_secs,
+                "totalSecs": made.total_secs,
+            });
+            // A project's member: kept for its answer (orchestra.rs).
+            if crate::orchestra::is_member_chat(self.chat.id()) {
+                let mut kept = speed.clone();
+                if let Some(o) = kept.as_object_mut() {
+                    o.remove("chat");
+                }
+                crate::orchestra::made(self.chat.id(), &kept);
+            }
+            let _ = self.app.emit("chat-tokens", speed);
         }
     }
 
@@ -782,7 +788,8 @@ impl<P: Fn(&[String], bool) -> String + Sync> lumo_local::Hooks for Island<'_, P
         self.events.signal(self.app);
         self.events.activity(self.app, match doing {
             Doing::Prompt => Activity::new("prompt", ""),
-            Doing::Reading { percent } => Activity::new("prompt", percent.to_string()),
+            // "read/total/cache/ms": the percentage, the tokens and how fast (views/chat-messages.ts timedLabel).
+            Doing::Reading { read, total, cache, ms } => Activity::new("prompt", format!("{read}/{total}/{cache}/{ms}")),
             Doing::Thinking => Activity::thinking(),
             Doing::Reasoning => Activity::new("reasoning", ""),
             Doing::Calling(name) => Activity::new("calling", crate::claude_code::pretty_tool(&name)),
@@ -1120,8 +1127,9 @@ pub async fn send(
         if matches!(server.id, "ollama" | "lmstudio" | "unsloth") {
             body["stream_options"] = json!({ "include_usage": true });
         }
-        // And while the prompt is read, from a server that says how far (the ring, live).
-        if crate::local_models::tells_progress(server, model).await {
+        // How far it has read the prompt, while it reads it: llama.cpp's llama-server says so when
+        // asked (Unsloth Studio serves its endpoints), Maya too; LM Studio and Ollama have no such field.
+        if matches!(server.id, "maya" | "unsloth" | "custom") {
             body["return_progress"] = json!(true);
         }
         let to = endpoint(server, &base)?;

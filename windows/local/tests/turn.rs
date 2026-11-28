@@ -49,6 +49,29 @@ fn thinking_stays_hidden_and_says_the_prompt_is_read() {
 }
 
 #[test]
+fn the_prompt_read_so_far_is_said_until_the_answer_starts() {
+    // Maya (and llama.cpp) asked with return_progress: chunks with only how far the prompt is read.
+    let progress = |read: u64, ms: u64| json!({ "choices": [{ "index": 0, "delta": {} }], "prompt_progress": { "total": 8772, "cache": 0, "processed": read, "time_ms": ms } }).to_string();
+    let mut island = Island::default();
+    let replies = vec![Reply::Events(vec![progress(603, 2500), progress(3618, 15000), reasoning("hmm"), progress(8772, 36000), text("Fa 4."), finish("stop"), DONE.into()])];
+    let (outcome, _) = turn(replies, &mut question("Quanto fa 2+2?", &[]), &rules("progress", ""), &mut island);
+    let outcome = outcome.unwrap();
+    assert_eq!(outcome.text, "Fa 4.");
+    assert_eq!(
+        island.doing,
+        [
+            Doing::Prompt,
+            Doing::Reading { read: 603, total: 8772, cache: 0, ms: 2500 },
+            Doing::Reading { read: 3618, total: 8772, cache: 0, ms: 15000 },
+            Doing::Reasoning,
+        ],
+        "said while it reads, never once the answer started"
+    );
+    // Not a token the model made.
+    assert_eq!(island.made_last.map(|m| m.tokens), Some(2));
+}
+
+#[test]
 fn an_answer_opened_empty_is_still_reading_the_prompt() {
     // LM Studio opens the stream with an empty role delta before it has read the prompt.
     let mut island = Island::default();
@@ -1110,8 +1133,9 @@ fn the_context_fills_as_the_prompt_is_read_then_as_the_answer_comes() {
     // Then the prompt as the server said, and what the model made (its usage
     // says 10 at the end): no guess.
     assert_eq!(*island.filling.last().unwrap(), Filling { used: 23_410, estimate: false, reading: None });
-    // The words say how much is read, once a percent, not once all of it is.
-    assert_eq!(island.doing, [Doing::Prompt, Doing::Reading { percent: 0 }, Doing::Reading { percent: 51 }]);
+    // And the words say how far it is.
+    let reading = |read| Doing::Reading { read, total: 23_400, cache: 5_200, ms: 1000 };
+    assert_eq!(island.doing, [Doing::Prompt, reading(5_200), reading(14_600), reading(23_400)]);
     // The exact count at the end, as before.
     assert_eq!(island.used, [23_410]);
 }
