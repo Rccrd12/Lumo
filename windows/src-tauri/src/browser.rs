@@ -2538,9 +2538,9 @@ mod tests {
 
     #[test]
     fn only_browser_open_names_an_address_to_ask_for() {
-        assert_eq!(open_url("browser_open", &json!({ "url": "192.168.1.1" })).map(|u| u.to_string()).as_deref(), Some("https://192.168.1.1/"));
-        assert!(open_url("browser_open", &json!({ "url": "file:///C:/x" })).is_none());
-        assert!(open_url("browser_click", &json!({ "url": "http://192.168.1.1/" })).is_none());
+        assert_eq!(open_url("chat-x", "browser_open", &json!({ "url": "192.168.1.1" })).map(|u| u.to_string()).as_deref(), Some("https://192.168.1.1/"));
+        assert!(open_url("chat-x", "browser_open", &json!({ "url": "file:///C:/x" })).is_none());
+        assert!(open_url("chat-x", "browser_click", &json!({ "url": "http://192.168.1.1/" })).is_none());
     }
 
     #[test]
