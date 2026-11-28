@@ -218,6 +218,10 @@ pub struct Member {
     pub mail: Vec<Mail>,
     /// It said its task is done (message_coordinator with done).
     pub done: bool,
+    /// Resolved (a thread only): put away by the user or the coordinator,
+    /// nothing left to do; reopened by either, or by a message to it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resolved: Option<Resolved>,
     /// Stopped by a usage limit: when it goes on by itself (ms since the epoch).
     pub resume_at: Option<u64>,
     /// When Lumo wakes it (ms since the epoch) and what for, as it asked (wake_me_later).
@@ -233,10 +237,6 @@ pub struct Member {
     /// It wrote to the coordinator during this turn: its answer is not sent on too.
     #[serde(skip)]
     pub wrote_coordinator: bool,
-    /// Resolved (a thread only): put away by the user or the coordinator,
-    /// nothing left to do; reopened by either, or by a message to it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub resolved: Option<Resolved>,
     /// Messages had come for it that it had not read yet when Lumo closed:
     /// it reads them once Lumo has started again (`go_on`).
     #[serde(skip)]

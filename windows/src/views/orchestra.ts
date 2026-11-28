@@ -30,6 +30,7 @@ import {
   COORDINATOR, Orchestra, fieldsOf, memberByChat, memberOf, membersOf, planProgress,
   type OrchestraAnswer, type OrchestraAttached, type OrchestraFile, type ProjectFields, type OrchestraMember, type OrchestraMessage, type OrchestraSnapshot, type OrchestraStep, type OrchestraSummary,
 } from "../core/orchestra-bridge";
+import type { OrchestraThreadNote } from "../core/orchestra-bridge";
 import { isCliProvider, providerDef } from "../core/providers";
 import { ORCHESTRA_ACCENT, resolvePick } from "../core/orchestra-picks";
 import { saveSettings } from "./chat-attach";
@@ -1129,7 +1130,7 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
 
   /** Lumo's lines: a thread opened, a file kept from a second writer, a turn stopped, an error. */
   function note(m: OrchestraMember, msg: OrchestraMessage): HTMLElement | null {
-    switch (msg.note) {
+    switch (msg.note as OrchestraMessage["note"] | OrchestraThreadNote) {
       case "lock": {
         // The path as code, who holds it in bold: Markdown, so the words stay one sentence in every language.
         const path = `\`${msg.text.replace(/`/g, "")}\``;
@@ -1153,8 +1154,9 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
       case "reopened": {
         const name = (snap && memberOf(snap, msg.from)?.title) || msg.text;
         const you = msg.holder === "user";
-        const words = msg.note === "resolved" ? t(you ? S.resolvedLineYou : S.resolvedLine, { name }) : t(you ? S.reopenedLineYou : S.reopenedLine, { name });
-        const line = h("button", { class: `orc-act ${msg.note}` }, h("span", { text: words }));
+        const kind = msg.note as OrchestraThreadNote;
+        const words = kind === "resolved" ? t(you ? S.resolvedLineYou : S.resolvedLine, { name }) : t(you ? S.reopenedLineYou : S.reopenedLine, { name });
+        const line = h("button", { class: `orc-act ${kind}` }, h("span", { text: words }));
         line.addEventListener("click", () => select(msg.from));
         return line;
       }

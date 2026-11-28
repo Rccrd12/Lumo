@@ -94,10 +94,9 @@ export interface OrchestraMessage {
    * limit stopped it, `text` the provider's words; it goes on at `until` when the project says so). A user
    * line with "answer" is the user's answer to a card, which the card itself shows. "cloned" (`text` a
    * repository of the environment, `holder` its folder) and "clone-failed" (`text` "owner/name: why"). A
-   * relay with "reply" is a thread's answer sent on to the coordinator. In the coordinator's log,
-   * "resolved" and "reopened" (`from` the thread, `text` its title, `holder` who: "user" or "coordinator")
+   * relay with "reply" is a thread's answer sent on to the coordinator.
    */
-  note?: "lock" | "started" | "resolved" | "reopened" | "stopped" | "error" | "answer" | "limit" | "cloned" | "clone-failed" | "reply" | "compacted" | "compact-nothing" | "compact-failed";
+  note?: "lock" | "started" | "stopped" | "error" | "answer" | "limit" | "cloned" | "clone-failed" | "reply" | "compacted" | "compact-nothing" | "compact-failed";
   /** A "limit" note: when the member goes on, seconds since the epoch. */
   until?: number;
   /** A "lock" note: the member changing the file. */
@@ -155,6 +154,12 @@ export interface OrchestraMember {
   /** Resolved (a thread only): put away under Resolved in the rail, until the user or the coordinator reopens it or a message wakes it. */
   resolved?: OrchestraResolved | null;
 }
+
+/**
+ * The notes of a thread resolved or reopened, in the coordinator's log (a message's `note` besides
+ * OrchestraMessage's own): `from` the thread, `text` its title, `holder` who ("user" or "coordinator").
+ */
+export type OrchestraThreadNote = "resolved" | "reopened";
 
 /** When a thread was resolved, and by whom ("user" or "coordinator"). */
 export interface OrchestraResolved {
