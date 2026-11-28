@@ -721,18 +721,24 @@ impl<P: Fn(&[String], bool) -> String + Sync> lumo_local::Hooks for Island<'_, P
     /// the answer (views/chat.ts, Settings → Chat → Local models).
     fn made(&mut self, made: lumo_local::Made) {
         if !self.hushed {
-            let _ = self.app.emit(
-                "chat-tokens",
-                json!({
-                    "chat": self.chat.id(),
-                    "tokens": made.tokens,
-                    "secs": made.secs,
-                    "reasoning": made.reasoning,
-                    "promptTokens": made.prompt_tokens,
-                    "promptSecs": made.prompt_secs,
-                    "totalSecs": made.total_secs,
-                }),
-            );
+            let speed = json!({
+                "chat": self.chat.id(),
+                "tokens": made.tokens,
+                "secs": made.secs,
+                "reasoning": made.reasoning,
+                "promptTokens": made.prompt_tokens,
+                "promptSecs": made.prompt_secs,
+                "totalSecs": made.total_secs,
+            });
+            // A project's member: kept for its answer (orchestra.rs).
+            if crate::orchestra::is_member_chat(self.chat.id()) {
+                let mut kept = speed.clone();
+                if let Some(o) = kept.as_object_mut() {
+                    o.remove("chat");
+                }
+                crate::orchestra::made(self.chat.id(), &kept);
+            }
+            let _ = self.app.emit("chat-tokens", speed);
         }
     }
 

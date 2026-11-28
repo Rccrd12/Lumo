@@ -7,7 +7,7 @@
 // form (its icon, its models with no CLI but Claude Code to coordinate, its
 // folder) and the gear that opens a project's settings.
 
-import { beforeEach, test } from "node:test";
+import { beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { installFakeDom } from "./fakedom.mjs";
 import { calls, emit, internals, sent } from "./tauri.mjs";
@@ -481,6 +481,39 @@ test("the models' menus: grouped by provider, no CLI but Claude Code to coordina
   const chat = { ...State.settings, chatProvider: "anthropic" };
   assert.equal(resolvePick({ provider: "codex", model: "x", effort: "" }, chat).provider, "anthropic", "a CLI that can't coordinate is never the coordinator");
   assert.deepEqual(resolvePick({ provider: "codex", model: "x", effort: "high" }, chat, null, "thread"), { provider: "codex", model: "x", effort: "high" });
+});
+
+test("a member's dots say how long it has been thinking, as a chat's, and stop counting once hidden", async () => {
+  await flush();
+  const mode = State.mode;
+  State.mode = "expanded";
+  mock.timers.enable({ apis: ["setInterval", "Date"], now: 1_000_000 });
+  try {
+    item("t1").fire("click");
+    const label = () => $(".orc-now").querySelector(".typing-label").textContent;
+    emit("chat-activity", { chat: "orc-o1-t1", activity: { kind: "reasoning", detail: "" } });
+    assert.doesNotMatch(label(), /\d/, "no seconds in the first two");
+    mock.timers.tick(12_000);
+    assert.match(label(), / 12 s$/);
+    // Something else that is timed: its seconds start again.
+    emit("chat-activity", { chat: "orc-o1-t1", activity: { kind: "prompt", detail: "" } });
+    mock.timers.tick(3_000);
+    assert.match(label(), / 3 s$/);
+    // A tool: not timed, as in a chat.
+    emit("chat-activity", { chat: "orc-o1-t1", activity: { kind: "edit", detail: "summary.csv" } });
+    mock.timers.tick(5_000);
+    assert.doesNotMatch(label(), /\d s$/);
+    // The island hidden: the timer stops (0 % CPU).
+    emit("chat-activity", { chat: "orc-o1-t1", activity: { kind: "reasoning", detail: "" } });
+    State.mode = "hidden";
+    mock.timers.tick(4_000);
+    const before = label();
+    mock.timers.tick(10_000);
+    assert.equal(label(), before);
+  } finally {
+    mock.timers.reset();
+    State.mode = mode;
+  }
 });
 
 test("a member's answer streams in under its chat id; the next update has it whole", async () => {

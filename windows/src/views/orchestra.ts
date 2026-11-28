@@ -39,7 +39,7 @@ import { durationText } from "../core/chat-agents";
 import { Sound } from "../core/sound";
 import { State, type OrchestraPick } from "../core/state";
 import { language, t, tn } from "../i18n/i18n";
-import { activityLabel, bubble, compactMark, sentAgo, speedLine, speedText, typingDots } from "./chat-messages";
+import { THINKING, TIMED, activityLabel, activitySince, bubble, compactMark, sentAgo, speedLine, speedText, timedLabel, typingDots } from "./chat-messages";
 import type { ChatMessage, TokenSpeed } from "../core/state";
 import { withReplyFile, type ReplyFileKind } from "../core/file-names";
 import { MAX_COMMANDS, type RanCommand } from "../core/terminal";
@@ -352,6 +352,8 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
   /** Each member's answer as far as it is written, and what it is doing, by its chat id. */
   const live = new Map<string, string>();
   const acts = new Map<string, ChatActivity>();
+  /** When what each member's turn does now began (its label then), by its chat: the seconds next to its dots. */
+  const stepSince = new Map<string, { label: string; since: number }>();
   /** The messages between members opened by a click: they show only who from (or to) until then. */
   const openRelays = new Set<string>();
   /** The threads already looked at (or there when the orchestra opened): the others say "new". */
@@ -558,6 +560,51 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
   function stepText(m: OrchestraMember): string {
     const a = acts.get(m.chat) ?? m.activity;
     return a ? activityLabel(a) : t(S.thinking);
+  }
+
+  /** What `m` does now as it began: thinking until it says (a turn starts so). */
+  const stepOf = (m: OrchestraMember): ChatActivity => acts.get(m.chat) ?? m.activity ?? THINKING;
+
+  /**
+   * `stepText` with the seconds it has lasted, as a chat says it next to its
+   * dots ("Thinking… 12 s"), for what is timed (thinking, reasoning, reading
+   * the prompt, trying again). They start again when the label changes.
+   */
+  function timedStep(m: OrchestraMember, now = Date.now()): string {
+    const label = stepText(m);
+    const a = stepOf(m);
+    let at = stepSince.get(m.chat);
+    if (!at || at.label !== label) stepSince.set(m.chat, (at = { label, since: activitySince(a, now) }));
+    return timedLabel(label, pickOf(m).provider, a, at.since, now);
+  }
+
+  /**
+   * The seconds next to the dots of the member on screen move once a second
+   * while what it does is timed, as a chat's. The timer stops as soon as
+   * nothing timed is on screen, and while the island is hidden (0 % CPU);
+   * `sync` starts it again when the island shows.
+   */
+  let secondsTimer: ReturnType<typeof setInterval> | null = null;
+  function timedOnScreen(): OrchestraMember | null {
+    if (State.mode === "hidden" || !nowEl || !on() || page !== "project") return null;
+    const m = current();
+    return m && m.state === "working" && TIMED.has(stepOf(m).kind) ? m : null;
+  }
+  function tickSeconds() {
+    if (secondsTimer != null || !timedOnScreen()) return;
+    secondsTimer = setInterval(() => {
+      const m = timedOnScreen();
+      if (!m) {
+        clearInterval(secondsTimer!);
+        secondsTimer = null;
+        return;
+      }
+      const label = nowEl?.querySelector(".typing-label");
+      const said = timedStep(m);
+      if (label && label.textContent !== said) label.textContent = said;
+    }, 1000);
+    // Under Node (the tests), a member left working doesn't keep the process alive.
+    (secondsTimer as { unref?: () => void }).unref?.();
   }
 
   /** How long a thread took: from its first message to its last. */
@@ -829,10 +876,11 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
         writeLive(m, liveEl, text, false);
       }
       // The chat's dots and its light crossing the words, as in any chat.
-      nowEl = typingDots(stepText(m));
+      nowEl = typingDots(timedStep(m));
       nowEl.classList.add("orc-now");
       log.append(nowEl);
       drawLiveSpeed(m);
+      tickSeconds();
     } else {
       // Its answer just came whole: the ink goes on in its bubble, as in a chat.
       const lastAnswer = m.messages.filter((x) => x.kind === "assistant").at(-1);
@@ -1382,6 +1430,7 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
       reading = null;
       live.clear();
       acts.clear();
+      stepSince.clear();
       remember("");
     }
     Sound.play("pop");
@@ -1497,6 +1546,7 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
       selected = COORDINATOR;
       live.clear();
       acts.clear();
+      stepSince.clear();
       reading = null;
       error = "";
       seen.clear();
@@ -1523,7 +1573,10 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
           }
           turnExtras.delete(m.chat);
         } else if (extras && m.state !== "working") turnExtras.delete(m.chat);
-        if (m.state !== "working") acts.delete(m.chat);
+        if (m.state !== "working") {
+          acts.delete(m.chat);
+          stepSince.delete(m.chat);
+        }
       }
     }
     // Its work ended while the island was closed: the closed island says it is finished until it is opened.
@@ -1624,6 +1677,8 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
       host = body;
       placeClasses();
       if (!on()) return;
+      // The island shows again: the seconds next to the dots go on.
+      tickSeconds();
       if (askedOnIsland && State.mode === "expanded" && State.view === "prompt") {
         const id = askedOnIsland;
         askedOnIsland = "";
@@ -1771,10 +1826,13 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
       const m = snap ? memberByChat(snap, chat) : undefined;
       if (!m) return false;
       if (activity) acts.set(chat, activity);
+      // Its seconds start again from now when what it does changes, on screen or not.
+      const said = timedStep(m);
       if (!on()) return true;
       drawRail();
       const label = nowEl?.querySelector(".typing-label");
-      if (label && m.id === selected) label.textContent = stepText(m);
+      if (label && m.id === selected) label.textContent = said;
+      tickSeconds();
       return true;
     },
     placeholder() {
