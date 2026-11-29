@@ -89,6 +89,22 @@ test("The agy chat's usage menu: the context, then the quotas agy's status line 
   assert.equal(agyContextLine(on(), seen("c1", 250_000), "c1", 1_000_000, null, NOW).rows.length, 0);
 });
 
+test("A new agy chat, before agy has answered in it: the ring is the quotas, so Refresh is there too", async () => {
+  const { antigravityPlanOfStatusLine } = await import("../src/core/plan.ts");
+  const plan = antigravityPlanOfStatusLine(QUOTA, NOW - 12 * 60_000);
+  const line = agyContextLine(on({ agyQuotaBackground: true }), undefined, "c1", 1_000_000, plan, NOW);
+  assert.equal(line.rows.length, 2);
+  assert.ok(!line.contextBar);
+  assert.equal(line.note, undefined);
+  assert.ok(line.pct != null && line.pct < 5, String(line.pct));
+  // Another chat's context, or no window known: the quotas still.
+  assert.equal(agyContextLine(on(), seen("c2", 10), "c1", 1_000_000, plan, NOW).rows.length, 2);
+  assert.ok(agyContextLine(on(), undefined, "c1", 1_000_000, plan, NOW).note.includes("terminal"));
+  // No quotas, or the option off: no ring.
+  assert.equal(agyContextLine(on(), undefined, "c1", 1_000_000, null, NOW), null);
+  assert.equal(agyContextLine({ ...DEFAULT_SETTINGS, chatProvider: "antigravity-cli" }, undefined, "c1", 1_000_000, plan, NOW), null);
+});
+
 test("agy's quotas from its status line are kept, and come back after a restart", async () => {
   const { keepAgyQuota, restoreAgyQuota } = await import("../src/views/usage.ts");
   const { State } = await import("../src/core/state.ts");

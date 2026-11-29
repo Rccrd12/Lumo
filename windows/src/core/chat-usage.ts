@@ -238,9 +238,10 @@ export function antigravityLine(plan: AntigravityPlanUsage | null, now: number):
  * Antigravity CLI over ACP: its quotas are agy's /usage, which only runs
  * headless (antigravity_plan.rs, off while Google's terms don't allow it), so
  * the ring is how full the chat is, about, from agy's answers and its model's
- * window (`window`); null until agy has answered in this chat. Under the
- * context, the quotas agy's status line last brought (`plan`, when Lumo's
- * relay is in), with how old they are.
+ * window (`window`). Under the context, the quotas agy's status line last
+ * brought (`plan`, when Lumo's relay is in), with how old they are. Until agy
+ * has answered in this chat (a new one), the ring is those quotas; null
+ * without them.
  */
 export function agyContextLine(
   settings: Settings,
@@ -251,17 +252,18 @@ export function agyContextLine(
   now = Date.now(),
 ): UsageLine | null {
   if (!settings.chatShowUsage) return null;
-  const c = seen?.context;
-  if (!seen || !c || c.chat !== chatId || !isNum(c.used)) return null;
-  const total = isNum(c.total) && c.total > 0 ? c.total : window ?? 0;
-  if (total <= 0) return null;
-  const provider = "antigravity-cli";
-  const line = contextLine({ ...seen, provider, context: { ...c, total, estimate: true } }, provider, chatId);
-  if (!line) return null;
-  if (!plan || plan.buckets.length === 0) return { ...line, rows: [], contextBar: true };
-  const quota = antigravityLine(plan, now);
+  const quota = plan && plan.buckets.length > 0 ? antigravityLine(plan, now) : null;
   // Refreshed by opening agy in the background: nothing for the user to do.
-  const note = settings.agyQuotaBackground ? undefined : t("They update when you open agy in a terminal.");
+  const note = quota && !settings.agyQuotaBackground ? t("They update when you open agy in a terminal.") : undefined;
+  const c = seen?.context;
+  const total = c && isNum(c.total) && c.total > 0 ? c.total : window ?? 0;
+  const provider = "antigravity-cli";
+  const line = seen && c && c.chat === chatId && isNum(c.used) && total > 0
+    ? contextLine({ ...seen, provider, context: { ...c, total, estimate: true } }, provider, chatId)
+    : null;
+  // Before agy has answered in this chat (a new one): the ring is the quotas, when there are any.
+  if (!line) return quota ? { ...quota, note } : null;
+  if (!quota) return { ...line, rows: [], contextBar: true };
   return { ...line, title: quota.title, rows: quota.rows, contextBar: true, note };
 }
 
