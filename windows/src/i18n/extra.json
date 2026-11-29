@@ -7349,17 +7349,17 @@
    "id": "Segarkan dengan membuka agy di latar belakang",
    "it": "Aggiorna aprendo agy in background"
   },
-  "While the island shows the quotas and they are more than 10 minutes old, Lumo opens agy in a hidden window, sends it nothing and closes it once the quotas have come. Google sees agy opening with your account, as when you open it.": {
-   "zh-Hans": "当灵动岛显示配额且配额已超过 10 分钟时，Lumo 会在隐藏窗口中打开 agy，不发送任何内容，收到配额后即关闭。Google 看到的是 agy 用你的账号打开，就像你自己打开一样。",
-   "hi": "जब आइलैंड कोटा दिखा रहा हो और वे 10 मिनट से पुराने हों, Lumo agy को एक छिपी विंडो में खोलता है, उसे कुछ नहीं भेजता और कोटा आते ही बंद कर देता है। Google को agy आपके खाते से खुलता दिखता है, जैसे जब आप उसे खोलते हैं।",
-   "es": "Mientras la isla muestra las cuotas y tienen más de 10 minutos, Lumo abre agy en una ventana oculta, no le envía nada y lo cierra en cuanto llegan las cuotas. Google ve agy abriéndose con tu cuenta, como cuando lo abres tú.",
-   "ar": "عندما تعرض الجزيرة الحصص ويمرّ عليها أكثر من 10 دقائق، يفتح Lumo agy في نافذة مخفية، ولا يرسل إليه شيئًا، ويغلقه فور وصول الحصص. ترى Google أن agy يُفتح بحسابك، كما لو فتحته بنفسك.",
-   "fr": "Tant que l'île affiche les quotas et qu'ils datent de plus de 10 minutes, Lumo ouvre agy dans une fenêtre cachée, ne lui envoie rien et le ferme dès que les quotas sont arrivés. Google voit agy s'ouvrir avec votre compte, comme quand vous l'ouvrez.",
-   "bn": "আইল্যান্ড কোটা দেখালে এবং সেগুলো ১০ মিনিটের বেশি পুরোনো হলে, Lumo একটি লুকানো উইন্ডোতে agy খোলে, তাকে কিছু পাঠায় না এবং কোটা এলেই বন্ধ করে। Google দেখে agy আপনার অ্যাকাউন্টে খুলছে, আপনি খুললে যেমন হয়।",
-   "pt-BR": "Enquanto a ilha mostra as cotas e elas têm mais de 10 minutos, o Lumo abre o agy numa janela oculta, não envia nada a ele e o fecha assim que as cotas chegam. O Google vê o agy sendo aberto com sua conta, como quando você o abre.",
-   "ru": "Пока остров показывает квоты и им больше 10 минут, Lumo открывает agy в скрытом окне, ничего ему не отправляет и закрывает, как только приходят квоты. Google видит, что agy открывается с вашим аккаунтом, как когда вы открываете его сами.",
-   "id": "Saat pulau menampilkan kuota dan usianya lebih dari 10 menit, Lumo membuka agy di jendela tersembunyi, tidak mengirim apa pun, lalu menutupnya begitu kuota datang. Google melihat agy dibuka dengan akunmu, sama seperti saat kamu membukanya.",
-   "it": "Mentre l'isola mostra le quote e hanno più di 10 minuti, Lumo apre agy in una finestra nascosta, non gli manda niente e lo chiude appena arrivano le quote. Google vede agy aprirsi con il tuo account, come quando lo apri tu."
+  "Lumo opens agy in a hidden window to read the quotas once, then again only after agy has answered you in Lumo's chat, at most every 10 minutes. It sends agy nothing and closes it once the quotas have come. Google sees agy opening with your account, as when you open it.": {
+   "zh-Hans": "Lumo 会在隐藏窗口中打开 agy 读取一次配额，之后只有在 agy 于 Lumo 的聊天中回复你之后才会再次打开，且最多每 10 分钟一次。它不会向 agy 发送任何内容，收到配额后即关闭。Google 看到的是 agy 用你的账号打开，就像你自己打开一样。",
+   "hi": "Lumo कोटा पढ़ने के लिए agy को एक बार छिपी विंडो में खोलता है, फिर दोबारा तभी जब agy ने Lumo की चैट में आपको जवाब दिया हो, अधिकतम हर 10 मिनट में एक बार। यह agy को कुछ नहीं भेजता और कोटा आते ही उसे बंद कर देता है। Google को agy आपके खाते से खुलता दिखता है, जैसे जब आप उसे खोलते हैं।",
+   "es": "Lumo abre agy en una ventana oculta para leer las cuotas una vez, y de nuevo solo después de que agy te haya respondido en el chat de Lumo, como mucho cada 10 minutos. No le envía nada y lo cierra en cuanto llegan las cuotas. Google ve agy abriéndose con tu cuenta, como cuando lo abres tú.",
+   "ar": "يفتح Lumo ‏agy في نافذة مخفية لقراءة الحصص مرة واحدة، ثم مرة أخرى فقط بعد أن يجيبك agy في دردشة Lumo، مرة كل 10 دقائق على الأكثر. لا يرسل إليه شيئًا ويغلقه فور وصول الحصص. ترى Google أن agy يُفتح بحسابك، كما لو فتحته بنفسك.",
+   "fr": "Lumo ouvre agy dans une fenêtre cachée pour lire les quotas une fois, puis à nouveau seulement après qu'agy vous a répondu dans le chat de Lumo, au plus toutes les 10 minutes. Il ne lui envoie rien et le ferme dès que les quotas sont arrivés. Google voit agy s'ouvrir avec votre compte, comme quand vous l'ouvrez.",
+   "bn": "Lumo কোটা পড়তে একবার একটি লুকানো উইন্ডোতে agy খোলে, তারপর আবার কেবল তখনই যখন agy Lumo-র চ্যাটে আপনাকে উত্তর দিয়েছে, বড়জোর প্রতি ১০ মিনিটে একবার। এটি agy-কে কিছু পাঠায় না এবং কোটা এলেই বন্ধ করে। Google দেখে agy আপনার অ্যাকাউন্টে খুলছে, আপনি খুললে যেমন হয়।",
+   "pt-BR": "O Lumo abre o agy numa janela oculta para ler as cotas uma vez, e de novo só depois que o agy tiver respondido a você no chat do Lumo, no máximo a cada 10 minutos. Não envia nada a ele e o fecha assim que as cotas chegam. O Google vê o agy sendo aberto com sua conta, como quando você o abre.",
+   "ru": "Lumo открывает agy в скрытом окне, чтобы один раз прочитать квоты, и снова — только после того, как agy ответил вам в чате Lumo, не чаще раза в 10 минут. Он ничего не отправляет agy и закрывает его, как только приходят квоты. Google видит, что agy открывается с вашим аккаунтом, как когда вы открываете его сами.",
+   "id": "Lumo membuka agy di jendela tersembunyi untuk membaca kuota sekali, lalu lagi hanya setelah agy menjawabmu di chat Lumo, paling sering setiap 10 menit. Lumo tidak mengirim apa pun ke agy dan menutupnya begitu kuota datang. Google melihat agy dibuka dengan akunmu, sama seperti saat kamu membukanya.",
+   "it": "Lumo apre agy in una finestra nascosta per leggere le quote una volta, poi di nuovo solo dopo che agy ti ha risposto nella chat di Lumo, al massimo ogni 10 minuti. Non gli manda niente e lo chiude appena arrivano le quote. Google vede agy aprirsi con il tuo account, come quando lo apri tu."
   },
   "Opening and closing": {
    "zh-Hans": "打开与关闭",

@@ -250,8 +250,20 @@ export function refreshCodexPlanUsage(force = false): void {
 // ── Antigravity CLI numbers ───────────────────────────────────────────────────
 
 const AGY_STORE_KEY = "lumo.agyPlanUsage";
-/** How old agy's quotas may be before a hidden agy is opened for them again. */
+/** The least time between two openings of a hidden agy, whatever asks for it. */
 const AGY_OPEN_EVERY_MS = 10 * 60_000;
+/** When agy last answered in Lumo's chat, which its status line doesn't see (over ACP). */
+let agyUsedAt = 0;
+/** When a hidden agy was last opened for the quotas. */
+let agyOpenedAt = 0;
+
+/**
+ * agy answered in Lumo's chat: some of its quota went, which only a new look
+ * at agy's status line shows (openAgyForQuota).
+ */
+export function agyQuotaUsed(now = Date.now()): void {
+  agyUsedAt = now;
+}
 
 /**
  * agy's quotas from its status line (lumo-hook --statusline agy): kept, so
@@ -323,15 +335,27 @@ export function refreshAntigravityPlanUsage(force = false): void {
 }
 
 /**
+ * Whether a hidden agy is opened for the quotas now, without the card's
+ * Refresh: only when none are known yet, or when agy answered in Lumo's chat
+ * since they came (its status line doesn't see that), and never twice within
+ * 10 minutes. Nothing else changes them: agy in a terminal brings its own,
+ * and a window that resets is shown reset by itself (core/plan.ts effectivePct).
+ */
+export function agyOpenWanted(u: AntigravityPlanUsage | null, usedAt: number, openedAt: number, now = Date.now()): boolean {
+  if (now - openedAt < AGY_OPEN_EVERY_MS) return false;
+  return !u || usedAt > u.updatedAt;
+}
+
+/**
  * With the status line: agy opened in a hidden console for its quotas
  * (agy_status_line.rs), only with Refresh by opening agy in the background
- * on, when they are older than 10 minutes or at once (the card's Refresh).
+ * on, when agyOpenWanted says so or at once (the card's Refresh).
  */
 function openAgyForQuota(force: boolean): void {
   const s = State.settings;
   if (!s.agyQuotaBackground || !s.agyPlanRelayInstalled || antigravityInFlight || State.paused) return;
-  const u = State.antigravityPlanUsage;
-  if (!force && u && Date.now() - u.updatedAt < AGY_OPEN_EVERY_MS) return;
+  if (!force && !agyOpenWanted(State.antigravityPlanUsage, agyUsedAt, agyOpenedAt)) return;
+  agyOpenedAt = Date.now();
   antigravityInFlight = true;
   const started = Date.now();
   if (force) {

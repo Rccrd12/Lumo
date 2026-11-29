@@ -674,9 +674,11 @@ the details and the reset times. All are off by default; turn them on in
   shows the last ones with their age, kept across restarts, and **Open agy**
   opens agy in a window of its own. **Refresh by opening agy in the
   background** (off by default, your choice) has Lumo open agy in a hidden
-  console window while the island shows the quotas and they are more than 10
-  minutes old, or on the card's **Refresh**: it sends agy nothing and closes
-  it once the quotas have come (20 s at most, never while paused). Google then
+  console window when the island shows the quotas and none are known yet, then
+  again only after agy has answered you in Lumo's chat (which its status line
+  doesn't see), never twice within 10 minutes, or on the card's **Refresh**: it
+  sends agy nothing and closes it once the quotas have come (20 s at most,
+  never while paused). A window that resets shows reset by itself. Google then
   sees agy open with your account, as when you open it. The agy chat's usage
   menu shows the same quotas under the context. Lumo makes no network call of
   its own and reads no credential.

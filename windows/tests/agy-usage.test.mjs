@@ -110,3 +110,17 @@ test("agy's quotas from its status line are kept, and come back after a restart"
   setAgyHeadless(false);
   window.localStorage = before;
 });
+
+test("A hidden agy is opened once, then only after agy answered in Lumo's chat, never twice in 10 minutes", async () => {
+  const { agyOpenWanted } = await import("../src/views/usage.ts");
+  const MIN = 60_000;
+  const u = { updatedAt: NOW - 30 * MIN, buckets: [] };
+  // Nothing known yet: once.
+  assert.equal(agyOpenWanted(null, 0, 0, NOW), true);
+  // Known, and agy not used since: not again, however old.
+  assert.equal(agyOpenWanted(u, 0, NOW - 60 * MIN, NOW), false);
+  // agy answered in the chat since: again…
+  assert.equal(agyOpenWanted(u, NOW - 5 * MIN, NOW - 60 * MIN, NOW), true);
+  // …but not within 10 minutes of the last opening.
+  assert.equal(agyOpenWanted(u, NOW - 1 * MIN, NOW - 5 * MIN, NOW), false);
+});

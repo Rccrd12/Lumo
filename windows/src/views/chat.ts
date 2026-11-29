@@ -102,7 +102,7 @@ import { messageScope, nextMessage } from "../core/checklists";
 import { withReplyFile } from "../core/file-names";
 import { setFileLinkHost } from "./file-links";
 import { addChatFile, chatCopies, chatFiles, dropChatFiles, inboxCopies, isProjectChat, keptCopies, moveChatPaths, noteSentCopies, filesByKind, removeChatFile, rewindChatFiles, samePath, withdrawAttached, type ChatFile } from "../core/chat-files";
-import { refreshAntigravityPlanUsage, refreshClaudePlanOnline } from "./usage";
+import { agyQuotaUsed, refreshAntigravityPlanUsage, refreshClaudePlanOnline } from "./usage";
 import { agyHeadless } from "../core/terms";
 import { OPENROUTER_STALE_MS, USAGE_TEXT, agyContextLine, usageLine, type ChatUsage, type SeenUsage, type UsageLine } from "../core/chat-usage";
 import { PREVIEW_STRINGS, SCREEN_STRINGS, withSelection, emptyScreen, filePreview, itemPreview, keepShots, afterSent, autoShare, folderPicks, foldersByThemselves, nextScreen, noImagesReason, screenItems, screenLabel, screenPayload, seesImages, short, screenWaits, shotPaths, tabPicks, tabsByThemselves, windowPicks, withFolders, withTabs, withWindows, withoutItem, type ExplorerPeek, type PickEntry, type PendingScreen, type PreviewBlock, type ScreenItem } from "../core/screen";
@@ -4747,6 +4747,7 @@ export function buildPrompt(
       }
       askOpenRouter(true);
       // An answer from agy used some of its quota: asked again (at most once a minute).
+      if (run.provider === "antigravity-cli") agyQuotaUsed();
       if (antigravityUsage()) refreshAntigravityPlanUsage();
       outcome = reply.stopped ? null : "finished";
       // Answered while another chat was on screen: Past chats say so until it is opened.

@@ -183,7 +183,7 @@ export const PLAN_SETTINGS_TEXT = {
   get antigravity() { return t("Shows your Antigravity CLI quotas (5-hour and weekly) in the island's header, asked from agy as its /usage does; nothing is installed. agy must be signed in with your Google account."); },
   get antigravityStatusLine() { return t("Shows your Antigravity CLI quotas (5-hour and weekly) in the island's header, from agy's status line when you open agy in a terminal. Adds a status line to ~/.gemini/antigravity-cli/settings.json; one you already have stays visible."); },
   get agyBackground() { return t("Refresh by opening agy in the background"); },
-  get agyBackgroundHint() { return t("While the island shows the quotas and they are more than 10 minutes old, Lumo opens agy in a hidden window, sends it nothing and closes it once the quotas have come. Google sees agy opening with your account, as when you open it."); },
+  get agyBackgroundHint() { return t("Lumo opens agy in a hidden window to read the quotas once, then again only after agy has answered you in Lumo's chat, at most every 10 minutes. It sends agy nothing and closes it once the quotas have come. Google sees agy opening with your account, as when you open it."); },
 };
 
 /** Codex's or agy's switch: on by itself once the agent is added, until turned off here. */
