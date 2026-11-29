@@ -1668,7 +1668,7 @@ Lumo stops you from changing a file another thread is changing right now, and sa
 
 /// When the coordinator reads a file itself (orchestra_reads.rs), and when a thread does.
 const READS_WORDS: &str = "You can read the project's files yourself, read-only: list_files, read_file and search_files reach the threads' shared folder, \
-the project's folder and repositories, the files the threads shared and the files the user attached in your chat (pictures too). \
+the folder and repositories of the project when it has them, the files the threads shared and the files the user attached in your chat (pictures too). \
 Read yourself for a quick look or a quick answer: what a thread made or wrote, whether a result is there, what a file or a picture says, to give a thread the right files. \
 Never say you can't see a file of the project: look. \
 A thread does the rest: reviewing or testing something, running or changing anything, work across many files, or reading that would fill your conversation; \
