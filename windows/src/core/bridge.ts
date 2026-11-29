@@ -317,6 +317,8 @@ export const Bridge = {
   antigravityPlanUsage: () => call<unknown>("antigravity_plan_usage"),
   /** Lumo runs agy headless with the user's Google sign-in (antigravity_cli.rs HEADLESS_WITH_ACCOUNT). */
   antigravityHeadless: () => call<boolean>("antigravity_headless"),
+  /** Lumo may read Claude Code's sign-in to ask Anthropic for the plan's usage (plan_usage.rs READ_CLAUDE_TOKEN). */
+  claudeTokenAllowed: () => call<boolean>("claude_token_allowed"),
   /** The Claude plan's usage from Anthropic, as the status line's `rate_limits` (plan_usage.rs). Throws why it could not. */
   planUsageFetch: () => callOrThrow<unknown>("plan_usage_fetch"),
 

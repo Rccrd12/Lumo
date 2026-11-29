@@ -14,7 +14,7 @@
 // compact island stays on screen until it ends.
 
 import { Bridge, onEvent, type LiveHelperActivity } from "../core/bridge";
-import { liveHelperOf } from "../core/antigravity-terms";
+import { liveHelperOf } from "../core/terms";
 import { chatTitle, newChatId, saveChat } from "../core/chats";
 import { State } from "../core/state";
 import type { BotStateName } from "../core/layout";
@@ -46,7 +46,7 @@ export function helperName(id: string): string {
 export function liveHelperSpeaker(): string {
   const s = State.settings;
   const provider = liveHelperOf(s.liveHelper) === "antigravity-cli" ? "antigravity-cli" : "claude-code";
-  // Claude Code in agy's place (antigravity-terms.ts): on its own choice of model.
+  // Claude Code in agy's place (terms.ts): on its own choice of model.
   const model = provider === s.liveHelper ? s.liveHelperModel || "default" : "default";
   return speakerName(provider, helperName(s.liveHelper), model);
 }

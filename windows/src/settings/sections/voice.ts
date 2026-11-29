@@ -2,7 +2,7 @@
 // voice, whether it may look at the screen, and who takes what it can't do.
 
 import { Bridge, type ModelInfo, type ShortcutsReport } from "../../core/bridge";
-import { agyHeadless, liveHelperOf } from "../../core/antigravity-terms";
+import { agyHeadless, liveHelperOf } from "../../core/terms";
 import { effortFor, effortsFor, providerDef } from "../../core/providers";
 import { SHORTCUTS, displayKeys, effective } from "../../core/shortcuts";
 import { h, clear } from "../../views/dom";
@@ -120,7 +120,7 @@ export function voiceSection(
       }),
     ),
     setting(t(VOICE_SETTINGS.helper), t(VOICE_SETTINGS.helperHint),
-      // Antigravity CLI only while Lumo may run it headless (core/antigravity-terms.ts).
+      // Antigravity CLI only while Lumo may run it headless (core/terms.ts).
       select(agyHeadless() ? [["claude-code", "Claude Code"], ["antigravity-cli", "Antigravity CLI"]] : [["claude-code", "Claude Code"]], helperId(), (v) => {
         settings.liveHelper = v;
         // Each helper has its own models: the new one starts on its own choice.

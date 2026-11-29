@@ -16,7 +16,7 @@ installFakeDom();
 const { buildPrompt } = await import("../src/views/chat.ts");
 const { DEFAULT_SETTINGS, State } = await import("../src/core/state.ts");
 const { resolvePick, orchestraAllowed } = await import("../src/core/orchestra-picks.ts");
-const { setAgyHeadless } = await import("../src/core/antigravity-terms.ts");
+const { setAgyHeadless } = await import("../src/core/terms.ts");
 
 /** What the mocked Rust side answers, by command. */
 let answers;
@@ -479,7 +479,7 @@ test("the models' menus: grouped by provider, no CLI but Claude Code to coordina
   // The pure rules.
   assert.ok(orchestraAllowed("claude-code") && !orchestraAllowed("copilot-cli") && !orchestraAllowed("codex") && orchestraAllowed("ollama"));
   assert.ok(orchestraAllowed("codex", "thread") && orchestraAllowed("cursor-cli", "thread"));
-  // Antigravity CLI only while Lumo may run it on its own with the Google sign-in (core/antigravity-terms.ts).
+  // Antigravity CLI only while Lumo may run it on its own with the Google sign-in (core/terms.ts).
   assert.ok(!orchestraAllowed("antigravity-cli", "thread"));
   setAgyHeadless(true);
   assert.ok(orchestraAllowed("antigravity-cli", "thread"));

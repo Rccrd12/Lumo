@@ -7,7 +7,7 @@
 
 import { isCliProvider, modelFor, providerDef, visibleProviders, type ProviderDef } from "./providers";
 import { prettyModel } from "./model-names";
-import { agyHeadless } from "./antigravity-terms";
+import { agyHeadless } from "./terms";
 import type { OrchestraPick, Settings } from "./state";
 
 export type OrchestraRole = "coordinator" | "thread";
@@ -18,7 +18,7 @@ export const ORCHESTRA_ACCENT = "#F2D38E";
 /**
  * Whether provider `id` may take `role`: any for a thread; for the coordinator
  * no CLI but Claude Code. Never Antigravity CLI while Lumo may not run it on
- * its own with the user's Google sign-in (core/antigravity-terms.ts): the
+ * its own with the user's Google sign-in (core/terms.ts): the
  * coordinator writes to the threads, not the user.
  */
 export function orchestraAllowed(id: string, role: OrchestraRole = "coordinator"): boolean {

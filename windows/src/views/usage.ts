@@ -9,7 +9,7 @@
 // mode or the focused pill changes.
 
 import { Bridge } from "../core/bridge";
-import { agyHeadless } from "../core/antigravity-terms";
+import { agyHeadless, askAnthropicOn } from "../core/terms";
 import {
   agentPlanOn, mergeWindow, parseClaudePlan, PLAN_AGENT, PLAN_TEXT, claudeSubtitle, codexIsStale, codexResetsLabel, codexSubtitle, dominantPct,
   effectivePct, parseCodexPlan, pillLabel, planColor, resetLabel, parseAntigravityPlan, antigravityGroupName,
@@ -129,7 +129,7 @@ let claudeRefresh: { busy: boolean; error: string | null } = { busy: false, erro
  * card's Refresh).
  */
 export function refreshClaudePlanOnline(force = false): void {
-  if (!State.settings.planUsageOnline || State.paused || onlineInFlight) return;
+  if (!askAnthropicOn(State.settings) || State.paused || onlineInFlight) return;
   if (!force && Date.now() - onlineAt < onlineEvery()) return;
   onlineInFlight = true;
   onlineAt = Date.now();
@@ -159,7 +159,7 @@ let pollEvery = 0;
 /** While the island is open, the numbers are asked again every 3 minutes (as Energy says); never while it is shut. */
 export function startPlanUsagePolling(): void {
   State.subscribe(() => {
-    const want = State.mode === "expanded" && State.settings.planUsageOnline && !State.paused;
+    const want = State.mode === "expanded" && askAnthropicOn(State.settings) && !State.paused;
     const every = onlineEvery();
     if (want && (pollTimer == null || every !== pollEvery)) {
       if (pollTimer == null) refreshClaudePlanOnline();
@@ -369,7 +369,7 @@ export class PlanCard {
   sync(now = Date.now()) {
     const kind = State.planDetail;
     const u = usageOf(kind);
-    const key = `${language()}|${kind}|${JSON.stringify(u)}|${JSON.stringify(codexRefresh)}|${JSON.stringify(antigravityRefresh)}|${JSON.stringify(claudeRefresh)}|${State.settings.planUsageOnline}|${Math.floor(now / 30_000)}`;
+    const key = `${language()}|${kind}|${JSON.stringify(u)}|${JSON.stringify(codexRefresh)}|${JSON.stringify(antigravityRefresh)}|${JSON.stringify(claudeRefresh)}|${askAnthropicOn(State.settings)}|${Math.floor(now / 30_000)}`;
     if (key === this.key) return;
     // The redraw every 30 s keeps the limits where they were scrolled to.
     const kept = this.el.querySelector<HTMLElement>(".plan-rows")?.scrollTop ?? 0;
@@ -397,7 +397,7 @@ export class PlanCard {
       ),
     );
     // Asked of Anthropic when turned on in Settings: Refresh asks at once.
-    if (State.settings.planUsageOnline) {
+    if (askAnthropicOn(State.settings)) {
       const busy = claudeRefresh.busy;
       const refresh = h("button", {
         class: busy ? "tool-action busy" : "tool-action",

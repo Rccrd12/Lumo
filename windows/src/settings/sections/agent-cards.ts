@@ -5,7 +5,7 @@
 // own config still shows the exact change first, with a backup, and waits for
 // a click (claude.ts reviewChange, agents.ts reviewAgentHooks).
 
-import { agyHeadless } from "../../core/antigravity-terms";
+import { agyHeadless, claudeToken } from "../../core/terms";
 import { Bridge, type AgentHookStatus, type CliInfo, type HookStatus } from "../../core/bridge";
 import { clear, h, svg } from "../../views/dom";
 import { ICONS } from "../../views/icons";
@@ -215,7 +215,8 @@ export function claudeCard(status: HookStatus): HTMLElement {
         signInRow(CLAUDE, CARD_TEXT.claudeSignInHint, installed),
         sessions,
         setting(t(CARD_TEXT.planUsage), PLAN_SETTINGS_TEXT.claude, plan),
-        setting(t(CARD_TEXT.askAnthropic), t(CARD_TEXT.askAnthropicHint), ask),
+        // Reads Claude Code's sign-in: only while Anthropic's terms allow it (plan_usage.rs READ_CLAUDE_TOKEN).
+        claudeToken() ? setting(t(CARD_TEXT.askAnthropic), t(CARD_TEXT.askAnthropicHint), ask) : null,
       ),
       ...(status.hookReady ? [] : [h("div", { class: "notice warn", text: t(CARD_TEXT.noRelay) })]),
       details("claude",

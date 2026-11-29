@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { CLAUDE_CODE_DEFAULT, lumoCommand, slashCommands, slashMatches, slashQuery, toolAsk, toolCommand } from "../src/core/slash.ts";
 import { setLocalCaps } from "../src/core/providers.ts";
-import { setAgyHeadless } from "../src/core/antigravity-terms.ts";
+import { setAgyHeadless } from "../src/core/terms.ts";
 
 const names = (list) => list.map((c) => c.name);
 

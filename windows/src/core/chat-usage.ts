@@ -13,6 +13,7 @@
 //   context is, read off each answer's own token count, next to those.
 // - The model servers: how full the chat's context is.
 
+import { claudeToken } from "./terms";
 import {
   PLAN_TEXT, ageLabel, antigravityGroupName, dominantPct, effectivePct, planColor, resetLabel,
   type AntigravityPlanUsage, type PlanUsage, type PlanWindow,
@@ -178,7 +179,7 @@ function planLine(settings: Settings, plan: PlanUsage | null, now: number): Usag
     color: planColor(pct),
     pct,
     rows,
-    ...(noFigure && !settings.planUsageOnline ? { note: USAGE_TEXT.askAnthropic } : {}),
+    ...(noFigure && claudeToken() && !settings.planUsageOnline ? { note: USAGE_TEXT.askAnthropic } : {}),
   };
 }
 

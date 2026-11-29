@@ -16,7 +16,7 @@ import { Recap } from "./recap/recap";
 import { onLanguageChange, resolveLanguage, setLanguage, systemLanguages, t } from "./i18n/i18n";
 import { COMPUTER_TEXT } from "./core/computer";
 import { compactNotice } from "./core/compact";
-import { loadAgyHeadless } from "./core/antigravity-terms";
+import { loadTerms } from "./core/terms";
 import type { ComputerState } from "./core/computer-use";
 import { CHECK_DELAY_MS, NOTICE_MS as UPDATE_NOTICE_MS, checkOnOpen } from "./core/update-check";
 
@@ -36,7 +36,7 @@ async function main() {
   const island = new Island(root);
 
   const boot = await Bridge.boot();
-  await loadAgyHeadless();
+  await loadTerms();
   if (boot) {
     State.settings = { ...State.settings, ...boot.settings };
     State.onBattery = boot.onBattery === true;

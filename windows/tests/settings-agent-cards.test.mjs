@@ -10,6 +10,7 @@ import { calls, internals, sent } from "./tauri.mjs";
 
 installFakeDom();
 const { antigravityCard, claudeCard } = await import("../src/settings/sections/agent-cards.ts");
+const { setClaudeToken } = await import("../src/core/terms.ts");
 
 let answers;
 const plainInvoke = internals.invoke;
@@ -40,7 +41,11 @@ test("Claude Code: installed with its version, sign-in, sessions and plan in one
   await flush();
   assert.deepEqual(sent("cli_info"), [{ provider: "claude-code" }]);
   assert.equal(card.find(".agent-card-state")[0].textContent, "All connected");
-  assert.deepEqual(labels(card).slice(0, 5), ["Installed on this PC", "Sign-in", "Terminal sessions in the island", "Plan usage", "Ask Anthropic"]);
+  // Ask Anthropic reads Claude Code's sign-in: hidden while Lumo may not (core/terms.ts).
+  assert.deepEqual(labels(card).slice(0, 5), ["Installed on this PC", "Sign-in", "Terminal sessions in the island", "Plan usage", "Program"]);
+  setClaudeToken(true);
+  assert.deepEqual(labels(claudeCard({ ...STATUS })).slice(0, 5), ["Installed on this PC", "Sign-in", "Terminal sessions in the island", "Plan usage", "Ask Anthropic"]);
+  setClaudeToken(false);
   assert.equal(row(card, "Installed on this PC").find(".setting-hint")[0].textContent, "Version 2.1.3");
   assert.equal(row(card, "Installed on this PC").find(".agent-card-check").length, 1);
   // The paths are under Technical details.
