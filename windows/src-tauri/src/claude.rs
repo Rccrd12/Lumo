@@ -181,14 +181,14 @@ fn with_user_tools(mut body: Value, tools: &[(String, String, Value)]) -> Value 
 }
 
 /// A tool_result block: the text, with a picture before it when the tool
-/// gave one (browser_screenshot).
+/// gave one (browser_screenshot, PNG; the coordinator's read_file, any of the four types).
 fn tool_result(id: &str, text: String, failed: bool, image: Option<String>) -> Value {
     match image {
         Some(png) if png.len() as u64 <= MAX_IMAGE_BYTES * 4 / 3 => json!({
             "type": "tool_result",
             "tool_use_id": id,
             "content": [
-                { "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": png } },
+                { "type": "image", "source": { "type": "base64", "media_type": lumo_local::guard::picture_mime(&png), "data": png } },
                 { "type": "text", "text": text },
             ],
             "is_error": failed,
@@ -230,6 +230,8 @@ fn tool_activity(name: &str, input: &Value) -> crate::claude_code::Activity {
         crate::github_tools::activity(name, input)
     } else if crate::browser::NAMES.contains(&name) {
         crate::browser::activity(input)
+    } else if crate::orchestra_reads::NAMES.contains(&name) {
+        crate::orchestra_reads::activity(name, input)
     } else {
         crate::claude_code::Activity::new("tool", crate::claude_code::pretty_tool(name))
     }

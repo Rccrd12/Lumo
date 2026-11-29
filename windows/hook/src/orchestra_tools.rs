@@ -180,10 +180,53 @@ pub fn thread_tools() -> Vec<Value> {
     ]
 }
 
+/// The coordinator's reading (the app's orchestra_reads.rs): it changes,
+/// runs and writes nothing, but it can look at the project's files itself for
+/// a quick answer instead of starting a thread for it.
+pub const LIST_FILES: &str = "list_files";
+pub const READ_FILE: &str = "read_file";
+pub const SEARCH_FILES: &str = "search_files";
+pub const READ_NAMES: [&str; 3] = [LIST_FILES, READ_FILE, SEARCH_FILES];
+
+/// What the coordinator may read, in each reading tool's words.
+const READS_WHAT: &str = "Read-only: the threads' shared folder, the project's folder and repositories, the files the threads shared and the files the user attached in your chat.";
+
+/// The coordinator's reading tools.
+pub fn read_tools() -> Vec<Value> {
+    let path = |what: &str| json!({ "type": "string", "description": what });
+    vec![
+        tool(
+            LIST_FILES,
+            &format!("{READS_WHAT} Without a path, lists those places and what is at the top of each; with one, lists that folder (sizes in bytes; .git, node_modules and build output left out)."),
+            json!({ "path": path("A folder: its full path, or a path inside the shared folder. Empty for the places.") }),
+            &[],
+        ),
+        tool(
+            READ_FILE,
+            &format!("{READS_WHAT} Reads a file: text and code with line numbers (a long one in parts: give the line to start from), a PDF's text, a picture (PNG, JPEG, GIF, WebP) as the picture itself."),
+            json!({
+                "path": path("The file: its full path, or a path inside the shared folder."),
+                "from_line": { "type": "integer", "description": "The first line to read (1 is the first)." },
+                "lines": { "type": "integer", "description": "How many lines." },
+            }),
+            &["path"],
+        ),
+        tool(
+            SEARCH_FILES,
+            &format!("{READS_WHAT} Finds the lines of their text files that hold some words (any case)."),
+            json!({
+                "text": { "type": "string", "description": "The words to find." },
+                "path": path("Only in this file or folder. Empty for every place."),
+            }),
+            &["text"],
+        ),
+    ]
+}
+
 /// The tools of the member whose chat is `chat`; none for another chat.
 pub fn tools_for(chat: &str) -> Vec<Value> {
     match parse_chat(chat) {
-        Some((_, COORDINATOR)) => coordinator_tools(),
+        Some((_, COORDINATOR)) => coordinator_tools().into_iter().chain(read_tools()).collect(),
         Some(_) => thread_tools(),
         None => Vec::new(),
     }
@@ -201,6 +244,12 @@ mod tests {
         let thread = names("orch-abc-m-t2");
         assert!(thread.contains(&MESSAGE_COORDINATOR.to_string()) && !thread.contains(&START_THREAD.to_string()));
         assert!(names("chat-123").is_empty());
+        // The coordinator reads the project's files itself; a thread has the chat's own tools for that.
+        assert!(READ_NAMES.iter().all(|n| coordinator.contains(&n.to_string()) && !thread.contains(&n.to_string())));
+        assert!(!READ_NAMES.iter().any(|n| NAMES.contains(n)));
+        for t in read_tools() {
+            assert_eq!(t["inputSchema"]["type"], "object");
+        }
         assert_eq!(parse_chat("orch-abc-m-t2"), Some(("abc", "t2")));
         // Every tool listed is one of NAMES, and has a schema.
         for t in coordinator_tools().into_iter().chain(thread_tools()) {

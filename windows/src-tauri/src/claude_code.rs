@@ -905,6 +905,10 @@ fn activity_for(name: &str, input: &Value) -> Activity {
         // Its plan, email, timer and listening tools: what they are, by name,
         // as for the API providers (claude.rs tool_activity). The rest is the computer.
         "mcp__lumo__update_plan" => Activity::new("plan", ""),
+        // A project's coordinator reading the project's files (orchestra_reads.rs).
+        _ if name.strip_prefix("mcp__lumo__").is_some_and(|tool| crate::orchestra_reads::NAMES.contains(&tool)) => {
+            crate::orchestra_reads::activity(&name["mcp__lumo__".len()..], input)
+        }
         _ if name.strip_prefix("mcp__lumo__").is_some_and(|tool| {
             tool.starts_with("mail_")
                 || crate::island_tools::NAMES.contains(&tool)

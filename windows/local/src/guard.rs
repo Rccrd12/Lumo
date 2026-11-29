@@ -155,9 +155,24 @@ pub fn pictures_message(pictures: &[String]) -> Value {
     let mut parts = vec![json!({ "type": "text", "text": PICTURES })];
     for (k, png) in pictures.iter().enumerate() {
         parts.push(json!({ "type": "text", "text": format!("Screenshot {}:", k + 1) }));
-        parts.push(json!({ "type": "image_url", "image_url": { "url": format!("data:image/png;base64,{png}") } }));
+        parts.push(json!({ "type": "image_url", "image_url": { "url": format!("data:{};base64,{png}", picture_mime(png)) } }));
     }
     json!({ "role": "user", "content": parts })
+}
+
+/// The type of a picture a tool gave (base64), by its first bytes: the
+/// browser's screenshots are PNG, a picture a project's coordinator read
+/// (read_file) may be a JPEG, a GIF or a WebP too. PNG when it says nothing else.
+pub fn picture_mime(base64: &str) -> &'static str {
+    if base64.starts_with("/9j/") {
+        "image/jpeg"
+    } else if base64.starts_with("R0lGOD") {
+        "image/gif"
+    } else if base64.starts_with("UklGR") {
+        "image/webp"
+    } else {
+        "image/png"
+    }
 }
 
 /// How many of the browser's screenshots a request carries at most: the
@@ -266,6 +281,16 @@ pub fn call_input(arguments: &str) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_goes_with_its_own_type() {
+        assert_eq!(picture_mime("iVBORw0KGgo"), "image/png");
+        assert_eq!(picture_mime("/9j/4AAQ"), "image/jpeg");
+        assert_eq!(picture_mime("R0lGODlh"), "image/gif");
+        assert_eq!(picture_mime("UklGRiQAAABXRUJQ"), "image/webp");
+        let message = pictures_message(&["/9j/4AAQ".into()]);
+        assert_eq!(message["content"][2]["image_url"]["url"], "data:image/jpeg;base64,/9j/4AAQ");
+    }
 
     #[test]
     fn a_change_said_but_not_made_is_noticed() {

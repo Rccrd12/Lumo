@@ -3,9 +3,10 @@
 // name, an icon, what the user wants to work on (its goal, which every member
 // is told), a folder of the user's where the threads work, and the model and
 // effort of each role. Each member is a chat of its own (chat.rs), answered by
-// the model picked for its role: the coordinator never touches a file, it has
-// only the tools below to start threads, write to them, read them and ask the
-// user; each thread has the chat's tools, minus agents of its own, plus a
+// the model picked for its role: the coordinator never changes or runs a file,
+// it has only the tools below to start threads, write to them, read them and
+// ask the user, and to read the project's files for a quick look
+// (orchestra_reads.rs); each thread has the chat's tools, minus agents of its own, plus a
 // folder of copies (workspace.rs) shared by every thread of the orchestra.
 //
 // The user writes to the coordinator or to any thread. Members write to each
@@ -1152,6 +1153,23 @@ fn repo_dirs(o: &Orchestra) -> Vec<(String, PathBuf)> {
         .collect()
 }
 
+/// Where the coordinator of orchestra `id` may read itself (orchestra_reads.rs):
+/// the threads' shared folder, the project's folder, its repositories, the
+/// files the user attached in its chat, and the files the threads shared.
+pub(crate) fn readable(id: &str) -> Option<crate::orchestra_reads::Places> {
+    with(None, id, |o| {
+        let mut places = vec![("The threads' shared folder".to_string(), crate::workspace::dir(&format!("{PREFIX}{}", o.id)))];
+        if !o.folder.is_empty() {
+            places.push(("The project's folder".into(), PathBuf::from(&o.folder)));
+        }
+        for (full, folder) in repo_dirs(o) {
+            places.push((format!("The repository {full}"), folder));
+        }
+        places.push(("The files the user attached in your chat".into(), crate::files::chat_dir(&member_chat(&o.id, COORDINATOR))));
+        crate::orchestra_reads::Places { places, files: o.shared.iter().map(PathBuf::from).collect() }
+    })
+}
+
 /// One clone at a time, so two members starting together never clone the same repository twice.
 static CLONING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -1564,6 +1582,7 @@ fn as_api(tools: Vec<Value>) -> Vec<(String, String, Value)> {
 
 pub fn coordinator_tools() -> Vec<(String, String, Value)> {
     let mut tools = as_api(crate::orchestra_tool_defs::coordinator_tools());
+    tools.extend(as_api(crate::orchestra_tool_defs::read_tools()));
     tools.push(crate::island_tools::plan_tool());
     tools
 }
@@ -1610,7 +1629,7 @@ fn note_for(o: &Orchestra, member: &str, cli: bool) -> String {
     let language = language_words(member);
     if member == COORDINATOR {
         return format!(
-            "\n\nYou are the coordinator of a project in Lumo. You never do the work yourself: you have no file, terminal or browser tools, only your own. \
+            "\n\nYou are the coordinator of a project in Lumo. You never do the work yourself: you can't change, write or run anything, and you have no terminal or browser, only your own tools. \
 You understand what the user wants, make a plan (update_plan), split the work into threads (start_thread), each with a clear, self-contained task, and follow them: \
 you can write to them (message_thread), read them (read_thread, list_threads) and stop them (stop_thread). \
 Threads share one folder for what they make (some of them, the CLIs, also work on the user's files directly), and hand finished files over with share_file. \
@@ -1620,7 +1639,8 @@ Every answer a thread writes in its own chat comes to you by itself, marked \"It
 A message a thread sends you itself (message_coordinator) is a request: do what it needs (start a thread, pass something on to another, unblock it). \
 Keep your answers to the user short: what is going on, what you decided, what you need. Use ask_user for a decision that changes the user's goal. \
 {language} \
-Don't start threads for a simple question you can answer yourself, and don't start the same work twice: check list_threads first.{project}\n\nThe threads:\n{threads}"
+Don't start threads for a simple question you can answer yourself, and don't start the same work twice: check list_threads first. \
+{READS_WORDS}{project}\n\nThe threads:\n{threads}"
         );
     }
     let me = o.member(member);
@@ -1645,6 +1665,14 @@ Lumo stops you from changing a file another thread is changing right now, and sa
 {language}{project}\n\nThe threads:\n{threads}"
     )
 }
+
+/// When the coordinator reads a file itself (orchestra_reads.rs), and when a thread does.
+const READS_WORDS: &str = "You can read the project's files yourself, read-only: list_files, read_file and search_files reach the threads' shared folder, \
+the project's folder and repositories, the files the threads shared and the files the user attached in your chat (pictures too). \
+Read yourself for a quick look or a quick answer: what a thread made or wrote, whether a result is there, what a file or a picture says, to give a thread the right files. \
+Never say you can't see a file of the project: look. \
+A thread does the rest: reviewing or testing something, running or changing anything, work across many files, or reading that would fill your conversation; \
+then tell the thread which files to look at instead of copying them into its task. If a picture can't be shown to you, say so and don't guess what it shows.";
 
 /// The language a member writes to the user in: the user's own, whatever the
 /// language of its task or of the messages from the others (a thread's first
@@ -1675,7 +1703,7 @@ fn project_words(o: &Orchestra, member: &str, cli: bool) -> String {
     }
     if !o.folder.is_empty() {
         let how = if member == COORDINATOR {
-            "the threads work on the files there: tell them which files their task is about"
+            "the threads work on the files there: tell them which files their task is about (you can read them, read_file)"
         } else if cli {
             "work on the files there"
         } else {
@@ -1687,7 +1715,7 @@ fn project_words(o: &Orchestra, member: &str, cli: bool) -> String {
     if !repos.is_empty() {
         let list = repos.iter().map(|(full, d)| format!("{full} (cloned at {})", d.display())).collect::<Vec<_>>().join(", ");
         let how = if member == COORDINATOR {
-            "the threads work in them: tell each which repository its task is about"
+            "the threads work in them: tell each which repository its task is about (you can read them, read_file)"
         } else if cli {
             "work in them with your own tools and your own git: make a branch of your own for your changes, commit them there, and push or open a pull request only when the task or the user asks; never push to the default branch or force-push unless the user says so"
         } else {
@@ -1963,6 +1991,15 @@ pub fn claude_code_args(chat_id: &str, mut args: Vec<String>) -> Vec<String> {
 pub fn serve(app: &AppHandle, request: &Value) -> Value {
     let chat = request["chat"].as_str().unwrap_or("");
     let tool = request["tool"].as_str().unwrap_or("");
+    // The coordinator's reading: a picture goes back as one (lumo-hook's mcp.rs `answer`).
+    if let Some(read) = crate::orchestra_reads::call(chat, tool, &request["input"]) {
+        let text = with_mail(app, chat, read.text);
+        return match (read.failed, read.picture) {
+            (true, _) => json!({ "error": text }),
+            (false, Some((image, mime))) => json!({ "text": text, "image": image, "mime": mime }),
+            (false, None) => json!({ "text": text }),
+        };
+    }
     match call(app, chat, tool, &request["input"]) {
         Some((text, false)) => json!({ "text": with_mail(app, chat, text) }),
         Some((error, true)) => json!({ "error": with_mail(app, chat, error) }),
@@ -2007,6 +2044,9 @@ pub fn before(app: &AppHandle, chat_id: &str, name: &str, input: &Value) -> Resu
     let path = input.get("path").and_then(Value::as_str).unwrap_or("").to_string();
     let activity = if crate::workspace::NAMES.contains(&name) {
         let a = crate::workspace::activity(name, input);
+        Activity { kind: a.kind.into(), detail: a.detail }
+    } else if crate::orchestra_reads::NAMES.contains(&name) {
+        let a = crate::orchestra_reads::activity(name, input);
         Activity { kind: a.kind.into(), detail: a.detail }
     } else {
         Activity { kind: "tool".into(), detail: crate::claude_code::pretty_tool(name) }

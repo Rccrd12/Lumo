@@ -1515,6 +1515,18 @@ pub async fn call_for_chat(
     // another thread is changing is refused; the messages that came for it
     // meanwhile go with the answer, read at this step.
     if agent.is_none() && crate::orchestra::parse_chat(chat_id).is_some() {
+        // The coordinator's reading (orchestra_reads.rs): read-only, no card; a picture goes back as one.
+        if crate::orchestra_reads::NAMES.contains(&id) {
+            let _ = crate::orchestra::before(app, chat_id, id, &input);
+            let (chat, tool) = (chat_id.to_string(), id.to_string());
+            let read = tauri::async_runtime::spawn_blocking(move || crate::orchestra_reads::call(&chat, &tool, &input)).await.ok().flatten();
+            let (text, failed, picture) = match read {
+                Some(r) => (r.text, r.failed, r.picture.map(|(data, _)| data)),
+                None => (not_offered(id), true, None),
+            };
+            crate::chat_agents::signal(app, chat_id);
+            return (crate::orchestra::with_mail(app, chat_id, text), failed, picture);
+        }
         let answer = match crate::orchestra::call(app, chat_id, id, &input) {
             Some((text, failed)) => (text, failed, None),
             None => match crate::orchestra::before(app, chat_id, id, &input) {
