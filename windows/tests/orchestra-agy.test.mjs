@@ -82,3 +82,22 @@ test("a project led by Antigravity CLI: its plans are threads to follow, the fie
   assert.ok(!$(".chat-input").readOnly);
   assert.equal($(".chat-input").placeholder, "Write to the coordinator…");
 });
+
+test("the project form offers agy's Orchestrator as one row for the coordinator, the chat's planner and executor first", async () => {
+  const { withOrchestrator, modelName } = await import("../src/views/projects.ts");
+  const ids = [
+    "gemini-pro-orchestrator", "gemini-pro-orchestrator-neon",
+    "gemini-4-neon-low", "gemini-4-neon-high", "gemini-4-hydrogen-medium", "gemini-4-hydrogen-high",
+  ];
+  const models = ids.map((id) => ({ id, label: id }));
+  const rows = withOrchestrator(models, "");
+  assert.equal(rows.filter((m) => m.id.startsWith("orchestrator:")).length, 1);
+  assert.ok(!rows.some((m) => m.id.startsWith("gemini-pro-orchestrator")));
+  assert.equal(rows[0].id, "orchestrator:gemini-4-neon-high:gemini-4-hydrogen-high");
+  assert.equal(rows[0].label, "Orchestrator · Neon → Hydrogen");
+  assert.equal(modelName("antigravity-cli", rows[0].id), "Orchestrator · Neon → Hydrogen");
+  // The chat's own Orchestrator pick, when agy still lists both.
+  assert.equal(withOrchestrator(models, "orchestrator:gemini-4-neon-low:gemini-4-hydrogen-medium")[0].id, "orchestrator:gemini-4-neon-low:gemini-4-hydrogen-medium");
+  // No Orchestrator row from agy: none.
+  assert.ok(!withOrchestrator(models.slice(2), "").some((m) => m.id.startsWith("orchestrator:")));
+});

@@ -14,7 +14,9 @@ import { GOAL_MAX, Orchestra, type OrchestraMemoryNote, type OrchestraSummary, t
 import { ORCHESTRA_ACCENT, agyLed, orchestraProviders, shortModel, type OrchestraRole } from "../core/orchestra-picks";
 import { apiCaps, effortsFor, isCliProvider, providerDef } from "../core/providers";
 import { cliModelName } from "../core/model-names";
-import { isOrchestratorRow } from "../core/orchestrator";
+import { defaultOrchestrator, isOrchestratorRow, offersOrchestrator, orchestratorListed, orchestratorModel, orchestratorName, parseOrchestrator } from "../core/orchestrator";
+import { groupByEffort } from "../core/effort-groups";
+import { agyHeadless } from "../core/terms";
 import { Sound } from "../core/sound";
 import { State, type OrchestraPick } from "../core/state";
 import { t, tn } from "../i18n/i18n";
@@ -156,13 +158,33 @@ function modelsOf(provider: string): Promise<ModelInfo[]> {
       // Nothing is asked of a provider that has no key yet.
       if (p.key && !(await Bridge.secretPresent(p.key))) return [];
       const models = await Bridge.chatModels(provider);
-      return Array.isArray(models) ? models.filter((m) => !isOrchestratorRow(m.id)) : [];
+      if (!Array.isArray(models)) return [];
+      // Antigravity CLI over ACP leads its project: its Orchestrator is the one way it plans and hands over.
+      if (provider === "antigravity-cli" && !agyHeadless()) return withOrchestrator(models, State.settings.chatModels?.[provider] ?? "");
+      return models.filter((m) => !isOrchestratorRow(m.id));
     })();
     // A failure is asked again the next time.
     got.catch(() => listed.delete(provider));
     listed.set(provider, got);
   }
   return got;
+}
+
+/**
+ * agy's Orchestrator rows (one per planner) as one row, where the first is, as
+ * the chat's picker shows it: the chat's planner and executor when it uses
+ * Orchestrator, else agy's first of each (core/orchestrator.ts). None when agy
+ * lists no Orchestrator.
+ */
+export function withOrchestrator(models: readonly ModelInfo[], chatModel: string): ModelInfo[] {
+  const ids = models.map((m) => m.id);
+  const groups = groupByEffort(ids);
+  const at = models.findIndex((m) => isOrchestratorRow(m.id));
+  const rest = models.filter((m) => !isOrchestratorRow(m.id));
+  if (at < 0 || !offersOrchestrator(ids, groups)) return rest;
+  const pick = (orchestratorListed(ids, groups, chatModel) ? parseOrchestrator(chatModel) : null) ?? defaultOrchestrator(groups);
+  if (pick) rest.splice(Math.min(at, rest.length), 0, { id: orchestratorModel(pick), label: orchestratorName(pick) });
+  return rest;
 }
 
 /** A long path by its end, where its name is: "…\\Documenti\\Contratti". */
@@ -179,6 +201,8 @@ export function shortPath(path: string, max = 28): string {
 export function modelName(provider: string, model: string, label?: string): string {
   if (!model) return t(STRINGS.noModel);
   if (label) return label;
+  const o = parseOrchestrator(model);
+  if (o) return orchestratorName(o);
   return isCliProvider(provider) ? cliModelName(provider, model) : shortModel(provider, model);
 }
 
