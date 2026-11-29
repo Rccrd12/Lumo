@@ -819,6 +819,8 @@ struct Run {
     plan_seen: Option<Value>,
     /// How much of the session's context is used, and its size (`usage_update`, agy's).
     context: Option<(u64, u64)>,
+    /// The session's title, as the CLI named it (`session_info_update`, agy's).
+    title: Option<String>,
 }
 
 impl Run {
@@ -901,6 +903,12 @@ impl Run {
                         self.finished(&id);
                     }
                     _ => self.started(&id, activity_for(&call)),
+                }
+                false
+            }
+            "session_info_update" => {
+                if let Some(title) = update["title"].as_str().map(str::trim).filter(|t| !t.is_empty() && t.chars().count() <= 120) {
+                    self.title = Some(title.to_string());
                 }
                 false
             }
@@ -1945,6 +1953,8 @@ pub async fn send(
     }
     // Every message it wrote, not only the last: none disappears once the answer is saved.
     let (title, answer) = untitled(chat::keep_lumo_lines(state.shown(), &state.said()));
+    // Without Lumo's, the title agy gave the session itself (in its own words, often English).
+    let title = title.or_else(|| state.title.clone().filter(|_| ai_titles));
     // `/compact` may answer nothing: the chat still says it ran.
     let answer = if raw_command && answer.trim().is_empty() { t("Antigravity CLI compacted the conversation.") } else { answer };
     if answer.trim().is_empty() {
@@ -2472,6 +2482,10 @@ mod tests {
         assert_eq!(run.context, Some((52000, 1048576)));
         feed(&mut run, json!({ "sessionUpdate": "usage_update" }));
         assert_eq!(run.context, Some((52000, 1048576)), "an update without numbers keeps the last");
+        feed(&mut run, json!({ "sessionUpdate": "session_info_update", "title": "Creating Text Files" }));
+        assert_eq!(run.title.as_deref(), Some("Creating Text Files"));
+        feed(&mut run, json!({ "sessionUpdate": "session_info_update", "title": "  " }));
+        assert_eq!(run.title.as_deref(), Some("Creating Text Files"), "an empty title keeps the last");
     }
 
     #[test]
