@@ -78,7 +78,8 @@ function contexts(): [number, string][] {
 function pickedContext(): number {
   const offered = contexts().map(([n]) => n);
   const max = offered[offered.length - 1];
-  const picked = settings.mayaContext || (fullCard() ? max : 16_384);
+  // (unpicked: the most the card takes, as maya.rs SMALL_DEFAULT and FULL_CONTEXT)
+  const picked = settings.mayaContext || max;
   return offered.find((n) => n >= Math.min(picked, max)) ?? max;
 }
 
