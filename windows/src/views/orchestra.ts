@@ -140,6 +140,8 @@ export interface OrchestraView {
   stopAnswer(): void;
   /** The field's placeholder: who it writes to. */
   placeholder(): string;
+  /** The member on screen can't be written to: a plan of a project led by Antigravity CLI. */
+  readOnly(): boolean;
   /** The model button's words and dot. */
   button(): { name: string; dot: string };
   /** New project: its form. */
@@ -521,6 +523,8 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
     const coord = m == null || m.id === COORDINATOR;
     const fallback = coord ? snap?.coordinator.pick ?? State.settings.orchestraCoordinator : snap?.threadPick ?? State.settings.orchestraThread;
     const own = m?.pick?.provider ? m.pick : fallback;
+    // A plan of a project led by Antigravity CLI: agy's own executor, as it is.
+    if (!coord && snap?.led && own.provider === snap.led) return own;
     return resolvePick(own, State.settings, readyProviders, coord ? "coordinator" : "thread");
   }
 
@@ -1779,7 +1783,12 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
     },
     placeholder() {
       const m = current();
+      if (m && m.id !== COORDINATOR && snap?.led) return t(S.followsPlan);
       return m && m.id !== COORDINATOR ? t(S.writeTo, { name: m.title }) : t(S.writeCoordinator);
+    },
+    readOnly() {
+      const m = current();
+      return !!snap?.led && !!m && m.id !== COORDINATOR;
     },
     button() {
       // Only the model of the chat on screen: the coordinator's, or the thread's.

@@ -184,6 +184,8 @@ export interface OrchestraSnapshot {
   locks: { path: string; member: string }[];
   /** What its members keep for later, which each reads at the start of its turns. */
   memory?: OrchestraMemoryNote[];
+  /** "antigravity-cli": led by an agy session (orchestra.rs agy_led), its threads are its plans, to follow only. */
+  led?: string;
 }
 
 /** A Markdown file of the shared folder, for the reader beside the chat. */

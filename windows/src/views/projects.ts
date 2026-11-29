@@ -11,7 +11,7 @@ import { h, svg, clear } from "./dom";
 import { ICONS } from "./icons";
 import { Bridge, type ModelInfo } from "../core/bridge";
 import { GOAL_MAX, Orchestra, type OrchestraMemoryNote, type OrchestraSummary, type ProjectFields } from "../core/orchestra-bridge";
-import { ORCHESTRA_ACCENT, orchestraProviders, shortModel, type OrchestraRole } from "../core/orchestra-picks";
+import { ORCHESTRA_ACCENT, agyLed, orchestraProviders, shortModel, type OrchestraRole } from "../core/orchestra-picks";
 import { apiCaps, effortsFor, isCliProvider, providerDef } from "../core/providers";
 import { cliModelName } from "../core/model-names";
 import { isOrchestratorRow } from "../core/orchestrator";
@@ -322,9 +322,23 @@ export function buildProjectForm(opts: {
       svg(ICONS.chevronDown, 10, { stroke: 2 }));
     btn.classList.toggle("open", popFor === btn);
   };
+  // Antigravity CLI as the coordinator: the threads are its executor's plans, no model to pick.
+  const threadNote = h("small", { text: t(S.agyLedNote) });
+  const threadLbl = h("span", { class: "pj-lbl" }, h("span", { text: t(S.thread) }), threadNote);
   const drawPicks = () => {
     drawPick(coordBtn, f.coordinator);
-    drawPick(threadBtn, f.thread);
+    const led = agyLed(f.coordinator);
+    threadNote.hidden = !led;
+    (threadBtn as HTMLButtonElement).disabled = led;
+    if (led) {
+      if (popFor === threadBtn) closePop();
+      clear(threadBtn);
+      threadBtn.append(h("span", { class: "pj-sel-main" },
+        h("i", { class: "pj-pdot", style: `background:${providerDef("antigravity-cli").accent}` }),
+        h("b", { text: t(S.agyExecutor) })));
+    } else {
+      drawPick(threadBtn, f.thread);
+    }
   };
   drawPicks();
   coordBtn.addEventListener("click", () => togglePop(coordBtn, () => modelMenu("coordinator")));
@@ -418,7 +432,7 @@ export function buildProjectForm(opts: {
     h("div", { class: "pj-sep" }),
     h("h3", { class: "pj-h", text: t(S.models) }),
     row(t(S.coordinator), coordBtn),
-    row(t(S.thread), threadBtn),
+    row(threadLbl, threadBtn),
     h("div", { class: "pj-sep" }),
     row(t(S.resumeLabel), resume, "pj-resume"),
     ...(editing && opts.forget ? [h("div", { class: "pj-sep" }), memoryBox()] : []),

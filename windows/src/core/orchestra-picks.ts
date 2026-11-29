@@ -1,7 +1,8 @@
 // Who plays a project's two roles: any provider for the threads, the CLIs too
 // (they get the orchestra's tools from lumo-hook); for the coordinator an API
 // provider, a local model or Claude Code, the one CLI whose own tools Lumo can
-// take away (orchestra.rs claude_code_args). Settings.orchestraCoordinator and
+// take away (orchestra.rs claude_code_args), or Antigravity CLI leading a
+// project of its own (agyLed). Settings.orchestraCoordinator and
 // orchestraThread keep the last project's, for the next one. Pure helpers for
 // the project's form (views/projects.ts) and the project view (views/orchestra.ts).
 
@@ -17,14 +18,24 @@ export const ORCHESTRA_ACCENT = "#F2D38E";
 
 /**
  * Whether provider `id` may take `role`: any for a thread; for the coordinator
- * no CLI but Claude Code. Never Antigravity CLI while Lumo may not run it on
- * its own with the user's Google sign-in (core/terms.ts): the
- * coordinator writes to the threads, not the user.
+ * no CLI but Claude Code. Antigravity CLI, while Lumo may not run it on its own
+ * with the user's Google sign-in (core/terms.ts), is never a thread (the
+ * coordinator would write to it) and may be the coordinator only as a project
+ * of its own (`agyLed`): it answers the user, its plans are its threads.
  */
 export function orchestraAllowed(id: string, role: OrchestraRole = "coordinator"): boolean {
   if (providerDef(id).id !== id) return false;
-  if (id === "antigravity-cli" && !agyHeadless()) return false;
+  if (id === "antigravity-cli" && !agyHeadless()) return role === "coordinator";
   return role === "thread" || !isCliProvider(id) || id === "claude-code";
+}
+
+/**
+ * A project led by Antigravity CLI (orchestra.rs agy_led): one agy session the
+ * user writes to; its threads are the plans it hands to its own executor,
+ * followed and never written to.
+ */
+export function agyLed(coordinator: OrchestraPick | undefined): boolean {
+  return coordinator?.provider === "antigravity-cli" && !agyHeadless();
 }
 
 /** The providers the form offers for `role`: those set up that may take it. */

@@ -5771,6 +5771,8 @@ export function buildPrompt(
         : askFor.has(State.chatId) ? t(STRINGS.askPlaceholder, { name: askFor.get(State.chatId)!.title })
         : t(State.chatHistory.length === 0 ? STRINGS.placeholderFirst : STRINGS.placeholderNext);
       if (orchestra.inProject()) input.placeholder = orchestra.placeholder();
+      // A plan of a project led by Antigravity CLI: followed, never written to.
+      input.readOnly = orchestra.inProject() && orchestra.readOnly();
     },
     focus() {
       input.focus();

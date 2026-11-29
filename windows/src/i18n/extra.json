@@ -25591,17 +25591,77 @@
    "id": "Antigravity CLI tidak menjawab perintah ini di obrolan Lumo. Ketik di agy, di terminal.",
    "it": "Antigravity CLI non risponde a questo comando nella chat di Lumo. Scrivilo in agy, in un terminale."
   },
-  "Antigravity CLI can't be in a project: Google's terms don't let Lumo send it messages on its own. Pick another model for this thread.": {
-   "zh-Hans": "Antigravity CLI 不能加入项目：Google 的条款不允许 Lumo 自行向它发送消息。请为此线程选择其他模型。",
-   "hi": "Antigravity CLI किसी प्रोजेक्ट में नहीं हो सकता: Google की शर्तें Lumo को अपने आप इसे संदेश भेजने नहीं देतीं। इस थ्रेड के लिए कोई दूसरा मॉडल चुनें।",
-   "es": "Antigravity CLI no puede estar en un proyecto: los términos de Google no permiten que Lumo le envíe mensajes por su cuenta. Elige otro modelo para este hilo.",
-   "ar": "لا يمكن أن يكون Antigravity CLI في مشروع: شروط Google لا تسمح لـ Lumo بإرسال رسائل إليه من تلقاء نفسه. اختر نموذجًا آخر لهذا الخيط.",
-   "fr": "Antigravity CLI ne peut pas faire partie d'un projet : les conditions de Google ne permettent pas à Lumo de lui envoyer des messages de lui-même. Choisissez un autre modèle pour ce fil.",
-   "bn": "Antigravity CLI কোনো প্রজেক্টে থাকতে পারে না: Google-এর শর্তাবলী Lumo-কে নিজে থেকে একে বার্তা পাঠাতে দেয় না। এই থ্রেডের জন্য অন্য একটি মডেল বেছে নিন।",
-   "pt-BR": "O Antigravity CLI não pode estar em um projeto: os termos do Google não permitem que o Lumo envie mensagens a ele por conta própria. Escolha outro modelo para este tópico.",
-   "ru": "Antigravity CLI не может участвовать в проекте: условия Google не позволяют Lumo самому отправлять ему сообщения. Выберите другую модель для этой ветки.",
-   "id": "Antigravity CLI tidak bisa ada di proyek: ketentuan Google tidak mengizinkan Lumo mengirim pesan kepadanya sendiri. Pilih model lain untuk utas ini.",
-   "it": "Antigravity CLI non può far parte di un progetto: i termini di Google non permettono a Lumo di mandargli messaggi da solo. Scegli un altro modello per questo thread."
+  "Antigravity CLI can't be a project's thread: Google's terms don't let Lumo send it messages on its own. Pick another model for this thread, or make it the coordinator.": {
+   "zh-Hans": "Antigravity CLI 不能作为项目的线程：Google 的条款不允许 Lumo 自行向它发送消息。请为此线程选择其他模型，或将它设为协调者。",
+   "hi": "Antigravity CLI किसी प्रोजेक्ट का थ्रेड नहीं हो सकता: Google की शर्तें Lumo को अपने आप इसे संदेश भेजने नहीं देतीं। इस थ्रेड के लिए कोई दूसरा मॉडल चुनें, या इसे समन्वयक बनाएँ।",
+   "es": "Antigravity CLI no puede ser un hilo de un proyecto: los términos de Google no permiten que Lumo le envíe mensajes por su cuenta. Elige otro modelo para este hilo, o hazlo coordinador.",
+   "ar": "لا يمكن أن يكون Antigravity CLI سلسلة في مشروع: شروط Google لا تسمح لـ Lumo بإرسال رسائل إليه من تلقاء نفسه. اختر نموذجًا آخر لهذه السلسلة، أو اجعله المنسّق.",
+   "fr": "Antigravity CLI ne peut pas être un fil d'un projet : les conditions de Google ne permettent pas à Lumo de lui envoyer des messages de lui-même. Choisissez un autre modèle pour ce fil, ou faites-en le coordinateur.",
+   "bn": "Antigravity CLI কোনো প্রজেক্টের থ্রেড হতে পারে না: Google-এর শর্তাবলী Lumo-কে নিজে থেকে একে বার্তা পাঠাতে দেয় না। এই থ্রেডের জন্য অন্য একটি মডেল বেছে নিন, অথবা একে সমন্বয়ক করুন।",
+   "pt-BR": "O Antigravity CLI não pode ser um thread de um projeto: os termos do Google não permitem que o Lumo envie mensagens a ele por conta própria. Escolha outro modelo para este thread ou faça dele o coordenador.",
+   "ru": "Antigravity CLI не может быть потоком проекта: условия Google не позволяют Lumo самому отправлять ему сообщения. Выберите другую модель для этого потока или сделайте его координатором.",
+   "id": "Antigravity CLI tidak bisa menjadi thread proyek: ketentuan Google tidak mengizinkan Lumo mengirim pesan kepadanya sendiri. Pilih model lain untuk thread ini, atau jadikan koordinator.",
+   "it": "Antigravity CLI non può essere un thread di un progetto: i termini di Google non permettono a Lumo di mandargli messaggi da solo. Scegli un altro modello per questo thread, oppure rendilo il coordinatore."
+  },
+  "Plan {n}": {
+   "zh-Hans": "计划 {n}",
+   "hi": "योजना {n}",
+   "es": "Plan {n}",
+   "ar": "الخطة {n}",
+   "fr": "Plan {n}",
+   "bn": "পরিকল্পনা {n}",
+   "pt-BR": "Plano {n}",
+   "ru": "План {n}",
+   "id": "Rencana {n}",
+   "it": "Piano {n}"
+  },
+  "Antigravity CLI answers only your messages: write to the coordinator.": {
+   "zh-Hans": "Antigravity CLI 只回复你的消息：请给协调者写消息。",
+   "hi": "Antigravity CLI केवल आपके संदेशों का जवाब देता है: समन्वयक को लिखें।",
+   "es": "Antigravity CLI solo responde a tus mensajes: escribe al coordinador.",
+   "ar": "يردّ Antigravity CLI على رسائلك فقط: اكتب إلى المنسّق.",
+   "fr": "Antigravity CLI ne répond qu'à vos messages : écrivez au coordinateur.",
+   "bn": "Antigravity CLI কেবল আপনার বার্তার উত্তর দেয়: সমন্বয়ককে লিখুন।",
+   "pt-BR": "O Antigravity CLI responde só às suas mensagens: escreva ao coordenador.",
+   "ru": "Antigravity CLI отвечает только на ваши сообщения: напишите координатору.",
+   "id": "Antigravity CLI hanya menjawab pesan Anda: tulis ke koordinator.",
+   "it": "Antigravity CLI risponde solo ai tuoi messaggi: scrivi al coordinatore."
+  },
+  "It carries out its plan: to change it, write to the coordinator.": {
+   "zh-Hans": "它在执行自己的计划：要更改，请给协调者写消息。",
+   "hi": "यह अपनी योजना पूरी कर रहा है: इसे बदलने के लिए समन्वयक को लिखें।",
+   "es": "Ejecuta su plan: para cambiarlo, escribe al coordinador.",
+   "ar": "إنه ينفّذ خطته: لتغييرها، اكتب إلى المنسّق.",
+   "fr": "Il exécute son plan : pour le changer, écrivez au coordinateur.",
+   "bn": "এটি নিজের পরিকল্পনা চালাচ্ছে: বদলাতে সমন্বয়ককে লিখুন।",
+   "pt-BR": "Ele executa o plano dele: para mudá-lo, escreva ao coordenador.",
+   "ru": "Он выполняет свой план: чтобы изменить его, напишите координатору.",
+   "id": "Ia menjalankan rencananya: untuk mengubahnya, tulis ke koordinator.",
+   "it": "Esegue il suo piano: per cambiarlo, scrivi al coordinatore."
+  },
+  "Antigravity CLI's executor": {
+   "zh-Hans": "Antigravity CLI 的执行者",
+   "hi": "Antigravity CLI का निष्पादक",
+   "es": "El ejecutor de Antigravity CLI",
+   "ar": "منفّذ Antigravity CLI",
+   "fr": "L'exécuteur d'Antigravity CLI",
+   "bn": "Antigravity CLI-এর নির্বাহক",
+   "pt-BR": "O executor do Antigravity CLI",
+   "ru": "Исполнитель Antigravity CLI",
+   "id": "Pelaksana Antigravity CLI",
+   "it": "L'esecutore di Antigravity CLI"
+  },
+  "One Antigravity CLI session you lead: its planner is the coordinator, each plan it hands to its executor is a thread to follow.": {
+   "zh-Hans": "由你主导的一个 Antigravity CLI 会话：它的规划者是协调者，它交给执行者的每个计划都是一个可以跟进的线程。",
+   "hi": "आपके द्वारा चलाया जाने वाला एक Antigravity CLI सत्र: इसका योजनाकार समन्वयक है, और यह अपने निष्पादक को जो भी योजना सौंपता है वह देखने के लिए एक थ्रेड है।",
+   "es": "Una sesión de Antigravity CLI que guías tú: su planificador es el coordinador y cada plan que pasa a su ejecutor es un hilo que puedes seguir.",
+   "ar": "جلسة واحدة من Antigravity CLI تقودها أنت: مخطِّطها هو المنسّق، وكل خطة يسلّمها إلى منفّذه سلسلة تتابعها.",
+   "fr": "Une seule session d'Antigravity CLI que vous menez : son planificateur est le coordinateur, chaque plan qu'il confie à son exécuteur est un fil à suivre.",
+   "bn": "আপনার চালানো একটি Antigravity CLI সেশন: এর পরিকল্পনাকারী সমন্বয়ক, আর নির্বাহককে দেওয়া প্রতিটি পরিকল্পনা অনুসরণ করার মতো একটি থ্রেড।",
+   "pt-BR": "Uma sessão do Antigravity CLI que você conduz: o planejador dele é o coordenador, e cada plano que ele passa ao executor é um thread para acompanhar.",
+   "ru": "Один сеанс Antigravity CLI, которым управляете вы: его планировщик — координатор, а каждый план, переданный исполнителю, — поток, за которым можно следить.",
+   "id": "Satu sesi Antigravity CLI yang Anda pimpin: perencananya adalah koordinator, dan setiap rencana yang diberikan ke pelaksananya adalah thread untuk diikuti.",
+   "it": "Una sola sessione di Antigravity CLI guidata da te: il suo pianificatore è il coordinatore, e ogni piano che passa al suo esecutore è un thread da seguire."
   }
  }
 }

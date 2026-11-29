@@ -259,6 +259,24 @@ fn safe_effort(effort: &str) -> Option<&'static str> {
     COPILOT_EFFORTS.iter().copied().find(|e| *e == effort.trim())
 }
 
+/// The session each chat's turn runs in, from the moment it is open: a
+/// project led by Antigravity CLI follows its transcript while the turn runs
+/// (orchestra.rs, agy_project.rs), before the chat keeps the id at its end.
+static TURN_SESSIONS: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
+fn note_turn_session(chat: &str, session: &str) {
+    let mut all = TURN_SESSIONS.lock().unwrap_or_else(|e| e.into_inner());
+    all.retain(|(c, _)| c != chat);
+    if !session.is_empty() {
+        all.push((chat.to_string(), session.to_string()));
+    }
+}
+
+/// The session chat `chat`'s turn runs (or last ran) in, while Lumo runs.
+pub fn turn_session(chat: &str) -> Option<String> {
+    TURN_SESSIONS.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(c, _)| c == chat).map(|(_, s)| s.clone())
+}
+
 /// A session id we keep and send back: whatever the CLI gave, if it is plain.
 fn safe_session(id: &str) -> Option<&str> {
     (!id.is_empty() && id.len() <= 128 && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'))).then_some(id)
@@ -1519,6 +1537,7 @@ fn live_turn(
     };
     live.tell = tell;
     let session = live.session.clone().unwrap_or_default();
+    note_turn_session(&spec.chat_id, &session);
     let mode = claude_code::permission_mode(&spec.mode);
     let plan_only = mode == "plan";
     live.prepare(&spec.model, plan_only, agent.mode_for(mode));

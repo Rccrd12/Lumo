@@ -18,6 +18,7 @@ mod orchestra_tool_defs;
 mod island_tool_defs;
 mod agent_hooks;
 mod agents;
+mod agy_project;
 mod antigravity_cli;
 mod antigravity_plan;
 mod autostart;

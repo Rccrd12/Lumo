@@ -867,7 +867,91 @@ impl Orchestra {
             "plan": self.plan,
             "locks": self.locks,
             "memory": self.memory,
+            "led": if self.agy_led() { crate::antigravity_cli::PROVIDER } else { "" },
         })
+    }
+
+    /// Led by Antigravity CLI (agy_project.rs): its coordinator is an agy
+    /// session that answers only the user, and its threads are the plans agy
+    /// hands to its own executor, followed in its transcript, never written to.
+    pub fn agy_led(&self) -> bool {
+        self.coordinator.pick.provider == crate::antigravity_cli::PROVIDER && !crate::antigravity_cli::headless()
+    }
+
+    /// A led project's threads as agy's transcript says (`agy_project::plans`):
+    /// one per plan, its steps, what it did and said. `over`: the
+    /// coordinator's turn ended, and with it whatever plan was still running.
+    /// Whether anything changed.
+    pub fn follow_plans(&mut self, plans: &[crate::agy_project::Plan], over: bool) -> bool {
+        use crate::agy_project::End;
+        let mut changed = false;
+        let at = now();
+        for (i, p) in plans.iter().enumerate() {
+            let tid = format!("plan{}", i + 1);
+            if self.member(&tid).is_none() {
+                let title = crate::i18n::tf("Plan {n}", &[("n", &(i + 1).to_string())]);
+                let pick = Pick { provider: crate::antigravity_cli::PROVIDER.into(), model: String::new(), effort: String::new() };
+                let mut m = Member::new(&tid, &self.id, &title, &p.plan, pick);
+                m.state = "working".into();
+                self.threads.push(m);
+                // The coordinator's chat: the plan it made, and the thread that carries it out.
+                if !p.plan.is_empty() {
+                    self.coordinator.messages.push(Message { id: format!("{tid}-made"), at, kind: "assistant".into(), from: COORDINATOR.into(), text: p.plan.clone(), ..Default::default() });
+                }
+                self.coordinator.messages.push(Message { id: format!("{tid}-started"), at, kind: "note".into(), from: tid.clone(), text: title, note: Some("started".into()), ..Default::default() });
+                changed = true;
+            }
+            let running = p.end == End::Running && !over;
+            let state = if running { "working" } else { "done" };
+            let plan: Vec<Step> = p.steps.iter().map(|(step, status)| Step { step: step.clone(), status: status.clone(), id: String::new() }).collect();
+            let activity = if running { p.activity.as_ref().map(|(kind, detail)| Activity { kind: kind.clone(), detail: detail.clone() }) } else { None };
+            // Its chat: the plan it was given, what it said, the files it wrote before its last words.
+            let mut lines = vec![Message { id: format!("{tid}-plan"), kind: "relay".into(), from: COORDINATOR.into(), text: p.plan.clone(), ..Default::default() }];
+            let said = |j: usize, text: &String| Message { id: format!("{tid}-said{j}"), kind: "assistant".into(), from: tid.clone(), text: text.clone(), ..Default::default() };
+            let last = p.said.len().saturating_sub(1);
+            lines.extend(p.said.iter().enumerate().take(last).map(|(j, t)| said(j, t)));
+            for (k, (_, path)) in p.files.iter().filter(|(kind, _)| kind == "edit").enumerate() {
+                let name = path.rsplit(['\\', '/']).next().unwrap_or(path).to_string();
+                let markdown = name.to_lowercase().ends_with(".md");
+                lines.push(Message { id: format!("{tid}-file{k}"), kind: "file".into(), from: tid.clone(), file: Some(FileRef { path: path.clone(), name, markdown }), ..Default::default() });
+            }
+            if let Some(t) = p.said.last() {
+                lines.push(said(last, t));
+            }
+            let m = self.member_mut(&tid).expect("pushed above");
+            for line in lines.iter_mut() {
+                line.at = m.messages.iter().find(|x| x.id == line.id).map(|x| x.at).unwrap_or(at);
+            }
+            let model = if p.model.is_empty() { m.pick.model.clone() } else { p.model.clone() };
+            if m.messages != lines || m.plan != plan || m.activity != activity || m.state != state || m.pick.model != model || m.task != p.plan {
+                m.messages = lines;
+                m.plan = plan;
+                m.activity = activity;
+                m.state = state.into();
+                m.pick.model = model;
+                m.task = p.plan.clone();
+                m.done = !running;
+                changed = true;
+            }
+            // Handed back: the coordinator's chat says so, with why.
+            let back = format!("{tid}-back");
+            if p.end == End::HandedBack && !self.coordinator.messages.iter().any(|x| x.id == back) {
+                let why = p.said.last().cloned().unwrap_or_default();
+                self.coordinator.messages.push(Message { id: back, at, kind: "relay".into(), from: tid.clone(), text: why, ..Default::default() });
+                changed = true;
+            }
+        }
+        if changed {
+            self.updated = at;
+        }
+        changed
+    }
+
+    /// What a led project's agy session is told with its first message: the
+    /// project, as the user set it. It has no tools of Lumo's projects: it
+    /// plans and carries out with its own.
+    fn led_note(&self) -> String {
+        format!("You are working with the user on a project in Lumo; they write to you directly.{}", project_words(self, "agy", true))
     }
 
     /// `save_memory`: the note of `subject` (its words compared without case)
@@ -1254,7 +1338,13 @@ fn run(app: AppHandle, id: String, member: String) -> Pin<Box<dyn Future<Output 
                 m.activity = Some(Activity { kind: "thinking".into(), detail: String::new() });
                 let m = o.member(&member)?.clone();
                 // A CLI is told its role with its first message: Lumo can't add to its instructions.
-                let role = if m.history.is_empty() { note_for(o, &member, true) } else { String::new() };
+                let role = if !m.history.is_empty() {
+                    String::new()
+                } else if o.agy_led() {
+                    o.led_note()
+                } else {
+                    note_for(o, &member, true)
+                };
                 Some((query, role, m.pick.clone(), chat_of(&m), o.folder.clone(), asked_by_user, attached))
             })
             .flatten();
@@ -1277,13 +1367,34 @@ fn run(app: AppHandle, id: String, member: String) -> Pin<Box<dyn Future<Output 
             // with the next message, and its answer stays in the member's chat (not sent on to the coordinator).
             let command = settings.chat_provider == crate::claude_code::PROVIDER && asked_by_user && crate::claude_code::command_of(&query).is_some();
             let sent = if cli && !role.is_empty() && !command { format!("{}\n\n---\n\n{query}", role.trim()) } else { query.clone() };
-            let reply = if cli && member == COORDINATOR && settings.chat_provider != crate::claude_code::PROVIDER {
+            let led = with(None, &id, |o| o.agy_led()).unwrap_or(false);
+            let reply = if led {
+                if member == COORDINATOR && asked_by_user {
+                    // The user's own message to their agy session, as in the chat; its plans followed meanwhile.
+                    let folder = crate::workspace::dir(&shared_folder(&conversation_id(&id, &member)));
+                    let _ = std::fs::create_dir_all(&folder);
+                    conversation.cli_dirs(Some(folder.to_string_lossy().to_string()));
+                    if !project_folder.is_empty() {
+                        conversation.cli_dirs(Some(project_folder.clone()));
+                    }
+                    for folder in repo_folders.iter().filter(|d| project_folder.is_empty() || !d.starts_with(&project_folder)) {
+                        conversation.cli_dirs(Some(folder.to_string_lossy().to_string()));
+                    }
+                    let follow = Follow::start(&app, &id, conversation.id());
+                    let reply = Box::pin(chat::send(&app, &conversation, &settings, sent.clone(), context, screen)).await;
+                    follow.finish().await;
+                    reply
+                } else {
+                    // Never a message of Lumo's or of another member: Google's terms (antigravity_cli.rs).
+                    Err(crate::i18n::t("Antigravity CLI answers only your messages: write to the coordinator."))
+                }
+            } else if cli && member == COORDINATOR && settings.chat_provider != crate::claude_code::PROVIDER {
                 // Only Claude Code's own tools can be taken away: another CLI would do the work itself.
                 Err(crate::i18n::t("The coordinator can be an API model, a local model or Claude Code: pick one of them for it."))
             } else if settings.chat_provider == crate::antigravity_cli::PROVIDER && !crate::antigravity_cli::headless() {
                 // The coordinator writes to the threads, not the user: Google's terms don't let
                 // Lumo send agy messages with the user's Google sign-in (antigravity_cli.rs).
-                Err(crate::i18n::t("Antigravity CLI can't be in a project: Google's terms don't let Lumo send it messages on its own. Pick another model for this thread."))
+                Err(crate::i18n::t("Antigravity CLI can't be a project's thread: Google's terms don't let Lumo send it messages on its own. Pick another model for this thread, or make it the coordinator."))
             } else {
                 let query = sent.clone();
                 if cli {
@@ -1346,7 +1457,8 @@ fn run(app: AppHandle, id: String, member: String) -> Pin<Box<dyn Future<Output 
                     Err(e) => match limit_wait(&e, now() / 1000, local_minute()) {
                         // A usage limit: the member waits for it to reset, and goes on then when the project says so.
                         Some(wait) => {
-                            let until = o.resume.then(|| now() + wait * 1000);
+                            // A led project goes on only with the user's next message.
+                            let until = (o.resume && !o.agy_led()).then(|| now() + wait * 1000);
                             o.push(&member, Message { kind: "note".into(), from: "lumo".into(), note: Some("limit".into()), text: e, until, ..Default::default() });
                             if let Some(m) = o.member_mut(&member) {
                                 m.state = if until.is_some() { "paused".into() } else { "failed".into() };
@@ -2134,6 +2246,63 @@ fn stop_member(o: &mut Orchestra, member: &str) {
     o.release(member);
 }
 
+/// While a led project's coordinator answers: agy's transcript read again
+/// when it changes, its plans shown as threads (`Orchestra::follow_plans`).
+/// Only during a turn the user started, so nothing runs while none does.
+struct Follow {
+    over: Arc<std::sync::atomic::AtomicBool>,
+    task: tauri::async_runtime::JoinHandle<()>,
+    app: AppHandle,
+    id: String,
+    chat: String,
+}
+
+impl Follow {
+    const EVERY: std::time::Duration = std::time::Duration::from_millis(1500);
+
+    fn start(app: &AppHandle, id: &str, chat: &str) -> Self {
+        let over = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (app2, id2, chat2, over2) = (app.clone(), id.to_string(), chat.to_string(), over.clone());
+        let task = tauri::async_runtime::spawn(async move {
+            let mut seen = None;
+            while !over2.load(std::sync::atomic::Ordering::SeqCst) {
+                tokio::time::sleep(Self::EVERY).await;
+                if over2.load(std::sync::atomic::Ordering::SeqCst) {
+                    break;
+                }
+                Self::look(&app2, &id2, &chat2, &mut seen, false).await;
+            }
+        });
+        Follow { over, task, app: app.clone(), id: id.to_string(), chat: chat.to_string() }
+    }
+
+    /// The turn ended: one last look, every plan settled.
+    async fn finish(self) {
+        self.over.store(true, std::sync::atomic::Ordering::SeqCst);
+        let _ = self.task.await;
+        Self::look(&self.app, &self.id, &self.chat, &mut None, true).await;
+    }
+
+    async fn look(app: &AppHandle, id: &str, chat: &str, seen: &mut Option<(u64, std::time::SystemTime)>, over: bool) {
+        let Some(session) = crate::acp_chat::turn_session(chat) else { return };
+        let session2 = session.clone();
+        let stamp = tauri::async_runtime::spawn_blocking(move || crate::agy_project::stamp(&session2)).await.ok().flatten();
+        if stamp.is_none() || (!over && stamp == *seen) {
+            return;
+        }
+        *seen = stamp;
+        let steps = tauri::async_runtime::spawn_blocking(move || crate::agy_project::read(&session)).await.unwrap_or_default();
+        let plans = crate::agy_project::plans(&steps);
+        if plans.is_empty() {
+            return;
+        }
+        let changed = with(None, id, |o| o.follow_plans(&plans, over)).unwrap_or(false);
+        if changed {
+            with(Some(app), id, |_| ());
+        }
+    }
+}
+
 // ── Commands ──────────────────────────────────────────────────────────────────
 
 fn new_id() -> String {
@@ -2242,6 +2411,9 @@ pub fn orchestra_send(
     asked: Option<String>,
 ) -> Result<(), String> {
     let wakes = with(Some(&app), &id, |o| {
+        if o.agy_led() && to != COORDINATOR {
+            return Err(crate::i18n::t("It carries out its plan: to change it, write to the coordinator."));
+        }
         if o.title.is_empty() && to == COORDINATOR {
             o.title = clip(text.trim().lines().next().unwrap_or(""), 60);
         }
@@ -2389,6 +2561,8 @@ pub fn orchestra_answer(app: AppHandle, id: String, member: String, message: Str
 pub fn orchestra_stop(app: AppHandle, id: String, member: Option<String>) -> Result<(), String> {
     with(Some(&app), &id, |o| {
         let members: Vec<String> = match member {
+            // A led project's plan runs in the coordinator's turn.
+            Some(_) if o.agy_led() => vec![COORDINATOR.to_string()],
             Some(m) => vec![m],
             None => std::iter::once(COORDINATOR.to_string()).chain(o.threads.iter().map(|t| t.id.clone())).collect(),
         };
@@ -2449,6 +2623,60 @@ mod tests {
 
     fn orchestra() -> Orchestra {
         Orchestra::new("abc", Pick::default(), Pick { provider: "ollama".into(), model: "qwen".into(), effort: String::new() })
+    }
+
+    #[test]
+    fn a_project_led_by_antigravity_cli_shows_its_plans_as_threads() {
+        use crate::agy_project::{End, Plan};
+        let agy = Pick { provider: crate::antigravity_cli::PROVIDER.into(), model: "gemini-pro-orchestrator-neon".into(), effort: String::new() };
+        let mut o = Orchestra::new("o1", agy, Pick::default());
+        assert!(o.agy_led(), "while Lumo may not run agy on its own");
+        assert_eq!(o.snapshot()["led"], crate::antigravity_cli::PROVIDER);
+        let mut plan = Plan {
+            plan: "1. Read the leases.".into(),
+            model: "gemini-4-hydrogen-medium".into(),
+            steps: vec![("Read the leases".into(), "in_progress".into())],
+            files: vec![("read".into(), "C:\\L\\a.pdf".into()), ("edit".into(), "C:\\L\\a.md".into())],
+            activity: Some(("read".into(), "a.pdf".into())),
+            ..Plan::default()
+        };
+        assert!(o.follow_plans(std::slice::from_ref(&plan), false));
+        assert_eq!(o.threads.len(), 1);
+        let t = &o.threads[0];
+        assert_eq!((t.id.as_str(), t.title.as_str(), t.state.as_str()), ("plan1", "Plan 1", "working"));
+        assert_eq!(t.pick.model, "gemini-4-hydrogen-medium");
+        assert_eq!(t.plan, vec![Step { step: "Read the leases".into(), status: "in_progress".into(), id: String::new() }]);
+        assert_eq!(t.activity, Some(Activity { kind: "read".into(), detail: "a.pdf".into() }));
+        assert_eq!(t.messages.iter().map(|m| m.kind.as_str()).collect::<Vec<_>>(), vec!["relay", "file"], "the plan given, the file written");
+        assert_eq!(t.messages[1].file.as_ref().map(|f| f.name.as_str()), Some("a.md"));
+        // The coordinator's chat: the plan it made and the thread it opened.
+        let c: Vec<(&str, &str)> = o.coordinator.messages.iter().map(|m| (m.kind.as_str(), m.text.as_str())).collect();
+        assert_eq!(c, vec![("assistant", "1. Read the leases."), ("note", "Plan 1")]);
+        assert!(!o.follow_plans(std::slice::from_ref(&plan), false), "the same transcript changes nothing");
+        // Its answer, then the turn ends: done, its last words after its files.
+        plan.said = vec!["Done: a.md".into()];
+        plan.activity = None;
+        assert!(o.follow_plans(std::slice::from_ref(&plan), true));
+        let t = &o.threads[0];
+        assert_eq!(t.state, "done");
+        assert_eq!(t.activity, None);
+        assert_eq!(t.messages.last().map(|m| (m.kind.as_str(), m.text.as_str())), Some(("assistant", "Done: a.md")));
+        // A second plan, after the first was handed back.
+        let back = Plan { said: vec!["a.pdf is a scan.".into()], end: End::HandedBack, ..plan.clone() };
+        let next = Plan { plan: "Read it as an image.".into(), ..Plan::default() };
+        assert!(o.follow_plans(&[back, next], false));
+        assert_eq!(o.threads.iter().map(|t| t.state.as_str()).collect::<Vec<_>>(), vec!["done", "working"]);
+        assert!(o.coordinator.messages.iter().any(|m| m.id == "plan1-back" && m.kind == "relay" && m.text == "a.pdf is a scan."));
+        assert_eq!(o.threads[1].title, "Plan 2");
+    }
+
+    #[test]
+    fn a_led_projects_agy_is_told_the_project_not_lumos_tools() {
+        let agy = Pick { provider: crate::antigravity_cli::PROVIDER.into(), ..Pick::default() };
+        let mut o = Orchestra::new("o1", agy, Pick::default());
+        o.follow_plans(&[crate::agy_project::Plan { plan: "x".into(), ..Default::default() }], false);
+        assert!(o.led_note().contains("they write to you directly"));
+        assert!(!o.led_note().contains("start_thread"), "no tools of Lumo's projects");
     }
 
     #[test]
