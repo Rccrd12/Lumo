@@ -159,8 +159,9 @@ function modelsOf(provider: string): Promise<ModelInfo[]> {
       if (p.key && !(await Bridge.secretPresent(p.key))) return [];
       const models = await Bridge.chatModels(provider);
       if (!Array.isArray(models)) return [];
-      // Antigravity CLI over ACP leads its project: its Orchestrator is the one way it plans and hands over.
-      if (provider === "antigravity-cli" && !agyHeadless()) return withOrchestrator(models, State.settings.chatModels?.[provider] ?? "");
+      // Antigravity CLI over ACP leads its project with its Orchestrator alone: its
+      // threads are the plans the planner hands its executor, which no other model has.
+      if (provider === "antigravity-cli" && !agyHeadless()) return agyProjectModels(models, State.settings.chatModels?.[provider] ?? "");
       return models.filter((m) => !isOrchestratorRow(m.id));
     })();
     // A failure is asked again the next time.
@@ -185,6 +186,11 @@ export function withOrchestrator(models: readonly ModelInfo[], chatModel: string
   const pick = (orchestratorListed(ids, groups, chatModel) ? parseOrchestrator(chatModel) : null) ?? defaultOrchestrator(groups);
   if (pick) rest.splice(Math.min(at, rest.length), 0, { id: orchestratorModel(pick), label: orchestratorName(pick) });
   return rest;
+}
+
+/** What a project led by Antigravity CLI may be led by: its Orchestrator alone (withOrchestrator). */
+export function agyProjectModels(models: readonly ModelInfo[], chatModel: string): ModelInfo[] {
+  return withOrchestrator(models, chatModel).filter((m) => parseOrchestrator(m.id));
 }
 
 /** A long path by its end, where its name is: "…\\Documenti\\Contratti". */

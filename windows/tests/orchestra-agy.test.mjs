@@ -83,6 +83,14 @@ test("a project led by Antigravity CLI: its plans are threads to follow, the fie
   assert.equal($(".chat-input").placeholder, "Write to the coordinator…");
 });
 
+test("the project form offers agy's Orchestrator alone for the coordinator", async () => {
+  const { agyProjectModels } = await import("../src/views/projects.ts");
+  const models = ["default", "gemini-pro-orchestrator-neon", "gemini-4-neon-low", "gemini-4-neon-high", "gemini-4-hydrogen-medium", "gemini-4-hydrogen-high"].map((id) => ({ id, label: id }));
+  assert.deepEqual(agyProjectModels(models, "").map((m) => m.id), ["orchestrator:gemini-4-neon-high:gemini-4-hydrogen-high"]);
+  // No Orchestrator from agy: nothing to lead with.
+  assert.deepEqual(agyProjectModels(models.filter((m) => m.id !== "gemini-pro-orchestrator-neon"), ""), []);
+});
+
 test("the project form offers agy's Orchestrator as one row for the coordinator, the chat's planner and executor first", async () => {
   const { withOrchestrator, modelName } = await import("../src/views/projects.ts");
   const ids = [
