@@ -2147,6 +2147,21 @@ pub async fn serve(app: &AppHandle, request: &Value) -> Value {
     if STOPPED.load(Ordering::SeqCst) {
         return refuse(STOPPED_TEXT);
     }
+    // A wait before anything was done on the screen (an agent waiting for a
+    // page of its own hidden browser tab, a command…) is not computer use:
+    // it only waits. No glow, no Claude mouse, no plan opening on the
+    // island, nothing under the answer ("Used the computer" for a turn that
+    // never touched the screen).
+    if tool == "wait" && !screen_in_use() {
+        return match parse(&tool, &input) {
+            Ok(Action::Wait { secs }) => {
+                let until = (Instant::now() + Duration::from_secs_f64(secs)).min(deadline);
+                tauri::async_runtime::spawn_blocking(move || plain_wait(until)).await.unwrap_or_else(|e| refuse(e.to_string()))
+            }
+            Ok(_) => refuse("Lumo couldn't read how long to wait."),
+            Err(e) => refuse(e),
+        };
+    }
     // Another agent's turn in this chat (none for Claude Code's, which asks
     // for itself): how Lumo asks for its action, and how its model gives points.
     let other = other_of(&chat);
@@ -2250,6 +2265,30 @@ fn on_grid(mut answer: Value, view: View) -> Value {
 
 /// A call, from the first action's countdown and a pause to what it did,
 /// answered by `deadline`. Blocking.
+/// The screen is in use in this job: the glow is on, the user paused it
+/// with Esc (a wait is held then, as every call), or a call already went
+/// through (a screenshot, an action).
+fn screen_in_use() -> bool {
+    ENGAGED.load(Ordering::SeqCst) || PAUSED.load(Ordering::SeqCst) || job().since.is_some()
+}
+
+/// A wait that is not computer use (`serve`): until `until`, or the turn's
+/// end (the chat's Stop, the plan's), or the screen taken meanwhile by
+/// another call, which pauses and stops as a wait on it would. Blocking.
+fn plain_wait(until: Instant) -> Value {
+    let stop = || STOPPED.load(Ordering::SeqCst) || TURN.load(Ordering::SeqCst) == 0;
+    while Instant::now() < until && !stop() && !PAUSED.load(Ordering::SeqCst) {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    if stop() {
+        return refuse(format!("Stopped waiting. {STOPPED_TEXT}"));
+    }
+    if PAUSED.load(Ordering::SeqCst) {
+        return refuse(held_text(&Held::Waited, true, None).unwrap_or_default());
+    }
+    json!({ "text": "Done waiting." })
+}
+
 fn run(app: &AppHandle, mut action: Action, start: bool, chat: &str, deadline: Instant) -> Value {
     let looking = action.looks();
     // It shows the agent the screen as it is now: its next action may be done.
@@ -3729,6 +3768,33 @@ mod tests {
         countdown(soon(10_000));
         assert!(since.elapsed() < Duration::from_secs(5), "the first action's wait ends with a stop");
         assert!(chunk(Instant::now()) <= Instant::now(), "a hold never outlasts its call");
+        // A wait before the screen was used (an agent waiting for its own
+        // browser tab) only waits: no glow, nothing under the answer.
+        TURN.store(0, Ordering::SeqCst);
+        begin_turn(claude(), "c1");
+        job().set_plan("c1", plan(&[("Try it in the browser", "in_progress")]));
+        assert!(!screen_in_use(), "a plan alone is not the screen");
+        let since = Instant::now();
+        assert_eq!(plain_wait(soon(150)), json!({ "text": "Done waiting." }));
+        assert!(since.elapsed() >= Duration::from_millis(150));
+        assert!(job().since.is_none() && !ENGAGED.load(Ordering::SeqCst), "nothing started");
+        assert!(recap_value(&job(), false, now_ms()).is_none(), "no \"Used the computer\" under the answer");
+        // The turn's end cuts it, and a pause meanwhile holds it as any call.
+        STOPPED.store(true, Ordering::SeqCst);
+        let since = Instant::now();
+        assert!(plain_wait(soon(10_000))["error"].as_str().unwrap().starts_with("Stopped waiting."));
+        assert!(since.elapsed() < Duration::from_secs(5));
+        STOPPED.store(false, Ordering::SeqCst);
+        PAUSED.store(true, Ordering::SeqCst);
+        assert!(screen_in_use(), "paused: a wait is held as every call");
+        assert!(plain_wait(soon(10_000))["error"].as_str().unwrap().contains("Paused by the user"));
+        PAUSED.store(false, Ordering::SeqCst);
+        // Once a call went through, a wait is part of the computer use again.
+        job().since = Some(now_ms());
+        assert!(screen_in_use());
+        TURN.store(0, Ordering::SeqCst);
+        running().clear();
+        *job() = Job::EMPTY;
     }
 
     #[test]

@@ -7,8 +7,11 @@
 use serde_json::{json, Value};
 
 /// What the model is told when the browser tools are on.
-pub const BROWSER_INSTRUCTIONS: &str = "Lumo's browser tools open web pages in hidden tabs inside Lumo, apart from the \
-user's own browser: none of the user's accounts, cookies or passwords are there. Pages run their JavaScript, as \
+pub const BROWSER_INSTRUCTIONS: &str = "Lumo's browser tools open web pages in hidden tabs inside Lumo, never on the \
+user's screen and apart from the user's own browser: none of the user's accounts, cookies or passwords are there. \
+Lumo's computer tools (screenshot, clicks, keys, wait), when you have them, act on the user's real screen and never \
+reach a tab, so leave them out of a job done in a tab; to see how a page goes on, read it or take its \
+browser_screenshot again. Pages run their JavaScript, as \
 in Edge. Each agent opens its own tab with browser_open and passes that tab's number to every other call. \
 browser_read gives the page as text, with a number [k] for each link, button and field: browser_click and \
 browser_type take that number as ref. Read the page again after it changes. Close your tab with browser_close \
