@@ -791,7 +791,7 @@ mod tests {
     fn the_encoder_goes_on_the_card_only_built_for_it_and_with_room() {
         let dir = fake_maya("card", true, true);
         let on_card = |s: &Settings| config(s, &dir)["vision"]["gpu"] == true;
-        let s = Settings { maya_dir: path_str(&dir), maya_vram: "24".into(), maya_drafter: false, maya_vision: true, ..Settings::default() };
+        let s = Settings { maya_dir: path_str(&dir), maya_vram: "24".into(), maya_drafter: false, maya_vision: true, maya_context: 262_144, ..Settings::default() };
         // The guide's usual build runs on the processor only.
         assert!(!on_card(&s));
         std::fs::write(dir.join("build-vision/CMakeCache.txt"), "CMAKE_BUILD_TYPE:STRING=Release\nGGML_CUDA:BOOL=OFF\n").unwrap();
@@ -804,6 +804,7 @@ mod tests {
         // No room: the drafter, 336K, a smaller card.
         assert!(!on_card(&Settings { maya_drafter: true, ..s.clone() }));
         assert!(!on_card(&Settings { maya_context: 344_064, ..s.clone() }));
+        assert!(!on_card(&Settings { maya_context: 0, ..s.clone() }), "the card's usual context without the drafter is 336K");
         assert!(!on_card(&Settings { maya_vram: "16".into(), ..s.clone() }));
         assert!(!on_card(&Settings { maya_vram: "8".into(), ..s.clone() }));
         let _ = std::fs::remove_dir_all(&dir);
