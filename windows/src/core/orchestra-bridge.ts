@@ -152,6 +152,20 @@ export interface OrchestraMember {
   wakeAt?: number | null;
   /** How full its context was at its last answer: the usage menu's after Lumo starts again. */
   context?: { used: number; total: number } | null;
+  /** Resolved (a thread only): put away under Resolved in the rail, until the user or the coordinator reopens it or a message wakes it. */
+  resolved?: OrchestraResolved | null;
+}
+
+/**
+ * The notes of a thread resolved or reopened, in the coordinator's log (a message's `note` besides
+ * OrchestraMessage's own): `from` the thread, `text` its title, `holder` who ("user" or "coordinator").
+ */
+export type OrchestraThreadNote = "resolved" | "reopened";
+
+/** When a thread was resolved, and by whom ("user" or "coordinator"). */
+export interface OrchestraResolved {
+  at: number;
+  by: string;
 }
 
 /** A note of the project's memory (save_memory): one per subject. */
@@ -256,6 +270,10 @@ export const Orchestra = {
   /** Stops `member`, or everyone without it. */
   stop: (id: string, member?: string) => tell("orchestra_stop", member ? { id, member } : { id }),
   remove: (id: string) => tell("orchestra_delete", { id }),
+  /** The user resolves thread `member` (or reopens it, with `on` false): the coordinator can do the same, never delete it. */
+  resolve: (id: string, member: string, on: boolean) => ask<void>("orchestra_resolve", { id, member, on }),
+  /** The user deletes thread `member` for good: its chat, its messages, its place in the rail. Only the user can. */
+  removeThread: (id: string, member: string) => ask<void>("orchestra_delete_thread", { id, member }),
   readFile: (id: string, path: string) => ask<OrchestraFile>("orchestra_read_file", { id, path }),
   /** Every change of any orchestra, whole. */
   onUpdate: (handler: (snap: OrchestraSnapshot) => void) => onEvent<OrchestraSnapshot>("orchestra-update", handler),

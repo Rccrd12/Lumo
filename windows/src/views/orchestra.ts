@@ -30,6 +30,7 @@ import {
   COORDINATOR, Orchestra, fieldsOf, memberByChat, memberOf, membersOf, planProgress,
   type OrchestraAnswer, type OrchestraAttached, type OrchestraFile, type ProjectFields, type OrchestraMember, type OrchestraMessage, type OrchestraSnapshot, type OrchestraStep, type OrchestraSummary,
 } from "../core/orchestra-bridge";
+import type { OrchestraThreadNote } from "../core/orchestra-bridge";
 import { isCliProvider, providerDef } from "../core/providers";
 import { ORCHESTRA_ACCENT, resolvePick } from "../core/orchestra-picks";
 import { saveSettings } from "./chat-attach";
@@ -199,8 +200,8 @@ export function summaryOf(s: OrchestraSnapshot, asks: (m: OrchestraMember) => bo
   const state: OrchestraSummary["state"] = asking ? "waiting"
     : working > 0 ? "working"
     : members.some((m) => m.state === "paused") ? "paused"
-    : s.threads.length > 0 && s.threads.every((m) => m.state === "done") ? "done"
-    : members.some((m) => m.state === "stopped" || m.state === "failed") ? "stopped"
+    : s.threads.length > 0 && s.threads.every((m) => m.state === "done" || m.resolved) ? "done"
+    : members.some((m) => !m.resolved && (m.state === "stopped" || m.state === "failed")) ? "stopped"
     : "idle";
   const { done, total } = planProgress(s.plan);
   return {
@@ -347,6 +348,11 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
   let form: ProjectForm | null = null;
   let menuOpen = false;
   let planOpen = false;
+  /** The rail's Resolved section unfolded. */
+  let resolvedOpen = false;
+  /** The thread's menu (the … in its header) open, and Delete thread clicked once. */
+  let actionsOpen = false;
+  let deleteArmed: ReturnType<typeof setTimeout> | null = null;
   /** The file in the reader, and whether its text came. */
   let reading: (OrchestraFile & { loading?: boolean }) | null = null;
   /** What went wrong sending the last message, said under the conversation. */
@@ -623,13 +629,14 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
     const pick = pickOf(m);
     const model = modelName(pick.provider, pick.model);
     const withModel = (word: string) => (model ? `${model} · ${word}` : word);
+    if (m.resolved && m.state !== "working" && m.state !== "waiting") return { text: t(m.resolved.by === "user" ? S.resolvedByYou : S.resolvedByCoordinator), cls: "resolved", dot: false };
     if (m.state === "waiting") return { text: t(S.waiting), cls: "ask", dot: false };
     if (m.state === "working") return { text: withModel(m.id === COORDINATOR && !acts.get(m.chat) && !m.activity ? t(S.planning) : stepText(m)), cls: "", dot: true };
     if (m.state === "failed") return { text: t(S.failed), cls: "bad", dot: false };
     if (m.state === "paused") return { text: m.resumeAt ? t(S.resumesAt, { time: clock(m.resumeAt) }) : t(S.paused), cls: "paused", dot: false };
     if (m.state === "stopped") return { text: t(S.stopped), cls: "", dot: false };
     if (m.id === COORDINATOR) {
-      const allDone = snap != null && snap.threads.length > 0 && snap.threads.every((x) => x.state === "done");
+      const allDone = snap != null && snap.threads.length > 0 && snap.threads.every((x) => x.state === "done" || x.resolved);
       return { text: allDone ? withModel(t(S.finished)) : model, cls: "", dot: true };
     }
     if (m.state === "done") {
@@ -643,6 +650,7 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
   /** A member's mark: the coordinator's ring, a thread's state. */
   function mark(m: OrchestraMember | null): HTMLElement {
     if (!m || m.id === COORDINATOR) return h("span", { class: `orc-mk coord${m?.state === "working" ? " working" : ""}` });
+    if (m.resolved && m.state !== "working" && m.state !== "waiting") return h("span", { class: "orc-mk resolved" }, svg(ICONS.check, 9, { stroke: 3 }));
     const cls = { working: "work", waiting: "ask", done: "done", idle: "idle", failed: "failed", stopped: "stopped", paused: "paused" }[m.state] ?? "idle";
     const el = h("span", { class: `orc-mk ${cls}` });
     if (m.state === "done") el.append(svg(ICONS.check, 9, { stroke: 3 }));
@@ -694,9 +702,24 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
     }
     const list = h("div", { class: "orc-items" });
     list.append(item(snap?.coordinator ?? null));
-    const threads = snap?.threads ?? [];
+    // The threads at work or still to be looked at; under them, folded, the resolved ones.
+    const threads = (snap?.threads ?? []).filter((x) => !x.resolved);
+    const resolved = (snap?.threads ?? []).filter((x) => x.resolved);
     list.append(h("div", { class: "orc-sec" }, h("span", { text: t(S.threads) }), h("span", { class: "orc-sec-n", text: threads.length ? String(threads.length) : "" })));
     for (const m of threads) list.append(item(m));
+    if (resolved.length) {
+      const open = resolvedOpen || resolved.some((x) => x.id === selected);
+      const sec = h("button", { class: open ? "orc-sec orc-sec-fold open" : "orc-sec orc-sec-fold", "aria-expanded": String(open) },
+        h("span", { text: t(S.resolvedSection) }),
+        svg(ICONS.chevronRight, 8, { stroke: 2.4 }),
+        h("span", { class: "orc-sec-n", text: String(resolved.length) }));
+      sec.addEventListener("click", () => {
+        resolvedOpen = !open;
+        drawRail();
+      });
+      list.append(sec);
+      if (open) for (const m of resolved) list.append(item(m));
+    }
     rail.append(list);
   }
 
@@ -732,7 +755,7 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
     const status: { text: string; cls: string; dot: boolean } = m ? statusOf(m) : { text: modelName(pick.provider, pick.model), cls: "", dot: true };
     const cards = waitingCards(id);
     const fresh = m != null && id !== COORDINATOR && !seen.has(id);
-    const el = h("button", { class: selected === id ? "orc-item on" : "orc-item", title: m ? nameOf(m) : t(S.coordinator), "data-member": id },
+    const el = h("button", { class: `orc-item${selected === id ? " on" : ""}${m?.resolved ? " resolved" : ""}`, title: m ? nameOf(m) : t(S.coordinator), "data-member": id },
       mark(m),
       h("span", { class: "orc-item-text" },
         h("span", { class: "orc-item-name" },
@@ -751,6 +774,7 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
   }
 
   function statePill(m: OrchestraMember): HTMLElement | null {
+    if (m.resolved && m.state !== "working" && m.state !== "waiting") return pill(t(S.resolvedPill), "resolved");
     switch (m.state) {
       case "working":
         return pill(t(S.working), "blue");
@@ -813,6 +837,19 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
         head.append(stop);
       }
     }
+    // A thread's menu: Resolve or Reopen it, Delete it (the user only: the coordinator can never delete a thread).
+    if (snap && m && !coord) {
+      const more = h("button", { class: actionsOpen ? "orc-more on" : "orc-more", title: t(S.threadActions), "aria-label": t(S.threadActions), "aria-expanded": String(actionsOpen) },
+        svg(ICONS.ellipsis, 13, { stroke: 1.8 }));
+      more.addEventListener("click", (e) => {
+        e.stopPropagation();
+        actionsOpen = !actionsOpen;
+        disarmDelete();
+        drawHead();
+      });
+      head.append(more);
+      if (actionsOpen) head.append(actionsMenu(m));
+    }
     if (snap) {
       const settings = page === "settings";
       const gear = h("button", { class: settings ? "pj-gear on" : "pj-gear", title: t(S.projectSettings), "aria-label": t(S.projectSettings), "aria-pressed": String(settings) },
@@ -820,6 +857,55 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
       gear.addEventListener("click", () => (page === "settings" ? closeSettings() : openSettings()));
       head.append(gear);
     }
+  }
+
+  function disarmDelete() {
+    if (deleteArmed) clearTimeout(deleteArmed);
+    deleteArmed = null;
+  }
+
+  function closeActions(): boolean {
+    if (!actionsOpen) return false;
+    actionsOpen = false;
+    disarmDelete();
+    drawHead();
+    return true;
+  }
+
+  /** The thread's menu: Resolve (or Reopen) and Delete, which asks for a second click as Delete project does. */
+  function actionsMenu(m: OrchestraMember): HTMLElement {
+    const menu = h("div", { class: "pj-pop orc-actions" });
+    menu.addEventListener("click", (e) => e.stopPropagation());
+    const resolved = Boolean(m.resolved);
+    const toggle = h("button", { class: "orc-actions-row" },
+      svg(resolved ? ICONS.arrowClockwise : ICONS.check, 11, { stroke: 2 }),
+      h("span", { text: t(resolved ? S.reopen : S.resolve) }));
+    toggle.addEventListener("click", () => {
+      if (!snap) return;
+      Sound.play("pop");
+      closeActions();
+      void Orchestra.resolve(snap.id, m.id, !resolved).catch((err) => console.error("[lumo] orchestra_resolve failed", err));
+    });
+    const del = h("button", { class: deleteArmed ? "orc-actions-row danger armed" : "orc-actions-row danger" },
+      svg(ICONS.trash, 11, { stroke: 1.8 }),
+      h("span", { text: t(deleteArmed ? S.deleteSure : S.deleteThread) }));
+    del.addEventListener("click", () => {
+      if (!snap) return;
+      if (deleteArmed) {
+        const id = snap.id;
+        closeActions();
+        Sound.play("pop");
+        void Orchestra.removeThread(id, m.id).catch((err) => console.error("[lumo] orchestra_delete_thread failed", err));
+        return;
+      }
+      deleteArmed = setTimeout(() => {
+        deleteArmed = null;
+        if (actionsOpen) drawHead();
+      }, 4000);
+      drawHead();
+    });
+    menu.append(toggle, h("div", { class: "orc-actions-sep" }), del);
+    return menu;
   }
 
   const stuck = () => log.scrollHeight - log.clientHeight - log.scrollTop <= STUCK_PX;
@@ -1097,7 +1183,7 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
 
   /** Lumo's lines: a thread opened, a file kept from a second writer, a turn stopped, an error. */
   function note(m: OrchestraMember, msg: OrchestraMessage): HTMLElement | null {
-    switch (msg.note) {
+    switch (msg.note as OrchestraMessage["note"] | OrchestraThreadNote) {
       case "lock": {
         // The path as code, who holds it in bold: Markdown, so the words stay one sentence in every language.
         const path = `\`${msg.text.replace(/`/g, "")}\``;
@@ -1113,6 +1199,17 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
       case "started": {
         const name = (snap && memberOf(snap, msg.from)?.title) || msg.text;
         const line = h("button", { class: "orc-act" }, h("span", { text: t(S.started, { name }) }));
+        line.addEventListener("click", () => select(msg.from));
+        return line;
+      }
+      // A thread resolved or reopened (by the coordinator or the user): in the coordinator's log.
+      case "resolved":
+      case "reopened": {
+        const name = (snap && memberOf(snap, msg.from)?.title) || msg.text;
+        const you = msg.holder === "user";
+        const kind = msg.note as OrchestraThreadNote;
+        const words = kind === "resolved" ? t(you ? S.resolvedLineYou : S.resolvedLine, { name }) : t(you ? S.reopenedLineYou : S.reopenedLine, { name });
+        const line = h("button", { class: `orc-act ${kind}` }, h("span", { text: words }));
         line.addEventListener("click", () => select(msg.from));
         return line;
       }
@@ -1173,7 +1270,22 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
     clear(queue);
     const m = current();
     const waiting = m?.messages.filter((x) => x.kind === "user" && x.delivered === "queued" && x.note !== "answer") ?? [];
-    queue.hidden = waiting.length === 0;
+    const resolved = m && m.id !== COORDINATOR && m.resolved && m.state !== "working" && m.state !== "waiting" ? m.resolved : null;
+    queue.hidden = waiting.length === 0 && !resolved;
+    if (m && resolved) {
+      const reopen = h("button", { class: "orc-resolved-btn", text: t(S.reopen) });
+      reopen.addEventListener("click", () => {
+        if (!snap) return;
+        Sound.play("pop");
+        void Orchestra.resolve(snap.id, m.id, false).catch((err) => console.error("[lumo] orchestra_resolve failed", err));
+      });
+      queue.append(h("div", { class: "orc-resolved" },
+        h("span", { class: "orc-mk resolved small" }, svg(ICONS.check, 7, { stroke: 3 })),
+        h("span", { class: "orc-resolved-text" },
+          h("span", { text: t(resolved.by === "user" ? S.resolvedBannerYou : S.resolvedBannerCoordinator, { time: clock(resolved.at) }) }),
+          h("span", { class: "orc-resolved-hint", text: ` ${t(S.resolvedBannerHint)}` })),
+        reopen));
+    }
     for (const msg of waiting) {
       // Edit and Cancel, as a chat's queued question has: until the member reads it.
       const edit = h("button", { class: "queue-btn", title: t(CHAT_S.edit), "aria-label": t(CHAT_S.edit) }, svg(ICONS.pencil, 11, { stroke: 1.8 }));
@@ -1316,7 +1428,10 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
   let modelHost: HTMLElement | null = null;
 
   function closeModelMenu(target?: Node | null): boolean {
-    if (!modelPop) return false;
+    // The thread's menu too (the … in its header): a press outside it, or Esc.
+    const inActions = target != null && [...head.querySelectorAll(".orc-actions, .orc-more")].some((el) => el.contains(target));
+    const actions = !inActions && closeActions();
+    if (!modelPop) return actions;
     if (target != null && (modelPop.contains(target) || modelAnchor?.contains(target))) return false;
     modelPop.remove();
     modelAnchor?.classList.remove("open");

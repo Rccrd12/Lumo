@@ -49,6 +49,27 @@ export const ORCHESTRA_STRINGS = {
   /** In the coordinator's chat. */
   lockOther: N_("{name} wanted to change {path}, but {holder} is working on it. Lumo kept it from doing so and told it."),
   started: N_("Opened the thread {name}"),
+  /** The rail's title over the resolved threads (in capitals). */
+  resolvedSection: N_("Resolved threads"),
+  /** A resolved thread's pill in its header. */
+  resolvedPill: N_("Resolved"),
+  /** A resolved thread's line in the rail. */
+  resolvedByCoordinator: N_("Resolved by the coordinator"),
+  resolvedByYou: N_("Resolved by you"),
+  /** Above the field of a resolved thread. */
+  resolvedBannerCoordinator: N_("The coordinator resolved this thread at {time}."),
+  resolvedBannerYou: N_("You resolved this thread at {time}."),
+  resolvedBannerHint: N_("Writing to it reopens it."),
+  /** The thread's menu (the … in its header). */
+  threadActions: N_("Thread actions"),
+  resolve: N_("Resolve thread"),
+  reopen: N_("Reopen thread"),
+  deleteThread: N_("Delete thread"),
+  /** In the coordinator's log. */
+  resolvedLine: N_("Resolved the thread {name}"),
+  resolvedLineYou: N_("You resolved the thread {name}"),
+  reopenedLine: N_("Reopened the thread {name}"),
+  reopenedLineYou: N_("You reopened the thread {name}"),
   readMidTurn: N_("Read while it worked"),
   queuedLine: N_("Queued: arrives at its next step"),
   nextStep: N_("At the next step"),

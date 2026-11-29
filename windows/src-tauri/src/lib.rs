@@ -1627,6 +1627,8 @@ pub fn run() {
             orchestra::orchestra_forget,
             github_tools::github_repo_names,
             orchestra::orchestra_delete,
+            orchestra::orchestra_resolve,
+            orchestra::orchestra_delete_thread,
             orchestra::orchestra_read_file,
             save_settings,
             set_system_languages,
