@@ -38,7 +38,7 @@ import { DEFAULT_ICON, GEAR_LINE, projectMark } from "./project-icons";
 import { durationText } from "../core/chat-agents";
 import { Sound } from "../core/sound";
 import { State, type OrchestraPick } from "../core/state";
-import { language, t, tl, tn } from "../i18n/i18n";
+import { language, t, tn } from "../i18n/i18n";
 import { activityLabel, bubble, compactMark, sentAgo, speedLine, speedText, typingDots } from "./chat-messages";
 import type { ChatMessage, TokenSpeed } from "../core/state";
 import { withReplyFile, type ReplyFileKind } from "../core/file-names";
@@ -371,7 +371,7 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
   planBox.hidden = true;
   const log = h("div", { class: "chat-log orc-log orc-part" });
   gentleWheel(log);
-  const endArrow = h("button", { class: "chat-to-end orc-to-end orc-part", title: tl(CHAT_S.toEnd) }, svg(ICONS.arrowDown, 11));
+  const endArrow = h("button", { class: "chat-to-end orc-to-end orc-part", title: t(CHAT_S.toEnd) }, svg(ICONS.arrowDown, 11));
   endArrow.hidden = true;
   const queue = h("div", { class: "orc-queue orc-part" });
   const pageEl = h("div", { class: "orc-page" });
@@ -510,7 +510,7 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
     // The island closing or opening, or a panel leaving the conversation,
     // moves it, not the user: whether it follows its end stays as it was
     // (the place itself is put back by putBackReadAt).
-    if (!readAt) following = fromEnd() <= STUCK_PX;
+    if (!readAt) following = stuck();
     drawToEnd();
   }, { passive: true });
   // Show more opens a message downwards, from where it is read: it lets go of its end.
@@ -826,6 +826,7 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
     }
   }
 
+  const stuck = () => log.scrollHeight - log.clientHeight - log.scrollTop <= STUCK_PX;
   const scope = (m: OrchestraMember, id: string) => `orc:${snap?.id ?? ""}:${m.id}:${id}`;
 
   function drawLog(toEnd = false) {
