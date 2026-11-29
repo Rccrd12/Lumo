@@ -260,7 +260,9 @@ export function agyContextLine(
   if (!line) return null;
   if (!plan || plan.buckets.length === 0) return { ...line, rows: [], contextBar: true };
   const quota = antigravityLine(plan, now);
-  return { ...line, title: quota.title, rows: quota.rows, contextBar: true, note: t("They update when you open agy in a terminal.") };
+  // Refreshed by opening agy in the background: nothing for the user to do.
+  const note = settings.agyQuotaBackground ? undefined : t("They update when you open agy in a terminal.");
+  return { ...line, title: quota.title, rows: quota.rows, contextBar: true, note };
 }
 
 function rateLine(seen: SeenUsage, now: number): UsageLine | null {

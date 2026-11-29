@@ -83,6 +83,8 @@ test("The agy chat's usage menu: the context, then the quotas agy's status line 
   assert.equal(line.rows.length, 2);
   assert.match(line.title, /^Antigravity CLI · 12 min ago$/);
   assert.ok(line.note.includes("terminal"), line.note);
+  // Refreshed in the background: no note asking to open agy.
+  assert.equal(agyContextLine(on({ agyQuotaBackground: true }), seen("c1", 250_000), "c1", 1_000_000, plan, NOW).note, undefined);
   // Without quotas, as before.
   assert.equal(agyContextLine(on(), seen("c1", 250_000), "c1", 1_000_000, null, NOW).rows.length, 0);
 });
