@@ -323,6 +323,8 @@ export const Bridge = {
   claudeTokenAllowed: () => call<boolean>("claude_token_allowed"),
   /** The Claude plan's usage from Anthropic, as the status line's `rate_limits` (plan_usage.rs). Throws why it could not. */
   planUsageFetch: () => callOrThrow<unknown>("plan_usage_fetch"),
+  /** Claude Code's own /usage, as text (claude_usage.rs): null when it didn't answer. */
+  claudeUsageText: () => call<string | null>("claude_usage_text"),
 
   /** `always`: allowed, and allowed again without a card for the rest of the session (session_rules.rs). */
   approvalDecision: (requestId: string, decision: Decision) =>

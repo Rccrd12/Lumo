@@ -31,6 +31,7 @@ mod chat_title;
 mod chat_usage;
 mod claude;
 mod claude_code;
+mod claude_usage;
 mod cli_setup;
 mod click_hold;
 mod clipboard;
@@ -711,6 +712,14 @@ async fn status_line_apply(
 #[tauri::command]
 async fn codex_plan_usage() -> Option<serde_json::Value> {
     tauri::async_runtime::spawn_blocking(codex_plan::read).await.ok().flatten()
+}
+
+/// The Claude plan's usage as Claude Code's own /usage says it (`claude -p
+/// /usage`, no model turn): its text, read by core/plan.ts. While the island
+/// is open, and from the Claude card's Refresh. Off the main thread.
+#[tauri::command]
+async fn claude_usage_text() -> Option<String> {
+    tauri::async_runtime::spawn_blocking(claude_usage::read).await.ok().flatten()
 }
 
 /// Antigravity CLI quotas, asked of agy (`agy -p /usage`) when its pill
@@ -1687,6 +1696,7 @@ pub fn run() {
             status_line_apply,
             codex_plan_usage,
             antigravity_plan_usage,
+            claude_usage_text,
             antigravity_headless,
             chat_given_title,
             claude_token_allowed,

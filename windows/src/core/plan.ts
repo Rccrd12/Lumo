@@ -117,6 +117,86 @@ export function parseClaudePlan(rateLimits: unknown, now = Date.now()): PlanUsag
   return usage;
 }
 
+/**
+ * Claude Code's own /usage, as `claude -p /usage` prints it (claude_usage.rs),
+ * in the shape of a status line's `rate_limits` (parseClaudePlan): "Current
+ * session" is the 5 hours, "Current week (all models)" the week, each "17%
+ * used · resets Nov 30, 12:29am (Europe/Rome)". Null when it says neither
+ * (an API key's cost, a sign-in error).
+ */
+export function claudeUsageOfText(text: string, now = Date.now()): Record<string, { used_percentage: number; resets_at: number }> | null {
+  const out: Record<string, { used_percentage: number; resets_at: number }> = {};
+  for (const raw of text.split(/\r?\n/)) {
+    const m = /^Current (session|week \(all models\)):\s*(\d{1,3}(?:\.\d+)?)% used(?:\s*·\s*resets\s+(.+))?$/i.exec(raw.trim());
+    if (!m) continue;
+    const resets = m[3] ? resetOfText(m[3], now) : null;
+    if (resets == null) continue;
+    out[/^session$/i.test(m[1]) ? "five_hour" : "seven_day"] = { used_percentage: Number(m[2]), resets_at: Math.round(resets / 1000) };
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+/**
+ * "Nov 30, 12:29am (Europe/Rome)", "Dec 2, 10pm", "3:59pm": the time in ms, in
+ * the time zone named (the computer's when none or unknown). Without a date,
+ * the next time it is that hour; with one, this year's, or next year's when it
+ * has passed by more than a day. Null for anything else.
+ */
+export function resetOfText(text: string, now = Date.now()): number | null {
+  const m = /^(?:([a-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\s*(?:\(([^()]+)\))?$/i.exec(text.trim());
+  if (!m) return null;
+  const hour12 = Number(m[3]);
+  const minute = m[4] ? Number(m[4]) : 0;
+  if (hour12 < 1 || hour12 > 12 || minute > 59) return null;
+  const hour = (hour12 % 12) + (m[5].toLowerCase() === "pm" ? 12 : 0);
+  const zone = m[6]?.trim();
+  const today = wallParts(now, zone);
+  const at = (year: number, month: number, day: number) => fromWall(year, month, day, hour, minute, zone);
+  if (m[1]) {
+    const month = MONTHS.indexOf(m[1].toLowerCase());
+    const day = Number(m[2]);
+    if (month < 0 || day < 1 || day > 31) return null;
+    const t = at(today.year, month, day);
+    return t < now - DAY_MS ? at(today.year + 1, month, day) : t;
+  }
+  const t = at(today.year, today.month, today.day);
+  return t < now ? t + DAY_MS : t;
+}
+
+/** The date `ms` is in `zone` (the computer's when none or unknown). */
+function wallParts(ms: number, zone?: string): { year: number; month: number; day: number } {
+  const parts = zoneParts(ms, zone);
+  if (parts) return { year: parts.year, month: parts.month, day: parts.day };
+  const d = new Date(ms);
+  return { year: d.getFullYear(), month: d.getMonth(), day: d.getDate() };
+}
+
+/** A wall time in `zone` as ms (the computer's zone when none or unknown). */
+function fromWall(year: number, month: number, day: number, hour: number, minute: number, zone?: string): number {
+  const guess = Date.UTC(year, month, day, hour, minute);
+  const p = zoneParts(guess, zone);
+  if (!p) return new Date(year, month, day, hour, minute).getTime();
+  // The zone's offset at that moment, then once more across a change of hour.
+  let t = guess - (Date.UTC(p.year, p.month, p.day, p.hour, p.minute) - guess);
+  const q = zoneParts(t, zone)!;
+  t += guess - Date.UTC(q.year, q.month, q.day, q.hour, q.minute);
+  return t;
+}
+
+function zoneParts(ms: number, zone?: string): { year: number; month: number; day: number; hour: number; minute: number } | null {
+  if (!zone) return null;
+  try {
+    const f = new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric" });
+    const get = (type: string) => Number(f.formatToParts(new Date(ms)).find((x) => x.type === type)?.value);
+    const out = { year: get("year"), month: get("month") - 1, day: get("day"), hour: get("hour") % 24, minute: get("minute") };
+    return Object.values(out).every(Number.isFinite) ? out : null;
+  } catch {
+    return null;
+  }
+}
+
 // ── Codex ─────────────────────────────────────────────────────────────────────
 
 /**

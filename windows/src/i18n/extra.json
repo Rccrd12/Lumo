@@ -7193,6 +7193,18 @@
    "id": "Codex tidak menjawab",
    "it": "Codex non ha risposto"
   },
+  "Claude Code did not answer": {
+   "zh-Hans": "Claude Code 没有回应",
+   "hi": "Claude Code ने जवाब नहीं दिया",
+   "es": "Claude Code no respondió",
+   "ar": "لم يُجب Claude Code",
+   "fr": "Claude Code n'a pas répondu",
+   "bn": "Claude Code উত্তর দেয়নি",
+   "pt-BR": "O Claude Code não respondeu",
+   "ru": "Claude Code не ответил",
+   "id": "Claude Code tidak menjawab",
+   "it": "Claude Code non ha risposto"
+  },
   "Opening and closing": {
    "zh-Hans": "打开与关闭",
    "hi": "खोलना और बंद करना",
