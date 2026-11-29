@@ -52,6 +52,8 @@ import { dropChatFiles } from "../core/chat-files";
 import { takeTimers } from "../core/compact";
 import { takeListens } from "../core/listen";
 import { putPlace, readPlace, type ReadPlace } from "./read-place";
+import { ownMenu } from "./own-menu";
+import { fileMenu } from "./file-links";
 
 /** Where the project last on screen is kept, to come back to it (a per-viewer convenience). */
 const LAST_KEY = "lumo.orchestra.last";
@@ -1106,10 +1108,13 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
       f.markdown ? h("span", { class: "orc-ftype icon" }, svg(ICONS.docLine, 10, { stroke: 1.8 })) : h("span", { class: "orc-ftype", text: ext || "·" }),
       glimpse,
       h("span", { class: "orc-fname", text: f.name }));
-    el.addEventListener("click", () => {
+    const open = () => {
       if (f.markdown) void openDoc(f);
       else void Bridge.chatFileOpen(f.path);
-    });
+    };
+    el.addEventListener("click", open);
+    // The right click: what a chat's file offers (Open file location among it), without the chat's files.
+    ownMenu(el, () => fileMenu(f.path, false, el, { open, chatFiles: false }));
     return el;
   }
 
