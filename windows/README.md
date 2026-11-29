@@ -1483,7 +1483,12 @@ fetches a page's text.
   `browser_scroll`, `browser_screenshot` and `browser_close`. A local model's
   screenshots are 1024 pixels at most on their longest side, far fewer for
   its image encoder to read than a 1920×1200 tab; x and y of a click are in the pixels
-  of the tab's last screenshot, whatever its size. Claude Code,
+  of the tab's last screenshot, whatever its size. `browser_open` also takes a
+  file of the chat's folder of copies (in a project, the folder its threads
+  share), by its path or its name there: WebView2 serves that one folder to
+  that one tab as `https://files.lumo.example/`, which no web page can load
+  from or send a tab to, and `browser_read` then lists the page's JavaScript
+  errors. Claude Code,
   Codex, Copilot CLI, Cursor CLI and Antigravity CLI get them from Lumo's MCP
   server (`lumo-hook --mcp`); the API providers (Anthropic, OpenAI, Google,
   OpenRouter…) and the local models get them as Lumo's own tools, and a local
