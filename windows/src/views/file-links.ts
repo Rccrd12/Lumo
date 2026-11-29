@@ -107,12 +107,20 @@ async function openPath(path: string, el: HTMLElement) {
   if (done === "missing") markGone(el);
 }
 
+/** Where the file menu is offered from other than a chat's answer (a project's file card, views/orchestra.ts). */
+export interface FileMenuOptions {
+  /** What Open does, when it isn't opening the file by its type (a Markdown report read in the island). */
+  open?: () => void;
+  /** Show in the chat's files: off where there is no chat's files panel to show it in. */
+  chatFiles?: boolean;
+}
+
 /** The right click on a file: what can be done with it. */
-export function fileMenu(path: string, folder: boolean, el: HTMLElement): MenuEntry[] {
+export function fileMenu(path: string, folder: boolean, el: HTMLElement, opts: FileMenuOptions = {}): MenuEntry[] {
   const gone = el.classList.contains("missing");
   const entries: MenuEntry[] = [];
   if (!gone) {
-    entries.push({ kind: "item", label: t(STRINGS.openFile), run: () => void openPath(path, el) });
+    entries.push({ kind: "item", label: t(STRINGS.openFile), run: opts.open ?? (() => void openPath(path, el)) });
     if (!folder) entries.push({ kind: "item", label: t(STRINGS.openLocation), run: () => void Bridge.chatFileReveal(path) });
     if (!folder) entries.push({ kind: "item", label: t(FILE_LINK_STRINGS.openWith), run: () => void Bridge.chatFileOpenWith(path) });
     entries.push({ kind: "sep" });
@@ -123,8 +131,10 @@ export function fileMenu(path: string, folder: boolean, el: HTMLElement): MenuEn
     entries.push({ kind: "sep" });
   }
   entries.push({ kind: "item", label: t(STRINGS.copyPath), run: () => void writeClipboard(path) });
-  entries.push({ kind: "sep" });
-  entries.push({ kind: "item", label: t(FILE_LINK_STRINGS.inChatFiles), run: () => host.showChatFiles() });
+  if (opts.chatFiles !== false) {
+    entries.push({ kind: "sep" });
+    entries.push({ kind: "item", label: t(FILE_LINK_STRINGS.inChatFiles), run: () => host.showChatFiles() });
+  }
   return entries;
 }
 
