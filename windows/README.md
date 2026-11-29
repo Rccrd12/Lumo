@@ -758,8 +758,10 @@ for Inkling 2 Mini alone, built there as its guide says (the engine, the
 nothing). Lumo writes the server's config itself from **Graphics card** (24 GB
 or more keeps every expert on the card; 16, 12 or 8 GB keeps them in the PC's
 memory with a cache on the card), **Context**, **Images** (its image encoder,
-on the processor) and **Drafter** (Thinking Machines' `mtp.safetensors`), in
-`%LOCALAPPDATA%\com.rccrd12.lumo\maya`, with the server's log beside it, and
+on the processor; on the card when it was built for it and the card has room
+for its 1.3 GB: 24 GB or more, no drafter, up to 256K) and **Drafter** (Thinking
+Machines' `mtp.safetensors`), in `%LOCALAPPDATA%\com.rccrd12.lumo\maya`, with
+the server's log beside it (the run before kept as `server.previous.log`), and
 starts and stops it as it does Unsloth Studio, on `127.0.0.1:18000` with
 `--fit-max-tokens`. A change of those settings applies at its next start: one
 Lumo started is started again at the next question, never under an answer.
@@ -1476,15 +1478,19 @@ fetches a page's text.
   Lumo's own pages (`*.localhost`) can't be opened, not even from inside a
   page; nothing in a tab can call Lumo's commands.
 - The tools are `browser_open`, `browser_read` (the page as text, each link,
-  button and field numbered), `browser_click`, `browser_type`,
-  `browser_scroll`, `browser_screenshot` and `browser_close`. Claude Code,
+  button and field numbered), `browser_click`, `browser_type`, `browser_key`
+  (a key on the page: arrows, Escape, a game's letters, Ctrl+Z…),
+  `browser_scroll`, `browser_screenshot` and `browser_close`. A local model's
+  screenshots are 1024 pixels at most on their longest side, far fewer for
+  its image encoder to read than a 1920×1200 tab; x and y of a click are in the pixels
+  of the tab's last screenshot, whatever its size. Claude Code,
   Codex, Copilot CLI, Cursor CLI and Antigravity CLI get them from Lumo's MCP
   server (`lumo-hook --mcp`); the API providers (Anthropic, OpenAI, Google,
   OpenRouter…) and the local models get them as Lumo's own tools, and a local
   model loads them when the question speaks of using a website (a website or
   web page, browsing, clicking, filling in a form, booking…) or when it asks
   for them; a bare link is read with web_fetch. Reading and looking need no click; opening a site,
-  clicking, typing, scrolling and closing go through the chat's permission
+  clicking, typing, pressing keys, scrolling and closing go through the chat's permission
   mode like any other tool, and the card says what they do: "Open in a new
   browser tab · https://…", "Click in browser tab 2 · [12]". Claude Code asks
   on its own card; for the other CLIs, which let Lumo's tools run unasked,

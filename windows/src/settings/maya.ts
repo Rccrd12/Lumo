@@ -25,6 +25,8 @@ const STRINGS = {
   contextSmall: N_("{size} · about {speed} tok/s"),
   vision: N_("Images"),
   visionHint: N_("Maya reads pictures with its image encoder, on the processor: it takes nothing from the card, and a new picture takes a few seconds."),
+  /** The encoder was built for the graphics card (maya.rs vision_on_card). */
+  visionCardHint: N_("Maya reads pictures with its image encoder, built for the graphics card: it runs there, taking 1.3 GB of it, when the card has room (24 GB or more, no drafter, up to 256K of context), and on the processor otherwise."),
   visionMissing: N_("The image encoder isn't built, or mmproj-BF16.gguf isn't in the models folder."),
   drafter: N_("Drafter"),
   drafterHint: N_("Thinking Machines' drafter guesses the next words: code and edits come up to 1.5 times faster. It takes about 1 GB of the card's memory."),
@@ -177,7 +179,7 @@ export function mayaBlock(redrawAll: () => void): HTMLElement {
           fullCard() ? "24" : settings.mayaVram, (v) => { settings.mayaVram = v; settings.mayaContext = 0; changed(); })),
       setting(t(STRINGS.context), t(STRINGS.contextHint),
         select(contexts().map(([n, text]) => [String(n), text]), String(pickedContext()), (v) => { settings.mayaContext = Number(v); changed(); })),
-      setting(t(STRINGS.vision), t(visionMissing ? STRINGS.visionMissing : STRINGS.visionHint), vision),
+      setting(t(STRINGS.vision), t(visionMissing ? STRINGS.visionMissing : install?.visionCard ? STRINGS.visionCardHint : STRINGS.visionHint), vision),
       setting(t(STRINGS.drafter), t(drafterMissing ? STRINGS.drafterMissing : fullCard() ? STRINGS.drafterHint : STRINGS.drafterSmallCard), drafter),
       setting(t(STRINGS.stopAfter), t(STRINGS.stopAfterHint),
         select([

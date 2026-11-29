@@ -30,7 +30,7 @@ fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> 
 
 /// The browser tools' names, as `browser_tools()` lists them.
 pub const BROWSER_NAMES: &[&str] =
-    &["browser_open", "browser_read", "browser_click", "browser_type", "browser_scroll", "browser_screenshot", "browser_close"];
+    &["browser_open", "browser_read", "browser_click", "browser_type", "browser_key", "browser_scroll", "browser_screenshot", "browser_close"];
 
 /// Lumo's browser for agents (browser.rs in the app): hidden tabs, each the
 /// one agent's that opened it, driven by what browser_read numbers.
@@ -85,6 +85,20 @@ By default what the field holds is replaced. With submit, Enter is pressed after
                 "submit": { "type": "boolean", "description": "Press Enter after typing (false when left out)." },
             }),
             &["tab", "text"],
+        ),
+        tool(
+            "browser_key",
+            "Presses a key on a tab's page, as a real keyboard does, where the focus is (click there first if it \
+isn't): arrows, Escape, Enter, Tab, a game's letters, shortcuts. browser_type types text and nothing else; this is \
+for keys. Give a key's name (ArrowLeft, ArrowUp, Escape, Enter, Tab, Space, Backspace, Delete, Home, End, PageUp, \
+PageDown, F1 to F12) or one character (p, R, 7, /), after modifiers joined by + (Ctrl+A, Shift+Tab).",
+            json!({
+                "tab": this_tab(),
+                "key": { "type": "string", "description": "The key, e.g. ArrowLeft, Escape, p, Ctrl+Z." },
+                "times": { "type": "integer", "minimum": 1, "maximum": 50, "description": "How many times to press it (1 when left out)." },
+                "hold_ms": { "type": "integer", "minimum": 0, "maximum": 5000, "description": "How long to hold it down each time, in milliseconds (50 when left out): longer to keep moving in a game." },
+            }),
+            &["tab", "key"],
         ),
         tool(
             "browser_scroll",

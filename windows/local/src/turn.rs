@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use crate::guard::{
-    announces, asks_change, call_input, claims_change, claims_done, has_pictures, keep_last_pictures, pictures_message, without_images, without_pictures, written_call, KEEP_PICTURES, NO_PICTURES,
+    announces, asks_change, call_input, claims_change, claims_done, has_pictures, keep_last_pictures, pictures_in, pictures_message, without_images, without_pictures, written_call, KEEP_PICTURES, MAX_PICTURES, NO_PICTURES,
 };
 use crate::native::calls_in_text;
 use crate::plan::{self, Plan};
@@ -649,7 +649,9 @@ pub async fn run<H: Hooks>(to: &Endpoint, body: &mut Value, rules: &Rules<'_>, h
             }
         }
         push(body, replies);
-        keep_last_pictures(body, KEEP_PICTURES);
+        if pictures_in(body) > MAX_PICTURES {
+            keep_last_pictures(body, KEEP_PICTURES);
+        }
     }
 }
 
@@ -667,6 +669,9 @@ struct PlanState {
     checked: bool,
     /// The model was asked for one (once a turn).
     asked: bool,
+    /// The model was reminded of it (once a turn: each reminder it follows
+    /// costs a round of the turn's 25, and the end of the turn checks the plan anyway).
+    reminded: bool,
     /// Its answer, kept while the model puts the plan right after it, unseen.
     checking: Option<String>,
 }
@@ -731,11 +736,12 @@ impl PlanState {
         let shown = self.shown.as_ref().filter(|p| p.under_way() && names.iter().any(|n| n == plan::TOOL))?;
         self.stale = true;
         self.quiet += 1;
-        if self.quiet < plan::QUIET_ROUNDS {
+        if self.quiet < plan::QUIET_ROUNDS || self.reminded {
             return None;
         }
         let note = plan::reminder(shown, self.quiet);
         self.quiet = 0;
+        self.reminded = true;
         fixes.push("plan reminded");
         Some(note)
     }

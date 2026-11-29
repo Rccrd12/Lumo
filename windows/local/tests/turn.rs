@@ -550,6 +550,32 @@ fn a_long_turn_keeps_only_the_newest_screenshots() {
 }
 
 #[test]
+fn the_older_screenshots_go_all_at_once_so_the_prompt_s_start_stays_the_same() {
+    use lumo_local::guard::{pictures_in, KEEP_PICTURES, MAX_PICTURES};
+    let mut island = Island::default();
+    let shot = |n: u32| calls(&format!("c{n}"), "browser_screenshot", &format!("{{\"tab\":{n}}}"));
+    let mut replies: Vec<Reply> = (1..=8).map(shot).collect();
+    replies.push(answer("Ho visto."));
+    let mut body = question("Gioca", &["browser_screenshot"]);
+    let r = Rules { max_rounds: 12, ..rules("shots-batch", "") };
+    let (outcome, requests) = turn(replies, &mut body, &r, &mut island);
+    assert_eq!(outcome.unwrap().text, "Ho visto.");
+    let count: Vec<usize> = requests.iter().map(pictures_in).collect();
+    assert_eq!(count, [0, 1, 2, 3, 4, 5, MAX_PICTURES, KEEP_PICTURES, KEEP_PICTURES + 1]);
+    // Up to MAX_PICTURES, each request starts as the one before it did: the
+    // server's cache of the prompt holds. Then the older ones go together.
+    let messages = |i: usize| requests[i]["messages"].as_array().unwrap().clone();
+    for i in 1..MAX_PICTURES {
+        let (before, after) = (messages(i), messages(i + 1));
+        assert_eq!(after[..before.len()], before[..], "request {}", i + 1);
+    }
+    let (before, after) = (messages(MAX_PICTURES), messages(MAX_PICTURES + 1));
+    assert_ne!(after.get(..before.len()), Some(&before[..]), "the older pictures went, once");
+    let (before, after) = (messages(MAX_PICTURES + 1), messages(MAX_PICTURES + 2));
+    assert_eq!(after[..before.len()], before[..], "and the start holds again");
+}
+
+#[test]
 fn a_pdf_s_pages_a_model_refuses_go_again_as_its_text() {
     let mut island = Island::default();
     let user = json!({ "role": "user", "content": [{ "type": "image_url", "image_url": { "url": "data:image/png;base64,AA" } }, { "type": "text", "text": "Cosa c'è?" }] });
@@ -867,6 +893,23 @@ fn a_plan_from_an_earlier_question_left_behind_is_reminded_too() {
     let (outcome, requests) = turn(replies, &mut question("Continua", &["update_plan", "workspace_write"]), &r, &mut Island::default());
     assert_eq!(outcome.unwrap().fixes, ["plan behind the work"]);
     assert!(last_said(&requests[2]).contains("step 1 \"A\" in progress"));
+}
+
+#[test]
+fn a_plan_is_reminded_once_a_turn() {
+    let mut island = Island::default();
+    let write = |n: u32| calls(&format!("c{n}"), "workspace_write", &format!("{{\"path\":\"f{n}\"}}"));
+    let mut replies = vec![calls("c0", "update_plan", PLAN_ABC)];
+    replies.extend((1..=6).map(write));
+    replies.extend([answer("Fatto!"), calls("c9", "update_plan", PLAN_DONE), answer("OK")]);
+    let mut body = question("Fai A, B e C", &["update_plan", "workspace_write"]);
+    let (outcome, requests) = turn(replies, &mut body, &rules("plan-once", ""), &mut island);
+    // Six rounds with the plan left as it was: reminded after two, not again
+    // after four and six (each reminder followed costs a round).
+    assert_eq!(outcome.unwrap().fixes, ["plan reminded", "plan behind the work"]);
+    let reminded: Vec<usize> = (1..=7).filter(|&i| last_said(&requests[i]).contains("(Lumo: your plan on the Plan island")).collect();
+    assert_eq!(reminded, [3]);
+    assert!(last_said(&requests[3]).contains("together with your next tool calls"), "{}", last_said(&requests[3]));
 }
 
 #[test]

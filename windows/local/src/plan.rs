@@ -7,7 +7,8 @@
 // harness does with its to-do list (turn.rs):
 //
 // - while it works: after two rounds of other tools with the plan left as it
-//   was, a line under the last tool's result says which step it shows;
+//   was, a line under the last tool's result says which step it shows, once
+//   a turn (each reminder the model follows costs it a round);
 // - at the end: an answer given with the plan still behind the work sends the
 //   model back once, to put each step where it really stands, unseen: the
 //   answer stays on the island as it was;
@@ -221,7 +222,8 @@ pub fn reminder(plan: &Plan, rounds: usize) -> String {
     };
     format!(
         "(Lumo: your plan on the Plan island shows {now}, and you haven't updated it for {rounds} rounds of tools. \
-If that step is done, call update_plan now with the whole list, it completed and the next one in_progress; if not, carry on.)"
+If that step is done, call update_plan with the whole list, it completed and the next one in_progress, together with your next \
+tool calls rather than in a round of its own; if not, carry on.)"
     )
 }
 

@@ -114,6 +114,8 @@ pub struct Install {
     pub drafter: bool,
     /// The image encoder is built and its weights are there.
     pub vision: bool,
+    /// The image encoder was built for the graphics card (`vision_card_build`).
+    pub vision_card: bool,
 }
 
 /// The engine as the build leaves it: Ninja puts it in build/, Visual
@@ -148,6 +150,7 @@ pub fn install(dir: &str) -> Install {
     }
     let drafter = dir.join(DRAFTER).is_file();
     let vision = vision_in(dir).is_some() && dir.join(MMPROJ).is_file();
+    let vision_card = vision && vision_card_build(dir);
     let missing = if !dir.join(SERVER).is_file() {
         t("This isn't a maya-inkling-mini folder: serve/server.py isn't in it.")
     } else if engine_in(dir).is_none() {
@@ -161,7 +164,30 @@ pub fn install(dir: &str) -> Install {
     } else {
         String::new()
     };
-    Install { ready: missing.is_empty(), missing, drafter, vision }
+    Install { ready: missing.is_empty(), missing, drafter, vision, vision_card }
+}
+
+/// Whether the image encoder was built for the graphics card, as the guide's
+/// GPU section builds it (`-DSTRATA_VISION_CUDA=ON`, or HIP for AMD): its
+/// build's CMakeCache.txt says so. The guide's usual build runs on the
+/// processor only, whatever its config says.
+fn vision_card_build(dir: &Path) -> bool {
+    let Ok(cache) = std::fs::read_to_string(dir.join("build-vision").join("CMakeCache.txt")) else { return false };
+    cache.lines().any(|line| {
+        let Some((key, value)) = line.trim().split_once('=') else { return false };
+        let name = key.split(':').next().unwrap_or_default().trim();
+        ["GGML_CUDA", "GGML_HIP", "STRATA_VISION_CUDA", "STRATA_VISION_HIP"].contains(&name)
+            && ["ON", "1", "TRUE", "YES", "Y"].contains(&value.trim().to_ascii_uppercase().as_str())
+    })
+}
+
+/// The image encoder on the graphics card: only when it was built for it and
+/// the card has room for its 1.3 GB beside the model, as the guide's
+/// ik2-mini-gpu-vision.json has it (a 24 GB card, no drafter, 256K at most).
+/// Anywhere else it would push the model's experts out of the card's memory,
+/// and every answer would be slower than a picture is faster: the processor then.
+fn vision_on_card(settings: &Settings, found: &Install, drafter: bool, ctx: u64) -> bool {
+    found.vision_card && full_card(&settings.maya_vram) && !drafter && ctx <= FULL_CONTEXT_DRAFTER
 }
 
 /// Settings → Local models → Maya → Connect: the folder holds a Maya that
@@ -283,12 +309,13 @@ fn config(settings: &Settings, dir: &Path) -> Value {
         "model_name": MODEL,
     });
     if vision {
-        // The encoder on the processor, as the guide's default config has it: it takes nothing from the card.
+        // On the processor, as the guide's default config has it, it takes
+        // nothing from the card; on the card when it was built for it and fits (`vision_on_card`).
         cfg["vision"] = json!({
             "exe": path_str(&vision_in(dir).unwrap_or_default()),
             "mmproj": path_str(&dir.join(MMPROJ)),
             "model": weights,
-            "gpu": false,
+            "gpu": vision_on_card(settings, &found, drafter, ctx),
             "resident": true,
         });
     }
@@ -306,6 +333,27 @@ fn data_dir() -> PathBuf {
 
 pub fn log_path() -> PathBuf {
     data_dir().join("server.log")
+}
+
+/// Maya's logs in Lumo's folder, each emptied when Lumo starts it: the
+/// server's and the engine's own ("log" in its config, when it has one).
+const LOGS: [&str; 2] = ["server.log", "engine.log"];
+
+/// Before a start: each log of the run before is kept as
+/// `<name>.previous.log`, so what slowed or stopped Maya last time is
+/// still there after the restart that followed (one run back, no more).
+fn keep_last_logs(dir: &Path) {
+    for name in LOGS {
+        let log = dir.join(name);
+        if !std::fs::metadata(&log).is_ok_and(|m| m.is_file() && m.len() > 0) {
+            continue;
+        }
+        let previous = dir.join(name.replace(".log", ".previous.log"));
+        let _ = std::fs::remove_file(&previous);
+        if let Err(e) = std::fs::rename(&log, &previous) {
+            crate::log::line(format!("[maya] keeping the last {name}: {e}"));
+        }
+    }
 }
 
 // ── Its state ─────────────────────────────────────────────────────────────────
@@ -498,12 +546,13 @@ async fn start(app: &AppHandle, settings: &Settings, asked: bool, mut tick: impl
             // Started without a console, Maya's processes are background work to
             // Windows, throttled onto the slow cores: full speed for all of them
             // (the engine and the image encoder are up by now).
+            let mut at_full = 0;
             if let Some(pid) = owned(|o| o.as_ref().map(|own| own.child.id())) {
-                let n = crate::platform::full_speed_tree(pid);
-                crate::log::line(format!("[maya] {n} processes at full speed"));
+                at_full = crate::platform::full_speed_tree(pid);
+                crate::log::line(format!("[maya] {at_full} processes at full speed"));
             }
             emit(app, status_of("on", true, 0));
-            watch_idle(app.clone());
+            watch_idle(app.clone(), at_full);
             return Ok(());
         }
         if began.elapsed() > START_LIMIT {
@@ -546,6 +595,7 @@ fn last_words(log: &str) -> String {
 fn spawn(dir: &Path, config: &str) -> std::io::Result<Child> {
     let python = python_in(dir).ok_or_else(|| std::io::Error::other(t("Python isn't found: neither the folder's .venv nor a Python on PATH.")))?;
     std::fs::create_dir_all(data_dir())?;
+    keep_last_logs(&data_dir());
     let config_path = data_dir().join("lumo-ik2.json");
     std::fs::write(&config_path, config)?;
     let log = std::fs::File::create(log_path())?;
@@ -582,14 +632,24 @@ fn idle_limit(stop_after: &str) -> Option<Duration> {
     stop_after.parse::<u64>().ok().filter(|m| *m > 0).map(|m| Duration::from_secs(m * 60))
 }
 
-/// While Lumo's Maya runs: stopped once idle for "Stop after".
-fn watch_idle(app: AppHandle) {
+/// While Lumo's Maya runs: stopped once idle for "Stop after". Its processes
+/// are kept at full speed (`at_full` of them so far): an engine Maya starts
+/// again after it ended is a new process, background work to Windows again,
+/// and would answer at a third of its speed.
+fn watch_idle(app: AppHandle, mut at_full: usize) {
     tauri::async_runtime::spawn(async move {
         loop {
             tokio::time::sleep(IDLE_POLL).await;
             if owned_ended() {
                 emit(&app, status_of("off", false, 0));
                 return;
+            }
+            if let Some(pid) = owned(|o| o.as_ref().map(|own| own.child.id())) {
+                let now = crate::platform::full_speed_tree(pid);
+                if now != at_full {
+                    crate::log::line(format!("[maya] {now} processes at full speed (were {at_full})"));
+                    at_full = now;
+                }
             }
             let Some(limit) = idle_limit(&crate::settings::load().maya_stop_after) else {
                 if owned(|o| o.is_none()) {
@@ -724,6 +784,46 @@ mod tests {
         let cfg = config(&s, &dir);
         assert!(!cfg["args"].as_array().unwrap().iter().any(|a| a == "--draft"));
         assert!(cfg.get("vision").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_encoder_goes_on_the_card_only_built_for_it_and_with_room() {
+        let dir = fake_maya("card", true, true);
+        let on_card = |s: &Settings| config(s, &dir)["vision"]["gpu"] == true;
+        let s = Settings { maya_dir: path_str(&dir), maya_vram: "24".into(), maya_drafter: false, maya_vision: true, ..Settings::default() };
+        // The guide's usual build runs on the processor only.
+        assert!(!on_card(&s));
+        std::fs::write(dir.join("build-vision/CMakeCache.txt"), "CMAKE_BUILD_TYPE:STRING=Release\nGGML_CUDA:BOOL=OFF\n").unwrap();
+        assert!(!install(&path_str(&dir)).vision_card);
+        std::fs::write(dir.join("build-vision/CMakeCache.txt"), "//Run the vision encoder on the GPU\nSTRATA_VISION_CUDA:BOOL=ON\nGGML_CUDA:BOOL=ON\n").unwrap();
+        assert!(install(&path_str(&dir)).vision_card);
+        // ik2-mini-gpu-vision.json: a 24 GB card, no drafter, 256K.
+        assert!(on_card(&s));
+        assert!(on_card(&Settings { maya_context: 131_072, ..s.clone() }));
+        // No room: the drafter, 336K, a smaller card.
+        assert!(!on_card(&Settings { maya_drafter: true, ..s.clone() }));
+        assert!(!on_card(&Settings { maya_context: 344_064, ..s.clone() }));
+        assert!(!on_card(&Settings { maya_vram: "16".into(), ..s.clone() }));
+        assert!(!on_card(&Settings { maya_vram: "8".into(), ..s.clone() }));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_start_keeps_the_last_run_s_logs() {
+        let dir = std::env::temp_dir().join(format!("lumo-maya-logs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("server.log"), "run 1").unwrap();
+        std::fs::write(dir.join("engine.log"), "").unwrap();
+        keep_last_logs(&dir);
+        assert_eq!(std::fs::read_to_string(dir.join("server.previous.log")).unwrap(), "run 1");
+        assert!(!dir.join("server.log").exists());
+        // An empty log keeps the one before it: nothing to keep.
+        assert!(dir.join("engine.log").exists() && !dir.join("engine.previous.log").exists());
+        std::fs::write(dir.join("server.log"), "run 2").unwrap();
+        keep_last_logs(&dir);
+        assert_eq!(std::fs::read_to_string(dir.join("server.previous.log")).unwrap(), "run 2", "one run back, no more");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

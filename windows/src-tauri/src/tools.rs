@@ -1573,7 +1573,12 @@ async fn call_in_chat(
         if let Err(e) = crate::browser::ask(app, asks, None, chat_id, id, &input).await {
             return (e, true, None);
         }
-        let answer = crate::browser::call(app, chat_id, agent, id, &input).await;
+        // A local model's screenshots smaller: its encoder reads big ones for minutes.
+        let answer = if crate::local_chat::is_local(provider) {
+            crate::browser::SHOT_MAX.scope(crate::browser::LOCAL_SHOT_MAX, crate::browser::call(app, chat_id, agent, id, &input)).await
+        } else {
+            crate::browser::call(app, chat_id, agent, id, &input).await
+        };
         return match answer.get("error").and_then(Value::as_str) {
             Some(e) => (e.to_string(), true, None),
             None => (

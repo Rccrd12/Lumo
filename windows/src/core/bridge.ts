@@ -1068,6 +1068,8 @@ export interface MayaInstall {
   drafter: boolean;
   /** The image encoder is built and its weights are there. */
   vision: boolean;
+  /** The image encoder was built for the graphics card: Maya runs it there when the card has room (maya.rs vision_on_card). */
+  visionCard: boolean;
 }
 
 /** One answered chat turn (chat.rs ChatReply). */
