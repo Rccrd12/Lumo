@@ -186,9 +186,11 @@ function armStopTimer(id: string, removes: boolean): void {
 
 /**
  * Antigravity can end a run without its Stop: run headless, a call it refused
- * on its own closes the run with no word after the PreToolUse, and the pill
- * would say "working" for good. Heard from by none of its sessions for this
- * long, mid-turn, the pill goes. Re-armed on every event, per pill.
+ * on its own closes the run with no word after the PreToolUse, a run cancelled
+ * over ACP says nothing more, and the pill would say "working" for good. Heard
+ * from by none of its sessions for this long, mid-turn, the pill goes.
+ * Re-armed on every event, per pill; a Stop that leaves it at work for another
+ * session counts from when that session was last heard.
  */
 export const AGY_SILENT_MS = 10 * 60_000;
 const silenceTimers = new Map<string, number>();
@@ -203,9 +205,33 @@ function cancelSilenceTimer(id: string): void {
 /** Events after which the pill is no longer mid-turn: nothing to watch. */
 const TURN_DONE = new Set(["Stop", "StopFailure", "Interrupt", "SessionEnd"]);
 
+/** True while the pill says it is at work: what the silence takes away. */
+function atWork(id: string): boolean {
+  const t = State.tasks.find((x) => x.id === id);
+  return t?.state === "working" || t?.state === "thinking";
+}
+
+/**
+ * How long until the pill has been silent for AGY_SILENT_MS. After a turn's
+ * end it is still at work only for its other sessions mid-turn: counted from
+ * the last time one of them was heard, so one that went quiet long ago (run
+ * cancelled, its terminal closed) no longer holds the pill once the other
+ * session's Stop has come.
+ */
+function silenceLeft(id: string, event: string): number {
+  if (!TURN_DONE.has(event)) return AGY_SILENT_MS;
+  const busy = liveSessions.live(id).filter((s) => s.midTurn);
+  if (!busy.length) return AGY_SILENT_MS;
+  const last = Math.max(...busy.map((s) => s.seen));
+  return Math.max(0, AGY_SILENT_MS - (Date.now() - last));
+}
+
 function watchSilence(island: Island, id: string, event: string): void {
   cancelSilenceTimer(id);
-  if (TURN_DONE.has(event)) return;
+  // The turn is over and the pill with it: nothing to watch. A Stop that
+  // leaves the pill at work (another session mid-turn, which may never say
+  // Stop) used to end the watch too, and the pill stayed on for good.
+  if (TURN_DONE.has(event) && !atWork(id)) return;
   silenceTimers.set(id, window.setTimeout(() => {
     silenceTimers.delete(id);
     const t = State.tasks.find((x) => x.id === id);
@@ -215,14 +241,14 @@ function watchSilence(island: Island, id: string, event: string): void {
       watchSilence(island, id, "");
       return;
     }
-    if (t.state !== "working" && t.state !== "thinking") return;
+    if (!atWork(id)) return;
     liveSessions.end(id, "");
     island.plan?.endSession(id, t.sessionId ?? "");
     cancelStopTimer(id);
     State.clearSessionDiffs(id);
     State.removeTask(id);
     State.notify();
-  }, AGY_SILENT_MS));
+  }, silenceLeft(id, event)));
 }
 
 /** Events after which a pending permission request of the same session is moot. */
