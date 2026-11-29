@@ -1191,11 +1191,17 @@ pub async fn send(
         };
         answer = format!("{answer}\n\n_{why}_").trim_start().to_string();
     }
+    // Still at its tools after all its rounds: its last calls never ran, and
+    // the chat says so under what it wrote, as an API model's does.
+    let capped = (outcome.end == End::Rounds).then_some(MAX_TOOL_ROUNDS);
+    if let Some(rounds) = capped {
+        answer = [answer.trim(), &crate::claude::capped_note(rounds)].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join("\n\n");
+    }
     if answer.is_empty() {
         return Err(t("No response text."));
     }
     chat.commit(&turn, user, json!({ "role": "assistant", "content": format!("{answer}{}", ran_note(&ran)) }), &plain, &answer);
-    Ok(ChatReply::answer(answer, None))
+    Ok(ChatReply { capped, ..ChatReply::answer(answer, None) })
 }
 
 /// A web search made by Unsloth Studio itself (its `web_search` tool, with

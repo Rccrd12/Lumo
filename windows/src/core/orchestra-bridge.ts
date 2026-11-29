@@ -94,9 +94,10 @@ export interface OrchestraMessage {
    * limit stopped it, `text` the provider's words; it goes on at `until` when the project says so). A user
    * line with "answer" is the user's answer to a card, which the card itself shows. "cloned" (`text` a
    * repository of the environment, `holder` its folder) and "clone-failed" (`text` "owner/name: why"). A
-   * relay with "reply" is a thread's answer sent on to the coordinator.
+   * relay with "reply" is a thread's answer sent on to the coordinator. "went-on" (`text` the rounds of a
+   * turn): Lumo cut its turn at the last round of tools and told it to go on.
    */
-  note?: "lock" | "started" | "stopped" | "error" | "answer" | "limit" | "cloned" | "clone-failed" | "reply" | "compacted" | "compact-nothing" | "compact-failed";
+  note?: "lock" | "started" | "stopped" | "error" | "answer" | "limit" | "cloned" | "clone-failed" | "reply" | "compacted" | "compact-nothing" | "compact-failed" | "went-on";
   /** A "limit" note: when the member goes on, seconds since the epoch. */
   until?: number;
   /** A "lock" note: the member changing the file. */

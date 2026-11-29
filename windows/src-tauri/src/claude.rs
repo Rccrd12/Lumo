@@ -598,7 +598,7 @@ pub async fn send(
         let blocks = response["content"].as_array().cloned().unwrap_or_default();
         let text = capped_answer(said, response_text(&blocks), MAX_TOOL_ROUNDS);
         chat.commit(&turn, user, json!({ "role": "assistant", "content": text }), &plain, &text);
-        return Ok(ChatReply::answer(text, None));
+        return Ok(ChatReply { capped: Some(MAX_TOOL_ROUNDS), ..ChatReply::answer(text, None) });
     }
     let (blocks, text) = match interpret(&response) {
         // An empty last word after the tools: what was said before them stays.
@@ -628,8 +628,13 @@ pub async fn send(
 /// was said along the way and in the last answer, then why it ends there.
 pub(crate) fn capped_answer(mut said: Vec<String>, last: Option<String>, rounds: usize) -> String {
     said.extend(last.map(|t| t.trim().to_string()).filter(|t| !t.is_empty()));
-    said.push(format!("_{}_", tf("Lumo stopped the tools after {count} rounds: ask to continue.", &[("count", &rounds.to_string())])));
+    said.push(capped_note(rounds));
     said.join("\n\n")
+}
+
+/// The line under such an answer: why it ends there.
+pub(crate) fn capped_note(rounds: usize) -> String {
+    format!("_{}_", tf("Lumo stopped the tools after {count} rounds: ask to continue.", &[("count", &rounds.to_string())]))
 }
 
 /// /compact: the conversation summed up, streamed with the model's whole room

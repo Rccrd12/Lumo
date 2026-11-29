@@ -1118,6 +1118,9 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
       }
       case "stopped":
         return h("div", { class: "orc-note", text: t(S.stopped) });
+      // Lumo cut its turn at the last round of tools and told it to go on (orchestra.rs goes_on).
+      case "went-on":
+        return h("div", { class: "orc-note", text: t(S.wentOn, { count: msg.text }) });
       // Its conversation compacted (orchestra.rs compact_member): the chat's own line, its summary on a click.
       case "compacted":
         return compactMark(m.chat, msg.at, msg.text);
