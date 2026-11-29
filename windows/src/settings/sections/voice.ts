@@ -2,6 +2,7 @@
 // voice, whether it may look at the screen, and who takes what it can't do.
 
 import { Bridge, type ModelInfo, type ShortcutsReport } from "../../core/bridge";
+import { agyHeadless, liveHelperOf } from "../../core/terms";
 import { effortFor, effortsFor, providerDef } from "../../core/providers";
 import { SHORTCUTS, displayKeys, effective } from "../../core/shortcuts";
 import { h, clear } from "../../views/dom";
@@ -119,7 +120,8 @@ export function voiceSection(
       }),
     ),
     setting(t(VOICE_SETTINGS.helper), t(VOICE_SETTINGS.helperHint),
-      select([["claude-code", "Claude Code"], ["antigravity-cli", "Antigravity CLI"]], helperId(), (v) => {
+      // Antigravity CLI only while Lumo may run it headless (core/terms.ts).
+      select(agyHeadless() ? [["claude-code", "Claude Code"], ["antigravity-cli", "Antigravity CLI"]] : [["claude-code", "Claude Code"]], helperId(), (v) => {
         settings.liveHelper = v;
         // Each helper has its own models: the new one starts on its own choice.
         settings.liveHelperModel = "default";
@@ -133,7 +135,7 @@ export function voiceSection(
   );
 }
 
-const helperId = () => (settings.liveHelper === "antigravity-cli" ? "antigravity-cli" : "claude-code");
+const helperId = () => (liveHelperOf(settings.liveHelper) === "antigravity-cli" ? "antigravity-cli" : "claude-code");
 
 /**
  * The helper's model and effort (Settings → Voice): the models the chat's
@@ -147,6 +149,8 @@ function helperChoices(): { modelRow: HTMLElement; problem: HTMLElement; effortR
   const effortRow = setting(t(VOICE_SETTINGS.helperEffort), null, efforts);
   const problem = h("div", { class: "notice warn" });
   models.addEventListener("change", () => {
+    // A model picked for Claude Code in agy's place makes it the helper.
+    settings.liveHelper = helperId();
     settings.liveHelperModel = models.value;
     void save();
   });
@@ -158,7 +162,7 @@ function helperChoices(): { modelRow: HTMLElement; problem: HTMLElement; effortR
 
   const fill = (list: ModelInfo[]) => {
     clear(models);
-    const saved = settings.liveHelperModel || "default";
+    const saved = helperId() === settings.liveHelper ? settings.liveHelperModel || "default" : "default";
     const all = list.some((m) => m.id === saved) ? list : [...list, { id: saved, label: saved }];
     for (const m of all.filter((m) => !m.older)) models.append(h("option", { value: m.id, text: m.id === "default" ? t("Default") : m.label }));
     // Claude Code's older versions apart, as in the chat's "More models".

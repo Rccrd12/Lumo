@@ -1,10 +1,17 @@
-// Chat through GitHub Copilot CLI and Cursor's CLI: the `copilot` and
-// `cursor-agent` commands the user installed and signed in to with their own
-// account. No key in Lumo: Lumo runs each CLI's own Agent Client Protocol
-// server (`copilot --acp`, `cursor-agent acp`: JSON-RPC 2.0, one message per
-// line on stdin and stdout), and the CLI answers with its own sign-in,
-// exactly as in a terminal. Lumo never reads, stores or forwards any GitHub
-// or Cursor credential.
+// Chat through GitHub Copilot CLI, Cursor's CLI and Antigravity CLI: the
+// `copilot`, `cursor-agent` and `agy` commands the user installed and signed
+// in to with their own account. No key in Lumo: Lumo runs each CLI's own
+// Agent Client Protocol server (`copilot --acp`, `cursor-agent acp`,
+// `agy acp`: JSON-RPC 2.0, one message per line on stdin and stdout), and the
+// CLI answers with its own sign-in, exactly as in an editor. Lumo never reads,
+// stores or forwards any GitHub, Cursor or Google credential.
+//
+// Antigravity CLI comes here because Google's terms let an app run agy with
+// the user's Google sign-in only this way: the official, unmodified `agy acp`,
+// for one person who drives each session (antigravity_cli.rs
+// HEADLESS_WITH_ACCOUNT). So each of its turns is one the user wrote, its
+// commands are asked by agy itself (never `--dangerously-skip-permissions`),
+// and only Gemini's models are offered.
 //
 // The same shape as codex_chat.rs:
 //
@@ -37,7 +44,8 @@
 // Lumo's tools (the island's timer and GitHub tools, the email's, the user's
 // own) are MCP servers: Copilot takes them in `session/new`, Cursor only from
 // a `.cursor/mcp.json` of the folder it runs in (Lumo's work folder), which
-// Lumo keeps its own entries in.
+// Lumo keeps its own entries in, agy from the `.agents/mcp_config.json` there
+// (computer.rs agy_workspace), with Lumo's computer use.
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -58,6 +66,7 @@ use crate::platform;
 
 pub const COPILOT: &str = "copilot-cli";
 pub const CURSOR: &str = "cursor-cli";
+pub const ANTIGRAVITY: &str = crate::antigravity_cli::PROVIDER;
 
 /// "default": no model for the session, whatever the user picked in the CLI itself.
 const DEFAULT_MODEL: &str = "default";
@@ -114,6 +123,7 @@ const PLAN_ONLY: &str = "(The user picked Plan only: read and plan, and change n
 pub enum Agent {
     Copilot,
     Cursor,
+    Antigravity,
 }
 
 impl Agent {
@@ -121,6 +131,8 @@ impl Agent {
         match provider {
             COPILOT => Some(Agent::Copilot),
             CURSOR => Some(Agent::Cursor),
+            // Over ACP while Lumo may not run agy headless (antigravity_cli.rs).
+            ANTIGRAVITY if !crate::antigravity_cli::headless() => Some(Agent::Antigravity),
             _ => None,
         }
     }
@@ -129,6 +141,7 @@ impl Agent {
         match self {
             Agent::Copilot => COPILOT,
             Agent::Cursor => CURSOR,
+            Agent::Antigravity => ANTIGRAVITY,
         }
     }
 
@@ -136,6 +149,7 @@ impl Agent {
         match self {
             Agent::Copilot => "Copilot CLI",
             Agent::Cursor => "Cursor CLI",
+            Agent::Antigravity => "Antigravity CLI",
         }
     }
 
@@ -144,6 +158,7 @@ impl Agent {
         match self {
             Agent::Copilot => "copilot",
             Agent::Cursor => "cursor",
+            Agent::Antigravity => "antigravity",
         }
     }
 
@@ -152,6 +167,7 @@ impl Agent {
         match self {
             Agent::Copilot => "#818CF8",
             Agent::Cursor => "#C0C4CC",
+            Agent::Antigravity => "#E879F9",
         }
     }
 
@@ -159,6 +175,7 @@ impl Agent {
         match self {
             Agent::Copilot => platform::copilot_candidates(),
             Agent::Cursor => platform::cursor_candidates(),
+            Agent::Antigravity => platform::agy_candidates(),
         }
         .into_iter()
         .next()
@@ -171,6 +188,7 @@ impl Agent {
                 &[("command", COPILOT_INSTALL)],
             ),
             Agent::Cursor => t("Cursor CLI isn't installed. Install it from cursor.com/cli, sign in once with `cursor-agent login` in a terminal, then try again."),
+            Agent::Antigravity => crate::antigravity_cli::acp_not_installed(),
         }
     }
 
@@ -178,13 +196,15 @@ impl Agent {
         match self {
             Agent::Copilot => t("Copilot CLI isn't signed in. Run `copilot` once in a terminal and sign in with /login, then try again."),
             Agent::Cursor => t("Cursor CLI isn't signed in. Run `cursor-agent login` once in a terminal, then try again."),
+            Agent::Antigravity => crate::antigravity_cli::acp_not_signed_in(),
         }
     }
 
     /// Its server's command line. Copilot takes Lumo's own MCP servers as
     /// allowed (their tools ask on the island themselves, tools.rs and
     /// mail.rs) and the effort; Cursor is told to load the MCP servers of
-    /// Lumo's folder without asking in a terminal nobody sees.
+    /// Lumo's folder without asking in a terminal nobody sees; agy is the
+    /// official server as it is (its folders added by `send`).
     fn args(self, effort: &str) -> Vec<String> {
         match self {
             Agent::Copilot => {
@@ -199,6 +219,9 @@ impl Agent {
                 args
             }
             Agent::Cursor => vec!["--approve-mcps".into(), "acp".into()],
+            // Never `--agent`: since agy 1.5.17 a custom agent is said to
+            // cost several times the plan's quota.
+            Agent::Antigravity => vec!["acp".into()],
         }
     }
 
@@ -206,7 +229,20 @@ impl Agent {
     fn bare_args(self) -> Vec<String> {
         match self {
             Agent::Copilot => vec!["--acp".into()],
-            Agent::Cursor => vec!["acp".into()],
+            Agent::Cursor | Agent::Antigravity => vec!["acp".into()],
+        }
+    }
+
+    /// The modes of its own a turn asks for, by Lumo's permission mode
+    /// (claude_code::permission_mode): agy's are `default`, `accept-edits`,
+    /// `auto` (it asks only before what can't be undone) and `plan`. None:
+    /// the mode the session opened in.
+    fn mode_for(self, mode: &str) -> Option<&'static str> {
+        match (self, mode) {
+            (Agent::Antigravity, "acceptEdits") => Some("accept-edits"),
+            (Agent::Antigravity, "auto") => Some("auto"),
+            (Agent::Antigravity, "default") => Some("default"),
+            _ => None,
         }
     }
 }
@@ -221,6 +257,44 @@ fn safe_model(model: &str) -> Option<&str> {
 
 fn safe_effort(effort: &str) -> Option<&'static str> {
     COPILOT_EFFORTS.iter().copied().find(|e| *e == effort.trim())
+}
+
+/// The session each chat's turn runs in, from the moment it is open: a
+/// project led by Antigravity CLI follows its transcript while the turn runs
+/// (orchestra.rs, agy_project.rs), before the chat keeps the id at its end.
+static TURN_SESSIONS: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
+fn note_turn_session(chat: &str, session: &str) {
+    let mut all = TURN_SESSIONS.lock().unwrap_or_else(|e| e.into_inner());
+    all.retain(|(c, _)| c != chat);
+    if !session.is_empty() {
+        all.push((chat.to_string(), session.to_string()));
+    }
+}
+
+/// The session chat `chat`'s turn runs (or last ran) in, while Lumo runs.
+pub fn turn_session(chat: &str) -> Option<String> {
+    TURN_SESSIONS.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(c, _)| c == chat).map(|(_, s)| s.clone())
+}
+
+/// The chat's name agy gave with its answer (`split_title`, or the session's
+/// own title), until the island takes it (lib.rs chat_given_title) to name
+/// the chat instead of asking for a name on its own.
+static GIVEN_TITLES: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
+fn give_title(chat: &str, title: Option<String>) {
+    let mut all = GIVEN_TITLES.lock().unwrap_or_else(|e| e.into_inner());
+    all.retain(|(c, _)| c != chat);
+    if let Some(title) = title {
+        all.push((chat.to_string(), title));
+    }
+}
+
+/// The name agy gave chat `chat` with its last answer, once.
+pub fn take_given_title(chat: &str) -> Option<String> {
+    let mut all = GIVEN_TITLES.lock().unwrap_or_else(|e| e.into_inner());
+    let at = all.iter().position(|(c, _)| c == chat)?;
+    Some(all.remove(at).1)
 }
 
 /// A session id we keep and send back: whatever the CLI gave, if it is plain.
@@ -474,6 +548,18 @@ impl Offer {
 
     fn choice(&self, category: &str) -> Option<&Choice> {
         self.choices.iter().find(|c| c.category == category && !c.values.is_empty())
+    }
+
+    /// The models the picker offers for `agent`: id and name. agy's, those
+    /// of its models list (`gemini-4-neon-high`: the effort in the id, as
+    /// `agy models` gives them; its config option has the same without
+    /// it), Gemini's only (antigravity_cli.rs acp_offers).
+    fn models_for(&self, agent: Agent) -> Vec<(String, String)> {
+        if agent != Agent::Antigravity {
+            return self.model_list();
+        }
+        let listed = if self.models.is_empty() { self.choice("model").map(|c| c.values.clone()).unwrap_or_default() } else { self.models.clone() };
+        once_each(listed.into_iter().filter(|(id, _)| safe_model(id).is_some() && crate::antigravity_cli::acp_offers(id)).collect()).into_iter().take(MAX_MODELS).collect()
     }
 
     /// The models the picker offers: id and name.
@@ -769,6 +855,10 @@ struct Run {
     /// The plan given last, not yet passed on (`take_plan`).
     plan: Option<Value>,
     plan_seen: Option<Value>,
+    /// How much of the session's context is used, and its size (`usage_update`, agy's).
+    context: Option<(u64, u64)>,
+    /// The session's title, as the CLI named it (`session_info_update`, agy's).
+    title: Option<String>,
 }
 
 impl Run {
@@ -851,6 +941,18 @@ impl Run {
                         self.finished(&id);
                     }
                     _ => self.started(&id, activity_for(&call)),
+                }
+                false
+            }
+            "session_info_update" => {
+                if let Some(title) = update["title"].as_str().map(str::trim).filter(|t| !t.is_empty() && t.chars().count() <= 120) {
+                    self.title = Some(title.to_string());
+                }
+                false
+            }
+            "usage_update" => {
+                if let Some(used) = update["used"].as_u64() {
+                    self.context = Some((used, update["size"].as_u64().unwrap_or(0)));
                 }
                 false
             }
@@ -1285,12 +1387,14 @@ impl Live {
 
     /// Sets the session's model and mode for the turn, where the CLI offers
     /// them: the model picked (none: the CLI's own), and its plan mode in Plan
-    /// only, the mode it opened in otherwise. What fails is only logged.
-    fn prepare(&mut self, model: &str, plan_only: bool) {
+    /// only, `own_mode` (agy's for Lumo's) or the mode it opened in otherwise. What fails is only logged.
+    fn prepare(&mut self, model: &str, plan_only: bool, own_mode: Option<&str>) {
         let Some(session) = self.session.clone() else { return };
         let mut wanted = Vec::new();
         wanted.extend(model_to_set(&self.offer, model, self.home_model.as_deref()));
-        let mode = if plan_only { self.offer.plan_mode() } else { self.home_mode.clone() };
+        // The CLI's own mode for Lumo's (Agent::mode_for), when it offers it.
+        let own = own_mode.filter(|m| self.offer.mode_list().iter().any(|(id, _)| id == m)).map(str::to_string);
+        let mode = if plan_only { self.offer.plan_mode() } else { own.or_else(|| self.home_mode.clone()) };
         if let Some(mode) = mode.filter(|m| self.offer.current_mode() != Some(m.as_str())) {
             wanted.extend(self.offer.set_mode(&mode));
         }
@@ -1453,9 +1557,10 @@ fn live_turn(
     };
     live.tell = tell;
     let session = live.session.clone().unwrap_or_default();
+    note_turn_session(&spec.chat_id, &session);
     let mode = claude_code::permission_mode(&spec.mode);
     let plan_only = mode == "plan";
-    live.prepare(&spec.model, plan_only);
+    live.prepare(&spec.model, plan_only, agent.mode_for(mode));
     let question = if plan_only { format!("{PLAN_ONLY}{}", text(fresh)) } else { text(fresh) };
     let prompt_id = live.next_id;
     live.next_id += 1;
@@ -1534,7 +1639,9 @@ fn live_turn(
                     write_line(&live.stdin, &json!({ "id": rid, "result": permission_answer(&options, false, false) }));
                 } else {
                     let stdin = live.stdin.clone();
-                    let remember = mode == "auto";
+                    // agy's own auto mode asks only before what can't be
+                    // undone: each of those cards allows once.
+                    let remember = mode == "auto" && agent != Agent::Antigravity;
                     let declined = declined.clone();
                     ask(
                         card(agent, params, &spec.dir, &state.calls, remember),
@@ -1640,7 +1747,7 @@ fn list_models(agent: Agent, exe: PathBuf) -> Vec<(String, String)> {
     std::thread::spawn(move || {
         let listed = Live::start(agent, &exe, &agent.args(""), &dir, "", "").and_then(|mut live| {
             live.open_session(None, &dir, &json!([]))?;
-            Ok(live.offer.model_list())
+            Ok(live.offer.models_for(agent))
         });
         let _ = tx.send(listed.unwrap_or_default());
     });
@@ -1654,7 +1761,16 @@ pub async fn models(provider: &str) -> Result<Vec<ModelInfo>, String> {
     let exe = agent.exe().ok_or_else(|| agent.not_installed())?;
     let listed = tauri::async_runtime::spawn_blocking(move || list_models(agent, exe)).await.map_err(|e| e.to_string())?;
     let mut out = vec![ModelInfo { id: DEFAULT_MODEL.into(), label: t("Default"), ..Default::default() }];
-    out.extend(listed.into_iter().filter(|(id, _)| id != DEFAULT_MODEL).map(|(id, label)| ModelInfo { id, label, ..Default::default() }));
+    let listed = listed.into_iter().filter(|(id, _)| id != DEFAULT_MODEL);
+    if agent == Agent::Antigravity {
+        // As `agy models` gave them: the picker groups them by effort, and
+        // names them, from their ids (src/core/effort-groups.ts, model-names.ts).
+        let listed: Vec<(String, String)> = listed.collect();
+        crate::antigravity_cli::remember_labels(&listed);
+        out.extend(listed.into_iter().map(|(id, _)| ModelInfo { label: id.clone(), id, ..Default::default() }));
+    } else {
+        out.extend(listed.map(|(id, label)| ModelInfo { id, label, ..Default::default() }));
+    }
     Ok(out)
 }
 
@@ -1665,7 +1781,8 @@ pub fn ready(provider: &str) -> bool {
 
 // ── One turn ──────────────────────────────────────────────────────────────────
 
-/// One chat turn through Copilot CLI or Cursor CLI.
+/// One chat turn through Copilot CLI, Cursor CLI or Antigravity CLI.
+/// `computer`: Lumo's computer use, agy's only (each action asked by Lumo).
 #[allow(clippy::too_many_arguments)]
 pub async fn send(
     app: &AppHandle,
@@ -1674,6 +1791,7 @@ pub async fn send(
     model: &str,
     effort: &str,
     mode: &str,
+    computer: bool,
     browser: bool,
     query: String,
     context: Option<ChatContext>,
@@ -1681,13 +1799,25 @@ pub async fn send(
 ) -> Result<ChatReply, String> {
     let agent = Agent::of(provider).ok_or_else(|| format!("Unknown chat provider: {provider}"))?;
     let exe = agent.exe().ok_or_else(|| agent.not_installed())?;
+    let agy = agent == Agent::Antigravity;
+    // `/usage`, `/credits`, `/skills`: Lumo ran agy headless for them.
+    if agy && crate::antigravity_cli::headless_command(&query) {
+        return Err(crate::antigravity_cli::headless_command_error());
+    }
+    // `/compact` goes to agy as it is: a command of its session.
+    let raw_command = agy && crate::antigravity_cli::is_command(&query);
 
-    let turn = chat.begin(agent.provider());
+    // A command's turn tells the session nothing it missed: that waits for its next question.
+    let turn = if raw_command { chat.begin_aside(agent.provider()) } else { chat.begin(agent.provider()) };
     // Only this CLI's session: never another CLI's.
     let session = chat.cli_session_for(agent.provider());
+    if raw_command && session.is_none() {
+        // A new session would take it for a question.
+        return Ok(ChatReply::answer(t("Send a message first: Antigravity CLI hasn't seen this conversation yet."), chat.cli_session()));
+    }
     // The folders shared in this chat: the CLI reads anywhere it may, so they
-    // are only remembered for the chat.
-    chat.cli_dirs(folder);
+    // are only remembered for the chat; agy's join its workspace.
+    let shared = chat.cli_dirs(folder);
     let history = turn.history.clone();
     let catch_up = claude_code::catch_up(&chat.cli_unseen(agent.provider()));
     let files = chat.files();
@@ -1699,6 +1829,11 @@ pub async fn send(
     // Lumo's browser: what changes a page asks on Lumo's card while this turn runs.
     let _browser = browser.then(|| crate::browser::AskTurn::begin(agent.provider(), chat.id(), agent.tag(), mode));
     let dir = claude_code::work_dir();
+    // Computer use (agy's): the note in front of the question, whole the
+    // first time this session hears it, then a short reminder.
+    let computer = agy && computer && cfg!(windows);
+    let grid = crate::computer::uses_grid(agent.provider(), model);
+    let note_full = computer && !crate::computer::note_heard(chat.id(), session.as_deref(), grid);
     let (mcp, extra_key) = match agent {
         Agent::Copilot => (acp_servers(chat.id(), tools, mail, browser), String::new()),
         Agent::Cursor => {
@@ -1706,17 +1841,35 @@ pub async fn send(
             let written = tauri::async_runtime::spawn_blocking(move || cursor_workspace(&work, tools, mail, browser)).await.map_err(|e| e.to_string())?;
             (json!([]), written.to_string())
         }
+        Agent::Antigravity => {
+            let work = dir.clone();
+            tauri::async_runtime::spawn_blocking(move || crate::computer::agy_workspace(&work, mail, tools, computer, browser)).await.map_err(|e| e.to_string())?;
+            (json!([]), format!("{mail}|{tools}|{computer}|{browser}"))
+        }
     };
+    let mut args = agent.args(effort);
+    if agy {
+        // Its workspace: Lumo's folder (else agy's tools work in a scratch
+        // folder of its own), the inbox (dropped files, screenshots) and the
+        // folders shared in this chat.
+        let inbox = crate::files::cli_inbox(chat.id(), crate::settings::load().chat_other_files);
+        let work = dir.to_string_lossy().to_string();
+        for d in [work.as_str(), inbox.as_str()].into_iter().chain(shared.iter().filter_map(|d| claude_code::safe_dir(d))).filter(|d| !d.is_empty()) {
+            args.push("--add-dir".into());
+            args.push(d.to_string());
+        }
+    }
+    let ai_titles = agy && crate::settings::load().chat_ai_titles;
     let spec = TurnSpec {
         agent,
         exe,
-        args: agent.args(effort),
+        args,
         dir,
         chat_id: chat.id().to_string(),
         session,
         mcp,
         extra_key,
-        model: model.to_string(),
+        model: if agy { crate::antigravity_cli::acp_model(model) } else { model.to_string() },
         mode: mode.to_string(),
     };
     let context2 = context.clone();
@@ -1724,16 +1877,27 @@ pub async fn send(
     // A new session gets Lumo's instructions and the chat's turns once, as
     // text, and the tool workshop's instructions with them.
     let text = move |fresh: bool| {
+        if raw_command {
+            return query2.trim().to_string();
+        }
         let carried: &[Value] = if fresh { &history } else { &[] };
         // A resumed session gets the turns another provider answered since it last did.
         let unseen = if fresh { "" } else { catch_up.as_str() };
         let text = format!("{unseen}{}", claude_code::prompt(context2.as_ref(), carried, &files, &query2));
+        let text = if computer { crate::computer::with_note(&text, grid, note_full || fresh) } else { text };
         if !fresh {
             return text;
+        }
+        if agy {
+            return crate::antigravity_cli::acp_prompt(&text, workshop, ai_titles);
         }
         let workshop = if workshop { format!("\n\n{}", crate::chat::workshop_note!().trim()) } else { String::new() };
         format!("<lumo_instructions>\n{}{workshop}\n</lumo_instructions>\n\n{text}", INSTRUCTIONS.trim())
     };
+    // The computer usable while this turn runs, each action asked for by Lumo.
+    let computer_turn = computer.then(|| crate::computer::OtherTurn::begin(app, agent.provider(), chat.id(), agent.tag(), mode, grid));
+    // For a plan of Lumo's update_plan that names no chat (agy's).
+    let _at_work = agy.then(|| crate::antigravity_cli::AtWork::start(chat.id()));
 
     // The tasks the CLI hands to subagents, and the turn's sign of life.
     let tell = chat_agents::teller(app, chat.id(), agent.provider());
@@ -1743,7 +1907,7 @@ pub async fn send(
     let stop = chat.stopper();
     // The chat its plan belongs to, whichever chat is on screen when it comes.
     let plan_chat = chat.id().to_string();
-    let (state, session) = tauri::async_runtime::spawn_blocking(move || {
+    let result = tauri::async_runtime::spawn_blocking(move || {
         live_turn(
             spec,
             text,
@@ -1756,7 +1920,14 @@ pub async fn send(
                     answer(decision.as_deref() == Some("allow"));
                 });
             },
-            |text| events.delta(&app2, text),
+            // agy's title (TITLE_NOTE) is never on screen.
+            |text| {
+                if agy {
+                    events.delta(&app2, &crate::antigravity_cli::split_title(text, true).1)
+                } else {
+                    events.delta(&app2, text)
+                }
+            },
             |activity| events.activity(&app2, activity),
             |file| events.file(&app2, file),
             |plan| {
@@ -1771,25 +1942,61 @@ pub async fn send(
         )
     })
     .await
-    .map_err(|e| e.to_string())??;
+    .map_err(|e| e.to_string())?;
+    // What the turn did on the computer, for under its answer.
+    let recap = computer_turn.and_then(|t| t.finish(matches!(&result, Ok((s, _)) if s.stopped)));
+    let plain = chat::plain_question(true, context.as_ref(), &query);
+    let (state, session) = match result {
+        Ok(done) => done,
+        // It failed after using the computer: kept as an empty answer that
+        // says why, the recap under it.
+        Err(e) => {
+            let Some(recap) = recap else { return Err(e) };
+            chat.commit(&turn, json!({ "role": "user", "content": plain }), json!({ "role": "assistant", "content": chat::NO_ANSWER }), &plain, chat::NO_ANSWER);
+            return Ok(ChatReply { computer: Some(recap), ..ChatReply::no_answer(e, chat.cli_session()) });
+        }
+    };
 
     // A stopped turn keeps its session too: the CLI has the question and what it wrote.
     if let Some(id) = &session {
         chat.set_cli_session(&turn, id);
+        // The session has the whole note of computer use now.
+        if computer {
+            crate::computer::note_given(chat.id(), id, grid);
+        }
     }
-    let plain = chat::plain_question(true, context.as_ref(), &query);
+    // How full agy's session is, for the chat's usage menu.
+    if let Some((used, total)) = state.context.filter(|_| agy) {
+        let usage = crate::chat_usage::ChatUsage {
+            provider: agent.provider().to_string(),
+            context: Some(crate::chat_usage::ContextUse { chat: chat.id().to_string(), used, total }),
+            tokens: None,
+            requests: None,
+            credits: None,
+        };
+        let _ = app.emit("chat-usage", usage);
+    }
+    // agy's title off the answer, given to the island to name the chat.
+    let untitled = |text: String| if agy { crate::antigravity_cli::split_title(&text, false) } else { (None, text) };
     if state.stopped {
-        let shown = state.shown();
+        let (_, shown) = untitled(state.shown());
         if !shown.is_empty() {
             chat.commit(&turn, json!({ "role": "user", "content": plain }), json!({ "role": "assistant", "content": shown }), &plain, &shown);
         }
-        return Ok(ChatReply::stopped(shown, chat.cli_session()));
+        return Ok(ChatReply { computer: recap, ..ChatReply::stopped(shown, chat.cli_session()) });
     }
     if let Some(Err(e)) = &state.done {
-        return Err(e.clone());
+        let Some(recap) = recap else { return Err(e.clone()) };
+        chat.commit(&turn, json!({ "role": "user", "content": plain }), json!({ "role": "assistant", "content": chat::NO_ANSWER }), &plain, chat::NO_ANSWER);
+        return Ok(ChatReply { computer: Some(recap), ..ChatReply::no_answer(e.clone(), chat.cli_session()) });
     }
     // Every message it wrote, not only the last: none disappears once the answer is saved.
-    let answer = chat::keep_lumo_lines(state.shown(), &state.said());
+    let (title, answer) = untitled(chat::keep_lumo_lines(state.shown(), &state.said()));
+    // Without Lumo's, the title agy gave the session itself (in its own words, often English).
+    let title = title.or_else(|| state.title.clone().filter(|_| ai_titles));
+    give_title(chat.id(), title);
+    // `/compact` may answer nothing: the chat still says it ran.
+    let answer = if raw_command && answer.trim().is_empty() { t("Antigravity CLI compacted the conversation.") } else { answer };
     if answer.trim().is_empty() {
         crate::log::line(format!("{}: empty answer ({}); {} declined", agent.tag(), state.stop_reason, state.denied));
         let why = match state.stop_reason.as_str() {
@@ -1800,10 +2007,10 @@ pub async fn send(
         // The island shows why; the conversation keeps that there was no
         // answer, not Lumo's words as if the agent had said them.
         chat.commit(&turn, json!({ "role": "user", "content": plain }), json!({ "role": "assistant", "content": chat::NO_ANSWER }), &plain, chat::NO_ANSWER);
-        return Ok(ChatReply::no_answer(why, chat.cli_session()));
+        return Ok(ChatReply { computer: recap, ..ChatReply::no_answer(why, chat.cli_session()) });
     }
     chat.commit(&turn, json!({ "role": "user", "content": plain }), json!({ "role": "assistant", "content": answer }), &plain, &answer);
-    Ok(ChatReply::answer(answer, chat.cli_session()))
+    Ok(ChatReply { computer: recap, ..ChatReply::answer(answer, chat.cli_session()) })
 }
 
 // ── Lumo's supervisor ─────────────────────────────────────────────────────────
@@ -1821,6 +2028,10 @@ pub(crate) fn complete(provider: &str, model: &str, prompt: &str) -> Result<Stri
 pub(crate) fn complete_in(work: &str, provider: &str, model: &str, prompt: &str, stop: Arc<Stop>) -> Result<String, String> {
     let id = format!("lumo-{work}");
     let agent = Agent::of(provider).ok_or_else(|| format!("Unknown chat provider: {provider}"))?;
+    // Nobody writes these: agy with the user's Google sign-in answers only them.
+    if agent == Agent::Antigravity {
+        return Err(crate::antigravity_cli::not_on_its_own());
+    }
     let exe = agent.exe().ok_or_else(|| agent.not_installed())?;
     let spec = TurnSpec {
         agent,
@@ -2257,5 +2468,101 @@ mod tests {
         next.task(CURSOR, &json!({}));
         let again = next.agents.changed().pop().unwrap().id;
         assert!(again.ends_with("-1") && again != numbered, "{again} {numbered}");
+    }
+
+    // ── Antigravity CLI over ACP ──
+
+    #[test]
+    fn agy_is_an_acp_agent_only_while_lumo_may_not_run_it_headless() {
+        let agent = Agent::of(ANTIGRAVITY);
+        assert_eq!(agent.is_some(), !crate::antigravity_cli::headless());
+        // Never `--agent`, never skipping its permissions: the official server as it is.
+        assert_eq!(Agent::Antigravity.args("high"), ["acp"]);
+        assert_eq!(Agent::Antigravity.bare_args(), ["acp"]);
+    }
+
+    #[test]
+    fn lumos_modes_are_agys_own() {
+        assert_eq!(Agent::Antigravity.mode_for("default"), Some("default"));
+        assert_eq!(Agent::Antigravity.mode_for("acceptEdits"), Some("accept-edits"));
+        assert_eq!(Agent::Antigravity.mode_for("auto"), Some("auto"));
+        assert_eq!(Agent::Antigravity.mode_for("plan"), None, "Plan only is the plan mode it offers");
+        assert_eq!(Agent::Copilot.mode_for("auto"), None);
+        assert_eq!(Agent::Cursor.mode_for("acceptEdits"), None);
+    }
+
+    #[test]
+    fn agy_offers_geminis_models_only_with_their_effort_in_the_id() {
+        let session = json!({ "sessionId": "s",
+            "configOptions": [
+                { "id": "model", "category": "model", "type": "select", "currentValue": "gemini-4-neon",
+                  "options": [{ "value": "gemini-4-neon", "name": "Gemini 4 Neon" }, { "value": "claude-opus-5-5", "name": "Claude Opus 5.5" }] },
+                { "id": "mode", "category": "mode", "type": "select", "currentValue": "default",
+                  "options": [{ "value": "default", "name": "Default" }, { "value": "accept-edits", "name": "Accept edits" }, { "value": "auto", "name": "Auto" }, { "value": "plan", "name": "Plan" }] } ],
+            "models": { "currentModelId": "gemini-4-neon-high", "availableModels": [
+                { "modelId": "gemini-4-neon-high", "name": "Gemini 4 Neon (High)" },
+                { "modelId": "gemini-4-neon-low", "name": "Gemini 4 Neon (Low)" },
+                { "modelId": "claude-opus-5-5-high", "name": "Claude Opus 5.5 (High)" },
+                { "modelId": "gpt-oss-120b-medium", "name": "GPT-OSS 120B (Medium)" } ] } });
+        let offer = Offer::parse(&session);
+        let ids: Vec<String> = offer.models_for(Agent::Antigravity).into_iter().map(|(id, _)| id).collect();
+        assert_eq!(ids, ["gemini-4-neon-high", "gemini-4-neon-low"]);
+        // Picked by its whole id, which only the models list has.
+        assert_eq!(offer.set_model("gemini-4-neon-low"), Some(("session/set_model", json!({ "modelId": "gemini-4-neon-low" }))));
+        assert_eq!(offer.plan_mode().as_deref(), Some("plan"));
+        assert!(offer.mode_list().iter().any(|(id, _)| id == "accept-edits"));
+        // The other CLIs keep every model they list.
+        assert!(offer.models_for(Agent::Copilot).iter().any(|(id, _)| id == "claude-opus-5-5-high"));
+    }
+
+    #[test]
+    fn how_full_agys_session_is_is_read_off_its_usage_update() {
+        let mut run = Run::default();
+        assert!(!feed(&mut run, json!({ "sessionUpdate": "usage_update", "used": 52000, "size": 1048576 })));
+        assert_eq!(run.context, Some((52000, 1048576)));
+        feed(&mut run, json!({ "sessionUpdate": "usage_update" }));
+        assert_eq!(run.context, Some((52000, 1048576)), "an update without numbers keeps the last");
+        feed(&mut run, json!({ "sessionUpdate": "session_info_update", "title": "Creating Text Files" }));
+        assert_eq!(run.title.as_deref(), Some("Creating Text Files"));
+        feed(&mut run, json!({ "sessionUpdate": "session_info_update", "title": "  " }));
+        assert_eq!(run.title.as_deref(), Some("Creating Text Files"), "an empty title keeps the last");
+    }
+
+    #[test]
+    fn agys_first_prompt_asks_with_lumos_cards_and_for_the_chats_name() {
+        use crate::antigravity_cli::{acp_prompt, split_title};
+        let first = acp_prompt("Hello", false, true);
+        assert!(first.starts_with("<lumo_instructions>\n") && first.ends_with("</lumo_instructions>\n\nHello"));
+        assert!(first.contains("approved by them from a card in the island"));
+        assert!(!first.contains("Lumo's Antigravity hooks"), "over ACP agy asks itself: no hooks");
+        assert!(first.contains("<lumo_title>"));
+        assert!(!acp_prompt("Hello", false, false).contains("<lumo_title>"), "no title asked with AI names off");
+        assert!(acp_prompt("Hello", true, false).len() > acp_prompt("Hello", false, false).len(), "the workshop's note");
+
+        assert_eq!(split_title("<lumo_title>Trip to  Rome</lumo_title>\n\nSure, here it is.", false), (Some("Trip to Rome".into()), "Sure, here it is.".into()));
+        assert_eq!(split_title("Sure.\n<lumo_title>Rome</lumo_title>", false), (Some("Rome".into()), "Sure.".into()));
+        assert_eq!(split_title("No title here.", false), (None, "No title here.".into()));
+        // While it comes, a tag not closed yet, or begun, never shows.
+        assert_eq!(split_title("<lumo_title>Trip to", true), (None, String::new()));
+        assert_eq!(split_title("Hi <lumo_ti", true), (None, "Hi ".into()));
+        assert_eq!(split_title("Hi <", true), (None, "Hi ".into()));
+        assert_eq!(split_title("a < b", true), (None, "a < b".into()));
+        // Once ended, an unclosed tag is the agent's own text.
+        assert_eq!(split_title("<lumo_title>Trip to", false), (None, "<lumo_title>Trip to".into()));
+        let long = format!("<lumo_title>{}</lumo_title>Answer", "word ".repeat(40));
+        assert_eq!(split_title(&long, false), (None, "Answer".into()), "too long to be a name");
+    }
+
+    #[test]
+    fn what_lumo_would_start_on_its_own_never_runs_agy_with_the_google_sign_in() {
+        if crate::antigravity_cli::headless() {
+            return;
+        }
+        let refused = complete_in("tool-review", ANTIGRAVITY, "default", "Hi", Arc::new(Stop::default()));
+        assert_eq!(refused, Err(crate::antigravity_cli::not_on_its_own()));
+        assert!(crate::antigravity_cli::headless_command("/usage"));
+        assert!(crate::antigravity_cli::headless_command("/credits"));
+        assert!(!crate::antigravity_cli::headless_command("/compact"));
+        assert!(!crate::antigravity_cli::headless_command("what is my usage?"));
     }
 }

@@ -14,6 +14,7 @@ const P = await import("../src/live/protocol.ts");
 const { Transcript } = await import("../src/live/transcript.ts");
 const { runTool, readingResult, baseName, errorText } = await import("../src/live/tools.ts");
 const { Live, liveBotState, helperName, DONE_SHOWS_MS } = await import("../src/live/session.ts");
+const { setAgyHeadless } = await import("../src/core/terms.ts");
 const { buildLive, liveModelName } = await import("../src/views/live.ts");
 const { DEFAULT_SETTINGS, State } = await import("../src/core/state.ts");
 const { VIEW_LAYOUTS, islandSize } = await import("../src/core/layout.ts");
@@ -347,7 +348,11 @@ test("small helpers", () => {
   assert.equal(baseName("/home/me/folder/"), "folder");
   assert.equal(errorText(new Error("boom")), "boom");
   assert.equal(errorText("Error: nope"), "nope");
+  // Antigravity CLI only while Lumo may run it headless: Claude Code in its place otherwise.
+  assert.equal(helperName("antigravity-cli"), "Claude Code");
+  setAgyHeadless(true);
   assert.equal(helperName("antigravity-cli"), "Antigravity CLI");
+  setAgyHeadless(false);
   assert.equal(helperName("claude-code"), "Claude Code");
   assert.equal(liveModelName(P.LIVE_EXTENDED), "Gemini 3.8 Live Extended Thinking");
 });
@@ -404,8 +409,10 @@ test("\"Claude Code answered\" has no dots going, and goes by itself", (t) => {
 
 test("before a call, the view says what Gemini can do and offers to start", () => {
   State.settings = { ...DEFAULT_SETTINGS, liveHelper: "antigravity-cli" };
+  setAgyHeadless(true);
   const view = buildLive(() => {});
   view.sync();
+  setAgyHeadless(false);
   const text = (el) => el.textContent ?? "";
   const all = text(view.el);
   assert.match(all, /Gemini 3\.8 Live/);

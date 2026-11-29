@@ -25,6 +25,14 @@ use serde_json::{json, Map, Value};
 use crate::i18n::{t, tf};
 
 const USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
+
+/// Lumo reads Claude Code's sign-in to ask for the usage (Settings → Agents →
+/// Ask Anthropic). Off: Anthropic's terms say developers "may not collect,
+/// store, or intermediate Claude.ai credentials or session tokens"
+/// (code.claude.com/docs/en/legal-and-compliance). The code is kept whole, to
+/// turn back on if Anthropic allows it; off, `fetch` refuses and the page
+/// hides the option (src/core/terms.ts).
+pub const READ_CLAUDE_TOKEN: bool = false;
 const TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_BODY: usize = 64 * 1024;
 
@@ -84,6 +92,9 @@ pub fn rate_limits(answer: &Value) -> Value {
 
 /// Asks Anthropic for the plan's usage, as `rate_limits`.
 pub async fn fetch() -> Result<Value, String> {
+    if !READ_CLAUDE_TOKEN {
+        return Err("off".into());
+    }
     let token = tauri::async_runtime::spawn_blocking(read_token).await.map_err(|e| e.to_string())??;
     let url = reqwest::Url::parse(USAGE_URL).map_err(|e| e.to_string())?;
     let client = crate::net::client(&url, TIMEOUT)?;

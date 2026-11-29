@@ -5,6 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { CLAUDE_CODE_DEFAULT, lumoCommand, slashCommands, slashMatches, slashQuery, toolAsk, toolCommand } from "../src/core/slash.ts";
 import { setLocalCaps } from "../src/core/providers.ts";
+import { setAgyHeadless } from "../src/core/terms.ts";
 
 const names = (list) => list.map((c) => c.name);
 
@@ -46,6 +47,7 @@ test("/compact is Lumo's with the providers called by their API, and the CLI's o
 });
 
 test("Antigravity CLI lists the commands it answers without a terminal, each with what it does", () => {
+  setAgyHeadless(true);
   const agy = slashCommands("antigravity-cli", null).filter((c) => c.kind === "cli");
   assert.deepEqual(names(agy), ["compact", "usage", "credits", "skills"]);
   assert.ok(agy.every((c) => c.note));
@@ -53,6 +55,13 @@ test("Antigravity CLI lists the commands it answers without a terminal, each wit
   const tool = { id: "u", name: "Usage tool", command: "usage", enabled: true, reviewed: true };
   const list = slashCommands("antigravity-cli", null, [tool]).filter((c) => c.name === "usage");
   assert.deepEqual(list.map((c) => c.kind), ["tool"]);
+  setAgyHeadless(false);
+});
+
+test("over ACP Antigravity CLI has only its /compact: the others ran agy headless", () => {
+  setAgyHeadless(false);
+  const agy = slashCommands("antigravity-cli", null).filter((c) => c.kind === "cli");
+  assert.deepEqual(names(agy), ["compact"]);
 });
 
 const pdf = { id: "pdfcraft_mcp", name: "pdfcraft_mcp", command: "pdfcraft", enabled: true, reviewed: true, params: [{ name: "path" }] };

@@ -11,10 +11,12 @@ import { h, svg, clear } from "./dom";
 import { ICONS } from "./icons";
 import { Bridge, type ModelInfo } from "../core/bridge";
 import { GOAL_MAX, Orchestra, type OrchestraMemoryNote, type OrchestraSummary, type ProjectFields } from "../core/orchestra-bridge";
-import { ORCHESTRA_ACCENT, orchestraProviders, shortModel, type OrchestraRole } from "../core/orchestra-picks";
+import { ORCHESTRA_ACCENT, agyLed, orchestraProviders, shortModel, type OrchestraRole } from "../core/orchestra-picks";
 import { apiCaps, effortsFor, isCliProvider, providerDef } from "../core/providers";
 import { cliModelName } from "../core/model-names";
-import { isOrchestratorRow } from "../core/orchestrator";
+import { defaultOrchestrator, isOrchestratorRow, offersOrchestrator, orchestratorListed, orchestratorModel, orchestratorName, parseOrchestrator } from "../core/orchestrator";
+import { groupByEffort } from "../core/effort-groups";
+import { agyHeadless } from "../core/terms";
 import { Sound } from "../core/sound";
 import { State, type OrchestraPick } from "../core/state";
 import { t, tn } from "../i18n/i18n";
@@ -156,13 +158,39 @@ function modelsOf(provider: string): Promise<ModelInfo[]> {
       // Nothing is asked of a provider that has no key yet.
       if (p.key && !(await Bridge.secretPresent(p.key))) return [];
       const models = await Bridge.chatModels(provider);
-      return Array.isArray(models) ? models.filter((m) => !isOrchestratorRow(m.id)) : [];
+      if (!Array.isArray(models)) return [];
+      // Antigravity CLI over ACP leads its project with its Orchestrator alone: its
+      // threads are the plans the planner hands its executor, which no other model has.
+      if (provider === "antigravity-cli" && !agyHeadless()) return agyProjectModels(models, State.settings.chatModels?.[provider] ?? "");
+      return models.filter((m) => !isOrchestratorRow(m.id));
     })();
     // A failure is asked again the next time.
     got.catch(() => listed.delete(provider));
     listed.set(provider, got);
   }
   return got;
+}
+
+/**
+ * agy's Orchestrator rows (one per planner) as one row, where the first is, as
+ * the chat's picker shows it: the chat's planner and executor when it uses
+ * Orchestrator, else agy's first of each (core/orchestrator.ts). None when agy
+ * lists no Orchestrator.
+ */
+export function withOrchestrator(models: readonly ModelInfo[], chatModel: string): ModelInfo[] {
+  const ids = models.map((m) => m.id);
+  const groups = groupByEffort(ids);
+  const at = models.findIndex((m) => isOrchestratorRow(m.id));
+  const rest = models.filter((m) => !isOrchestratorRow(m.id));
+  if (at < 0 || !offersOrchestrator(ids, groups)) return rest;
+  const pick = (orchestratorListed(ids, groups, chatModel) ? parseOrchestrator(chatModel) : null) ?? defaultOrchestrator(groups);
+  if (pick) rest.splice(Math.min(at, rest.length), 0, { id: orchestratorModel(pick), label: orchestratorName(pick) });
+  return rest;
+}
+
+/** What a project led by Antigravity CLI may be led by: its Orchestrator alone (withOrchestrator). */
+export function agyProjectModels(models: readonly ModelInfo[], chatModel: string): ModelInfo[] {
+  return withOrchestrator(models, chatModel).filter((m) => parseOrchestrator(m.id));
 }
 
 /** A long path by its end, where its name is: "…\\Documenti\\Contratti". */
@@ -179,6 +207,8 @@ export function shortPath(path: string, max = 28): string {
 export function modelName(provider: string, model: string, label?: string): string {
   if (!model) return t(STRINGS.noModel);
   if (label) return label;
+  const o = parseOrchestrator(model);
+  if (o) return orchestratorName(o);
   return isCliProvider(provider) ? cliModelName(provider, model) : shortModel(provider, model);
 }
 
@@ -322,9 +352,23 @@ export function buildProjectForm(opts: {
       svg(ICONS.chevronDown, 10, { stroke: 2 }));
     btn.classList.toggle("open", popFor === btn);
   };
+  // Antigravity CLI as the coordinator: the threads are its executor's plans, no model to pick.
+  const threadNote = h("small", { text: t(S.agyLedNote) });
+  const threadLbl = h("span", { class: "pj-lbl" }, h("span", { text: t(S.thread) }), threadNote);
   const drawPicks = () => {
     drawPick(coordBtn, f.coordinator);
-    drawPick(threadBtn, f.thread);
+    const led = agyLed(f.coordinator);
+    threadNote.hidden = !led;
+    (threadBtn as HTMLButtonElement).disabled = led;
+    if (led) {
+      if (popFor === threadBtn) closePop();
+      clear(threadBtn);
+      threadBtn.append(h("span", { class: "pj-sel-main" },
+        h("i", { class: "pj-pdot", style: `background:${providerDef("antigravity-cli").accent}` }),
+        h("b", { text: t(S.agyExecutor) })));
+    } else {
+      drawPick(threadBtn, f.thread);
+    }
   };
   drawPicks();
   coordBtn.addEventListener("click", () => togglePop(coordBtn, () => modelMenu("coordinator")));
@@ -418,7 +462,7 @@ export function buildProjectForm(opts: {
     h("div", { class: "pj-sep" }),
     h("h3", { class: "pj-h", text: t(S.models) }),
     row(t(S.coordinator), coordBtn),
-    row(t(S.thread), threadBtn),
+    row(threadLbl, threadBtn),
     h("div", { class: "pj-sep" }),
     row(t(S.resumeLabel), resume, "pj-resume"),
     ...(editing && opts.forget ? [h("div", { class: "pj-sep" }), memoryBox()] : []),

@@ -14,6 +14,7 @@
 // compact island stays on screen until it ends.
 
 import { Bridge, onEvent, type LiveHelperActivity } from "../core/bridge";
+import { liveHelperOf } from "../core/terms";
 import { chatTitle, newChatId, saveChat } from "../core/chats";
 import { State } from "../core/state";
 import type { BotStateName } from "../core/layout";
@@ -38,14 +39,16 @@ let searchRefused = false;
 
 /** Who takes what Gemini can't do (Settings → Voice). */
 export function helperName(id: string): string {
-  return id === "antigravity-cli" ? "Antigravity CLI" : "Claude Code";
+  return liveHelperOf(id) === "antigravity-cli" ? "Antigravity CLI" : "Claude Code";
 }
 
 /** The helper, short, by its model when one is picked ("Haiku"), for the closed island. */
 export function liveHelperSpeaker(): string {
   const s = State.settings;
-  const provider = s.liveHelper === "antigravity-cli" ? "antigravity-cli" : "claude-code";
-  return speakerName(provider, helperName(s.liveHelper), s.liveHelperModel || "default");
+  const provider = liveHelperOf(s.liveHelper) === "antigravity-cli" ? "antigravity-cli" : "claude-code";
+  // Claude Code in agy's place (terms.ts): on its own choice of model.
+  const model = provider === s.liveHelper ? s.liveHelperModel || "default" : "default";
+  return speakerName(provider, helperName(s.liveHelper), model);
 }
 
 /** What Lumo looks like during a call. */

@@ -75,6 +75,12 @@ export const ORCHESTRA_STRINGS = {
   nextStep: N_("At the next step"),
   writeCoordinator: N_("Write to the coordinator…"),
   writeTo: N_("Write to {name}…"),
+  /** The field of a thread of a project led by Antigravity CLI: one of its plans, carried out by agy itself. */
+  followsPlan: N_("It carries out its plan: to change it, write to the coordinator."),
+  /** New project: the Thread field when Antigravity CLI is the coordinator. */
+  agyExecutor: N_("Antigravity CLI's executor"),
+  /** New project: under Thread when Antigravity CLI is the coordinator. */
+  agyLedNote: N_("One Antigravity CLI session you lead: its planner is the coordinator, each plan it hands to its executor is a thread to follow."),
   locksTitle: N_("Who holds which files"),
   locksBy: N_("updated by Lumo"),
   untitled: N_("New project"),

@@ -477,7 +477,7 @@ test("the models' menus: grouped by provider, no CLI but Claude Code to coordina
   assert.match($(".pj-thread").textContent, /gemma-4-26b-a4b.*LM Studio/);
   // The pure rules.
   assert.ok(orchestraAllowed("claude-code") && !orchestraAllowed("copilot-cli") && !orchestraAllowed("codex") && orchestraAllowed("ollama"));
-  assert.ok(orchestraAllowed("codex", "thread") && orchestraAllowed("antigravity-cli", "thread") && orchestraAllowed("cursor-cli", "thread"));
+  assert.ok(orchestraAllowed("codex", "thread") && orchestraAllowed("cursor-cli", "thread"));
   const chat = { ...State.settings, chatProvider: "anthropic" };
   assert.equal(resolvePick({ provider: "codex", model: "x", effort: "" }, chat).provider, "anthropic", "a CLI that can't coordinate is never the coordinator");
   assert.deepEqual(resolvePick({ provider: "codex", model: "x", effort: "high" }, chat, null, "thread"), { provider: "codex", model: "x", effort: "high" });

@@ -226,6 +226,11 @@ pub async fn name(settings: &Settings, provider: &str, model: &str, exchanges: &
     if exchanges.is_empty() {
         return Err("nothing to name".into());
     }
+    // agy names the chat in its first answer instead (ChatReply.title): Lumo
+    // doesn't ask it on its own with the user's Google sign-in.
+    if provider == antigravity_cli::PROVIDER && !antigravity_cli::headless() {
+        return Err(antigravity_cli::not_on_its_own());
+    }
     let model = if model.trim().is_empty() { chat::model_for(settings, provider) } else { model.trim().to_string() };
     let prompt = prompt(exchanges);
     let wait = if is_cli(provider) { CLI_WAIT } else { API_WAIT };

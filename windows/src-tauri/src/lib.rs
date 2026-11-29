@@ -18,6 +18,7 @@ mod orchestra_tool_defs;
 mod island_tool_defs;
 mod agent_hooks;
 mod agents;
+mod agy_project;
 mod antigravity_cli;
 mod antigravity_plan;
 mod autostart;
@@ -30,6 +31,7 @@ mod chat_title;
 mod chat_usage;
 mod claude;
 mod claude_code;
+mod claude_usage;
 mod cli_setup;
 mod click_hold;
 mod clipboard;
@@ -713,18 +715,49 @@ async fn codex_plan_usage() -> Option<serde_json::Value> {
     tauri::async_runtime::spawn_blocking(codex_plan::read).await.ok().flatten()
 }
 
+/// The Claude plan's usage as Claude Code's own /usage says it (`claude -p
+/// /usage`, no model turn): its text, read by core/plan.ts. While the island
+/// is open, and from the Claude card's Refresh. Off the main thread.
+#[tauri::command]
+async fn claude_usage_text() -> Option<String> {
+    tauri::async_runtime::spawn_blocking(claude_usage::read).await.ok().flatten()
+}
+
 /// Antigravity CLI quotas, asked of agy (`agy -p /usage`) when its pill
-/// shows. Off the main thread: it can take a few seconds.
+/// shows. Off the main thread: it can take a few seconds. None while Lumo
+/// may not run agy headless (antigravity_cli.rs HEADLESS_WITH_ACCOUNT).
 #[tauri::command]
 async fn antigravity_plan_usage() -> Option<serde_json::Value> {
     tauri::async_runtime::spawn_blocking(antigravity_plan::read).await.ok().flatten()
+}
+
+/// Lumo runs agy headless with the user's Google sign-in (the chat names,
+/// the plan's usage, the voice's helper): false while Google's terms don't
+/// allow it, and the page hides what needs it (src/core/terms.ts).
+#[tauri::command]
+fn antigravity_headless() -> bool {
+    antigravity_cli::headless()
+}
+
+/// The chat's name Antigravity CLI gave with the answer just come (over ACP:
+/// acp_chat.rs), once; None when it gave none.
+#[tauri::command]
+fn chat_given_title(chat: String) -> Option<String> {
+    acp_chat::take_given_title(&chat)
+}
+
+/// Lumo may read Claude Code's sign-in to ask Anthropic for the plan's
+/// usage (plan_usage.rs READ_CLAUDE_TOKEN): the page hides Ask Anthropic otherwise.
+#[tauri::command]
+fn claude_token_allowed() -> bool {
+    plan_usage::READ_CLAUDE_TOKEN
 }
 
 /// The Claude plan's usage asked of Anthropic with Claude Code's sign-in
 /// (plan_usage.rs). Only when turned on in Settings; never on its own.
 #[tauri::command]
 async fn plan_usage_fetch(shared: State<'_, Shared>) -> Result<serde_json::Value, String> {
-    if !shared.settings.lock().unwrap().plan_usage_online {
+    if !plan_usage::READ_CLAUDE_TOKEN || !shared.settings.lock().unwrap().plan_usage_online {
         return Err("off".into());
     }
     plan_usage::fetch().await
@@ -1369,7 +1402,8 @@ async fn chat_providers() -> Vec<String> {
         if claude_code::ready() {
             ready.push("claude-code".to_string());
         }
-        let antigravity_hooks = agents::list().iter().any(|a| a.id == "antigravity" && a.installed);
+        // Over ACP agy asks for its commands itself: its hooks aren't needed.
+        let antigravity_hooks = !antigravity_cli::headless() || agents::list().iter().any(|a| a.id == "antigravity" && a.installed);
         if !platform::agy_candidates().is_empty() && antigravity_hooks {
             ready.push("antigravity-cli".to_string());
         }
@@ -1665,6 +1699,10 @@ pub fn run() {
             status_line_apply,
             codex_plan_usage,
             antigravity_plan_usage,
+            claude_usage_text,
+            antigravity_headless,
+            chat_given_title,
+            claude_token_allowed,
             plan_usage_fetch,
             approval_decision,
             approval_answer,

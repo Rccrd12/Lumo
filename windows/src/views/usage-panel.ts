@@ -96,7 +96,7 @@ export function drawNewUsage(list: HTMLElement, { line, local, report: last, fil
     list.append(h("button", { class: "usage-ask-context", type: "button", text: t(USAGE_PANEL_TEXT.askContext), onclick: askContext }));
   }
   if (line.rows.length === 0) {
-    list.append(h("div", { class: "picker-status", text: line.text }));
+    if (!line.contextBar) list.append(h("div", { class: "picker-status", text: line.text }));
     return;
   }
   // A local model's one row is its context; anything else, the plan's limits under its name.

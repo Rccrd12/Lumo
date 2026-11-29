@@ -5,6 +5,7 @@
 import "../core/legacy";
 import "./settings.css";
 import { Bridge, EMBEDDED, onEvent, type ShortcutsReport } from "../core/bridge";
+import { loadTerms } from "../core/terms";
 import { CUSTOM_SERVER_KEY, UNSLOTH_SERVER_KEY, providerDef } from "../core/providers";
 import type { Settings } from "../core/state";
 import { availablePills, sanitizeDeclared } from "../core/pills";
@@ -150,6 +151,7 @@ export async function main() {
     });
   }
   const boot = await Bridge.boot();
+  await loadTerms();
   if (boot) {
     setSettings({ ...settings, ...boot.settings });
     setVersion(boot.version);

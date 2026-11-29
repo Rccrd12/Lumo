@@ -315,8 +315,16 @@ export const Bridge = {
    * not signed in or slow (20 s).
    */
   antigravityPlanUsage: () => call<unknown>("antigravity_plan_usage"),
+  /** Lumo runs agy headless with the user's Google sign-in (antigravity_cli.rs HEADLESS_WITH_ACCOUNT). */
+  antigravityHeadless: () => call<boolean>("antigravity_headless"),
+  /** The chat's name Antigravity CLI gave with the answer just come (over ACP), once. */
+  chatGivenTitle: (chat: string) => call<string | null>("chat_given_title", { chat }),
+  /** Lumo may read Claude Code's sign-in to ask Anthropic for the plan's usage (plan_usage.rs READ_CLAUDE_TOKEN). */
+  claudeTokenAllowed: () => call<boolean>("claude_token_allowed"),
   /** The Claude plan's usage from Anthropic, as the status line's `rate_limits` (plan_usage.rs). Throws why it could not. */
   planUsageFetch: () => callOrThrow<unknown>("plan_usage_fetch"),
+  /** Claude Code's own /usage, as text (claude_usage.rs): null when it didn't answer. */
+  claudeUsageText: () => call<string | null>("claude_usage_text"),
 
   /** `always`: allowed, and allowed again without a card for the rest of the session (session_rules.rs). */
   approvalDecision: (requestId: string, decision: Decision) =>

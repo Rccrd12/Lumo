@@ -1491,14 +1491,20 @@ async fn send_to(
         // Lumo's browser for agents (browser.rs): every CLI's. Claude Code asks
         // for its own calls; the others' wait for Lumo's card (AskTurn).
         let browser = settings.chat_browser;
-        if provider == antigravity_cli::PROVIDER {
+        // agy headless while Google's terms allow it with the user's sign-in
+        // (antigravity_cli.rs HEADLESS_WITH_ACCOUNT), over ACP otherwise.
+        if provider == antigravity_cli::PROVIDER && antigravity_cli::headless() {
             return Box::pin(antigravity_cli::send(app, chat, &model, &settings.permission_mode_for(antigravity_cli::PROVIDER), computer, browser, query, context, folder)).await;
+        }
+        if provider == antigravity_cli::PROVIDER {
+            let mode = settings.permission_mode_for(antigravity_cli::PROVIDER);
+            return Box::pin(acp_chat::send(app, chat, provider, &model, "", &mode, computer, browser, query, context, folder)).await;
         }
         if provider == codex_chat::PROVIDER {
             return Box::pin(codex_chat::send(app, chat, &model, &settings.chat_effort, &settings.chat_permission_mode, browser, query, context, folder)).await;
         }
         if acp_chat::Agent::of(provider).is_some() {
-            return Box::pin(acp_chat::send(app, chat, provider, &model, &settings.chat_effort, &settings.chat_permission_mode, browser, query, context, folder)).await;
+            return Box::pin(acp_chat::send(app, chat, provider, &model, &settings.chat_effort, &settings.chat_permission_mode, false, browser, query, context, folder)).await;
         }
         // A project's coordinator opens no file: what the user attached goes in its message.
         let attached: Vec<String> = if crate::orchestra::is_coordinator_chat(chat.id()) {
@@ -1599,7 +1605,7 @@ pub async fn models(settings: &Settings, provider: &str) -> Result<Vec<ModelInfo
     if provider == claude_code::PROVIDER {
         return Ok(claude_code::models().await);
     }
-    if provider == antigravity_cli::PROVIDER {
+    if provider == antigravity_cli::PROVIDER && antigravity_cli::headless() {
         return antigravity_cli::models().await;
     }
     if provider == codex_chat::PROVIDER {

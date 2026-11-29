@@ -5,6 +5,7 @@
 // own config still shows the exact change first, with a backup, and waits for
 // a click (claude.ts reviewChange, agents.ts reviewAgentHooks).
 
+import { agyHeadless, claudeToken } from "../../core/terms";
 import { Bridge, type AgentHookStatus, type CliInfo, type HookStatus } from "../../core/bridge";
 import { clear, h, svg } from "../../views/dom";
 import { ICONS } from "../../views/icons";
@@ -214,7 +215,8 @@ export function claudeCard(status: HookStatus): HTMLElement {
         signInRow(CLAUDE, CARD_TEXT.claudeSignInHint, installed),
         sessions,
         setting(t(CARD_TEXT.planUsage), PLAN_SETTINGS_TEXT.claude, plan),
-        setting(t(CARD_TEXT.askAnthropic), t(CARD_TEXT.askAnthropicHint), ask),
+        // Reads Claude Code's sign-in: only while Anthropic's terms allow it (plan_usage.rs READ_CLAUDE_TOKEN).
+        claudeToken() ? setting(t(CARD_TEXT.askAnthropic), t(CARD_TEXT.askAnthropicHint), ask) : null,
       ),
       ...(status.hookReady ? [] : [h("div", { class: "notice warn", text: t(CARD_TEXT.noRelay) })]),
       details("claude",
@@ -289,7 +291,8 @@ export function antigravityCard(hooks: AgentHookStatus | null, connected: Record
         installedRow(info, INSTALL_COMMANDS.agy),
         signInRow(AGY, CARD_TEXT.agySignInHint, installed),
         status ? setting(t(CARD_TEXT.agySessions), t(linked ? CARD_TEXT.agySessionsOn : CARD_TEXT.agySessionsOff), linked ? check() : connect) : null,
-        setting(t(CARD_TEXT.planUsage), PLAN_SETTINGS_TEXT.antigravity, agentPlanToggle("antigravity", connected)),
+        // Asked of agy headless (`agy -p /usage`): only while Google's terms allow it.
+        agyHeadless() ? setting(t(CARD_TEXT.planUsage), PLAN_SETTINGS_TEXT.antigravity, agentPlanToggle("antigravity", connected)) : null,
       ),
       details("antigravity",
         info?.path ? setting(t(CARD_TEXT.program), h("span", { class: "path", text: info.path })) : null,

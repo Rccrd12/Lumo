@@ -667,6 +667,13 @@ pub struct Helper {
 
 impl Helper {
     pub fn of(s: &crate::settings::Settings) -> Self {
+        // Gemini hands the helper its task: agy would be another AI's
+        // subagent, which Google's terms don't allow with the user's Google
+        // sign-in (antigravity_cli.rs HEADLESS_WITH_ACCOUNT). Claude Code
+        // helps then, with its own choice of model.
+        if s.live_helper == crate::antigravity_cli::PROVIDER && !crate::antigravity_cli::headless() {
+            return Helper { id: crate::claude_code::PROVIDER.to_string(), model: "default".into(), effort: String::new() };
+        }
         Helper { id: s.live_helper.clone(), model: s.live_helper_model.clone(), effort: s.live_helper_effort.clone() }
     }
 }

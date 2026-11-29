@@ -9,14 +9,15 @@
 // mode or the focused pill changes.
 
 import { Bridge } from "../core/bridge";
+import { agyHeadless, askAnthropicOn, claudeToken } from "../core/terms";
 import {
   agentPlanOn, mergeWindow, parseClaudePlan, PLAN_AGENT, PLAN_TEXT, claudeSubtitle, codexIsStale, codexResetsLabel, codexSubtitle, dominantPct,
   effectivePct, parseCodexPlan, pillLabel, planColor, resetLabel, parseAntigravityPlan, antigravityGroupName,
-  antigravitySubtitle,
+  antigravitySubtitle, claudeUsageOfText,
   type AntigravityPlanUsage, type CodexPlanUsage, type PlanKind, type PlanUsage, type PlanWindow,
 } from "../core/plan";
 import { byEffort } from "../core/energy";
-import { State } from "../core/state";
+import { State, type Settings } from "../core/state";
 import { USAGE_TEXT } from "../core/chat-usage";
 import { clear, dot, h, svg } from "./dom";
 import { ICONS } from "./icons";
@@ -45,7 +46,8 @@ export function codexPillVisible(): boolean {
 
 /** The Antigravity CLI pill is in the header: overview, wanted (nothing to install). */
 export function antigravityPillVisible(): boolean {
-  return pillView() && agentPlanWanted("antigravity");
+  // Its quotas are asked of agy headless (antigravity_plan.rs): no pill while that is off.
+  return pillView() && agyHeadless() && agentPlanWanted("antigravity");
 }
 
 /** Whether `kind`'s pill is in the header. */
@@ -123,12 +125,32 @@ let onlineInFlight = false;
 let claudeRefresh: { busy: boolean; error: string | null } = { busy: false, error: null };
 
 /**
- * Asks Anthropic, with Claude Code's sign-in, for the plan's usage: only when
- * turned on, never while paused, at most every 3 minutes unless `force` (the
- * card's Refresh).
+ * Whether the Claude plan is asked for while the island is open: of Anthropic
+ * when Ask Anthropic is on (while its terms allow Lumo to read Claude Code's
+ * sign-in), else of Claude Code's own /usage (claude_usage.rs, no model turn)
+ * while the plan shows, in the header or in a Claude Code chat's usage.
+ */
+export function claudePlanAsked(s: Settings = State.settings): boolean {
+  if (askAnthropicOn(s)) return true;
+  return !claudeToken() && (s.showPlanInNotch || (s.chatShowUsage && s.chatProvider === "claude-code"));
+}
+
+/** The plan's numbers, from Anthropic (Ask Anthropic) or from Claude Code's /usage. */
+function askClaudePlan(): Promise<unknown> {
+  if (askAnthropicOn(State.settings)) return Bridge.planUsageFetch();
+  return Bridge.claudeUsageText().then((text) => {
+    const limits = typeof text === "string" ? claudeUsageOfText(text) : null;
+    if (!limits) throw new Error(t("Claude Code did not answer"));
+    return limits;
+  });
+}
+
+/**
+ * Asks for the plan's usage (claudePlanAsked): never while paused, at most
+ * every 3 minutes unless `force` (the card's Refresh).
  */
 export function refreshClaudePlanOnline(force = false): void {
-  if (!State.settings.planUsageOnline || State.paused || onlineInFlight) return;
+  if (!claudePlanAsked() || State.paused || onlineInFlight) return;
   if (!force && Date.now() - onlineAt < onlineEvery()) return;
   onlineInFlight = true;
   onlineAt = Date.now();
@@ -138,7 +160,7 @@ export function refreshClaudePlanOnline(force = false): void {
     State.notify();
   }
   let error: string | null = null;
-  void Bridge.planUsageFetch()
+  void askClaudePlan()
     .then((limits) => keepPlanUsage(limits))
     .catch((err) => {
       error = String(err).replace(/^Error:\s*/, "");
@@ -158,7 +180,7 @@ let pollEvery = 0;
 /** While the island is open, the numbers are asked again every 3 minutes (as Energy says); never while it is shut. */
 export function startPlanUsagePolling(): void {
   State.subscribe(() => {
-    const want = State.mode === "expanded" && State.settings.planUsageOnline && !State.paused;
+    const want = State.mode === "expanded" && claudePlanAsked() && !State.paused;
     const every = onlineEvery();
     if (want && (pollTimer == null || every !== pollEvery)) {
       if (pollTimer == null) refreshClaudePlanOnline();
@@ -229,6 +251,8 @@ let antigravityRefresh: { busy: boolean; failed: boolean } = { busy: false, fail
  * clicked) and its card, never on a timer, never while paused.
  */
 export function refreshAntigravityPlanUsage(force = false): void {
+  // Asked of agy headless (`agy -p /usage`): never while Google's terms don't allow it.
+  if (!agyHeadless()) return;
   if (antigravityInFlight || State.paused || (!force && !codexIsStale(State.antigravityPlanUsage))) return;
   antigravityInFlight = true;
   const started = Date.now();
@@ -366,7 +390,7 @@ export class PlanCard {
   sync(now = Date.now()) {
     const kind = State.planDetail;
     const u = usageOf(kind);
-    const key = `${language()}|${kind}|${JSON.stringify(u)}|${JSON.stringify(codexRefresh)}|${JSON.stringify(antigravityRefresh)}|${JSON.stringify(claudeRefresh)}|${State.settings.planUsageOnline}|${Math.floor(now / 30_000)}`;
+    const key = `${language()}|${kind}|${JSON.stringify(u)}|${JSON.stringify(codexRefresh)}|${JSON.stringify(antigravityRefresh)}|${JSON.stringify(claudeRefresh)}|${claudePlanAsked()}|${Math.floor(now / 30_000)}`;
     if (key === this.key) return;
     // The redraw every 30 s keeps the limits where they were scrolled to.
     const kept = this.el.querySelector<HTMLElement>(".plan-rows")?.scrollTop ?? 0;
@@ -393,8 +417,8 @@ export class PlanCard {
         gaugeRow(PLAN_TEXT.week, u?.sevenDay, true, now),
       ),
     );
-    // Asked of Anthropic when turned on in Settings: Refresh asks at once.
-    if (State.settings.planUsageOnline) {
+    // Asked of Anthropic or of Claude Code's /usage: Refresh asks at once.
+    if (claudePlanAsked()) {
       const busy = claudeRefresh.busy;
       const refresh = h("button", {
         class: busy ? "tool-action busy" : "tool-action",
