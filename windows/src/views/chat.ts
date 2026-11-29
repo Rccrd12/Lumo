@@ -1083,7 +1083,7 @@ export function buildPrompt(
     usageSetup = Boolean(line?.setup);
     usageEl.classList.toggle("setup", usageSetup);
     // A title the text already starts with ("Context: 11.7K of 64K", then "Context") is said once.
-    usageEl.title = line ? [line.text, line.title && !line.text.startsWith(line.title) ? line.title : ""].filter(Boolean).join("\n") : "";
+    usageEl.title = line ? [line.text, line.live ?? "", line.title && !line.text.startsWith(line.title) ? line.title : ""].filter(Boolean).join("\n") : "";
     usageEl.setAttribute("aria-label", line?.text ?? "");
     usageRing.set(line?.pct ?? null, line?.color ?? null);
     if (body.classList.contains("metering")) drawUsageMenu();
@@ -1203,6 +1203,23 @@ export function buildPrompt(
     else openUsage();
   });
 
+  /** What the ring said of a chat before its answer's live count, by chat (null: nothing). */
+  const liveFrom = new Map<string, SeenUsage | null>();
+
+  /**
+   * The answer of `chat` ended: a live count still on the ring (Stop, a
+   * failure: the server never said its own) goes back to what it said before.
+   */
+  function settleLive(chat: string) {
+    if (!seenContext.get(chat)?.context?.live) return;
+    const before = liveFrom.get(chat);
+    liveFrom.delete(chat);
+    if (before) seenContext.set(chat, before);
+    else seenContext.delete(chat);
+    if (body.classList.contains("metering")) drawUsageMenu();
+    State.notify();
+  }
+
   function keepUsage(u: ChatUsage | null | undefined) {
     if (!u || typeof u.provider !== "string") return;
     // An API provider's model whose context Rust doesn't know: its list's, when the picker has it.
@@ -1212,9 +1229,16 @@ export function buildPrompt(
     }
     seenUsage.set(u.provider, { ...u, at: Date.now() });
     if (u.context && typeof u.context.chat === "string") {
-      seenContext.set(u.context.chat, { ...u, at: Date.now() });
-      // A project member's: compacted when nearly full, as this chat would be (views/orchestra.ts).
-      orchestra.contextSeen(u.context.chat, u.context.used, u.context.total, u.context.estimate);
+      const chat = u.context.chat;
+      // Live while a local model's answer runs (local_chat.rs filling): what
+      // the ring said before is kept, for an answer that ends without its count.
+      const before = seenContext.get(chat);
+      if (u.context.live && !before?.context?.live) liveFrom.set(chat, before ?? null);
+      if (!u.context.live) liveFrom.delete(chat);
+      seenContext.set(chat, { ...u, at: Date.now() });
+      // A project member's: compacted when nearly full, as this chat would be
+      // (views/orchestra.ts). Not by a live count: its answer's count says.
+      if (!u.context.live) orchestra.contextSeen(chat, u.context.used, u.context.total, u.context.estimate);
     }
     // The usage menu open on this chat shows how full it now is.
     if (body.classList.contains("metering")) drawUsageMenu();
@@ -4728,6 +4752,7 @@ export function buildPrompt(
     } finally {
       clearTimeout(run.timer);
       runs.delete(run.chatId);
+      settleLive(run.chatId);
       if (outcome === "finished" && !run.forgotten) noteFinishedChat(run);
       // Its chat was deleted meanwhile: its CLI, back to waiting, ends now.
       if (run.forgotten) void Bridge.chatClose(run.chatId);
@@ -5343,7 +5368,7 @@ export function buildPrompt(
   function autoCompactAt(): number | null {
     if (State.settings.chatAutoCompact === false || !providerDef(State.settings.chatProvider).urlField) return null;
     const c = seenContext.get(State.chatId)?.context;
-    if (!c || c.estimate || !(c.total > 0) || State.chatHistory.length === 0) return null;
+    if (!c || c.estimate || c.live || !(c.total > 0) || State.chatHistory.length === 0) return null;
     const pct = Math.round((c.used / c.total) * 100);
     return pct >= AUTO_COMPACT_PCT ? pct : null;
   }

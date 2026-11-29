@@ -311,3 +311,33 @@ test("a local model's ring is how much of its context the chat on screen fills",
   const estimate = usageLine(s, null, { ...seen, context: { chat: "c1", used: 4500, total: 65536, estimate: true } }, NOW, null, "c1");
   assert.match(estimate.text, /^Context: about 4.*K of 65.*K$/);
 });
+
+test("a local model's ring live, while its answer runs: what it is counting, then nothing once the answer's count came", () => {
+  const s = on({ chatProvider: "maya" });
+  const at = (context) => usageLine(s, null, { provider: "maya", context: { chat: "c1", total: 32768, ...context }, at: NOW }, NOW, null, "c1");
+  // Llama.cpp and Maya, reading the message: how much of it.
+  const reading = at({ used: 14600, live: true, reading: [9400, 18200] });
+  assert.match(reading.text, /^Context: 14.*K of 32.*K$/);
+  assert.equal(reading.live, "Reading your message: 9.4K of 18.2K tokens");
+  // Then as it writes; about, from a server that said nothing while it read.
+  assert.equal(at({ used: 24700, live: true }).live, "Rises as it writes");
+  const guessed = at({ used: 24500, live: true, estimate: true });
+  assert.match(guessed.text, /^Context: about 24.*K of 32.*K$/);
+  assert.equal(guessed.live, "Rises as it writes · the exact count when the answer ends");
+  // The answer's own count: nothing live.
+  assert.equal(at({ used: 26600 }).live, undefined);
+  // A server that doesn't say its context: still live.
+  assert.equal(at({ used: 900, total: 0, live: true }).live, "Rises as it writes");
+});
+
+test("a local model's ring live: its tooltip says what it counts until the answer's own count comes", () => {
+  State.settings = { ...State.settings, chatShowUsage: true, chatProvider: "maya", mayaUrl: "http://127.0.0.1:18000" };
+  view.sync();
+  emit("chat-usage", { provider: "maya", context: { chat: State.chatId, used: 14_600, total: 32_768, live: true, reading: [9_400, 18_200] } });
+  view.sync();
+  assert.equal(line().style.display, "");
+  assert.equal(line().title, "Context: 14.6K of 32.8K\nReading your message: 9.4K of 18.2K tokens");
+  emit("chat-usage", { provider: "maya", context: { chat: State.chatId, used: 26_600, total: 32_768 } });
+  view.sync();
+  assert.equal(line().title, "Context: 26.6K of 32.8K", "the answer's own count: nothing live");
+});

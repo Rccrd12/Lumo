@@ -185,6 +185,25 @@
   color: #8b929e;
 }
 
+/* Counted while a local model's answer runs: what it is counting, after a
+   dot in the ring's colour (views/usage-panel.ts). */
+.usage-live {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font: 400 11px/1.4 var(--font);
+  color: #8b929e;
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-live-dot {
+  flex: 0 0 6px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #8b929e;
+}
+
 .picker {
   display: none;
   flex: 1 1 auto;

@@ -6,13 +6,13 @@ mod fake;
 use std::time::{Duration, Instant};
 
 use fake::*;
-use lumo_local::{run, Correction, Doing, End, Failure, Outcome, Plan, Rules, MORE};
+use lumo_local::{run, Correction, Doing, End, Failure, Filling, Outcome, Plan, Rules, MORE};
 use serde_json::{json, Value};
 
 const CHANGES: &[&str] = &["workspace_write", "workspace_edit", "workspace_delete"];
 
 fn rules<'a>(key: &str, query: &'a str) -> Rules<'a> {
-    Rules { key: key.to_string(), query, workspace: true, changes: CHANGES, max_rounds: 8, pause: Duration::ZERO, text_only: None, plan: None }
+    Rules { key: key.to_string(), query, workspace: true, changes: CHANGES, max_rounds: 8, pause: Duration::ZERO, text_only: None, plan: None, before: None }
 }
 
 /// Runs a turn of `body` on a server with `replies`.
@@ -1133,4 +1133,56 @@ fn a_turn_can_run_on_another_thread() {
     let turn = run(&to, &mut body, &rules, &mut island);
     send(&turn);
     drop(turn);
+}
+
+#[test]
+fn the_context_fills_as_the_prompt_is_read_then_as_the_answer_comes() {
+    // llama.cpp and Maya, asked with `return_progress`: 5 200 tokens kept from
+    // before, 18 200 to read, said as it goes; then the answer on top.
+    let mut island = Island::default();
+    let replies = vec![Reply::Events(vec![progress(23_400, 5_200, 5_200), progress(23_400, 5_200, 14_600), progress(23_400, 5_200, 23_400), text("Memoria esaurita."), finish("stop"), usage(23_410), DONE.into()])];
+    let r = Rules { before: Some(5_000), ..rules("progress", "") };
+    let (outcome, _) = turn(replies, &mut question("Ecco il log: perché si è fermato?", &[]), &r, &mut island);
+    assert_eq!(outcome.unwrap().used, Some(23_410));
+    assert_eq!(island.filling[..3], [
+        Filling { used: 5_200, estimate: false, reading: Some((0, 18_200)) },
+        Filling { used: 14_600, estimate: false, reading: Some((9_400, 18_200)) },
+        Filling { used: 23_400, estimate: false, reading: Some((18_200, 18_200)) },
+    ]);
+    // Then the prompt as the server said, and what the model made (its usage
+    // says 10 at the end): no guess.
+    assert_eq!(*island.filling.last().unwrap(), Filling { used: 23_410, estimate: false, reading: None });
+    // And the words say how far it is.
+    let reading = |read| Doing::Reading { read, total: 23_400, cache: 5_200, ms: 1000 };
+    assert_eq!(island.doing, [Doing::Prompt, reading(5_200), reading(14_600), reading(23_400)]);
+    // The exact count at the end, as before.
+    assert_eq!(island.used, [23_410]);
+}
+
+#[test]
+fn a_server_that_says_nothing_while_it_reads_fills_by_a_guess_as_it_writes() {
+    // LM Studio, Ollama: the conversation as last counted, the new question
+    // guessed (3 characters a token), and the tokens made on top: about.
+    let mut island = Island::default();
+    let question_text = "Ciao a tutti, come va?"; // 22 characters: 7 tokens
+    let r = Rules { before: Some(5_000), ..rules("guess", "") };
+    let (outcome, _) = turn(vec![answer("Bene.")], &mut question(question_text, &[]), &r, &mut island);
+    outcome.unwrap();
+    assert!(island.doing.iter().all(|d| !matches!(d, Doing::Reading { .. })));
+    // (the 10 tokens its usage says it made at the end)
+    assert_eq!(*island.filling.last().unwrap(), Filling { used: 5_000 + 7 + 10, estimate: true, reading: None });
+}
+
+#[test]
+fn after_a_round_of_tools_the_guess_starts_from_what_the_server_counted() {
+    let mut island = Island::default();
+    let replies = vec![
+        Reply::Events(vec![call("c1", "set_timer", r#"{"minutes":5}"#), finish("tool_calls"), usage(900), DONE.into()]),
+        answer("Fatto."),
+    ];
+    let (outcome, _) = turn(replies, &mut question("Timer di 5 minuti", &["set_timer"]), &rules("guess-rounds", ""), &mut island);
+    outcome.unwrap();
+    // The second request: the 900 counted, the tool's answer guessed, 10 tokens made.
+    let last = *island.filling.last().unwrap();
+    assert!(last.estimate && last.used > 900 && last.used < 1_000, "{last:?}");
 }

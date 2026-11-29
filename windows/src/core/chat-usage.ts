@@ -39,7 +39,16 @@ export interface Credits {
 export interface ChatUsage {
   provider: string;
   /** A local model: how much of its context the chat fills (chat_usage.rs ContextUse). */
-  context?: { chat: string; used: number; total: number; estimate?: boolean };
+  context?: {
+    chat: string;
+    used: number;
+    total: number;
+    estimate?: boolean;
+    /** Counted while the answer runs (local_chat.rs filling): its own count at the end replaces it. */
+    live?: boolean;
+    /** While the server reads the prompt: how much of what it had to read is read, out of how much. */
+    reading?: [number, number];
+  };
   tokens?: Quota;
   requests?: Quota;
   credits?: Credits;
@@ -66,6 +75,10 @@ export const USAGE_TEXT = {
   contextOf: (used: string, total: string) => t("Context: {used} of {total}", { used, total }),
   contextAbout: (used: string, total: string) => t("Context: about {used} of {total}", { used, total }),
   contextUsed: (used: string) => t("Context: {used} tokens", { used }),
+  /** The ring live (concepts/contesto-locale-dal-vivo): under its numbers, and in its menu (views/usage-panel.ts). */
+  readingMessage: (read: string, of: string) => t("Reading your message: {read} of {of} tokens", { read, of }),
+  get rising() { return t("Rises as it writes"); },
+  get exactAtEnd() { return t("the exact count when the answer ends"); },
   get context() { return t("Context"); },
   resets: (when: string) => t("Resets {when}", { when }),
   get title() { return t("Usage"); },
@@ -105,6 +118,8 @@ export interface UsageLine {
   note?: string;
   /** The line is the chat's context alone (no limits): its menu is a local model's. */
   context?: boolean;
+  /** Counted live, while the answer runs: what it is counting ("Rises as it writes"). */
+  live?: string;
 }
 
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
@@ -247,9 +262,10 @@ function rateLine(seen: SeenUsage, now: number): UsageLine | null {
 function contextLine(seen: SeenUsage | undefined, provider: string, chatId: string): UsageLine | null {
   const c = seen?.provider === provider ? seen.context : undefined;
   if (!c || c.chat !== chatId || !isNum(c.used)) return null;
+  const live = liveText(c);
   if (!isNum(c.total) || c.total <= 0) {
     const text = USAGE_TEXT.contextUsed(compact(c.used));
-    return { text, title: USAGE_TEXT.context, color: null, pct: null, rows: [{ label: text, value: "", pct: null, reset: null }] };
+    return { text, title: USAGE_TEXT.context, color: null, pct: null, rows: [{ label: text, value: "", pct: null, reset: null }], live };
   }
   const pct = Math.min(100, (c.used / c.total) * 100);
   // Just after a compaction: an estimate until the next answer says.
@@ -260,7 +276,21 @@ function contextLine(seen: SeenUsage | undefined, provider: string, chatId: stri
     color: planColor(pct),
     pct,
     rows: [{ label: text, value: USAGE_TEXT.usedPct(Math.round(pct)), pct, reset: null }],
+    live,
   };
+}
+
+/**
+ * What a live count is counting: the message as the server reads it
+ * (llama.cpp, Maya), else the answer as it comes, with the exact count at
+ * its end when the prompt's size is a guess (LM Studio, Ollama). Undefined
+ * once the answer's own count came.
+ */
+function liveText(c: NonNullable<ChatUsage["context"]>): string | undefined {
+  if (!c.live) return undefined;
+  const [read, of] = Array.isArray(c.reading) ? c.reading : [];
+  if (isNum(read) && isNum(of) && of > 0) return USAGE_TEXT.readingMessage(compact(Math.min(read, of)), compact(of));
+  return c.estimate ? `${USAGE_TEXT.rising} · ${USAGE_TEXT.exactAtEnd}` : USAGE_TEXT.rising;
 }
 
 function creditsLine(seen: SeenUsage, now: number): UsageLine | null {
