@@ -341,6 +341,50 @@ test("silence ends neither another agent's run nor an Antigravity run that stopp
   assert.equal(task("agent_antigravity").state, "question");
 });
 
+test("an Antigravity run cancelled without its Stop no longer holds the pill once another run stops", () => {
+  // As on Nov 29: a run over ACP (27f2…) cancelled with no word after its
+  // prompt, then a terminal run (a730…) that ends with its Stop. The Stop left
+  // the pill "working" for the cancelled one, and the watch for silence went
+  // with it: "Antigravity · update_steps" for good.
+  mock.timers.reset();
+  mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
+  const agy = (payload) => hook({ lumo_agent: "antigravity", ...payload });
+  agy({ hook_event_name: "UserPromptSubmit", session_id: "27f2" });
+  agy({ hook_event_name: "PreToolUse", session_id: "27f2", tool_name: "run_command" });
+  seconds(7 * 60);
+  agy({ hook_event_name: "UserPromptSubmit", session_id: "a730" });
+  agy({ hook_event_name: "PreToolUse", session_id: "a730", tool_name: "update_steps" });
+  seconds(2 * 60);
+  agy({ hook_event_name: "Stop", session_id: "a730" });
+  // The other run may still be at work: the pill stays…
+  assert.equal(task("agent_antigravity").state, "working");
+  // …until it has been silent for 10 minutes, counted from its last word.
+  seconds(59);
+  assert.equal(task("agent_antigravity").state, "working");
+  seconds(1);
+  assert.equal(task("agent_antigravity"), undefined);
+  assert.deepEqual(liveSessions.live("agent_antigravity"), []);
+});
+
+test("an Antigravity run still at work keeps the pill after another run's Stop", () => {
+  mock.timers.reset();
+  mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
+  const agy = (payload) => hook({ lumo_agent: "antigravity", ...payload });
+  agy({ hook_event_name: "PreToolUse", session_id: "b", tool_name: "run_command" });
+  agy({ hook_event_name: "PreToolUse", session_id: "a", tool_name: "view_file" });
+  agy({ hook_event_name: "Stop", session_id: "a" });
+  seconds(5 * 60);
+  // The other run says something: the 10 minutes start over.
+  agy({ hook_event_name: "PostToolUse", session_id: "b", tool_name: "run_command" });
+  seconds(9 * 60);
+  assert.equal(task("agent_antigravity").state, "working");
+  agy({ hook_event_name: "Stop", session_id: "b" });
+  assert.equal(task("agent_antigravity").state, "finished");
+  seconds(10 * 60);
+  // Its own Stop takes it away as any agent's, not the silence.
+  assert.equal(task("agent_antigravity"), undefined);
+});
+
 test("an agent's permission request is declined, never shown as Claude Code's", () => {
   for (const agent of ["gemini", "antigravity", "cursor", "amp", "hermes", "my-tool"]) {
     calls.length = 0;
