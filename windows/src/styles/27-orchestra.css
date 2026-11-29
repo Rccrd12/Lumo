@@ -32,12 +32,12 @@
 .chat-body.orc > .chat-ask,
 .chat-body.orc > .chat-hold,
 .chat-body.orc > .edit-strip,
-.chat-body.orc > .chat-to-end {
+.chat-body.orc > .chat-to-end:not(.orc-to-end) {
   display: none !important;
 }
 
 /* A panel (the models, the files, the permissions…) takes the conversation's place, as in the chat. */
-.chat-body.orc:is(.metering, .picking, .browsing, .filing, .hearing, .authorizing, .screening) > :is(.orc-log, .orc-queue) {
+.chat-body.orc:is(.metering, .picking, .browsing, .filing, .hearing, .authorizing, .screening) > :is(.orc-log, .orc-queue, .orc-to-end) {
   display: none !important;
 }
 

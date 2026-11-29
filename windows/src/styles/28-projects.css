@@ -19,7 +19,7 @@
 
 /* The list and the form take the chat's place: no conversation, no model, no field under them. */
 .chat-body.orc-full > :is(.chat-log, .chip-row, .chat-queue, .chat-ask, .chat-hold, .edit-strip, .chat-to-end, .chat-bar, .slash-menu),
-.chat-body.orc-settings > :is(.orc-log, .orc-queue, .chat-bar, .slash-menu) {
+.chat-body.orc-settings > :is(.orc-log, .orc-queue, .orc-to-end, .chat-bar, .slash-menu) {
   display: none !important;
 }
 

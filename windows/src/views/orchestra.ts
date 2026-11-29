@@ -38,7 +38,7 @@ import { DEFAULT_ICON, GEAR_LINE, projectMark } from "./project-icons";
 import { durationText } from "../core/chat-agents";
 import { Sound } from "../core/sound";
 import { State, type OrchestraPick } from "../core/state";
-import { language, t, tn } from "../i18n/i18n";
+import { language, t, tl, tn } from "../i18n/i18n";
 import { activityLabel, bubble, compactMark, sentAgo, speedLine, speedText, typingDots } from "./chat-messages";
 import type { ChatMessage, TokenSpeed } from "../core/state";
 import { withReplyFile, type ReplyFileKind } from "../core/file-names";
@@ -59,6 +59,8 @@ const LAST_KEY = "lumo.orchestra.last";
 const NARROW_PX = 600;
 /** Within this of its end, the conversation follows what is written there. */
 const STUCK_PX = 4;
+/** Further up from the end than this share of the conversation's height, the arrow down shows (as a chat's). */
+const TO_END_ARROW_SCREENS = 1;
 /** The island opening: the log gets its width back once the island has held its size this long (as a chat's). */
 const PLACE_SETTLE_MS = 160;
 /** And no later than this, however long the island takes to open. */
@@ -74,6 +76,8 @@ export interface OrchestraView {
   planBox: HTMLElement;
   /** The member's conversation (a chat-log, so it reads as the chat does). */
   log: HTMLElement;
+  /** The chat's arrow back to the end of the conversation, over its bottom. */
+  toEnd: HTMLElement;
   /** Above the field: the messages waiting for the member's next step. */
   queue: HTMLElement;
   /** The list of projects, a project's form: in the chat's place (or the conversation's, for a project's settings). */
@@ -367,6 +371,8 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
   planBox.hidden = true;
   const log = h("div", { class: "chat-log orc-log orc-part" });
   gentleWheel(log);
+  const endArrow = h("button", { class: "chat-to-end orc-to-end orc-part", title: tl(CHAT_S.toEnd) }, svg(ICONS.arrowDown, 11));
+  endArrow.hidden = true;
   const queue = h("div", { class: "orc-queue orc-part" });
   const pageEl = h("div", { class: "orc-page" });
   // Esc closes the form's menu before it closes the island.
@@ -385,6 +391,8 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
   // its size. Drawn again meanwhile (a member's news), it keeps that place too.
 
   let readAt: { member: string; stuck: boolean; place: ReadPlace | null } | null = null;
+  /** Stuck to the end of the conversation: it follows what is written there (below). */
+  let following = true;
   let heldWidth = 0;
   let settleTimer: ReturnType<typeof setTimeout> | undefined;
   let openedAt = 0;
@@ -423,8 +431,7 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
     settleWatch?.disconnect();
     // Closed again while it was still opening: the place kept stands.
     if (!readAt && log.clientHeight > 0) {
-      const atEnd = stuck();
-      readAt = { member: selected, stuck: atEnd, place: atEnd ? null : readPlace(log) };
+      readAt = { member: selected, stuck: following, place: following ? null : readPlace(log) };
     }
     if (!heldWidth && log.clientWidth > 0) {
       heldWidth = log.getBoundingClientRect().width;
@@ -476,6 +483,55 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
       userMoved = true;
     }, { passive: true, capture: true });
   }
+
+  // ── Stuck to its end, and the arrow back to it ────────────────────────────
+  // As a chat's (views/chat.ts): scrolled all the way down, the conversation is
+  // stuck to its end and follows what is written there (the streamed answer,
+  // its ink, a card fitting itself, a picture loading), with no animation; the
+  // slightest scroll up lets go of it. Away from the end, the chat's arrow
+  // over the bottom of the conversation brings it back down.
+  const fromEnd = () => log.scrollHeight - log.clientHeight - log.scrollTop;
+  /** The arrow shows about a screenful up from the end, at the bottom of the conversation. */
+  function drawToEnd() {
+    const away = log.clientHeight > 0 && fromEnd() > log.clientHeight * TO_END_ARROW_SCREENS;
+    if (away) {
+      endArrow.style.top = `${log.offsetTop + log.clientHeight - 32}px`;
+      endArrow.style.left = `${log.offsetLeft + log.clientWidth / 2 - 13}px`;
+    }
+    if (endArrow.hidden === away) endArrow.hidden = !away;
+  }
+  /** Stuck: down to the end of what is there now. */
+  function follow() {
+    if (following && log.clientHeight > 0) log.scrollTop = log.scrollHeight;
+    drawToEnd();
+  }
+  log.addEventListener("scroll", () => {
+    if (log.clientHeight === 0) return; // hidden behind a panel
+    // The island closing or opening, or a panel leaving the conversation,
+    // moves it, not the user: whether it follows its end stays as it was
+    // (the place itself is put back by putBackReadAt).
+    if (!readAt) following = fromEnd() <= STUCK_PX;
+    drawToEnd();
+  }, { passive: true });
+  // Show more opens a message downwards, from where it is read: it lets go of its end.
+  log.addEventListener("click", (e) => {
+    if ((e.target as Element | null)?.closest?.(".msg-fold")) following = false;
+  }, true);
+  // A turn of the wheel upwards lets go at once, before the scroll it starts.
+  log.addEventListener("wheel", (e) => {
+    if (e.deltaY < 0 && !e.ctrlKey && !e.shiftKey) following = false;
+  }, { passive: true });
+  // Whatever grows the conversation keeps it at its end while it is stuck there.
+  if (typeof MutationObserver !== "undefined") {
+    new MutationObserver(follow).observe(log, { childList: true, subtree: true, characterData: true });
+  }
+  if (typeof ResizeObserver !== "undefined") new ResizeObserver(follow).observe(log);
+  log.addEventListener("load", follow, true);
+  endArrow.addEventListener("click", () => {
+    readAt = null;
+    following = true;
+    follow();
+  });
 
   // ── Where it is read, while its conversation is drawn again ───────────────
   // A member's news (a step, a message, its answer) draws the conversation
@@ -770,13 +826,15 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
     }
   }
 
-  const stuck = () => log.scrollHeight - log.clientHeight - log.scrollTop <= STUCK_PX;
   const scope = (m: OrchestraMember, id: string) => `orc:${snap?.id ?? ""}:${m.id}:${id}`;
 
   function drawLog(toEnd = false) {
     // Away or opening (readAt): where it was read, not where the narrowed log happens to be.
-    if (toEnd) readAt = null;
-    const atEnd = toEnd || (readAt ? readAt.stuck : stuck());
+    if (toEnd) {
+      readAt = null;
+      following = true;
+    }
+    const atEnd = toEnd || (readAt ? readAt.stuck : following);
     const kept = log.scrollTop;
     // The same member's conversation drawn again: where it is read, found again in the new one.
     const place = !atEnd && !readAt && drawnMember === selected && log.clientHeight > 0 ? readPlace(log) : null;
@@ -787,6 +845,7 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
     const m = current();
     if (!snap || !m) {
       log.append(h("div", { class: "orc-empty", text: t(S.pickerNote) }));
+      drawToEnd();
       return;
     }
     const coord = m.id === COORDINATOR;
@@ -844,6 +903,7 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
     log.scrollTop = atEnd ? log.scrollHeight : kept;
     if (readAt?.place && !readAt.stuck && readAt.member === m.id) putPlace(log, readAt.place);
     else if (place) holdPlace(place);
+    drawToEnd();
   }
 
   /**
@@ -1597,6 +1657,7 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
     head,
     planBox,
     log,
+    toEnd: endArrow,
     queue,
     page: pageEl,
     on,
@@ -1662,7 +1723,6 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
       const fresh = !live.has(chat);
       live.set(chat, text);
       if (m.id !== selected || !on() || quietText(m, text)) return true;
-      const atEnd = stuck();
       if (!liveEl) {
         liveEl = h("div", { class: "reply" });
         const row = h("div", { class: "chat-row" }, liveEl);
@@ -1671,7 +1731,7 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
       }
       writeLive(m, liveEl, text, fresh);
       drawLiveSpeed(m);
-      if (atEnd) log.scrollTop = log.scrollHeight;
+      follow();
       return true;
     },
     contextSeen(chat, used, total, estimate) {

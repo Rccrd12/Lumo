@@ -904,6 +904,8 @@ export function buildPrompt(
   // The projects' pages (their list, a form) where the conversation is.
   body.insertBefore(orchestra.page, orchestra.log);
   body.insertBefore(orchestra.queue, modelRow);
+  // Its arrow back to the end of the conversation, over it as the chat's is.
+  body.append(orchestra.toEnd);
 
   // A picture in a preview, clicked: it fills the whole open island, with
   // Lumo out of its way, until a click or Esc (views/picture.ts, island.ts).
