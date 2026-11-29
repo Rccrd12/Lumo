@@ -12,6 +12,14 @@
 //! Never blocking Claude Code: the app gets [`APP_BUDGET`] at most, the user's
 //! own status line [`PREVIOUS_BUDGET`] (then it is killed and prints nothing), and
 //! no more than [`MAX_OUTPUT`] bytes of what it prints are kept.
+//!
+//! `lumo-hook --statusline agy` is the same for the Antigravity CLI, which runs
+//! its status line command through `cmd /c` with its own JSON on stdin, in its
+//! terminal window only (not over ACP, the island's chat). Out of that JSON only
+//! `quota` (each bucket's remaining fraction and reset) goes on to the app:
+//! never the email, the folder, the model or the conversation. A status line of
+//! the user's own (statusline-agy-previous.json) is run through `cmd /c` as agy
+//! would.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -35,8 +43,37 @@ const DRAIN_GRACE: Duration = Duration::from_millis(200);
 
 /// Saved by the app next to this program when the relay took the status line.
 const PREVIOUS_FILE: &str = "statusline-previous.json";
+/// The same for agy's status line.
+const AGY_PREVIOUS_FILE: &str = "statusline-agy-previous.json";
+/// More quota buckets than this is not agy's quota.
+const MAX_BUCKETS: usize = 16;
 
-pub fn run() -> ! {
+/// Whose status line this is: Claude Code's, or agy's (`--statusline agy`).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Cli {
+    Claude,
+    Agy,
+}
+
+impl Cli {
+    /// `--statusline agy` is agy's; `--statusline` alone, Claude Code's.
+    pub fn of(args: &[String]) -> Self {
+        let at = args.iter().position(|a| a == "--statusline");
+        match at.and_then(|i| args.get(i + 1)) {
+            Some(next) if next == "agy" => Cli::Agy,
+            _ => Cli::Claude,
+        }
+    }
+
+    fn previous_file(self) -> &'static str {
+        match self {
+            Cli::Claude => PREVIOUS_FILE,
+            Cli::Agy => AGY_PREVIOUS_FILE,
+        }
+    }
+}
+
+pub fn run(cli: Cli) -> ! {
     // Within a few seconds and a ceiling, as a hook's event (main.rs): a
     // stdin left open never holds the status line, nor Claude Code with it.
     let mut raw = crate::read_stdin();
@@ -47,7 +84,10 @@ pub fn run() -> ! {
     // The limits go on in the background, never delaying the status line.
     let sent = serde_json::from_slice::<serde_json::Value>(&raw)
         .ok()
-        .and_then(|v| payload(v.as_object()?))
+        .and_then(|v| match cli {
+            Cli::Claude => payload(v.as_object()?),
+            Cli::Agy => agy_payload(v.as_object()?),
+        })
         .map(|line| {
             let (tx, rx) = mpsc::channel();
             std::thread::spawn(move || {
@@ -56,8 +96,12 @@ pub fn run() -> ! {
             rx
         });
 
-    if let Some(command) = previous_command() {
-        if let Some(out) = run_previous(&command, &raw, PREVIOUS_BUDGET) {
+    if let Some(command) = previous_command(cli) {
+        let shell = match cli {
+            Cli::Claude => shell(&command),
+            Cli::Agy => cmd_shell(&command),
+        };
+        if let Some(out) = shell.and_then(|c| run_previous(c, &raw, PREVIOUS_BUDGET)) {
             let mut stdout = std::io::stdout();
             let _ = stdout.write_all(&out);
             let _ = stdout.flush();
@@ -85,9 +129,42 @@ pub fn payload(map: &serde_json::Map<String, serde_json::Value>) -> Option<Strin
     Some(line)
 }
 
+/// The one line the app gets from agy's status line: its quota buckets
+/// ("gemini-5h", "gemini-weekly", "3p-weekly"…), each with only how much is
+/// left and when it resets. Nothing else of agy's JSON, never its `email`.
+/// No quota (an API key, or agy not signed in yet): nothing to send.
+pub fn agy_payload(map: &serde_json::Map<String, serde_json::Value>) -> Option<String> {
+    let quota = map.get("quota")?.as_object()?;
+    let mut kept = serde_json::Map::new();
+    for (id, bucket) in quota.iter().take(MAX_BUCKETS) {
+        let plain = !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+        let Some(bucket) = bucket.as_object().filter(|_| plain) else { continue };
+        let mut b = serde_json::Map::new();
+        for key in ["remaining_fraction", "remaining_amount", "reset_in_seconds"] {
+            if let Some(n) = bucket.get(key).filter(|v| v.is_number()) {
+                b.insert(key.into(), n.clone());
+            }
+        }
+        if let Some(t) = bucket.get("reset_time").and_then(|v| v.as_str()).filter(|t| t.len() <= 40) {
+            b.insert("reset_time".into(), t.into());
+        }
+        if let Some(d) = bucket.get("disabled").filter(|v| v.is_boolean()) {
+            b.insert("disabled".into(), d.clone());
+        }
+        kept.insert(id.clone(), serde_json::Value::Object(b));
+    }
+    if kept.is_empty() {
+        return None;
+    }
+    let value = serde_json::json!({ "hook_event_name": "AgyQuota", "quota": kept });
+    let mut line = value.to_string();
+    line.push('\n');
+    Some(line)
+}
+
 /// The command of the status line the user had before the relay took its place.
-fn previous_command() -> Option<String> {
-    let path = std::env::current_exe().ok()?.with_file_name(PREVIOUS_FILE);
+fn previous_command(cli: Cli) -> Option<String> {
+    let path = std::env::current_exe().ok()?.with_file_name(cli.previous_file());
     let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
     saved.get("command")?.as_str().filter(|c| !c.trim().is_empty()).map(str::to_string)
 }
@@ -102,6 +179,23 @@ fn shell(command: &str) -> Option<Command> {
     let bash = git_bash_candidates(|k| std::env::var_os(k), |p| p.is_file()).into_iter().next()?;
     let mut c = Command::new(bash);
     c.args(["-c", command]).creation_flags(CREATE_NO_WINDOW);
+    Some(c)
+}
+
+/// agy runs status line commands through `cmd /c`, a leading `~` standing for
+/// the home folder: the user's own one is run the same way.
+fn cmd_shell(command: &str) -> Option<Command> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let command = match command.strip_prefix('~') {
+        Some(rest) if rest.is_empty() || rest.starts_with(['/', '\\']) => {
+            let home = std::env::var("USERPROFILE").ok().filter(|h| !h.is_empty())?;
+            format!("{home}{rest}")
+        }
+        _ => command.to_string(),
+    };
+    let mut c = Command::new("cmd");
+    c.args(["/d", "/c"]).raw_arg(command).creation_flags(CREATE_NO_WINDOW);
     Some(c)
 }
 
@@ -154,11 +248,11 @@ fn git_bash_candidates(
     out
 }
 
-/// Runs `command` through the status line shell with `input` on stdin and
-/// returns what it printed (at most [`MAX_OUTPUT`] bytes), or nothing if it could
-/// not start or ran past `budget` (then it is killed).
-pub fn run_previous(command: &str, input: &[u8], budget: Duration) -> Option<Vec<u8>> {
-    let mut child = shell(command)?
+/// Runs `command` (already in its shell) with `input` on stdin and returns
+/// what it printed (at most [`MAX_OUTPUT`] bytes), or nothing if it could not
+/// start or ran past `budget` (then it is killed).
+pub fn run_previous(mut command: Command, input: &[u8], budget: Duration) -> Option<Vec<u8>> {
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -232,6 +326,42 @@ mod tests {
         assert_eq!(v["session_id"], "s1");
         assert_eq!(v["rate_limits"]["five_hour"]["used_percentage"], 42);
         assert_eq!(v.as_object().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn of_agys_json_only_the_quota_goes_to_the_app_never_the_email() {
+        let input = serde_json::json!({
+            "email": "me@example.com", "cwd": "C:/secret", "session_id": "s1",
+            "model": { "id": "gemini" }, "plan_tier": "Google AI Pro",
+            "quota": {
+                "gemini-5h": { "remaining_fraction": 0.99, "reset_time": "2026-11-29T23:40:49Z", "reset_in_seconds": 6098, "extra": "x" },
+                "3p-weekly": { "remaining_fraction": 1, "reset_time": "1970-01-01T00:00:00Z", "disabled": false },
+                "bad id!": { "remaining_fraction": 0 },
+                "not-a-bucket": 3
+            }
+        });
+        let line = agy_payload(input.as_object().unwrap()).unwrap();
+        assert!(!line.contains("me@example.com") && !line.contains("secret") && !line.contains("s1"));
+        let v: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
+        assert_eq!(v.as_object().unwrap().len(), 2);
+        assert_eq!(v["hook_event_name"], "AgyQuota");
+        let q = v["quota"].as_object().unwrap();
+        assert_eq!(q.len(), 2);
+        assert_eq!(q["gemini-5h"]["remaining_fraction"], 0.99);
+        assert_eq!(q["gemini-5h"]["reset_in_seconds"], 6098);
+        assert!(q["gemini-5h"].get("extra").is_none());
+        assert_eq!(q["3p-weekly"]["disabled"], false);
+        // No quota, nothing sent.
+        assert!(agy_payload(serde_json::json!({ "email": "me@example.com" }).as_object().unwrap()).is_none());
+        assert!(agy_payload(serde_json::json!({ "quota": {} }).as_object().unwrap()).is_none());
+    }
+
+    #[test]
+    fn agys_status_line_is_told_apart_by_its_argument() {
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(Cli::of(&args(&["--statusline", "agy"])), Cli::Agy);
+        assert_eq!(Cli::of(&args(&["--statusline"])), Cli::Claude);
+        assert_eq!(Cli::of(&args(&["--statusline", "x"])), Cli::Claude);
     }
 
     #[test]

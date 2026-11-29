@@ -296,6 +296,32 @@ export function antigravityUsageOfText(text: string, now = Date.now()): Antigrav
   return groups.length ? parseAntigravityPlan({ groups }, now) : null;
 }
 
+/**
+ * agy's quotas as its status line hands them over (lumo-hook --statusline
+ * agy, agy_status_line.rs): `{ "gemini-5h": { remaining_fraction, reset_time },
+ * "3p-weekly": … }`. "gemini-*" are the Gemini models', "3p-*" the other
+ * makers' (Claude and GPT). A bucket agy turned off, or one that never reset
+ * (a 1970 time: never used), is left out; an exhausted one, which agy may send
+ * without its fraction, counts as all used. null when nothing is left.
+ */
+export function antigravityPlanOfStatusLine(quota: unknown, now = Date.now()): AntigravityPlanUsage | null {
+  const q = asObj(quota);
+  if (!q) return null;
+  const named = new Map<string, { name: string; buckets: object[] }>();
+  for (const [id, raw] of Object.entries(q)) {
+    const b = asObj(raw);
+    if (!b || b.disabled === true || typeof b.reset_time !== "string") continue;
+    const resetsAt = Date.parse(b.reset_time) / 1000;
+    if (!Number.isFinite(resetsAt) || resetsAt <= 0) continue;
+    const name = /^gemini/i.test(id) ? "Gemini Models" : /^3p/i.test(id) ? "Claude and GPT models" : id.replace(/[-_](5h|weekly|daily)$/i, "");
+    const window = /week/i.test(id) ? "weekly" : /5h/i.test(id) ? "5h" : id;
+    let group = named.get(name);
+    if (!group) named.set(name, (group = { name, buckets: [] }));
+    group.buckets.push({ id, window, remainingFraction: isNum(b.remaining_fraction) ? b.remaining_fraction : 0, resetsAt });
+  }
+  return named.size ? parseAntigravityPlan({ groups: [...named.values()] }, now) : null;
+}
+
 /** "Gemini Models" → "Gemini", "Claude and GPT models" → "Claude and GPT". */
 export const antigravityGroupName = (group: string): string => group.replace(/\s+models?$/i, "").trim() || group;
 

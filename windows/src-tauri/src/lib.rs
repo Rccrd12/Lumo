@@ -19,6 +19,7 @@ mod island_tool_defs;
 mod agent_hooks;
 mod agents;
 mod agy_project;
+mod agy_status_line;
 mod antigravity_cli;
 mod antigravity_plan;
 mod autostart;
@@ -151,6 +152,7 @@ fn boot(app: AppHandle, shared: State<Shared>) -> BootInfo {
     let hooks_status = hooks::status();
     settings.hooks_installed = hooks_status.installed;
     settings.plan_relay_installed = hooks_status.plan_relay_installed;
+    settings.agy_plan_relay_installed = agy_status_line::installed();
     let shift = island::current_shift(&app, &settings.screen, island::Placement::of(&settings));
     BootInfo {
         settings,
@@ -706,6 +708,59 @@ async fn status_line_apply(
     };
     let _ = app.emit("settings-changed", updated);
     Ok(backup)
+}
+
+/// The diff of putting the relay into (or taking it out of) agy's status line
+/// (agy_status_line.rs), before anything is written.
+#[tauri::command(async)]
+fn agy_status_line_preview(window: tauri::WebviewWindow, install: bool) -> Result<HookPreview, String> {
+    let preview = agy_status_line::preview(install)?;
+    if confirmed::may_show(window.label()) {
+        confirmed::shown(&format!("agy-statusline:{install}"), &preview.fingerprint);
+    }
+    Ok(preview)
+}
+
+/// Only ever called from an explicit click in Settings (confirmed.rs).
+#[tauri::command]
+async fn agy_status_line_apply(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    shared: State<'_, Shared>,
+    install: bool,
+    fingerprint: String,
+) -> Result<String, String> {
+    let asked = confirmed::Asked {
+        title: if install {
+            i18n::t("Install Lumo's status line in Antigravity CLI?")
+        } else {
+            i18n::t("Remove Lumo's status line from Antigravity CLI?")
+        },
+        files: vec![agy_status_line::settings_path().display().to_string()],
+    };
+    confirm_write(&app, &window, format!("agy-statusline:{install}"), &fingerprint, asked).await?;
+    let backup = agy_status_line::write(install, &fingerprint)?;
+    let updated = {
+        let mut current = shared.settings.lock().unwrap();
+        current.agy_plan_relay_installed = install;
+        if let Err(err) = settings::save(&current) {
+            log::line(format!("could not save settings: {err}"));
+        }
+        current.clone()
+    };
+    let _ = app.emit("settings-changed", updated);
+    Ok(backup)
+}
+
+/// Opens agy in a hidden console for its quotas (agy_status_line.rs): only
+/// with Settings → Agents → Antigravity → Refresh by opening agy in the
+/// background on. True when they came. Off the main thread.
+#[tauri::command]
+async fn agy_quota_open(shared: State<'_, Shared>) -> Result<bool, ()> {
+    if !shared.settings.lock().unwrap().agy_quota_background {
+        return Ok(false);
+    }
+    Ok(tauri::async_runtime::spawn_blocking(agy_status_line::open_hidden).await.unwrap_or(false))
 }
 
 /// Codex plan usage, asked of the Codex CLI (`codex app-server`) when its pill
@@ -1697,6 +1752,9 @@ pub fn run() {
             agent_hooks_apply,
             status_line_preview,
             status_line_apply,
+            agy_status_line_preview,
+            agy_status_line_apply,
+            agy_quota_open,
             codex_plan_usage,
             antigravity_plan_usage,
             claude_usage_text,

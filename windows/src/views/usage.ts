@@ -13,7 +13,7 @@ import { agyHeadless, askAnthropicOn, claudeToken } from "../core/terms";
 import {
   agentPlanOn, mergeWindow, parseClaudePlan, PLAN_AGENT, PLAN_TEXT, claudeSubtitle, codexIsStale, codexResetsLabel, codexSubtitle, dominantPct,
   effectivePct, parseCodexPlan, pillLabel, planColor, resetLabel, parseAntigravityPlan, antigravityGroupName,
-  antigravitySubtitle, claudeUsageOfText,
+  antigravitySubtitle, claudeUsageOfText, antigravityPlanOfStatusLine,
   type AntigravityPlanUsage, type CodexPlanUsage, type PlanKind, type PlanUsage, type PlanWindow,
 } from "../core/plan";
 import { byEffort } from "../core/energy";
@@ -44,10 +44,18 @@ export function codexPillVisible(): boolean {
   return pillView() && agentPlanWanted("codex");
 }
 
-/** The Antigravity CLI pill is in the header: overview, wanted (nothing to install). */
+/** The Antigravity CLI pill is in the header: overview, wanted, and a way to its quotas. */
 export function antigravityPillVisible(): boolean {
-  // Its quotas are asked of agy headless (antigravity_plan.rs): no pill while that is off.
-  return pillView() && agyHeadless() && agentPlanWanted("antigravity");
+  return pillView() && agyQuotaSource() !== null && agentPlanWanted("antigravity");
+}
+
+/**
+ * Where agy's quotas come from: asked of agy headless (antigravity_plan.rs,
+ * only while Google's terms allow it), or agy's own status line through
+ * Lumo's relay (agy_status_line.rs); null: neither, no pill.
+ */
+export function agyQuotaSource(s: Settings = State.settings): "headless" | "status-line" | null {
+  return agyHeadless() ? "headless" : s.agyPlanRelayInstalled ? "status-line" : null;
 }
 
 /** Whether `kind`'s pill is in the header. */
@@ -241,6 +249,42 @@ export function refreshCodexPlanUsage(force = false): void {
 
 // ── Antigravity CLI numbers ───────────────────────────────────────────────────
 
+const AGY_STORE_KEY = "lumo.agyPlanUsage";
+/** How old agy's quotas may be before a hidden agy is opened for them again. */
+const AGY_OPEN_EVERY_MS = 10 * 60_000;
+
+/**
+ * agy's quotas from its status line (lumo-hook --statusline agy): kept, so
+ * they survive a restart, since they only come when agy is opened.
+ */
+export function keepAgyQuota(quota: unknown): void {
+  if (agyHeadless()) return;
+  const usage = antigravityPlanOfStatusLine(quota);
+  if (!usage) return;
+  const prev = State.antigravityPlanUsage;
+  const same = JSON.stringify(prev?.buckets) === JSON.stringify(usage.buckets);
+  State.antigravityPlanUsage = usage;
+  try {
+    window.localStorage?.setItem(AGY_STORE_KEY, JSON.stringify(usage));
+  } catch {
+    // Storage off or full: the numbers just will not outlive this run.
+  }
+  // agy draws its status line often: a hidden island is only woken when they moved.
+  if (!same || State.mode === "expanded") State.notify();
+}
+
+/** The last quotas agy's status line brought, if any were kept (not while agy is asked headless). */
+export function restoreAgyQuota(): void {
+  if (agyHeadless() || State.antigravityPlanUsage) return;
+  try {
+    const raw = window.localStorage?.getItem(AGY_STORE_KEY);
+    const u = raw ? (JSON.parse(raw) as AntigravityPlanUsage) : null;
+    if (u && typeof u.updatedAt === "number" && Array.isArray(u.buckets)) State.antigravityPlanUsage = u;
+  } catch {
+    // Nothing kept, or unreadable: they come with agy's next status line.
+  }
+}
+
 let antigravityInFlight = false;
 /** The Antigravity card's Refresh: whether it is at work, and whether its last answer brought nothing. */
 let antigravityRefresh: { busy: boolean; failed: boolean } = { busy: false, failed: false };
@@ -252,7 +296,10 @@ let antigravityRefresh: { busy: boolean; failed: boolean } = { busy: false, fail
  */
 export function refreshAntigravityPlanUsage(force = false): void {
   // Asked of agy headless (`agy -p /usage`): never while Google's terms don't allow it.
-  if (!agyHeadless()) return;
+  if (!agyHeadless()) {
+    openAgyForQuota(force);
+    return;
+  }
   if (antigravityInFlight || State.paused || (!force && !codexIsStale(State.antigravityPlanUsage))) return;
   antigravityInFlight = true;
   const started = Date.now();
@@ -275,11 +322,47 @@ export function refreshAntigravityPlanUsage(force = false): void {
     });
 }
 
+/**
+ * With the status line: agy opened in a hidden console for its quotas
+ * (agy_status_line.rs), only with Refresh by opening agy in the background
+ * on, when they are older than 10 minutes or at once (the card's Refresh).
+ */
+function openAgyForQuota(force: boolean): void {
+  const s = State.settings;
+  if (!s.agyQuotaBackground || !s.agyPlanRelayInstalled || antigravityInFlight || State.paused) return;
+  const u = State.antigravityPlanUsage;
+  if (!force && u && Date.now() - u.updatedAt < AGY_OPEN_EVERY_MS) return;
+  antigravityInFlight = true;
+  const started = Date.now();
+  if (force) {
+    antigravityRefresh = { busy: true, failed: false };
+    State.notify();
+  }
+  void Bridge.agyQuotaOpen()
+    .then((came) => {
+      if (force) antigravityRefresh = { busy: true, failed: came !== true };
+    })
+    .finally(() => {
+      window.setTimeout(() => {
+        antigravityInFlight = false;
+        if (force) antigravityRefresh = { ...antigravityRefresh, busy: false };
+        State.notify();
+      }, Math.max(0, 500 - (Date.now() - started)));
+    });
+}
+
 /** Asks Codex or agy again, as `kind`'s pill does when it shows or is clicked. */
 export function refreshPlanUsage(kind: PlanKind, force = false): void {
   if (kind === "codex") refreshCodexPlanUsage(force);
   else if (kind === "antigravity") refreshAntigravityPlanUsage(force);
 }
+
+/** The Antigravity card's words while its quotas come from agy's status line. */
+export const AGY_QUOTA_TEXT = {
+  get open() { return t("Open agy"); },
+  get whenOpened() { return t("They update when you open agy in a terminal."); },
+  get notYet() { return t("Open agy once to see them"); },
+};
 
 // ── Pill ──────────────────────────────────────────────────────────────────────
 
@@ -390,7 +473,7 @@ export class PlanCard {
   sync(now = Date.now()) {
     const kind = State.planDetail;
     const u = usageOf(kind);
-    const key = `${language()}|${kind}|${JSON.stringify(u)}|${JSON.stringify(codexRefresh)}|${JSON.stringify(antigravityRefresh)}|${JSON.stringify(claudeRefresh)}|${claudePlanAsked()}|${Math.floor(now / 30_000)}`;
+    const key = `${language()}|${kind}|${JSON.stringify(u)}|${JSON.stringify(codexRefresh)}|${JSON.stringify(antigravityRefresh)}|${JSON.stringify(claudeRefresh)}|${claudePlanAsked()}|${State.settings.agyQuotaBackground}|${Math.floor(now / 30_000)}`;
     if (key === this.key) return;
     // The redraw every 30 s keeps the limits where they were scrolled to.
     const kept = this.el.querySelector<HTMLElement>(".plan-rows")?.scrollTop ?? 0;
@@ -472,6 +555,21 @@ export class PlanCard {
       window === "weekly" ? PLAN_TEXT.week : window === "5h" ? PLAN_TEXT.fiveHours : window;
     if (!buckets.length) rows.append(gaugeRow(PLAN_TEXT.week, undefined, true, now));
     for (const b of buckets) rows.append(gaugeRow(named(b, windowName(b.window)), b.w, b.window === "weekly", now));
+    const fromStatusLine = !agyHeadless();
+    const subtitle = fromStatusLine && !u ? AGY_QUOTA_TEXT.notYet : antigravitySubtitle(u, now);
+    // From agy's status line, without the background opening: they come when
+    // agy is opened, which Open agy does in a window of its own.
+    if (fromStatusLine && !State.settings.agyQuotaBackground) {
+      const open = h("button", {
+        class: "tool-action",
+        onclick: () => {
+          void Bridge.cliSignIn("antigravity-cli").catch(() => {});
+        },
+      }, svg(ICONS.arrowUpRight, 10), h("span", { text: AGY_QUOTA_TEXT.open }));
+      const foot = h("div", { class: "plan-foot" }, open, h("span", { class: "tool-note", text: AGY_QUOTA_TEXT.whenOpened }));
+      this.el.append(head(colorOf("antigravity", now), PLAN_TEXT.antigravityTitle, subtitle), rows, foot);
+      return;
+    }
     // agy can be asked again at once: Refresh, which turns while it does.
     const busy = antigravityRefresh.busy;
     const refresh = h("button", {
@@ -483,6 +581,6 @@ export class PlanCard {
     refresh.toggleAttribute("disabled", busy);
     const foot = h("div", { class: "plan-foot" }, refresh);
     if (!busy && antigravityRefresh.failed) foot.append(h("span", { class: "tool-note bad", text: t("Antigravity CLI did not answer") }));
-    this.el.append(head(colorOf("antigravity", now), PLAN_TEXT.antigravityTitle, antigravitySubtitle(u, now)), rows, foot);
+    this.el.append(head(colorOf("antigravity", now), PLAN_TEXT.antigravityTitle, subtitle), rows, foot);
   }
 }

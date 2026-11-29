@@ -1077,7 +1077,8 @@ export function buildPrompt(
     const context = isApiProvider(settings.chatProvider) ? seenContext.get(chatId) : undefined;
     // Antigravity CLI over ACP tells no quotas: the ring is how full the chat is.
     const line = settings.chatProvider === "antigravity-cli" && !agyHeadless()
-      ? agyContextLine(settings, seenContext.get(chatId), chatId, agyContextWindow(activeModel(settings)))
+      ? agyContextLine(settings, seenContext.get(chatId), chatId, agyContextWindow(activeModel(settings)),
+        settings.agyPlanRelayInstalled ? State.antigravityPlanUsage : null, now)
       : usageLine(settings, State.planUsage, seen, now, State.antigravityPlanUsage, chatId, context);
     // The countdowns move once a minute: the ring and its menu are redrawn when they do.
     const key = line ? `${JSON.stringify(line)}\t${Math.floor(now / 60_000)}` : "";

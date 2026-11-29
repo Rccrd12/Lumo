@@ -238,9 +238,18 @@ export function antigravityLine(plan: AntigravityPlanUsage | null, now: number):
  * Antigravity CLI over ACP: its quotas are agy's /usage, which only runs
  * headless (antigravity_plan.rs, off while Google's terms don't allow it), so
  * the ring is how full the chat is, about, from agy's answers and its model's
- * window (`window`); null until agy has answered in this chat.
+ * window (`window`); null until agy has answered in this chat. Under the
+ * context, the quotas agy's status line last brought (`plan`, when Lumo's
+ * relay is in), with how old they are.
  */
-export function agyContextLine(settings: Settings, seen: SeenUsage | undefined, chatId: string, window: number | null): UsageLine | null {
+export function agyContextLine(
+  settings: Settings,
+  seen: SeenUsage | undefined,
+  chatId: string,
+  window: number | null,
+  plan: AntigravityPlanUsage | null = null,
+  now = Date.now(),
+): UsageLine | null {
   if (!settings.chatShowUsage) return null;
   const c = seen?.context;
   if (!seen || !c || c.chat !== chatId || !isNum(c.used)) return null;
@@ -248,7 +257,10 @@ export function agyContextLine(settings: Settings, seen: SeenUsage | undefined, 
   if (total <= 0) return null;
   const provider = "antigravity-cli";
   const line = contextLine({ ...seen, provider, context: { ...c, total, estimate: true } }, provider, chatId);
-  return line && { ...line, rows: [], contextBar: true };
+  if (!line) return null;
+  if (!plan || plan.buckets.length === 0) return { ...line, rows: [], contextBar: true };
+  const quota = antigravityLine(plan, now);
+  return { ...line, title: quota.title, rows: quota.rows, contextBar: true, note: t("They update when you open agy in a terminal.") };
 }
 
 function rateLine(seen: SeenUsage, now: number): UsageLine | null {

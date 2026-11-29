@@ -15,7 +15,8 @@ import { errorText, setting, statusDot } from "../parts";
 import { save, settings, toggle } from "../store";
 import { reviewAgentHooks } from "../agents";
 import { SIGN_IN_HOLD_MS } from "../../views/chat-fix";
-import { HOOKS_CHANGE, PLAN_SETTINGS_TEXT, STATUS_LINE_CHANGE, agentPlanToggle, reviewChange } from "./claude";
+import { AGY_STATUS_LINE_CHANGE, HOOKS_CHANGE, PLAN_SETTINGS_TEXT, STATUS_LINE_CHANGE, agentPlanToggle, reviewChange } from "./claude";
+import { agentPlanOn, PLAN_AGENT } from "../../core/plan";
 
 export const CARD_TEXT = {
   allSet: N_("All connected"),
@@ -266,6 +267,13 @@ export function antigravityCard(hooks: AgentHookStatus | null, connected: Record
     section.append(cardHead("Antigravity", state()), body);
     void reviewAgentHooks(body, status, install, redraw, () => void refresh());
   };
+  /** agy's status line (its quotas), shown as a diff in the card until written or cancelled. */
+  const reviewStatusLine = (install: boolean, applied: () => void = () => void refresh()) => {
+    const body = h("div", { class: "setting-block" });
+    clear(section);
+    section.append(cardHead("Antigravity", state()), body);
+    void reviewChange(body, AGY_STATUS_LINE_CHANGE, install, redraw, applied);
+  };
 
   function draw() {
     const installed = info?.installed ?? true;
@@ -293,12 +301,58 @@ export function antigravityCard(hooks: AgentHookStatus | null, connected: Record
         status ? setting(t(CARD_TEXT.agySessions), t(linked ? CARD_TEXT.agySessionsOn : CARD_TEXT.agySessionsOff), linked ? check() : connect) : null,
         // Asked of agy headless (`agy -p /usage`): only while Google's terms allow it.
         agyHeadless() ? setting(t(CARD_TEXT.planUsage), PLAN_SETTINGS_TEXT.antigravity, agentPlanToggle("antigravity", connected)) : null,
+        // Otherwise from agy's status line, through Lumo's relay.
+        agyHeadless() ? null : setting(t(CARD_TEXT.planUsage), PLAN_SETTINGS_TEXT.antigravityStatusLine, statusLinePlan()),
+        !agyHeadless() && settings.agyPlanRelayInstalled
+          ? setting(PLAN_SETTINGS_TEXT.agyBackground, PLAN_SETTINGS_TEXT.agyBackgroundHint, toggle(settings.agyQuotaBackground, (on) => {
+            settings.agyQuotaBackground = on;
+            void save();
+          }))
+          : null,
       ),
       details("antigravity",
         info?.path ? setting(t(CARD_TEXT.program), h("span", { class: "path", text: info.path })) : null,
         status ? setting(t(CARD_TEXT.hooksFile), h("span", { class: "path", text: status.path }), ...hooksButtons) : null,
+        agyHeadless() ? null : statusLineRow(),
       ),
     );
+  }
+
+  /** The quotas' switch: on, the relay goes in first, once its change is confirmed. */
+  function statusLinePlan(): HTMLElement {
+    const on = settings.agyPlanRelayInstalled && agentPlanOn("antigravity", settings, connected[PLAN_AGENT.antigravity] ?? false);
+    return toggle(on, (want) => {
+      const others = (settings.hiddenPlanPills ?? []).filter((k) => k !== "antigravity");
+      if (!want || settings.agyPlanRelayInstalled) {
+        settings.showAntigravityPlanInNotch = want;
+        settings.hiddenPlanPills = want ? others : [...others, "antigravity"];
+        void save();
+        redraw();
+        return;
+      }
+      reviewStatusLine(true, () => {
+        settings.agyPlanRelayInstalled = true;
+        settings.showAntigravityPlanInNotch = true;
+        settings.hiddenPlanPills = others;
+        void save().then(redraw);
+      });
+    });
+  }
+
+  /** The relay in agy's settings.json, under Technical details. */
+  function statusLineRow(): HTMLElement {
+    const installed = settings.agyPlanRelayInstalled;
+    const button = h("button", {
+      class: installed ? "danger" : "",
+      text: t(installed ? CARD_TEXT.uninstallRelay : CARD_TEXT.installRelay),
+    });
+    button.addEventListener("click", () => reviewStatusLine(!installed, () => {
+      settings.agyPlanRelayInstalled = !installed;
+      if (installed) settings.agyQuotaBackground = false;
+      void save().then(redraw);
+    }));
+    return setting(h("span", { class: "with-dot" }, t(CARD_TEXT.statusLine), statusDot(installed)),
+      t(installed ? CARD_TEXT.installedLower : CARD_TEXT.notInstalledLower), button);
   }
 
   draw();

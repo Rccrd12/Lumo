@@ -362,6 +362,10 @@ export interface Settings {
   showCodexPlanInNotch: boolean;
   /** Show the Antigravity CLI pill in the island's header. */
   showAntigravityPlanInNotch: boolean;
+  /** Lumo's relay is agy's status line, which brings its quotas (agy_status_line.rs). */
+  agyPlanRelayInstalled: boolean;
+  /** Lumo opens agy in a hidden console now and then for its quotas. Off by default. */
+  agyQuotaBackground: boolean;
   /**
    * The plan pills turned off in Settings ("codex", "antigravity"): an added
    * agent's pill shows on its own otherwise.
@@ -564,6 +568,8 @@ export const DEFAULT_SETTINGS: Settings = {
   planRelayInstalled: false,
   showCodexPlanInNotch: false,
   showAntigravityPlanInNotch: false,
+  agyPlanRelayInstalled: false,
+  agyQuotaBackground: false,
   hiddenPlanPills: [],
   planUsageOnline: false,
   quickApprovals: true,

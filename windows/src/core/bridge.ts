@@ -303,6 +303,12 @@ export const Bridge = {
   /** Same rules as hooksApply: an explicit click, and only for the diff that was shown. */
   statusLineApply: (install: boolean, fingerprint: string) =>
     callOrThrow<string>("status_line_apply", { install, fingerprint }),
+  /** The same for agy's status line, which brings its quotas (agy_status_line.rs). */
+  agyStatusLinePreview: (install: boolean) => callOrThrow<HookPreview>("agy_status_line_preview", { install }),
+  agyStatusLineApply: (install: boolean, fingerprint: string) =>
+    callOrThrow<string>("agy_status_line_apply", { install, fingerprint }),
+  /** Opens agy in a hidden console for its quotas, only with Refresh by opening agy in the background on: true when they came. */
+  agyQuotaOpen: () => call<boolean>("agy_quota_open"),
   /**
    * Asks the Codex CLI (`codex app-server`) for its plan limits, as Codex's
    * /status does. The raw `account/rateLimits/read` result, or null when Codex

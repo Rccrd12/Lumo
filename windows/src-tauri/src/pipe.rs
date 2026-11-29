@@ -328,9 +328,13 @@ async fn handle(app: AppHandle, mut pipe: impl Relay) {
     if event == "SessionEnd" {
         crate::session_rules::session_ended(&payload);
     }
+    if event == "AgyQuota" {
+        // agy's quotas, from its status line (agy_status_line.rs).
+        crate::agy_status_line::quota_arrived();
+    }
     if event != "PermissionRequest" {
-        // The status line relay calls in with every Claude Code update: not log-worthy.
-        if event != "StatusLine" {
+        // The status line relays call in with every update: not log-worthy.
+        if event != "StatusLine" && event != "AgyQuota" {
             log::line(format!("hook {event}"));
         }
         let _ = app.emit_to(WINDOW_LABEL, "hook", payload);
