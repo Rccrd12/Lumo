@@ -241,6 +241,25 @@ fn a_retry_and_a_model_sent_back_are_said() {
 }
 
 #[test]
+fn lumo_s_notes_a_small_model_writes_again_never_show() {
+    // Inkling 2 Mini, in a long chat: each round opened with the note it had
+    // seen in the conversation, glued to its words, and the island showed it.
+    let mut island = Island::default();
+    let mut body = question("Prova i pulsanti", &["browser_read"]);
+    let note = "(Lumo's note, not shown to the user: tools called for this answer: browser_open, browser_read.)";
+    let replies = vec![
+        Reply::Events(vec![text("(Lumo's no"), text(&note[10..]), text("Let me check the buttons."), call("c1", "browser_read", "{}"), finish("tool_calls"), DONE.into()]),
+        Reply::Events(vec![text(note), text("They work."), finish("stop"), DONE.into()]),
+    ];
+    let (outcome, requests) = turn(replies, &mut body, &rules("notes", ""), &mut island);
+    assert_eq!(outcome.unwrap().answer(), "Let me check the buttons.\n\nThey work.");
+    assert!(island.shown.iter().all(|s| !s.contains("(L")), "{:?}", island.shown);
+    assert_eq!(island.shown.last().unwrap(), "Let me check the buttons.\n\nThey work.");
+    // Nor does it go back to the model as its own words.
+    assert_eq!(requests[1]["messages"][2]["content"], "Let me check the buttons.");
+}
+
+#[test]
 fn a_tool_round_then_the_answer() {
     let mut island = Island::default();
     let mut body = question("Timer di 5 minuti", &["set_timer"]);

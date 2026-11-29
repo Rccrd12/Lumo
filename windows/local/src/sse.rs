@@ -252,9 +252,91 @@ pub fn without_half_tag(text: &str) -> &str {
     }
 }
 
+/// How Lumo's notes to the model open ("(Lumo's note, not shown to the
+/// user: …)", local_chat.rs and plan.rs), with either apostrophe.
+const NOTES: [&str; 2] = ["(Lumo's note", "(Lumo’s note"];
+
+/// Where the note that opens at `start` of `text` ends: at its closing
+/// parenthesis, else at the first ".)" after it, else at the end (a note
+/// still being written).
+fn note_end(text: &str, start: usize) -> usize {
+    let mut depth = 0usize;
+    for (i, c) in text[start..].char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' if depth == 1 => return start + i + 1,
+            ')' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    text[start..].find(".)").map_or(text.len(), |at| start + at + 2)
+}
+
+/// `text` without Lumo's notes that a model wrote again in its answer,
+/// having seen them in the conversation: never shown to the user. A note
+/// not closed yet goes with what follows it.
+pub fn without_notes(text: &str) -> String {
+    let first = |t: &str| NOTES.iter().filter_map(|n| t.find(n)).min();
+    if first(text).is_none() {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = first(rest) {
+        let before = &rest[..start];
+        let kept = before.trim_end();
+        out.push_str(kept);
+        let after = &rest[note_end(rest, start)..];
+        // What was around the note stays apart as it was: by the space before it, or the one after.
+        let gap = if before.len() > kept.len() { &before[kept.len()..] } else { &after[..after.len() - after.trim_start().len()] };
+        rest = after.trim_start();
+        if !out.is_empty() && !rest.is_empty() && first(rest) != Some(0) {
+            out.push_str(if gap.is_empty() { " " } else { gap });
+        }
+    }
+    out.push_str(rest);
+    out.trim().to_string()
+}
+
+/// `text` as it streams in, without the start of a note it may end with
+/// (`(Lumo's no`), which the next piece may make one: never shown halfway.
+pub fn without_half_note(text: &str) -> &str {
+    let half = NOTES.iter().flat_map(|note| note.char_indices().skip(1).map(|(n, _)| &note[..n])).filter(|part| text.ends_with(part)).map(str::len).max();
+    match half {
+        Some(n) => text[..text.len() - n].trim_end(),
+        None => text,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lumo_s_notes_a_model_writes_again_are_never_shown() {
+        let note = "(Lumo's note, not shown to the user: tools called for this answer: browser_open, web_search \"a (b)\", browser_close.)";
+        // At the start, glued to the answer, as a small model copies it.
+        assert_eq!(without_notes(&format!("{note}Let me check the buttons.")), "Let me check the buttons.");
+        assert_eq!(without_notes(&format!("{note}\n\nLet me check.")), "Let me check.");
+        // Between two paragraphs, and at the end.
+        assert_eq!(without_notes(&format!("Done.\n\n{note}\n\nNext.")), "Done.\n\nNext.");
+        assert_eq!(without_notes(&format!("Found it.\n\n{note}")), "Found it.");
+        // Two in a row, and the curly apostrophe.
+        assert_eq!(without_notes(&format!("{note} {note}Ok")), "Ok");
+        assert_eq!(without_notes("(Lumo’s note, not shown to the user: x.) Ok"), "Ok");
+        // Still being written: it and what may follow go.
+        assert_eq!(without_notes("Ok. (Lumo's note, not shown to the user: tools called for"), "Ok.");
+        // A parenthesis left open inside: the note ends at its ".)".
+        assert_eq!(without_notes("(Lumo's note: web_search \"a (b\".) Ok"), "Ok");
+        // Nothing else is touched.
+        assert_eq!(without_notes("A (note) of mine.\n"), "A (note) of mine.\n");
+        assert_eq!(without_notes(note), "");
+        // While streaming, the start of one waits.
+        assert_eq!(without_half_note("Ok. (Lumo's no"), "Ok.");
+        assert_eq!(without_half_note("Ok. (L"), "Ok.");
+        assert_eq!(without_half_note("Ok. (Lumo’"), "Ok.");
+        assert_eq!(without_half_note("Ok. (Luca"), "Ok. (Luca");
+    }
 
     #[test]
     fn content_and_tool_calls_are_taken_from_the_event_stream() {

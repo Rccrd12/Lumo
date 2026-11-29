@@ -852,30 +852,34 @@ impl<P: Fn(&[String], bool) -> String + Sync> lumo_local::Hooks for Island<'_, P
 
 /// What stays in the conversation of the tools an answer called: their
 /// results don't (they would fill a small context), so without it the model
-/// takes its earlier searches for never made, and agrees when told so.
-fn ran_note(ran: &[String]) -> String {
+/// takes its earlier searches for never made, and agrees when told so. It
+/// goes after the question (`asked_with`), not in the answer: a small model
+/// that saw it at the end of its own answers wrote it again in its new ones.
+fn ran_note(ran: &[String]) -> Option<String> {
     let mut seen = std::collections::HashSet::new();
     let calls: Vec<&str> = ran.iter().filter(|c| seen.insert(c.as_str())).map(String::as_str).take(10).collect();
-    if calls.is_empty() {
-        String::new()
-    } else {
-        format!("\n\n(Lumo's note, not shown to the user: tools called for this answer: {}.)", calls.join(", "))
-    }
+    (!calls.is_empty()).then(|| format!("(Lumo's note, not shown to the user: the tools called to answer this: {}.)", calls.join(", ")))
 }
 
 /// What the model is told of its answer that failed halfway (`error`, as the
-/// island says it), after what it wrote and did: kept, so it goes on from there.
+/// island says it), after the question as `ran_note`: what it wrote and did
+/// is kept, so it goes on from there.
 fn interrupted_note(error: &str) -> String {
     let error: String = error.split(crate::chat::ERROR_DETAIL).next().unwrap_or(error).trim().chars().take(300).collect();
-    format!("\n\n(Lumo's note, not shown to the user: this answer was cut off before it was over ({error}). What was written above and what the tools did are kept: when asked to continue, check what is done and go on from there.)")
+    format!("(Lumo's note, not shown to the user: the answer to this was cut off before it was over ({error}). What it wrote and what the tools did are kept: when asked to continue, check what is done and go on from there.)")
 }
 
-/// An answer without a note like `ran_note`'s, should a model copy it from the conversation.
-fn without_note(answer: &str) -> String {
-    match answer.find("(Lumo's note, not shown to the user") {
-        Some(at) => answer[..at].trim_end().to_string(),
-        None => answer.to_string(),
+/// The question as the conversation keeps it: with Lumo's notes on its answer after it.
+fn asked_with(mut user: Value, notes: impl IntoIterator<Item = String>) -> Value {
+    for note in notes {
+        append_text(&mut user, &note);
     }
+    user
+}
+
+/// An answer without Lumo's notes, should a model write one again (lumo-local sse.rs).
+fn without_note(answer: &str) -> String {
+    lumo_local::sse::without_notes(answer)
 }
 
 /// The log's line for a turn: what it sent, what it took, how it ended.
@@ -1144,7 +1148,7 @@ pub async fn send(
     let Some(outcome) = streamed else {
         // The connection is closed. What was written stays in the conversation.
         if !shown.is_empty() {
-            chat.commit(&turn, user, json!({ "role": "assistant", "content": format!("{shown}{}", ran_note(&ran)) }), &plain, &shown);
+            chat.commit(&turn, asked_with(user, ran_note(&ran)), json!({ "role": "assistant", "content": shown }), &plain, &shown);
         }
         return Ok(ChatReply::stopped(shown, None));
     };
@@ -1156,8 +1160,8 @@ pub async fn send(
         // says so under it, so "continue" goes on from there instead of
         // starting over. Files the tools changed are changed either way.
         Err(e) if !ran.is_empty() || !shown.trim().is_empty() => {
-            let kept = format!("{shown}{}{}", ran_note(&ran), interrupted_note(&e));
-            chat.commit(&turn, user, json!({ "role": "assistant", "content": kept }), &plain, &shown);
+            let user = asked_with(user, ran_note(&ran).into_iter().chain([interrupted_note(&e)]));
+            chat.commit(&turn, user, json!({ "role": "assistant", "content": shown }), &plain, &shown);
             let mut reply = ChatReply::answer(shown, None);
             reply.warning = Some(crate::chat::ChatWarning { kind: "interrupted".into(), message: e });
             return Ok(reply);
@@ -1200,7 +1204,7 @@ pub async fn send(
     if answer.is_empty() {
         return Err(t("No response text."));
     }
-    chat.commit(&turn, user, json!({ "role": "assistant", "content": format!("{answer}{}", ran_note(&ran)) }), &plain, &answer);
+    chat.commit(&turn, asked_with(user, ran_note(&ran)), json!({ "role": "assistant", "content": answer }), &plain, &answer);
     Ok(ChatReply { capped, ..ChatReply::answer(answer, None) })
 }
 
@@ -1283,10 +1287,18 @@ mod tests {
 
     #[test]
     fn the_conversation_keeps_which_tools_an_answer_called() {
-        assert_eq!(ran_note(&[]), "");
+        assert_eq!(ran_note(&[]), None);
         let ran = ["web_search \"a\"".to_string(), "web_fetch".into(), "web_search \"a\"".into()];
-        assert_eq!(ran_note(&ran), "\n\n(Lumo's note, not shown to the user: tools called for this answer: web_search \"a\", web_fetch.)");
-        assert_eq!(without_note(&format!("Found it.{}", ran_note(&ran))), "Found it.");
+        let note = ran_note(&ran).unwrap();
+        assert_eq!(note, "(Lumo's note, not shown to the user: the tools called to answer this: web_search \"a\", web_fetch.)");
+        // After the question, never in the answer the model would copy it from.
+        let user = asked_with(json!({ "role": "user", "content": "Cerca a" }), Some(note.clone()));
+        assert_eq!(user["content"], format!("Cerca a\n\n{note}"));
+        let user = asked_with(json!({ "role": "user", "content": [{ "type": "text", "text": "Questa?" }] }), [note.clone(), interrupted_note("Timeout")]);
+        assert_eq!(user["content"].as_array().map(Vec::len), Some(3));
+        // One a model wrote again anyway never shows, wherever it is.
+        assert_eq!(without_note(&format!("{note}Found it.")), "Found it.");
+        assert_eq!(without_note(&format!("Found it.\n\n{note}")), "Found it.");
     }
 
     #[test]

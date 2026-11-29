@@ -199,7 +199,7 @@ pub fn whole_answer(bytes: &[u8]) -> Result<Answer, Failure> {
         return Err(Failure::Server(e.pointer("/message").or(Some(e)).and_then(Value::as_str).unwrap_or_default().to_string()));
     }
     let message = json.pointer("/choices/0/message").ok_or(Failure::CutShort)?;
-    let text = filter_thinking_blocks(message.get("content").and_then(Value::as_str).unwrap_or_default());
+    let text = crate::sse::without_notes(&filter_thinking_blocks(message.get("content").and_then(Value::as_str).unwrap_or_default()));
     let calls = message
         .get("tool_calls")
         .and_then(Value::as_array)
@@ -453,8 +453,9 @@ pub async fn stream(to: &Endpoint, body: &Value, mut on: impl FnMut(Seen)) -> Re
         // what the answer is doing (a call it writes) off the island.
         if last.elapsed() >= DELTA_INTERVAL {
             last = Instant::now();
-            let visible = progressive_filter(&text);
-            let visible = without_half_tag(&visible);
+            // Lumo's notes a model writes again (sse.rs without_notes) never show.
+            let visible = crate::sse::without_notes(without_half_tag(&progressive_filter(&text)));
+            let visible = crate::sse::without_half_note(&visible);
             if visible != shown {
                 visible.clone_into(&mut shown);
                 on(Seen::Text(shown.clone()));
@@ -470,7 +471,7 @@ pub async fn stream(to: &Endpoint, body: &Value, mut on: impl FnMut(Seen)) -> Re
         return Err(Failure::CutShort);
     }
     // The last state always goes out, whatever the throttle skipped.
-    on(Seen::Text(progressive_filter(&text)));
+    on(Seen::Text(crate::sse::without_notes(&progressive_filter(&text))));
     // The count as it ended: the server's own when it gave one, over the
     // time from the first token to the last (not the wait for `[DONE]`).
     let first = first_token.load(Ordering::Relaxed);
@@ -489,5 +490,5 @@ pub async fn stream(to: &Endpoint, body: &Value, mut on: impl FnMut(Seen)) -> Re
             total_secs: 0.0,
         }));
     }
-    Ok(Answer { text: filter_thinking_blocks(&text), calls: calls.done(), used, cut: cut.load(Ordering::Relaxed), made: None })
+    Ok(Answer { text: crate::sse::without_notes(&filter_thinking_blocks(&text)), calls: calls.done(), used, cut: cut.load(Ordering::Relaxed), made: None })
 }
