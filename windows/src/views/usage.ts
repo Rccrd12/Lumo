@@ -46,7 +46,8 @@ export function codexPillVisible(): boolean {
 
 /** The Antigravity CLI pill is in the header: overview, wanted (nothing to install). */
 export function antigravityPillVisible(): boolean {
-  return pillView() && agentPlanWanted("antigravity");
+  // Its quotas are asked of agy headless (antigravity_plan.rs): no pill while that is off.
+  return pillView() && agyHeadless() && agentPlanWanted("antigravity");
 }
 
 /** Whether `kind`'s pill is in the header. */

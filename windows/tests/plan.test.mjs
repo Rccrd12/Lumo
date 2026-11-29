@@ -15,6 +15,10 @@ import {
   claudePillVisible, codexPillVisible, antigravityPillVisible, openPlanColor, planCardOpen,
 } from "../src/views/usage.ts";
 import { DEFAULT_SETTINGS, State } from "../src/core/state.ts";
+import { setAgyHeadless } from "../src/core/terms.ts";
+
+// agy's pill asks it headless (antigravity_plan.rs): these tests are of the pill as it is when that is allowed.
+setAgyHeadless(true);
 
 const NOW = Date.UTC(2026, 9, 7, 12, 0, 0);
 const future = NOW / 1000 + 7200; // 2 hours from now, epoch seconds

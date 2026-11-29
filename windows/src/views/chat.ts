@@ -104,7 +104,7 @@ import { setFileLinkHost } from "./file-links";
 import { addChatFile, chatCopies, chatFiles, dropChatFiles, inboxCopies, isProjectChat, keptCopies, moveChatPaths, noteSentCopies, filesByKind, removeChatFile, rewindChatFiles, samePath, withdrawAttached, type ChatFile } from "../core/chat-files";
 import { refreshAntigravityPlanUsage, refreshClaudePlanOnline } from "./usage";
 import { agyHeadless } from "../core/terms";
-import { OPENROUTER_STALE_MS, USAGE_TEXT, usageLine, type ChatUsage, type SeenUsage, type UsageLine } from "../core/chat-usage";
+import { OPENROUTER_STALE_MS, USAGE_TEXT, agyContextLine, usageLine, type ChatUsage, type SeenUsage, type UsageLine } from "../core/chat-usage";
 import { PREVIEW_STRINGS, SCREEN_STRINGS, withSelection, emptyScreen, filePreview, itemPreview, keepShots, afterSent, autoShare, folderPicks, foldersByThemselves, nextScreen, noImagesReason, screenItems, screenLabel, screenPayload, seesImages, short, screenWaits, shotPaths, tabPicks, tabsByThemselves, windowPicks, withFolders, withTabs, withWindows, withoutItem, type ExplorerPeek, type PickEntry, type PendingScreen, type PreviewBlock, type ScreenItem } from "../core/screen";
 import { MAX_PASTE_BYTES, PASTE_STRINGS, pasteAction, pastedFiles, pastedName } from "../core/paste";
 import { closePicture } from "./picture";
@@ -1073,7 +1073,10 @@ export function buildPrompt(
     const seen = local ? seenContext.get(chatId) : seenUsage.get(settings.chatProvider);
     // A provider called by its API: this chat's context too, next to its limits.
     const context = isApiProvider(settings.chatProvider) ? seenContext.get(chatId) : undefined;
-    const line = usageLine(settings, State.planUsage, seen, now, State.antigravityPlanUsage, chatId, context);
+    // Antigravity CLI over ACP tells no quotas: the ring is how full the chat is.
+    const line = settings.chatProvider === "antigravity-cli" && !agyHeadless()
+      ? agyContextLine(settings, seenContext.get(chatId), chatId, agyContextWindow(activeModel(settings)))
+      : usageLine(settings, State.planUsage, seen, now, State.antigravityPlanUsage, chatId, context);
     // The countdowns move once a minute: the ring and its menu are redrawn when they do.
     const key = line ? `${JSON.stringify(line)}\t${Math.floor(now / 60_000)}` : "";
     if (key === usageKey) return;

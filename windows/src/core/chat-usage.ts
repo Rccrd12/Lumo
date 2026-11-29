@@ -106,6 +106,8 @@ export interface UsageLine {
   note?: string;
   /** The line is the chat's context alone (no limits): its menu is a local model's. */
   context?: boolean;
+  /** The ring is the chat's context, which the menu draws as its bar: nothing under it (agyContextLine). */
+  contextBar?: boolean;
 }
 
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
@@ -215,6 +217,23 @@ export function antigravityLine(plan: AntigravityPlanUsage | null, now: number):
     pct,
     rows,
   };
+}
+
+/**
+ * Antigravity CLI over ACP: its quotas are agy's /usage, which only runs
+ * headless (antigravity_plan.rs, off while Google's terms don't allow it), so
+ * the ring is how full the chat is, about, from agy's answers and its model's
+ * window (`window`); null until agy has answered in this chat.
+ */
+export function agyContextLine(settings: Settings, seen: SeenUsage | undefined, chatId: string, window: number | null): UsageLine | null {
+  if (!settings.chatShowUsage) return null;
+  const c = seen?.context;
+  if (!seen || !c || c.chat !== chatId || !isNum(c.used)) return null;
+  const total = isNum(c.total) && c.total > 0 ? c.total : window ?? 0;
+  if (total <= 0) return null;
+  const provider = "antigravity-cli";
+  const line = contextLine({ ...seen, provider, context: { ...c, total, estimate: true } }, provider, chatId);
+  return line && { ...line, rows: [], contextBar: true };
 }
 
 function rateLine(seen: SeenUsage, now: number): UsageLine | null {
