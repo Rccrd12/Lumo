@@ -2419,4 +2419,96 @@ mod tests {
         let again = next.agents.changed().pop().unwrap().id;
         assert!(again.ends_with("-1") && again != numbered, "{again} {numbered}");
     }
+
+    // ── Antigravity CLI over ACP ──
+
+    #[test]
+    fn agy_is_an_acp_agent_only_while_lumo_may_not_run_it_headless() {
+        let agent = Agent::of(ANTIGRAVITY);
+        assert_eq!(agent.is_some(), !crate::antigravity_cli::headless());
+        // Never `--agent`, never skipping its permissions: the official server as it is.
+        assert_eq!(Agent::Antigravity.args("high"), ["acp"]);
+        assert_eq!(Agent::Antigravity.bare_args(), ["acp"]);
+    }
+
+    #[test]
+    fn lumos_modes_are_agys_own() {
+        assert_eq!(Agent::Antigravity.mode_for("default"), Some("default"));
+        assert_eq!(Agent::Antigravity.mode_for("acceptEdits"), Some("accept-edits"));
+        assert_eq!(Agent::Antigravity.mode_for("auto"), Some("auto"));
+        assert_eq!(Agent::Antigravity.mode_for("plan"), None, "Plan only is the plan mode it offers");
+        assert_eq!(Agent::Copilot.mode_for("auto"), None);
+        assert_eq!(Agent::Cursor.mode_for("acceptEdits"), None);
+    }
+
+    #[test]
+    fn agy_offers_geminis_models_only_with_their_effort_in_the_id() {
+        let session = json!({ "sessionId": "s",
+            "configOptions": [
+                { "id": "model", "category": "model", "type": "select", "currentValue": "gemini-4-neon",
+                  "options": [{ "value": "gemini-4-neon", "name": "Gemini 4 Neon" }, { "value": "claude-opus-5-5", "name": "Claude Opus 5.5" }] },
+                { "id": "mode", "category": "mode", "type": "select", "currentValue": "default",
+                  "options": [{ "value": "default", "name": "Default" }, { "value": "accept-edits", "name": "Accept edits" }, { "value": "auto", "name": "Auto" }, { "value": "plan", "name": "Plan" }] } ],
+            "models": { "currentModelId": "gemini-4-neon-high", "availableModels": [
+                { "modelId": "gemini-4-neon-high", "name": "Gemini 4 Neon (High)" },
+                { "modelId": "gemini-4-neon-low", "name": "Gemini 4 Neon (Low)" },
+                { "modelId": "claude-opus-5-5-high", "name": "Claude Opus 5.5 (High)" },
+                { "modelId": "gpt-oss-120b-medium", "name": "GPT-OSS 120B (Medium)" } ] } });
+        let offer = Offer::parse(&session);
+        let ids: Vec<String> = offer.models_for(Agent::Antigravity).into_iter().map(|(id, _)| id).collect();
+        assert_eq!(ids, ["gemini-4-neon-high", "gemini-4-neon-low"]);
+        // Picked by its whole id, which only the models list has.
+        assert_eq!(offer.set_model("gemini-4-neon-low"), Some(("session/set_model", json!({ "modelId": "gemini-4-neon-low" }))));
+        assert_eq!(offer.plan_mode().as_deref(), Some("plan"));
+        assert!(offer.mode_list().iter().any(|(id, _)| id == "accept-edits"));
+        // The other CLIs keep every model they list.
+        assert!(offer.models_for(Agent::Copilot).iter().any(|(id, _)| id == "claude-opus-5-5-high"));
+    }
+
+    #[test]
+    fn how_full_agys_session_is_is_read_off_its_usage_update() {
+        let mut run = Run::default();
+        assert!(!feed(&mut run, json!({ "sessionUpdate": "usage_update", "used": 52000, "size": 1048576 })));
+        assert_eq!(run.context, Some((52000, 1048576)));
+        feed(&mut run, json!({ "sessionUpdate": "usage_update" }));
+        assert_eq!(run.context, Some((52000, 1048576)), "an update without numbers keeps the last");
+    }
+
+    #[test]
+    fn agys_first_prompt_asks_with_lumos_cards_and_for_the_chats_name() {
+        use crate::antigravity_cli::{acp_prompt, split_title};
+        let first = acp_prompt("Hello", false, true);
+        assert!(first.starts_with("<lumo_instructions>\n") && first.ends_with("</lumo_instructions>\n\nHello"));
+        assert!(first.contains("approved by them from a card in the island"));
+        assert!(!first.contains("Lumo's Antigravity hooks"), "over ACP agy asks itself: no hooks");
+        assert!(first.contains("<lumo_title>"));
+        assert!(!acp_prompt("Hello", false, false).contains("<lumo_title>"), "no title asked with AI names off");
+        assert!(acp_prompt("Hello", true, false).len() > acp_prompt("Hello", false, false).len(), "the workshop's note");
+
+        assert_eq!(split_title("<lumo_title>Trip to  Rome</lumo_title>\n\nSure, here it is.", false), (Some("Trip to Rome".into()), "Sure, here it is.".into()));
+        assert_eq!(split_title("Sure.\n<lumo_title>Rome</lumo_title>", false), (Some("Rome".into()), "Sure.".into()));
+        assert_eq!(split_title("No title here.", false), (None, "No title here.".into()));
+        // While it comes, a tag not closed yet, or begun, never shows.
+        assert_eq!(split_title("<lumo_title>Trip to", true), (None, String::new()));
+        assert_eq!(split_title("Hi <lumo_ti", true), (None, "Hi ".into()));
+        assert_eq!(split_title("Hi <", true), (None, "Hi ".into()));
+        assert_eq!(split_title("a < b", true), (None, "a < b".into()));
+        // Once ended, an unclosed tag is the agent's own text.
+        assert_eq!(split_title("<lumo_title>Trip to", false), (None, "<lumo_title>Trip to".into()));
+        let long = format!("<lumo_title>{}</lumo_title>Answer", "word ".repeat(40));
+        assert_eq!(split_title(&long, false), (None, "Answer".into()), "too long to be a name");
+    }
+
+    #[test]
+    fn what_lumo_would_start_on_its_own_never_runs_agy_with_the_google_sign_in() {
+        if crate::antigravity_cli::headless() {
+            return;
+        }
+        let refused = complete_in("tool-review", ANTIGRAVITY, "default", "Hi", Arc::new(Stop::default()));
+        assert_eq!(refused, Err(crate::antigravity_cli::not_on_its_own()));
+        assert!(crate::antigravity_cli::headless_command("/usage"));
+        assert!(crate::antigravity_cli::headless_command("/credits"));
+        assert!(!crate::antigravity_cli::headless_command("/compact"));
+        assert!(!crate::antigravity_cli::headless_command("what is my usage?"));
+    }
 }
