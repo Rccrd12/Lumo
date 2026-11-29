@@ -277,6 +277,26 @@ pub fn turn_session(chat: &str) -> Option<String> {
     TURN_SESSIONS.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(c, _)| c == chat).map(|(_, s)| s.clone())
 }
 
+/// The chat's name agy gave with its answer (`split_title`, or the session's
+/// own title), until the island takes it (lib.rs chat_given_title) to name
+/// the chat instead of asking for a name on its own.
+static GIVEN_TITLES: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
+fn give_title(chat: &str, title: Option<String>) {
+    let mut all = GIVEN_TITLES.lock().unwrap_or_else(|e| e.into_inner());
+    all.retain(|(c, _)| c != chat);
+    if let Some(title) = title {
+        all.push((chat.to_string(), title));
+    }
+}
+
+/// The name agy gave chat `chat` with its last answer, once.
+pub fn take_given_title(chat: &str) -> Option<String> {
+    let mut all = GIVEN_TITLES.lock().unwrap_or_else(|e| e.into_inner());
+    let at = all.iter().position(|(c, _)| c == chat)?;
+    Some(all.remove(at).1)
+}
+
 /// A session id we keep and send back: whatever the CLI gave, if it is plain.
 fn safe_session(id: &str) -> Option<&str> {
     (!id.is_empty() && id.len() <= 128 && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'))).then_some(id)
@@ -1974,6 +1994,7 @@ pub async fn send(
     let (title, answer) = untitled(chat::keep_lumo_lines(state.shown(), &state.said()));
     // Without Lumo's, the title agy gave the session itself (in its own words, often English).
     let title = title.or_else(|| state.title.clone().filter(|_| ai_titles));
+    give_title(chat.id(), title);
     // `/compact` may answer nothing: the chat still says it ran.
     let answer = if raw_command && answer.trim().is_empty() { t("Antigravity CLI compacted the conversation.") } else { answer };
     if answer.trim().is_empty() {
@@ -1986,10 +2007,10 @@ pub async fn send(
         // The island shows why; the conversation keeps that there was no
         // answer, not Lumo's words as if the agent had said them.
         chat.commit(&turn, json!({ "role": "user", "content": plain }), json!({ "role": "assistant", "content": chat::NO_ANSWER }), &plain, chat::NO_ANSWER);
-        return Ok(ChatReply { computer: recap, title, ..ChatReply::no_answer(why, chat.cli_session()) });
+        return Ok(ChatReply { computer: recap, ..ChatReply::no_answer(why, chat.cli_session()) });
     }
     chat.commit(&turn, json!({ "role": "user", "content": plain }), json!({ "role": "assistant", "content": answer }), &plain, &answer);
-    Ok(ChatReply { computer: recap, title, ..ChatReply::answer(answer, chat.cli_session()) })
+    Ok(ChatReply { computer: recap, ..ChatReply::answer(answer, chat.cli_session()) })
 }
 
 // ── Lumo's supervisor ─────────────────────────────────────────────────────────

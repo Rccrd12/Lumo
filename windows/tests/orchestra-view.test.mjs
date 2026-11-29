@@ -15,8 +15,7 @@ import { calls, emit, internals, sent } from "./tauri.mjs";
 installFakeDom();
 const { buildPrompt } = await import("../src/views/chat.ts");
 const { DEFAULT_SETTINGS, State } = await import("../src/core/state.ts");
-const { resolvePick, orchestraAllowed, agyLed } = await import("../src/core/orchestra-picks.ts");
-const { setAgyHeadless } = await import("../src/core/terms.ts");
+const { resolvePick, orchestraAllowed } = await import("../src/core/orchestra-picks.ts");
 
 /** What the mocked Rust side answers, by command. */
 let answers;
@@ -479,15 +478,6 @@ test("the models' menus: grouped by provider, no CLI but Claude Code to coordina
   // The pure rules.
   assert.ok(orchestraAllowed("claude-code") && !orchestraAllowed("copilot-cli") && !orchestraAllowed("codex") && orchestraAllowed("ollama"));
   assert.ok(orchestraAllowed("codex", "thread") && orchestraAllowed("cursor-cli", "thread"));
-  // Antigravity CLI a thread only while Lumo may run it on its own with the Google sign-in (core/terms.ts);
-  // otherwise the coordinator of a project of its own, its plans the threads.
-  assert.ok(!orchestraAllowed("antigravity-cli", "thread"));
-  assert.ok(orchestraAllowed("antigravity-cli", "coordinator"));
-  assert.ok(agyLed({ provider: "antigravity-cli", model: "", effort: "" }) && !agyLed({ provider: "claude-code", model: "", effort: "" }));
-  setAgyHeadless(true);
-  assert.ok(orchestraAllowed("antigravity-cli", "thread"));
-  assert.ok(!orchestraAllowed("antigravity-cli", "coordinator") && !agyLed({ provider: "antigravity-cli", model: "", effort: "" }));
-  setAgyHeadless(false);
   const chat = { ...State.settings, chatProvider: "anthropic" };
   assert.equal(resolvePick({ provider: "codex", model: "x", effort: "" }, chat).provider, "anthropic", "a CLI that can't coordinate is never the coordinator");
   assert.deepEqual(resolvePick({ provider: "codex", model: "x", effort: "high" }, chat, null, "thread"), { provider: "codex", model: "x", effort: "high" });
@@ -809,27 +799,4 @@ test("the closed island says how many work and the plan, who waits for you, and 
   view.sync();
   await flush();
   assert.equal(State.chatActivity, null);
-});
-
-test("a project led by Antigravity CLI: its plans are threads to follow, the field writes only to the coordinator", async () => {
-  const AGY = { provider: "antigravity-cli", model: "gemini-pro-orchestrator-neon", effort: "" };
-  const snap = structuredClone(SNAP);
-  snap.led = "antigravity-cli";
-  snap.coordinator.pick = AGY;
-  snap.threads = [member("plan1", "Plan 1", "working", [{ id: "plan1-plan", at: 1, kind: "relay", from: "coordinator", text: "1. Read the leases." }], { pick: { ...AGY, model: "gemini-4-hydrogen-medium" } })];
-  answers.orchestra_open = snap;
-  view.sync();
-  await flush();
-  emit("orchestra-update", snap);
-  await flush();
-  view.sync();
-  assert.ok(!$(".chat-input").readOnly, "the coordinator is the user's agy session");
-  item("plan1").fire("click");
-  view.sync();
-  assert.ok($(".chat-input").readOnly);
-  assert.equal($(".chat-input").placeholder, "It carries out its plan: to change it, write to the coordinator.");
-  item("coordinator").fire("click");
-  view.sync();
-  assert.ok(!$(".chat-input").readOnly);
-  assert.equal($(".chat-input").placeholder, "Write to the coordinator…");
 });

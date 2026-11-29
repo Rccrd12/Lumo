@@ -2756,7 +2756,7 @@ export function buildPrompt(
       .finally(() => naming.delete(chatId));
   }
 
-  /** The chat's name as the AI gave it with its answer (ChatReply.title), unless it has one. */
+  /** The chat's name as agy gave it with its answer (chat_given_title), unless it has one. */
   function nameByAnswer(run: Run, title: string) {
     const chatId = run.chatId;
     if (State.settings.chatAiTitles === false || run.forgotten || chatNamedBy(chatId)) return;
@@ -4699,8 +4699,11 @@ export function buildPrompt(
       remember(run);
       // agy names the chat in its first answer (over ACP); the others are asked for a name.
       if (recorded && !reply.stopped) {
-        if (reply.title) nameByAnswer(run, reply.title);
-        else nameByAi(run);
+        if (run.provider === "antigravity-cli" && !agyHeadless()) {
+          void Bridge.chatGivenTitle(run.chatId).then((title) => {
+            if (title) nameByAnswer(run, title);
+          }, () => {});
+        } else nameByAi(run);
       }
       askOpenRouter(true);
       // An answer from agy used some of its quota: asked again (at most once a minute).

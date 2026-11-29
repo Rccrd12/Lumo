@@ -729,6 +729,13 @@ fn antigravity_headless() -> bool {
     antigravity_cli::headless()
 }
 
+/// The chat's name Antigravity CLI gave with the answer just come (over ACP:
+/// acp_chat.rs), once; None when it gave none.
+#[tauri::command]
+fn chat_given_title(chat: String) -> Option<String> {
+    acp_chat::take_given_title(&chat)
+}
+
 /// Lumo may read Claude Code's sign-in to ask Anthropic for the plan's
 /// usage (plan_usage.rs READ_CLAUDE_TOKEN): the page hides Ask Anthropic otherwise.
 #[tauri::command]
@@ -1681,6 +1688,7 @@ pub fn run() {
             codex_plan_usage,
             antigravity_plan_usage,
             antigravity_headless,
+            chat_given_title,
             claude_token_allowed,
             plan_usage_fetch,
             approval_decision,

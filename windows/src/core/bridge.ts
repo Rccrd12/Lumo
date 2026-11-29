@@ -317,6 +317,8 @@ export const Bridge = {
   antigravityPlanUsage: () => call<unknown>("antigravity_plan_usage"),
   /** Lumo runs agy headless with the user's Google sign-in (antigravity_cli.rs HEADLESS_WITH_ACCOUNT). */
   antigravityHeadless: () => call<boolean>("antigravity_headless"),
+  /** The chat's name Antigravity CLI gave with the answer just come (over ACP), once. */
+  chatGivenTitle: (chat: string) => call<string | null>("chat_given_title", { chat }),
   /** Lumo may read Claude Code's sign-in to ask Anthropic for the plan's usage (plan_usage.rs READ_CLAUDE_TOKEN). */
   claudeTokenAllowed: () => call<boolean>("claude_token_allowed"),
   /** The Claude plan's usage from Anthropic, as the status line's `rate_limits` (plan_usage.rs). Throws why it could not. */
@@ -1093,8 +1095,6 @@ export interface ChatReply {
   warning?: ChatWarning;
   /** What would have let the CLI do more (chat.rs `fix`): a card under the answer (views/chat-fix.ts). */
   fix?: ChatFix;
-  /** The chat's name, as the AI gave it in its first answer (Antigravity CLI over ACP). */
-  title?: string;
 }
 
 /** What a card in the chat puts right (chat.rs FIX_*, views/chat-fix.ts). */

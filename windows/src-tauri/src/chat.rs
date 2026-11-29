@@ -73,11 +73,6 @@ pub struct ChatReply {
     /// FIX_AGY_HOOKS, agy skipped a command it needed the user's OK for.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fix: Option<&'static str>,
-    /// The chat's name, as the AI gave it in its first answer (Antigravity
-    /// CLI over ACP, antigravity_cli.rs split_title): the island names the
-    /// chat with it instead of asking for a name on its own.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
 }
 
 /// A problem under an answer: what kind ("malformed": the model sent a tool
@@ -120,11 +115,11 @@ pub fn with_fix(error: String, fix: &str) -> String {
 
 impl ChatReply {
     pub fn answer(text: String, session: Option<String>) -> Self {
-        ChatReply { text, session, stopped: false, turns: 0, kept: None, cli: None, computer: None, warning: None, fix: None, title: None }
+        ChatReply { text, session, stopped: false, turns: 0, kept: None, cli: None, computer: None, warning: None, fix: None }
     }
 
     pub fn stopped(text: String, session: Option<String>) -> Self {
-        ChatReply { text, session, stopped: true, turns: 0, kept: None, cli: None, computer: None, warning: None, fix: None, title: None }
+        ChatReply { text, session, stopped: true, turns: 0, kept: None, cli: None, computer: None, warning: None, fix: None }
     }
 
     /// The CLI answered with nothing: the island shows `why`, the
