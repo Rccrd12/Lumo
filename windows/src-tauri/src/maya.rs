@@ -335,27 +335,6 @@ pub fn log_path() -> PathBuf {
     data_dir().join("server.log")
 }
 
-/// Maya's logs in Lumo's folder, each emptied when Lumo starts it: the
-/// server's and the engine's own ("log" in its config, when it has one).
-const LOGS: [&str; 2] = ["server.log", "engine.log"];
-
-/// Before a start: each log of the run before is kept as
-/// `<name>.previous.log`, so what slowed or stopped Maya last time is
-/// still there after the restart that followed (one run back, no more).
-fn keep_last_logs(dir: &Path) {
-    for name in LOGS {
-        let log = dir.join(name);
-        if !std::fs::metadata(&log).is_ok_and(|m| m.is_file() && m.len() > 0) {
-            continue;
-        }
-        let previous = dir.join(name.replace(".log", ".previous.log"));
-        let _ = std::fs::remove_file(&previous);
-        if let Err(e) = std::fs::rename(&log, &previous) {
-            crate::log::line(format!("[maya] keeping the last {name}: {e}"));
-        }
-    }
-}
-
 // ── Its state ─────────────────────────────────────────────────────────────────
 
 fn owned<R>(f: impl FnOnce(&mut Option<Owned>) -> R) -> R {
@@ -588,6 +567,27 @@ fn last_words(log: &str) -> String {
         format!("{}…", line.chars().take(240).collect::<String>())
     } else {
         line.to_string()
+    }
+}
+
+/// Maya's logs in Lumo's folder, each emptied when Lumo starts it: the
+/// server's and the engine's own ("log" in its config, when it has one).
+const LOGS: [&str; 2] = ["server.log", "engine.log"];
+
+/// Before a start: each log of the run before is kept as
+/// `<name>.previous.log`, so what slowed or stopped Maya last time is
+/// still there after the restart that followed (one run back, no more).
+fn keep_last_logs(dir: &Path) {
+    for name in LOGS {
+        let log = dir.join(name);
+        if !std::fs::metadata(&log).is_ok_and(|m| m.is_file() && m.len() > 0) {
+            continue;
+        }
+        let previous = dir.join(name.replace(".log", ".previous.log"));
+        let _ = std::fs::remove_file(&previous);
+        if let Err(e) = std::fs::rename(&log, &previous) {
+            crate::log::line(format!("[maya] keeping the last {name}: {e}"));
+        }
     }
 }
 
