@@ -25,6 +25,9 @@ pub const MORE: &str = "lumo_tools";
 pub enum Doing {
     /// The model reads the prompt (streamed: until anything of the answer comes).
     Prompt,
+    /// How far it has read it, when the server says (`return_progress`):
+    /// `read` of `total` tokens, `cache` of them already held, in `ms`.
+    Reading { read: u64, total: u64, cache: u64, ms: u64 },
     /// The model is at work, with nothing more said: it answers whole.
     Thinking,
     /// The model reasons (its reasoning stays hidden).
@@ -330,6 +333,7 @@ pub async fn run<H: Hooks>(to: &Endpoint, body: &mut Value, rules: &Rules<'_>, h
                     }
                 }
                 Seen::Reasoning => hooks.doing(Doing::Reasoning),
+                Seen::Reading { read, total, cache, ms } => hooks.doing(Doing::Reading { read, total, cache, ms }),
                 Seen::Calling(name) => hooks.doing(Doing::Calling(name)),
                 Seen::Made(_) => {}
             })

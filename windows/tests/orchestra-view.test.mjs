@@ -7,7 +7,7 @@
 // form (its icon, its models with no CLI but Claude Code to coordinate, its
 // folder) and the gear that opens a project's settings.
 
-import { beforeEach, test } from "node:test";
+import { beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { installFakeDom } from "./fakedom.mjs";
 import { calls, emit, internals, sent } from "./tauri.mjs";
@@ -483,14 +483,75 @@ test("the models' menus: grouped by provider, no CLI but Claude Code to coordina
   assert.deepEqual(resolvePick({ provider: "codex", model: "x", effort: "high" }, chat, null, "thread"), { provider: "codex", model: "x", effort: "high" });
 });
 
+test("a member's dots say how long it has been thinking, as a chat's, and stop counting once hidden", async () => {
+  await flush();
+  const mode = State.mode;
+  State.mode = "expanded";
+  mock.timers.enable({ apis: ["setInterval", "Date"], now: 1_000_000 });
+  try {
+    item("t1").fire("click");
+    const label = () => $(".orc-now").querySelector(".typing-label").textContent;
+    emit("chat-activity", { chat: "orc-o1-t1", activity: { kind: "reasoning", detail: "" } });
+    assert.doesNotMatch(label(), /\d/, "no seconds in the first two");
+    mock.timers.tick(12_000);
+    assert.match(label(), / 12 s$/);
+    // Something else that is timed: its seconds start again.
+    emit("chat-activity", { chat: "orc-o1-t1", activity: { kind: "prompt", detail: "" } });
+    mock.timers.tick(3_000);
+    assert.match(label(), / 3 s$/);
+    // How far the server has read it: its percentage, tokens and speed, the seconds going on.
+    emit("chat-activity", { chat: "orc-o1-t1", activity: { kind: "prompt", detail: "3618/8772/0/15012" } });
+    mock.timers.tick(1_000);
+    assert.match(label(), / 41% · 4 s · 3,618 of 8,772 tokens · 241 tok\/sec$/);
+    // The tokens made in an earlier round never stand beside "Processing the prompt…".
+    emit("chat-tokens", { chat: "orc-o1-t1", tokens: 212, secs: 5.7 });
+    assert.equal($(".orc-now").querySelector(".typing-tokens"), null);
+    emit("chat-activity", { chat: "orc-o1-t1", activity: { kind: "reasoning", detail: "" } });
+    assert.equal($(".orc-now").querySelector(".typing-tokens")?.textContent, "212 tokens · 37 tok/sec");
+    emit("chat-activity", { chat: "orc-o1-t1", activity: { kind: "prompt", detail: "" } });
+    assert.equal($(".orc-now").querySelector(".typing-tokens"), null);
+    // A tool: not timed, as in a chat.
+    emit("chat-activity", { chat: "orc-o1-t1", activity: { kind: "edit", detail: "summary.csv" } });
+    mock.timers.tick(5_000);
+    assert.doesNotMatch(label(), /\d s$/);
+    // The island hidden: the timer stops (0 % CPU).
+    emit("chat-activity", { chat: "orc-o1-t1", activity: { kind: "reasoning", detail: "" } });
+    State.mode = "hidden";
+    mock.timers.tick(4_000);
+    const before = label();
+    mock.timers.tick(10_000);
+    assert.equal(label(), before);
+  } finally {
+    mock.timers.reset();
+    State.mode = mode;
+  }
+});
+
 test("a member's answer streams in under its chat id; the next update has it whole", async () => {
   await flush();
   item("t1").fire("click");
   emit("chat-delta", { chat: "orc-o1-t1", text: "The deposit is **three** months" });
-  emit("chat-activity", { chat: "orc-o1-t1", activity: { kind: "edit", detail: "summary.csv" } });
   // A local model's speed, under the text being written, as in a chat.
   emit("chat-tokens", { chat: "orc-o1-t1", tokens: 120, secs: 3 });
-  assert.equal($(".orc-log").querySelector(".reply-speed-text")?.textContent, "120 tokens · 40 tok/sec");
+  const row = () => $(".orc-log").querySelector(".reply-speed-row");
+  const byDots = () => $(".orc-now").querySelector(".typing-tokens");
+  assert.equal(row()?.textContent, "120 tokens · 40 tok/sec");
+  assert.equal(byDots(), null);
+  // The text stops for a tool (or a new round): the count goes on next to the dots, not under words no longer written.
+  emit("chat-activity", { chat: "orc-o1-t1", activity: { kind: "edit", detail: "summary.csv" } });
+  assert.equal(row(), null);
+  assert.equal(byDots()?.textContent, "120 tokens · 40 tok/sec");
+  emit("chat-tokens", { chat: "orc-o1-t1", tokens: 150, secs: 3.75 });
+  assert.equal(row(), null);
+  assert.equal(byDots()?.textContent, "150 tokens · 40 tok/sec");
+  // It writes again: under the text once more.
+  emit("chat-delta", { chat: "orc-o1-t1", text: "The deposit is **three** months, paid" });
+  emit("chat-tokens", { chat: "orc-o1-t1", tokens: 120, secs: 3 });
+  assert.equal(row()?.textContent, "120 tokens · 40 tok/sec");
+  assert.equal(byDots(), null);
+  // Drawn again (another member and back): still under the text.
+  item("t1").fire("click");
+  assert.equal(row()?.textContent, "120 tokens · 40 tok/sec");
   // A file it changed meanwhile: under its answer when it comes, as in a chat.
   emit("chat-file", { chat: "orc-o1-t1", kind: "edited", path: "C:\\Leases\\summary.csv" });
   assert.match($(".orc-log").querySelector(".reply").textContent, /The deposit is three months/);

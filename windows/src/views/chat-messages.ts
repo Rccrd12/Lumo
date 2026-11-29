@@ -1056,11 +1056,40 @@ export function activityLabel(activity: ChatActivity | null): string {
 /**
  * The label with the seconds it has lasted, for what is timed (thinking,
  * reading the prompt, trying again), from 2 s on, the same for every provider.
+ * A prompt whose server says how far it has read it: its percentage, and
+ * unless `brief` (the closed island) its tokens and how fast.
  */
-export function timedLabel(label: string, _provider: string, activity: ChatActivity | null, since: number, now = Date.now()): string {
+export function timedLabel(label: string, _provider: string, activity: ChatActivity | null, since: number, now = Date.now(), brief = false): string {
   const seconds = Math.floor((now - since) / 1000);
-  if (!activity || !TIMED.has(activity.kind) || seconds < 2) return label;
-  return `${label} ${t(ACTIVITY_STRINGS.seconds, { seconds })}`;
+  if (!activity || !TIMED.has(activity.kind)) return label;
+  const time = seconds >= 2 ? t(ACTIVITY_STRINGS.seconds, { seconds }) : null;
+  const read = activity.kind === "prompt" ? promptRead(activity.detail) : null;
+  if (!read) return time ? `${label} ${time}` : label;
+  // How far the server has read it: "Processing the prompt… 41% · 15 s · 3,618 of 8,772 tokens · 241 tok/sec".
+  const fresh = read.read - read.cache;
+  const perSec = read.ms >= 500 && fresh > 1 ? (fresh * 1000) / read.ms : null;
+  return [
+    `${label} ${Math.min(100, Math.floor((read.read * 100) / read.total))}%`,
+    time,
+    brief ? null : t(PROMPT_READ, { read: localNumber(read.read), total: localNumber(read.total) }),
+    perSec != null && !brief ? t(SPEED_TEXT.rate, { rate: localNumber(perSec, perSec < 10 ? 1 : 0) }) : null,
+  ]
+    .filter((x) => x != null)
+    .join(" · ");
+}
+
+const PROMPT_READ = N_("{read} of {total} tokens");
+
+/**
+ * How far a local model's server has read the prompt, from a "prompt"
+ * activity's detail ("read/total/cache/ms", local_chat.rs, when the server
+ * says it: Maya, llama.cpp): null when it didn't.
+ */
+export function promptRead(detail: string): { read: number; total: number; cache: number; ms: number } | null {
+  const m = /^(\d+)\/(\d+)\/(\d+)\/(\d+)$/.exec(detail);
+  if (!m) return null;
+  const [read, total, cache, ms] = m.slice(1).map(Number);
+  return total > 0 ? { read: Math.min(read, total), total, cache: Math.min(cache, read), ms } : null;
 }
 
 /**
