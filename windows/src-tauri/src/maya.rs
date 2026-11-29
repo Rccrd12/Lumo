@@ -13,7 +13,8 @@
 // window, from the folder's own .venv when it has one, else the Python on
 // PATH. `--fit-max-tokens`: an answer longer than the context leaves is cut
 // to fit rather than refused. Its output goes to a log in Lumo's data
-// folder, which an error points to.
+// folder, which an error points to, and the engine's own lines (stderr) to
+// engine.log beside it.
 //
 // Lumo only ever stops a server it started itself, as with Unsloth Studio:
 // one the user opened stays as it is, and the one Lumo started is in Lumo's
@@ -61,9 +62,18 @@ const MMPROJ: &str = "models/mmproj-BF16.gguf";
 const FULL_CONTEXT_DRAFTER: u64 = 262_144;
 const FULL_CONTEXT: u64 = 344_064;
 /// The most a smaller card takes: the experts' cache shrinks as the context grows.
-const SMALL_CONTEXT: u64 = 65_536;
-/// A smaller card's context unless the user picks another.
-const SMALL_DEFAULT: u64 = 16_384;
+/// On an RTX 5070 Laptop 8 GB an engine that reserves every row at load reads a
+/// prompt at half the speed at 128K (a 5.6K-token one in ~20 s, not ~10), and
+/// without eager kernel loading (maya-inkling-mini PR #1) and cuBLAS's workspace
+/// at load (PR #3) could end mid-prompt for want of VRAM.
+const SMALL_CONTEXT: u64 = 131_072;
+/// A smaller card's context unless the user picks another: the most it takes.
+/// An engine that backs the context's rows only as a chat reaches them
+/// (maya-inkling-mini PR #3, IK2_KV_GROW) reads a short chat's prompt as fast
+/// at 128K as at 64K (a 5.6K-token one in 7-8 s on an RTX 5070 Laptop 8 GB).
+const SMALL_DEFAULT: u64 = SMALL_CONTEXT;
+/// Past this a smaller card's context is held in FP8.
+const SMALL_FP8_ABOVE: u64 = 16_384;
 /// The least context Lumo asks for.
 const MIN_CONTEXT: u64 = 4_096;
 /// The drafter's global layer sees at most this much (the guide's IK2_DRAFT_CTX).
@@ -263,7 +273,7 @@ fn config(settings: &Settings, dir: &Path) -> Value {
         }
         // A longer context on a smaller card: its memory in FP8, as the full card's,
         // leaves the experts' cache the room it would take (64K: 657 experts, not 410).
-        if ctx > SMALL_DEFAULT {
+        if ctx > SMALL_FP8_ABOVE {
             set("IK2_KV", "fp8");
         }
     }
@@ -281,6 +291,9 @@ fn config(settings: &Settings, dir: &Path) -> Value {
         "cwd": path_str(dir),
         "tokenizer": path_str(&dir.join(TOKENIZER)),
         "model_name": MODEL,
+        // The engine's own lines (its errors, what it did with the card's memory) go
+        // to this file, the server's too: without it the server drops them.
+        "log": path_str(&engine_log_path()),
     });
     if vision {
         // The encoder on the processor, as the guide's default config has it: it takes nothing from the card.
@@ -306,6 +319,11 @@ fn data_dir() -> PathBuf {
 
 pub fn log_path() -> PathBuf {
     data_dir().join("server.log")
+}
+
+/// The engine's log (the config's "log"): started anew with each server.
+fn engine_log_path() -> PathBuf {
+    data_dir().join("engine.log")
 }
 
 // ── Its state ─────────────────────────────────────────────────────────────────
@@ -549,6 +567,8 @@ fn spawn(dir: &Path, config: &str) -> std::io::Result<Child> {
     let config_path = data_dir().join("lumo-ik2.json");
     std::fs::write(&config_path, config)?;
     let log = std::fs::File::create(log_path())?;
+    // (the server appends to it: emptied here, it holds this run only)
+    std::fs::File::create(engine_log_path())?;
     let mut cmd = Command::new(python);
     cmd.args(["-X", "utf8"])
         .arg(dir.join(SERVER))
@@ -644,8 +664,9 @@ mod tests {
         assert_eq!(context(&with("24", 0, false)), 344_064);
         assert_eq!(context(&with("24", 32_768, true)), 32_768);
         assert_eq!(context(&with("24", 344_064, true)), 262_144, "the drafter takes room: 262K at most");
-        assert_eq!(context(&with("8", 0, false)), 16_384);
-        assert_eq!(context(&with("16", 131_072, false)), 65_536);
+        assert_eq!(context(&with("8", 0, false)), 131_072, "unpicked: the most a smaller card takes");
+        assert_eq!(context(&with("16", 131_072, false)), 131_072);
+        assert_eq!(context(&with("8", 262_144, false)), 131_072, "a smaller card: 128K at most");
         assert_eq!(context(&with("12", 1, false)), 4_096);
     }
 
@@ -697,6 +718,8 @@ mod tests {
         assert_eq!(cfg["env"]["IK2_DRAFT_CTX"], "65536");
         assert_eq!(cfg["vision"]["gpu"], false);
         assert_eq!(cfg["model_name"], MODEL);
+        // The engine's stderr kept, in Lumo's folder beside the server's log.
+        assert_eq!(cfg["log"], path_str(&engine_log_path()));
 
         // Both off, on an 8 GB card: the guide's 8 GB config, no drafter, no encoder.
         // An 8 GB card leaves the drafter out even when it's on.
@@ -707,10 +730,12 @@ mod tests {
         let args: Vec<&str> = cfg["args"].as_array().unwrap().iter().map(|a| a.as_str().unwrap()).collect();
         assert!(!args.contains(&"--draft"));
         assert_eq!(args[args.iter().position(|a| *a == "--cache-gb").unwrap() + 1], "7");
-        assert_eq!(args[args.iter().position(|a| *a == "--max-context").unwrap() + 1], "16384");
+        assert_eq!(args[args.iter().position(|a| *a == "--max-context").unwrap() + 1], "131072");
         assert_eq!(cfg["env"]["IK2_CPU"], "1");
-        assert!(cfg["env"].get("IK2_KV").is_none());
-        // 64K on the same card: its memory in FP8.
+        assert_eq!(cfg["env"]["IK2_KV"], "fp8");
+        // 16K picked on the same card: its memory as the guide's 8 GB config has it.
+        let short = Settings { maya_context: 16_384, ..small.clone() };
+        assert!(config(&short, &dir)["env"].get("IK2_KV").is_none());
         let long = Settings { maya_context: 65_536, ..small.clone() };
         assert_eq!(config(&long, &dir)["env"]["IK2_KV"], "fp8");
         assert!(cfg.get("vision").is_none());

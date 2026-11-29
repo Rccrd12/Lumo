@@ -85,18 +85,6 @@
    "id": "Konteks yang lebih besar menyisakan lebih sedikit memori kartu untuk para expert, jadi jawaban datang sedikit lebih lambat.",
    "it": "Più contesto lascia meno memoria della scheda agli esperti, quindi le risposte arrivano un po' più piano."
   },
-  "{size} · about {speed} tok/s": {
-   "zh-Hans": "{size} · 约 {speed} tok/s",
-   "hi": "{size} · लगभग {speed} tok/s",
-   "es": "{size} · unos {speed} tok/s",
-   "ar": "{size} · نحو {speed} tok/s",
-   "fr": "{size} · environ {speed} tok/s",
-   "bn": "{size} · প্রায় {speed} tok/s",
-   "pt-BR": "{size} · cerca de {speed} tok/s",
-   "ru": "{size} · около {speed} ток/с",
-   "id": "{size} · sekitar {speed} tok/s",
-   "it": "{size} · circa {speed} tok/s"
-  },
   "Maya reads pictures with its image encoder, on the processor: it takes nothing from the card, and a new picture takes a few seconds.": {
    "zh-Hans": "Maya 用其图像编码器在处理器上读取图片：不占用显卡，新图片需要几秒钟。",
    "hi": "Maya अपने इमेज एनकोडर से प्रोसेसर पर तस्वीरें पढ़ता है: यह कार्ड से कुछ नहीं लेता, और नई तस्वीर में कुछ सेकंड लगते हैं।",

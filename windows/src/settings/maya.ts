@@ -22,7 +22,6 @@ const STRINGS = {
   card24: N_("24 GB or more: everything on the card"),
   context: N_("Context"),
   contextHint: N_("More context leaves less of the card's memory for the experts, so answers come a little slower."),
-  contextSmall: N_("{size} · about {speed} tok/s"),
   vision: N_("Images"),
   visionHint: N_("Maya reads pictures with its image encoder, on the processor: it takes nothing from the card, and a new picture takes a few seconds."),
   visionMissing: N_("The image encoder isn't built, or mmproj-BF16.gguf isn't in the models folder."),
@@ -67,8 +66,9 @@ const fullCard = () => !["8", "12", "16"].includes(settings.mayaVram);
 /** The contexts offered, as maya.rs context() takes them. */
 function contexts(): [number, string][] {
   if (!fullCard()) {
-    // The guide's numbers on an 8 GB card (RTX 5070 Laptop): a bigger card's cache does better.
-    return [[16_384, "41"], [32_768, "36"], [65_536, "32"]].map(([n, speed]) => [n as number, t(STRINGS.contextSmall, { size: size(n as number), speed })]);
+    // (no speeds beside them: on an 8 GB card they hang on the desktop's share of
+    //  the card and the chat's length more than on the context)
+    return [16_384, 32_768, 65_536, 131_072].map((n) => [n, size(n)]);
   }
   const all = [32_768, 65_536, 131_072, 262_144, ...(settings.mayaDrafter ? [] : [344_064])];
   return all.map((n) => [n, size(n)]);
@@ -78,7 +78,8 @@ function contexts(): [number, string][] {
 function pickedContext(): number {
   const offered = contexts().map(([n]) => n);
   const max = offered[offered.length - 1];
-  const picked = settings.mayaContext || (fullCard() ? max : 16_384);
+  // (unpicked: the most the card takes, as maya.rs SMALL_DEFAULT and FULL_CONTEXT)
+  const picked = settings.mayaContext || max;
   return offered.find((n) => n >= Math.min(picked, max)) ?? max;
 }
 
