@@ -1280,6 +1280,10 @@ fn run(app: AppHandle, id: String, member: String) -> Pin<Box<dyn Future<Output 
             let reply = if cli && member == COORDINATOR && settings.chat_provider != crate::claude_code::PROVIDER {
                 // Only Claude Code's own tools can be taken away: another CLI would do the work itself.
                 Err(crate::i18n::t("The coordinator can be an API model, a local model or Claude Code: pick one of them for it."))
+            } else if settings.chat_provider == crate::antigravity_cli::PROVIDER && !crate::antigravity_cli::headless() {
+                // The coordinator writes to the threads, not the user: Google's terms don't let
+                // Lumo send agy messages with the user's Google sign-in (antigravity_cli.rs).
+                Err(crate::i18n::t("Antigravity CLI can't be in a project: Google's terms don't let Lumo send it messages on its own. Pick another model for this thread."))
             } else {
                 let query = sent.clone();
                 if cli {

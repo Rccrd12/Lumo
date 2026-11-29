@@ -25590,6 +25590,18 @@
    "ru": "Antigravity CLI не отвечает на эту команду в чате Lumo. Введите её в agy в терминале.",
    "id": "Antigravity CLI tidak menjawab perintah ini di obrolan Lumo. Ketik di agy, di terminal.",
    "it": "Antigravity CLI non risponde a questo comando nella chat di Lumo. Scrivilo in agy, in un terminale."
+  },
+  "Antigravity CLI can't be in a project: Google's terms don't let Lumo send it messages on its own. Pick another model for this thread.": {
+   "zh-Hans": "Antigravity CLI 不能加入项目：Google 的条款不允许 Lumo 自行向它发送消息。请为此线程选择其他模型。",
+   "hi": "Antigravity CLI किसी प्रोजेक्ट में नहीं हो सकता: Google की शर्तें Lumo को अपने आप इसे संदेश भेजने नहीं देतीं। इस थ्रेड के लिए कोई दूसरा मॉडल चुनें।",
+   "es": "Antigravity CLI no puede estar en un proyecto: los términos de Google no permiten que Lumo le envíe mensajes por su cuenta. Elige otro modelo para este hilo.",
+   "ar": "لا يمكن أن يكون Antigravity CLI في مشروع: شروط Google لا تسمح لـ Lumo بإرسال رسائل إليه من تلقاء نفسه. اختر نموذجًا آخر لهذا الخيط.",
+   "fr": "Antigravity CLI ne peut pas faire partie d'un projet : les conditions de Google ne permettent pas à Lumo de lui envoyer des messages de lui-même. Choisissez un autre modèle pour ce fil.",
+   "bn": "Antigravity CLI কোনো প্রজেক্টে থাকতে পারে না: Google-এর শর্তাবলী Lumo-কে নিজে থেকে একে বার্তা পাঠাতে দেয় না। এই থ্রেডের জন্য অন্য একটি মডেল বেছে নিন।",
+   "pt-BR": "O Antigravity CLI não pode estar em um projeto: os termos do Google não permitem que o Lumo envie mensagens a ele por conta própria. Escolha outro modelo para este tópico.",
+   "ru": "Antigravity CLI не может участвовать в проекте: условия Google не позволяют Lumo самому отправлять ему сообщения. Выберите другую модель для этой ветки.",
+   "id": "Antigravity CLI tidak bisa ada di proyek: ketentuan Google tidak mengizinkan Lumo mengirim pesan kepadanya sendiri. Pilih model lain untuk utas ini.",
+   "it": "Antigravity CLI non può far parte di un progetto: i termini di Google non permettono a Lumo di mandargli messaggi da solo. Scegli un altro modello per questo thread."
   }
  }
 }

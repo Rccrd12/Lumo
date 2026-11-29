@@ -16,6 +16,7 @@ installFakeDom();
 const { buildPrompt } = await import("../src/views/chat.ts");
 const { DEFAULT_SETTINGS, State } = await import("../src/core/state.ts");
 const { resolvePick, orchestraAllowed } = await import("../src/core/orchestra-picks.ts");
+const { setAgyHeadless } = await import("../src/core/antigravity-terms.ts");
 
 /** What the mocked Rust side answers, by command. */
 let answers;
@@ -477,7 +478,12 @@ test("the models' menus: grouped by provider, no CLI but Claude Code to coordina
   assert.match($(".pj-thread").textContent, /gemma-4-26b-a4b.*LM Studio/);
   // The pure rules.
   assert.ok(orchestraAllowed("claude-code") && !orchestraAllowed("copilot-cli") && !orchestraAllowed("codex") && orchestraAllowed("ollama"));
-  assert.ok(orchestraAllowed("codex", "thread") && orchestraAllowed("antigravity-cli", "thread") && orchestraAllowed("cursor-cli", "thread"));
+  assert.ok(orchestraAllowed("codex", "thread") && orchestraAllowed("cursor-cli", "thread"));
+  // Antigravity CLI only while Lumo may run it on its own with the Google sign-in (core/antigravity-terms.ts).
+  assert.ok(!orchestraAllowed("antigravity-cli", "thread"));
+  setAgyHeadless(true);
+  assert.ok(orchestraAllowed("antigravity-cli", "thread"));
+  setAgyHeadless(false);
   const chat = { ...State.settings, chatProvider: "anthropic" };
   assert.equal(resolvePick({ provider: "codex", model: "x", effort: "" }, chat).provider, "anthropic", "a CLI that can't coordinate is never the coordinator");
   assert.deepEqual(resolvePick({ provider: "codex", model: "x", effort: "high" }, chat, null, "thread"), { provider: "codex", model: "x", effort: "high" });
