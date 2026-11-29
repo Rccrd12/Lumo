@@ -34,6 +34,10 @@ const MAX_OUTPUT: u64 = 256 * 1024;
 /// More text than this is not /usage's panel.
 const MAX_TEXT: usize = 16 * 1024;
 
+/// Whether Lumo asks Claude Code's /usage at all: one switch, should
+/// Anthropic say an app may not.
+pub const ASK_CLAUDE_USAGE: bool = true;
+
 static BUSY: AtomicBool = AtomicBool::new(false);
 
 struct NotBusy;
@@ -52,7 +56,7 @@ fn args() -> [&'static str; 6] {
 /// in, slow, already being asked, or Lumo is paused. Blocking: call it off
 /// the main thread.
 pub fn read() -> Option<String> {
-    if crate::integrations::PAUSED.load(atomic::Ordering::Relaxed) {
+    if !ASK_CLAUDE_USAGE || crate::integrations::PAUSED.load(atomic::Ordering::Relaxed) {
         return None;
     }
     if BUSY.swap(true, atomic::Ordering::AcqRel) {
