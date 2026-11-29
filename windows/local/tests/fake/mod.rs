@@ -237,15 +237,19 @@ pub struct Island {
     pub signals_before_text: Option<usize>,
     /// The screenshots taken in the round (browser_screenshot), not sent yet.
     pub pictures: Vec<String>,
+    /// What showed and what the answer was said to do, in the order they came.
+    pub story: Vec<String>,
 }
 
 impl Hooks for Island {
     fn shown(&mut self, text: &str) {
         self.signals_before_text.get_or_insert(self.signals);
         self.shown.push(text.to_string());
+        self.story.push(text.to_string());
     }
 
     fn doing(&mut self, doing: Doing) {
+        self.story.push(format!("{doing:?}"));
         self.doing.push(doing);
     }
 

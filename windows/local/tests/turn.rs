@@ -92,6 +92,49 @@ fn the_island_says_what_the_model_is_doing() {
 }
 
 #[test]
+fn the_words_before_a_call_or_reasoning_show_whole_first() {
+    // Inkling 2 Mini through Maya: "Ora verifico in" stayed on the island,
+    // its last word held back by the throttle while the call was said.
+    // Pieces come closer together than the throttle (15 a second).
+    let gap = Duration::from_millis(5);
+    let last_shown_before = |story: &[String], said: &str| -> String {
+        let at = story.iter().position(|s| s == said).unwrap_or_else(|| panic!("{said} never said: {story:?}"));
+        story[..at].iter().rev().find(|s| !s.starts_with("Prompt") && !s.starts_with("Reasoning") && !s.starts_with("Calling")).cloned().unwrap_or_default()
+    };
+    // A call.
+    let mut island = Island::default();
+    let replies = vec![
+        Reply::Paced(vec![text("Ora verifico"), text(" in"), text(" pagina."), call("c1", "browser_read", "{}"), finish("tool_calls"), DONE.into()], gap),
+        answer("Fatto."),
+    ];
+    let (outcome, _) = turn(replies, &mut question("Prova i pulsanti", &["browser_read"]), &rules("whole-before-call", ""), &mut island);
+    assert_eq!(outcome.unwrap().answer(), "Ora verifico in pagina.\n\nFatto.");
+    assert_eq!(last_shown_before(&island.story, "Calling(\"browser_read\")"), "Ora verifico in pagina.", "{:?}", island.story);
+    // The same, all in one piece of the stream (the call and the end with the words).
+    let mut island = Island::default();
+    let replies = vec![
+        Reply::Events(vec![text("Ora verifico"), text(" in"), text(" pagina."), call("c1", "browser_read", "{}"), finish("tool_calls"), DONE.into()]),
+        answer("Fatto."),
+    ];
+    let (outcome, _) = turn(replies, &mut question("Prova i pulsanti", &["browser_read"]), &rules("whole-before-call-one-piece", ""), &mut island);
+    assert_eq!(outcome.unwrap().answer(), "Ora verifico in pagina.\n\nFatto.");
+    assert_eq!(last_shown_before(&island.story, "Calling(\"browser_read\")"), "Ora verifico in pagina.", "{:?}", island.story);
+    // Back to reasoning after some words: they show whole, then the island
+    // says it reasons, once each time, and the words after come under them.
+    let mut island = Island::default();
+    let replies = vec![Reply::Paced(
+        vec![reasoning("leggo"), text("Ora verifico"), text(" in"), text(" pagina."), reasoning("hmm"), reasoning("ok"), text(" Funziona."), reasoning("e poi"), finish("stop"), DONE.into()],
+        gap,
+    )];
+    let (outcome, _) = turn(replies, &mut question("Prova i pulsanti", &[]), &rules("whole-before-reasoning", ""), &mut island);
+    assert_eq!(outcome.unwrap().text, "Ora verifico in pagina. Funziona.");
+    assert_eq!(island.doing, [Doing::Prompt, Doing::Reasoning, Doing::Reasoning, Doing::Reasoning], "{:?}", island.story);
+    let second = island.story.iter().enumerate().filter(|(_, s)| *s == "Reasoning").nth(1).map(|(i, _)| i).unwrap();
+    assert_eq!(island.story[..second].iter().rev().find(|s| *s != "Reasoning").unwrap(), "Ora verifico in pagina.", "{:?}", island.story);
+    assert_eq!(island.shown.last().unwrap(), "Ora verifico in pagina. Funziona.");
+}
+
+#[test]
 fn the_tokens_made_are_counted_one_a_piece_then_as_the_server_says() {
     // Two pieces of reasoning and three of text, an empty role delta that is
     // no token: five counted; the usage chunk then says 10 (`usage` in fake).

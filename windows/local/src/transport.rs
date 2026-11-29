@@ -255,7 +255,9 @@ fn secs_between(from: u64, to: u64) -> f64 {
 
 /// Posts the request and reads the event stream. `on` gets the visible text at
 /// most 15 times a second and once more at the end, `Reasoning` once when the
-/// model reasons before any visible text, `Calling` as each tool call starts (`tell_calls`),
+/// model reasons before any visible text (and again each time it goes back to
+/// reasoning after some), `Calling` as each tool call starts (`tell_calls`),
+/// these two only after the text written before them went out whole,
 /// `Chunk` for every piece of the stream that comes, and `Made` with the
 /// tokens made so far.
 ///
@@ -289,6 +291,12 @@ pub async fn stream(to: &Endpoint, body: &Value, mut on: impl FnMut(Seen)) -> Re
     let mut visible = false;
     // The calls told so far (`Seen::Calling`), and the tool of the last one.
     let mut told = 0;
+    // How long the text was when the model last went back to reasoning
+    // after some of the answer showed (`Seen::Reasoning` said for it).
+    let mut reasoned_at = 0;
+    // What the pieces of a chunk say the answer does (a call, reasoning):
+    // said once the text before it went out whole, whatever the throttle.
+    let mut held: Vec<Seen> = Vec::new();
     let mut told_tool = String::new();
     let mut used = None;
     // The tokens made: counted (one per piece), and as the server says
@@ -382,6 +390,13 @@ pub async fn stream(to: &Endpoint, body: &Value, mut on: impl FnMut(Seen)) -> Re
             }
             Some(Event::Reasoning) => {
                 reasoning.fetch_add(1, Ordering::Relaxed);
+                // Back to reasoning after some of the answer showed: said
+                // once each time, so its words show whole and the dots come
+                // back under them, instead of the last word waiting there.
+                if answer_shows.load(Ordering::Relaxed) && reasoned_at != text.len() {
+                    reasoned_at = text.len();
+                    on(Seen::Reasoning);
+                }
             }
             None => {}
             Some(Event::Usage(total)) => used = Some(total),
@@ -422,7 +437,7 @@ pub async fn stream(to: &Endpoint, body: &Value, mut on: impl FnMut(Seen)) -> Re
         // Whole lines only: a chunk may end in the middle of one, or of a character.
         while let Some(end) = pending.iter().position(|b| *b == b'\n') {
             let line: Vec<u8> = pending.drain(..=end).collect();
-            take(String::from_utf8_lossy(&line).trim_end(), &mut text, &mut on)?;
+            take(String::from_utf8_lossy(&line).trim_end(), &mut text, &mut |seen| held.push(seen))?;
         }
         if done.load(Ordering::Relaxed) {
             break;
@@ -444,6 +459,12 @@ pub async fn stream(to: &Endpoint, body: &Value, mut on: impl FnMut(Seen)) -> Re
         if pending.len() > MAX_LINE || text.len() + call_bytes.load(Ordering::Relaxed) > MAX_ANSWER {
             return Err(Failure::TooLarge);
         }
+        // The answer stops writing for a call or to reason: the words before
+        // go out now, all of them, then what it does (below). Said the other
+        // way round, the island took the text for whole without its last word.
+        if !held.is_empty() {
+            last = Instant::now().checked_sub(DELTA_INTERVAL).unwrap_or(last);
+        }
         // Only text that changed goes out: the same text again would take
         // what the answer is doing (a call it writes) off the island.
         if last.elapsed() >= DELTA_INTERVAL {
@@ -455,10 +476,13 @@ pub async fn stream(to: &Endpoint, body: &Value, mut on: impl FnMut(Seen)) -> Re
                 on(Seen::Text(shown.clone()));
             }
         }
+        for seen in held.drain(..) {
+            on(seen);
+        }
     }
     // A last line without its newline.
-    take(String::from_utf8_lossy(&pending).trim_end(), &mut text, &mut on)?;
-    tell_calls(&calls, true, &mut told, &mut told_tool, &mut on);
+    take(String::from_utf8_lossy(&pending).trim_end(), &mut text, &mut |seen| held.push(seen))?;
+    tell_calls(&calls, true, &mut told, &mut told_tool, &mut |seen| held.push(seen));
     // Closed before the answer was over, with nothing in it: the server gave up.
     let over = finished.load(Ordering::Relaxed) || done.load(Ordering::Relaxed);
     if !over && text.trim().is_empty() && calls.calls.is_empty() {
@@ -469,6 +493,10 @@ pub async fn stream(to: &Endpoint, body: &Value, mut on: impl FnMut(Seen)) -> Re
     // The count as it ended: the server's own when it gave one, over the
     // time from the first token to the last (not the wait for `[DONE]`).
     let first = first_token.load(Ordering::Relaxed);
+    // What the answer does after its text, when its last chunk said it.
+    for seen in held.drain(..) {
+        on(seen);
+    }
     if first != NONE {
         let said = said_made.load(Ordering::Relaxed);
         let tokens = if said == NONE { made.load(Ordering::Relaxed) } else { said };
