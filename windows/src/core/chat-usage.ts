@@ -101,13 +101,13 @@ export interface UsageLine {
   /** How full the ring is: the most used of the limits, 0–100; null when not known. */
   pct: number | null;
   rows: UsageRow[];
+  /** The ring is the chat's context, which the menu draws as its bar: nothing under it (agyContextLine). */
+  contextBar?: boolean;
   setup?: boolean;
   /** A line under the rows: how to have the 5 hours always up to date. */
   note?: string;
   /** The line is the chat's context alone (no limits): its menu is a local model's. */
   context?: boolean;
-  /** The ring is the chat's context, which the menu draws as its bar: nothing under it (agyContextLine). */
-  contextBar?: boolean;
 }
 
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
