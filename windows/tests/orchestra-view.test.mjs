@@ -582,6 +582,62 @@ test("a member's answer streams in under its chat id; the next update has it who
   assert.equal($(".orc-log").find(".reply").length, before);
 });
 
+test("scrolled to its end, a member's conversation follows its answer until the slightest scroll up; the arrow brings it back", async () => {
+  await flush();
+  item("t1").fire("click");
+  const log = $(".orc-log");
+  const arrow = $(".orc-to-end");
+  assert.ok(arrow, "the chat's arrow, for the conversation on screen");
+  assert.ok(arrow.classList.contains("chat-to-end"), "with the chat's look");
+  log.clientHeight = 100;
+  log.scrollHeight = 600;
+  log.scrollTop = 500; // all the way down
+  log.fire("scroll");
+  assert.ok(arrow.hidden, "no arrow at the end");
+
+  log.scrollHeight = 1000;
+  emit("chat-delta", { chat: "orc-o1-t1", text: "The deposit" });
+  assert.equal(log.scrollTop, 1000, "stuck to the end, it follows the text");
+  log.scrollTop = 900; // where a real log stops
+  log.fire("scroll");
+  assert.ok(arrow.hidden);
+
+  log.fire("wheel", { deltaY: -10 }); // a turn of the wheel up lets go at once
+  log.scrollHeight = 1400;
+  emit("chat-delta", { chat: "orc-o1-t1", text: "The deposit is three" });
+  assert.equal(log.scrollTop, 900, "let go, it stays where it is read");
+  log.scrollTop = 1250; // still in sight of the end: no arrow yet
+  log.fire("scroll");
+  assert.ok(arrow.hidden, "just above the end, no arrow");
+  log.scrollTop = 900; // more than a screenful up
+  log.fire("scroll");
+  assert.ok(!arrow.hidden, "a screenful up, the arrow shows");
+
+  arrow.fire("click");
+  assert.equal(log.scrollTop, 1400, "the arrow brings it to the end");
+  log.scrollTop = 1300;
+  log.fire("scroll");
+  assert.ok(arrow.hidden);
+  log.scrollHeight = 1600;
+  emit("chat-delta", { chat: "orc-o1-t1", text: "The deposit is three months" });
+  assert.equal(log.scrollTop, 1600, "and stuck there again");
+  // Its answer whole: the conversation drawn again stays at its end.
+  log.scrollHeight = 1700;
+  const next = structuredClone(SNAP);
+  next.threads[0].messages.push({ id: "a2", at: 9, kind: "assistant", from: "t1", text: "The deposit is three months." });
+  emit("orchestra-update", next);
+  assert.equal(log.scrollTop, 1700, "the finished answer keeps it at the end");
+
+  log.scrollTop = 1450; // the scrollbar dragged up
+  log.fire("scroll");
+  log.scrollHeight = 1800;
+  emit("chat-delta", { chat: "orc-o1-t1", text: "More" });
+  assert.equal(log.scrollTop, 1450, "dragged up, it stays where it is read");
+  // The chat's own arrow stays out of a project.
+  const chatArrow = view.el.find(".chat-to-end").find((e) => !e.classList.contains("orc-to-end"));
+  assert.ok(chatArrow.hidden);
+});
+
 test("Retry and Edit work on a member's last message while nothing came of its answer", async () => {
   await flush();
   const next = structuredClone(SNAP);
