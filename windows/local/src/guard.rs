@@ -179,7 +179,18 @@ pub fn picture_mime(base64: &str) -> &'static str {
 
 /// How many of the browser's screenshots a request carries at most: the
 /// newest, so a long turn doesn't grow past what a server takes.
+pub const MAX_PICTURES: usize = 6;
+/// How many stay once there are more: the older ones go all at once, not one
+/// a round. Taking a picture out changes the prompt where it was, and the
+/// server reads everything after that again (its cache of the prompt ends
+/// there): once every few screenshots, not after each one.
 pub const KEEP_PICTURES: usize = 3;
+
+/// How many screenshots of the browser the request carries.
+pub fn pictures_in(body: &Value) -> usize {
+    let Some(messages) = body["messages"].as_array() else { return 0 };
+    messages.iter().filter(|m| is_pictures(m)).filter_map(|m| m["content"].as_array()).flatten().filter(|p| p["type"] == "image_url").count()
+}
 /// What stands in the place of screenshots left out for that.
 const EARLIER_PICTURES: &str = "(Its screenshot was left out to keep the request small: take another to see the page now.)";
 

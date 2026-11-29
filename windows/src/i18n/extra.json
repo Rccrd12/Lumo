@@ -97,6 +97,18 @@
    "id": "Maya membaca gambar dengan encoder gambarnya, di prosesor: tidak memakai kartu sama sekali, dan gambar baru butuh beberapa detik.",
    "it": "Maya legge le immagini con il suo encoder, sul processore: non toglie niente alla scheda, e un'immagine nuova richiede qualche secondo."
   },
+  "Maya reads pictures with its image encoder, built for the graphics card: it runs there, taking 1.3 GB of it, when the card has room (24 GB or more, no drafter, up to 256K of context), and on the processor otherwise.": {
+   "zh-Hans": "Maya 用其图像编码器读取图片，该编码器为显卡构建：显卡有空间时（24 GB 或以上、不用草稿模型、上下文最多 256K）在显卡上运行，占用 1.3 GB，否则在处理器上运行。",
+   "hi": "Maya अपने इमेज एनकोडर से तस्वीरें पढ़ता है, जो ग्राफ़िक्स कार्ड के लिए बना है: कार्ड में जगह होने पर (24 GB या अधिक, ड्राफ़्टर नहीं, 256K तक कॉन्टेक्स्ट) वह वहीं चलता है और 1.3 GB लेता है, नहीं तो प्रोसेसर पर।",
+   "es": "Maya lee imágenes con su codificador de imágenes, compilado para la tarjeta gráfica: se ejecuta en ella, ocupando 1,3 GB, cuando la tarjeta tiene espacio (24 GB o más, sin drafter, hasta 256K de contexto), y en el procesador si no.",
+   "ar": "يقرأ Maya الصور بمرمّز الصور الخاص به، المبني لبطاقة الرسوميات: يعمل عليها، آخذاً منها 1.3 GB، حين يكون في البطاقة متّسع (24 GB أو أكثر، بلا نموذج مسودة، وسياق حتى 256K)، وعلى المعالج في غير ذلك.",
+   "fr": "Maya lit les images avec son encodeur d'images, compilé pour la carte graphique : il y tourne, en prenant 1,3 Go, quand la carte a la place (24 Go ou plus, sans drafter, jusqu'à 256K de contexte), et sur le processeur sinon.",
+   "bn": "Maya তার ইমেজ এনকোডার দিয়ে ছবি পড়ে, যা গ্রাফিক্স কার্ডের জন্য বানানো: কার্ডে জায়গা থাকলে (24 GB বা বেশি, ড্রাফটার ছাড়া, 256K পর্যন্ত কনটেক্সট) সেখানেই চলে, 1.3 GB নিয়ে, নইলে প্রসেসরে।",
+   "pt-BR": "O Maya lê imagens com seu codificador de imagens, compilado para a placa de vídeo: ele roda nela, ocupando 1,3 GB, quando a placa tem espaço (24 GB ou mais, sem drafter, até 256K de contexto), e no processador caso contrário.",
+   "ru": "Maya читает изображения своим кодировщиком, собранным для видеокарты: он работает на ней, занимая 1,3 ГБ, когда на карте есть место (24 ГБ или больше, без драфтера, контекст до 256K), а иначе на процессоре.",
+   "id": "Maya membaca gambar dengan encoder gambarnya, yang dibangun untuk kartu grafis: berjalan di sana, memakai 1,3 GB, saat kartu punya ruang (24 GB atau lebih, tanpa drafter, konteks hingga 256K), dan di prosesor jika tidak.",
+   "it": "Maya legge le immagini con il suo encoder, compilato per la scheda video: gira lì, prendendone 1,3 GB, quando la scheda ha spazio (24 GB o più, senza drafter, fino a 256K di contesto), e sul processore altrimenti."
+  },
   "The image encoder isn't built, or mmproj-BF16.gguf isn't in the models folder.": {
    "zh-Hans": "图像编码器尚未构建，或 models 文件夹中没有 mmproj-BF16.gguf。",
    "hi": "इमेज एनकोडर बना नहीं है, या mmproj-BF16.gguf models फ़ोल्डर में नहीं है।",
@@ -23606,6 +23618,18 @@
    "id": "Gulir ke bawah di tab browser {tab}",
    "it": "Scorri in giù nella scheda {tab} del browser"
   },
+  "Press a key in browser tab {tab}": {
+   "zh-Hans": "在浏览器标签页 {tab} 中按键",
+   "hi": "ब्राउज़र टैब {tab} में एक कुंजी दबाएँ",
+   "es": "Pulsar una tecla en la pestaña {tab} del navegador",
+   "ar": "الضغط على مفتاح في علامة تبويب المتصفح {tab}",
+   "fr": "Appuyer sur une touche dans l'onglet {tab} du navigateur",
+   "bn": "ব্রাউজার ট্যাব {tab}-এ একটি কী চাপুন",
+   "pt-BR": "Pressionar uma tecla na aba {tab} do navegador",
+   "ru": "Нажать клавишу во вкладке браузера {tab}",
+   "id": "Tekan tombol di tab browser {tab}",
+   "it": "Premi un tasto nella scheda {tab} del browser"
+  },
   "Look at browser tab {tab}": {
    "zh-Hans": "查看浏览器标签页 {tab}",
    "hi": "ब्राउज़र टैब {tab} देखें",
@@ -23773,6 +23797,18 @@
    "ru": "Вводит «{what}»",
    "id": "Mengetik “{what}”",
    "it": "Scrive «{what}»"
+  },
+  "Presses {what}": {
+   "zh-Hans": "按下 {what}",
+   "hi": "{what} दबाता है",
+   "es": "Pulsa {what}",
+   "ar": "يضغط {what}",
+   "fr": "Appuie sur {what}",
+   "bn": "{what} চাপে",
+   "pt-BR": "Pressiona {what}",
+   "ru": "Нажимает {what}",
+   "id": "Menekan {what}",
+   "it": "Preme {what}"
   },
   "Scrolls down": {
    "zh-Hans": "向下滚动",

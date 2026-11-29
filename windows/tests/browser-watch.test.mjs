@@ -25,6 +25,7 @@ test("what the agent did, in words", () => {
   assert.equal(actText(act("click", " ")), "Clicks here", "a click by x, y names nothing");
   assert.equal(actText(act("type", "Rome")), "Types “Rome”");
   assert.equal(actText(act("type", "•••")), "Types “•••”", "Rust never gives a password's text");
+  assert.equal(actText(act("key", "ArrowLeft")), "Presses ArrowLeft");
   assert.equal(actText(act("scroll", "down")), "Scrolls down");
   assert.equal(actText(act("scroll", "up")), "Scrolls up");
   assert.equal(actText(act("read", "")), "Reads the page");

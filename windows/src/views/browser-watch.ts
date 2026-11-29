@@ -38,6 +38,8 @@ export const WATCH_TEXT = {
   clicks: N_("Clicks “{what}”"),
   clicksHere: N_("Clicks here"),
   types: N_("Types “{what}”"),
+  /** browser_key: "Presses ArrowLeft", "Presses Ctrl+Z". */
+  presses: N_("Presses {what}"),
   scrollsDown: N_("Scrolls down"),
   scrollsUp: N_("Scrolls up"),
   reads: N_("Reads the page"),
@@ -83,6 +85,8 @@ export function actText(act: BrowserAct | null | undefined): string {
       return what ? t(WATCH_TEXT.clicks, { what }) : t(WATCH_TEXT.clicksHere);
     case "type":
       return what ? t(WATCH_TEXT.types, { what }) : "";
+    case "key":
+      return what ? t(WATCH_TEXT.presses, { what }) : "";
     case "scroll":
       return t(what === "up" ? WATCH_TEXT.scrollsUp : WATCH_TEXT.scrollsDown);
     case "read":

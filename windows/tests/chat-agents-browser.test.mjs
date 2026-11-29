@@ -150,6 +150,9 @@ test("the permission card says what a browser action does and where", () => {
   assert.equal(say("browser_click", { tab: 2, x: 640, y: 320 }), "Click in browser tab 2 · 640, 320");
   assert.equal(say("browser_type", { tab: 2, ref: 5, text: "lumo\nring", submit: true }), "Type in browser tab 2 · [5] lumo⏎\nring⏎");
   assert.equal(say("browser_type", { tab: 1, text: "hi" }), "Type in browser tab 1 · hi");
+  assert.equal(say("browser_key", { tab: 2, key: "ArrowLeft" }), "Press a key in browser tab 2 · ArrowLeft");
+  assert.equal(say("browser_key", { tab: 2, key: " Escape ", times: 3 }), "Press a key in browser tab 2 · Escape ×3");
+  assert.equal(say("browser_key", { tab: 2 }), "Press a key in browser tab 2");
   assert.equal(say("browser_scroll", { tab: 3, direction: "up" }), "Scroll up in browser tab 3");
   assert.equal(say("browser_scroll", { tab: 3, direction: "down", pages: 2 }), "Scroll down in browser tab 3 · ×2");
   assert.equal(say("browser_read", { tab: 1 }), "Read browser tab 1");

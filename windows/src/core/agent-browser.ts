@@ -9,7 +9,7 @@ import { N_, t } from "../i18n/i18n";
 
 /** Lumo's browser tools (hook/src/mcp.rs BROWSER_NAMES). */
 const NAMES = new Set([
-  "browser_open", "browser_read", "browser_click", "browser_type", "browser_scroll", "browser_screenshot", "browser_close",
+  "browser_open", "browser_read", "browser_click", "browser_type", "browser_key", "browser_scroll", "browser_screenshot", "browser_close",
 ]);
 
 /**
@@ -35,6 +35,7 @@ export const BROWSER_TEXT = {
   read: N_("Read browser tab {tab}"),
   click: N_("Click in browser tab {tab}"),
   type: N_("Type in browser tab {tab}"),
+  key: N_("Press a key in browser tab {tab}"),
   scrollUp: N_("Scroll up in browser tab {tab}"),
   scrollDown: N_("Scroll down in browser tab {tab}"),
   screenshot: N_("Look at browser tab {tab}"),
@@ -92,6 +93,12 @@ export function describeBrowserAction(tool: string, input: Record<string, unknow
       const text = typeof input.text === "string" ? typedText(input.text) : "";
       const into = typeof input.ref === "number" ? `[${input.ref}] ` : "";
       return line(BROWSER_TEXT.type, `${into}${text}${input.submit === true ? "⏎" : ""}`);
+    }
+    case "browser_key": {
+      // The key as the agent wrote it ("ArrowLeft", "Ctrl+Z"), and how many times.
+      const key = typeof input.key === "string" ? input.key.trim() : "";
+      const times = typeof input.times === "number" && input.times > 1 ? ` ×${input.times}` : "";
+      return line(BROWSER_TEXT.key, key ? `${key}${times}` : "");
     }
     case "browser_scroll": {
       const pages = typeof input.pages === "number" && input.pages !== 1 ? `×${input.pages}` : "";

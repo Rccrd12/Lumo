@@ -114,7 +114,20 @@ const PLAN_ONLY: &str = "The chat is in Plan only: you may read pages already op
 /// The browser tools that only look: never a card.
 pub const LOOKING: [&str; 2] = ["browser_read", "browser_screenshot"];
 /// Every browser tool (hook/src/browser_tools.rs BROWSER_NAMES has the same).
-pub const NAMES: [&str; 7] = ["browser_open", "browser_read", "browser_click", "browser_type", "browser_scroll", "browser_screenshot", "browser_close"];
+pub const NAMES: [&str; 8] = ["browser_open", "browser_read", "browser_click", "browser_type", "browser_key", "browser_scroll", "browser_screenshot", "browser_close"];
+
+tokio::task_local! {
+    /// The longest side, in pixels, of the screenshots taken within it
+    /// (tools.rs sets it for a local model, `LOCAL_SHOT_MAX`); unset, a
+    /// screenshot is as big as the tab draws it.
+    pub static SHOT_MAX: u32;
+}
+
+/// A local model's screenshots, longest side: its image encoder (Maya's runs
+/// on the processor) reads a 1920×1200 tab's picture in more than a minute,
+/// and the picture fills thousands of tokens of a small context; 1024 still
+/// reads a page's text.
+pub const LOCAL_SHOT_MAX: u32 = 1024;
 
 #[derive(Debug, Clone)]
 struct Tab {
@@ -1213,6 +1226,7 @@ pub async fn call(app: &AppHandle, chat: &str, agent: Option<&str>, tool: &str, 
         "browser_read" => read(app, chat, input).await,
         "browser_click" => click(app, chat, input).await,
         "browser_type" => type_text(app, chat, input).await,
+        "browser_key" => press_key(app, chat, input).await,
         "browser_scroll" => scroll(app, chat, input).await,
         "browser_screenshot" => screenshot(app, chat, input).await,
         "browser_close" => close(app, chat, input),
@@ -1639,9 +1653,11 @@ async fn target(win: &WebviewWindow, input: &Value) -> Result<(Place, String), S
     match (r, x, y) {
         (Some(k), None, None) => Ok((place(win, k).await?, format!("[{k}]"))),
         (None, Some(x), Some(y)) => {
-            // The screenshot's pixels are the device's: CSS pixels times the scale.
+            // The screenshot's pixels are the device's (CSS pixels times the
+            // scale), or fewer for a model given smaller ones (`SHOT_MAX`):
+            // as many as the tab's last screenshot had to a CSS pixel.
             let at = eval(win, "[devicePixelRatio, scrollY]").await.unwrap_or(Value::Null);
-            let scale = at[0].as_f64().filter(|s| *s > 0.0).unwrap_or(1.0);
+            let scale = shot_scale(win.label()).unwrap_or_else(|| at[0].as_f64().filter(|s| *s > 0.0).unwrap_or(1.0));
             let (cx, cy) = (x / scale, y / scale);
             let spot = Place {
                 point: (cx, cy),
@@ -1738,6 +1754,188 @@ async fn type_text(app: &AppHandle, chat: &str, input: &Value) -> Result<Value, 
     Ok(json!({ "text": format!("Typed \"{shown}{more}\"{field} on tab {n}{then}.{}", changed(&before, &after)) }))
 }
 
+/// The most times browser_key presses its key in one call, and the longest it holds it.
+const KEY_TIMES_MAX: u32 = 50;
+const KEY_HOLD_MAX: u32 = 5_000;
+/// How long a key is held when the call doesn't say: long enough for a game
+/// that looks at the keys once a frame to see it down.
+const KEY_HOLD: u32 = 50;
+
+/// A key as the DevTools protocol presses it (`Input.dispatchKeyEvent`).
+#[derive(Debug, Clone, PartialEq)]
+struct Key {
+    /// The DOM's `key` and `code`, and Windows' virtual key code.
+    key: String,
+    code: String,
+    vk: u32,
+    /// The character it types, if any ("" with Ctrl, Alt or Meta).
+    text: String,
+    /// Alt 1, Ctrl 2, Meta 4, Shift 8.
+    modifiers: u32,
+    /// As the answer says it: "Ctrl+A", "ArrowLeft", "p".
+    name: String,
+}
+
+/// A key as an agent writes it: a name ("ArrowLeft", "Left", "Esc",
+/// "Enter", "Tab", "Space", "F5", "PageDown"…) or one character ("p",
+/// "R", "7", "/"), after modifiers joined by "+" ("Ctrl+A", "Shift+Tab").
+fn parse_key(spec: &str) -> Result<Key, String> {
+    let spec = spec.trim();
+    if spec.is_empty() {
+        return Err("Give key: the key to press, e.g. ArrowLeft, Escape, Enter, p or Ctrl+A.".into());
+    }
+    // "+" is a key too: "+" alone, or "Ctrl++".
+    let (mods, last) = match spec.strip_suffix("++") {
+        Some(head) => (head, "+"),
+        None if spec == "+" => ("", "+"),
+        None => match spec.rsplit_once('+') {
+            Some((head, last)) => (head, last),
+            None => ("", spec),
+        },
+    };
+    let mut modifiers = 0;
+    let mut names: Vec<&str> = Vec::new();
+    for m in mods.split('+').map(str::trim).filter(|m| !m.is_empty()) {
+        let (bit, name) = match m.to_ascii_lowercase().as_str() {
+            "alt" | "option" => (1, "Alt"),
+            "ctrl" | "control" | "ctl" => (2, "Ctrl"),
+            "meta" | "cmd" | "command" | "win" | "windows" | "super" => (4, "Meta"),
+            "shift" => (8, "Shift"),
+            _ => return Err(format!("\"{m}\" isn't a modifier: use Ctrl, Alt, Shift or Meta before the key, joined by +.")),
+        };
+        if modifiers & bit == 0 {
+            modifiers |= bit;
+            names.push(name);
+        }
+    }
+    let last = last.trim();
+    let named = |key: &str, code: &str, vk: u32, text: &str| (key.to_string(), code.to_string(), vk, text.to_string());
+    let lower = last.to_ascii_lowercase().replace([' ', '_', '-'], "");
+    let (key, code, vk, mut text) = match lower.as_str() {
+        "enter" | "return" => named("Enter", "Enter", 13, "\r"),
+        "tab" => named("Tab", "Tab", 9, ""),
+        "escape" | "esc" => named("Escape", "Escape", 27, ""),
+        "backspace" => named("Backspace", "Backspace", 8, ""),
+        "delete" | "del" => named("Delete", "Delete", 46, ""),
+        "insert" | "ins" => named("Insert", "Insert", 45, ""),
+        "space" | "spacebar" => named(" ", "Space", 32, " "),
+        "arrowup" | "up" => named("ArrowUp", "ArrowUp", 38, ""),
+        "arrowdown" | "down" => named("ArrowDown", "ArrowDown", 40, ""),
+        "arrowleft" | "left" => named("ArrowLeft", "ArrowLeft", 37, ""),
+        "arrowright" | "right" => named("ArrowRight", "ArrowRight", 39, ""),
+        "home" => named("Home", "Home", 36, ""),
+        "end" => named("End", "End", 35, ""),
+        "pageup" | "pgup" => named("PageUp", "PageUp", 33, ""),
+        "pagedown" | "pgdn" => named("PageDown", "PageDown", 34, ""),
+        f if f.len() >= 2 && f.starts_with('f') && f[1..].parse::<u32>().is_ok_and(|n| (1..=12).contains(&n)) => {
+            let n: u32 = f[1..].parse().unwrap_or(1);
+            let name = format!("F{n}");
+            (name.clone(), name, 111 + n, String::new())
+        }
+        _ => {
+            let mut chars = last.chars();
+            let (Some(c), None) = (chars.next(), chars.next()) else {
+                return Err(format!(
+                    "\"{last}\" isn't a key: give one character (p, R, 7, /) or a key's name (ArrowLeft, Escape, Enter, Tab, Space, Backspace, Delete, Home, End, PageUp, PageDown, F1 to F12)."
+                ));
+            };
+            if c.is_ascii_alphabetic() {
+                let up = c.to_ascii_uppercase();
+                // A capital is Shift and the letter, as a keyboard types it.
+                if c.is_ascii_uppercase() && modifiers & 8 == 0 && last == spec {
+                    modifiers |= 8;
+                }
+                let key = if modifiers & 8 != 0 { up } else { c.to_ascii_lowercase() };
+                (key.to_string(), format!("Key{up}"), up as u32, key.to_string())
+            } else if c.is_ascii_digit() {
+                (c.to_string(), format!("Digit{c}"), c as u32, c.to_string())
+            } else {
+                let (code, vk) = match c {
+                    '-' => ("Minus", 189),
+                    '=' => ("Equal", 187),
+                    '[' => ("BracketLeft", 219),
+                    ']' => ("BracketRight", 221),
+                    ';' => ("Semicolon", 186),
+                    '\'' => ("Quote", 222),
+                    ',' => ("Comma", 188),
+                    '.' => ("Period", 190),
+                    '/' => ("Slash", 191),
+                    '\\' => ("Backslash", 220),
+                    '`' => ("Backquote", 192),
+                    _ => ("", 0),
+                };
+                (c.to_string(), code.to_string(), vk, c.to_string())
+            }
+        }
+    };
+    // With Ctrl, Alt or Meta a key is a shortcut: it types nothing.
+    if modifiers & 7 != 0 {
+        text.clear();
+    }
+    let shown = match key.as_str() {
+        " " => "Space".to_string(),
+        // A shortcut's letter as the keyboard shows it: Ctrl+A.
+        k if modifiers & 7 != 0 && k.chars().count() == 1 => k.to_uppercase(),
+        k => k.to_string(),
+    };
+    names.push(&shown);
+    let name = names.join("+");
+    Ok(Key { key, code, vk, text, modifiers, name })
+}
+
+/// The DevTools events of `key` going down, then up.
+fn key_events(key: &Key) -> (Value, Value) {
+    let mut down = json!({
+        "type": if key.text.is_empty() { "rawKeyDown" } else { "keyDown" },
+        "key": key.key,
+        "code": key.code,
+        "windowsVirtualKeyCode": key.vk,
+        "nativeVirtualKeyCode": key.vk,
+        "modifiers": key.modifiers,
+    });
+    if !key.text.is_empty() {
+        down["text"] = json!(key.text);
+        down["unmodifiedText"] = json!(key.text);
+    }
+    let up = json!({
+        "type": "keyUp",
+        "key": key.key,
+        "code": key.code,
+        "windowsVirtualKeyCode": key.vk,
+        "nativeVirtualKeyCode": key.vk,
+        "modifiers": key.modifiers,
+    });
+    (down, up)
+}
+
+/// browser_key: a key pressed on the page (where the focus is), as a real
+/// keyboard does, `times` times, each held `hold_ms`: arrows, Escape, a
+/// game's letters, shortcuts. browser_type types text, and only text.
+async fn press_key(app: &AppHandle, chat: &str, input: &Value) -> Result<Value, String> {
+    let (n, win) = tab_window(app, chat, input)?;
+    let key = parse_key(input.get("key").and_then(Value::as_str).unwrap_or(""))?;
+    let times = whole(input, "times").unwrap_or(1).clamp(1, KEY_TIMES_MAX);
+    let hold = whole(input, "hold_ms").unwrap_or(KEY_HOLD).min(KEY_HOLD_MAX);
+    let before = page(&win).await;
+    let scroll_y = eval(&win, "scrollY").await.ok().and_then(|v| v.as_f64()).unwrap_or(0.0);
+    note_act(win.label(), Act::new("key", key.name.clone(), None, None, scroll_y));
+    let (down, up) = key_events(&key);
+    for i in 0..times {
+        if i > 0 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        // (A keyDown with its text types it too: no "char" event after it.)
+        cdp(&win, "Input.dispatchKeyEvent", down.clone(), STEP).await?;
+        tokio::time::sleep(Duration::from_millis(u64::from(hold))).await;
+        cdp(&win, "Input.dispatchKeyEvent", up.clone(), STEP).await?;
+    }
+    settle(&win).await;
+    let after = page(&win).await;
+    note_page(app, win.label(), &after);
+    let times = if times > 1 { format!(" {times} times") } else { String::new() };
+    Ok(json!({ "text": format!("Pressed {}{times} on tab {n}.{}", key.name, changed(&before, &after)) }))
+}
+
 async fn scroll(app: &AppHandle, chat: &str, input: &Value) -> Result<Value, String> {
     let (n, win) = tab_window(app, chat, input)?;
     let down = match input.get("direction").and_then(Value::as_str).map(str::trim) {
@@ -1777,13 +1975,74 @@ async fn scroll(app: &AppHandle, chat: &str, input: &Value) -> Result<Value, Str
 async fn screenshot(app: &AppHandle, chat: &str, input: &Value) -> Result<Value, String> {
     let (n, win) = tab_window(app, chat, input)?;
     note_act(win.label(), Act::new("read", String::new(), None, None, 0.0));
-    let shot = cdp(&win, "Page.captureScreenshot", json!({ "format": "png" }), SHOT_LIMIT).await?;
-    let data = shot["data"].as_str().filter(|d| !d.is_empty()).ok_or("The tab gave no picture.")?;
-    let (w, h) = png_size(data).unwrap_or((0, 0));
+    let view = eval(&win, "[innerWidth, innerHeight, devicePixelRatio, scrollX, scrollY]").await.unwrap_or(Value::Null);
+    let at = |i: usize| view[i].as_f64().filter(|v| v.is_finite());
+    let css = (at(0).filter(|w| *w > 0.0), at(1).filter(|h| *h > 0.0));
+    let ratio = at(2).filter(|r| *r > 0.0).unwrap_or(1.0);
+    let max = SHOT_MAX.try_with(|m| *m).ok();
+    let data = match (max, css) {
+        (Some(max), (Some(w), Some(h))) if w.max(h) * ratio > f64::from(max) => {
+            // The viewport as it is, drawn smaller: `clip` is in the page's
+            // CSS pixels (scrolled to where the tab is), its `scale` to that.
+            let shot = |scale: f64| {
+                let clip = json!({ "x": at(3).unwrap_or(0.0), "y": at(4).unwrap_or(0.0), "width": w, "height": h, "scale": scale });
+                cdp(&win, "Page.captureScreenshot", json!({ "format": "png", "clip": clip }), SHOT_LIMIT)
+            };
+            let wanted = f64::from(max) / w.max(h);
+            let device = CLIP_DEVICE_PIXELS.load(std::sync::atomic::Ordering::Relaxed);
+            let mut data = picture(shot(if device == 1 { wanted / ratio } else { wanted }).await?)?;
+            // Whether WebView2 draws a clip in the device's pixels too
+            // (its scale times the screen's), learned at the first one.
+            if device == 0 && ratio > 1.05 {
+                let longest = png_size(&data).map_or(0, |(pw, ph)| pw.max(ph));
+                let times_ratio = f64::from(longest) > f64::from(max) * 1.05;
+                CLIP_DEVICE_PIXELS.store(if times_ratio { 1 } else { 2 }, std::sync::atomic::Ordering::Relaxed);
+                if times_ratio {
+                    data = picture(shot(wanted / ratio).await?)?;
+                }
+            }
+            data
+        }
+        _ => picture(cdp(&win, "Page.captureScreenshot", json!({ "format": "png" }), SHOT_LIMIT).await?)?,
+    };
+    let (w, h) = png_size(&data).unwrap_or((0, 0));
+    // What browser_click's x and y are in, from now on in this tab.
+    if let Some(css_w) = css.0.filter(|_| w > 0) {
+        note_shot_scale(win.label(), f64::from(w) / css_w);
+    }
     Ok(json!({
         "image": data,
         "text": format!("Tab {n}, {w}×{h} pixels. browser_click takes x, y in these pixels."),
     }))
+}
+
+/// A screenshot's PNG (base64), from what the DevTools call answered.
+fn picture(shot: Value) -> Result<String, String> {
+    shot["data"].as_str().filter(|d| !d.is_empty()).map(str::to_string).ok_or_else(|| "The tab gave no picture.".to_string())
+}
+
+/// Whether a clipped screenshot comes in the device's pixels: 0 not known
+/// yet, 1 yes (its scale is divided by the screen's), 2 no.
+static CLIP_DEVICE_PIXELS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Each tab's last screenshot: its pixels to a CSS pixel (by its window's
+/// label, the newest last; a few more than the tabs that can be open).
+static SHOT_SCALES: Mutex<Vec<(String, f64)>> = Mutex::new(Vec::new());
+
+fn note_shot_scale(label: &str, scale: f64) {
+    if !(scale.is_finite() && scale > 0.0) {
+        return;
+    }
+    let mut scales = SHOT_SCALES.lock().unwrap_or_else(|e| e.into_inner());
+    scales.retain(|(l, _)| l != label);
+    scales.push((label.to_string(), scale));
+    let extra = scales.len().saturating_sub(MAX_TABS * 2);
+    scales.drain(..extra);
+}
+
+/// The pixels to a CSS pixel of the tab's last screenshot, if it had one.
+fn shot_scale(label: &str) -> Option<f64> {
+    SHOT_SCALES.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(l, _)| l == label).map(|(_, s)| *s)
 }
 
 fn close(app: &AppHandle, chat: &str, input: &Value) -> Result<Value, String> {
@@ -2571,6 +2830,64 @@ mod tests {
     }
 
     #[test]
+    fn a_key_is_read_by_its_name_or_its_character_after_its_modifiers() {
+        let k = |spec: &str| parse_key(spec).unwrap();
+        let left = k("ArrowLeft");
+        assert_eq!((left.key.as_str(), left.code.as_str(), left.vk, left.text.as_str(), left.modifiers), ("ArrowLeft", "ArrowLeft", 37, "", 0));
+        assert_eq!(k("left"), left, "its short name too");
+        assert_eq!(k("Esc").key, "Escape");
+        assert_eq!(k("escape").vk, 27);
+        assert_eq!((k("Enter").text.as_str(), k("Enter").vk), ("\r", 13));
+        assert_eq!((k("Space").key.as_str(), k("Space").code.as_str(), k("Space").name.as_str()), (" ", "Space", "Space"));
+        assert_eq!((k("F5").key.as_str(), k("F5").vk), ("F5", 116));
+        assert_eq!(k("Page Down").key, "PageDown");
+        // A game's letters: lowercase as typed, a capital is Shift with it.
+        let p = k("p");
+        assert_eq!((p.key.as_str(), p.code.as_str(), p.vk, p.text.as_str(), p.modifiers, p.name.as_str()), ("p", "KeyP", 80, "p", 0, "p"));
+        let r = k("R");
+        assert_eq!((r.key.as_str(), r.code.as_str(), r.text.as_str(), r.modifiers, r.name.as_str()), ("R", "KeyR", "R", 8, "R"));
+        assert_eq!((k("7").code.as_str(), k("7").vk), ("Digit7", 55));
+        assert_eq!((k("/").code.as_str(), k("/").text.as_str()), ("Slash", "/"));
+        assert_eq!(k("?").text, "?", "any character types itself");
+        // Shortcuts type nothing, and say their letter as the keyboard does.
+        let undo = k("ctrl+z");
+        assert_eq!((undo.key.as_str(), undo.text.as_str(), undo.modifiers, undo.name.as_str()), ("z", "", 2, "Ctrl+Z"));
+        assert_eq!(k("Shift+Tab").modifiers, 8);
+        assert_eq!(k("Shift+Tab").name, "Shift+Tab");
+        assert_eq!(k("Ctrl+Shift+A").modifiers, 10);
+        assert_eq!(k("Ctrl++").key, "+");
+        assert_eq!(k("+").key, "+");
+        // What isn't a key says what is.
+        assert!(parse_key("").unwrap_err().contains("Give key"));
+        assert!(parse_key("Hyper+A").unwrap_err().contains("modifier"));
+        assert!(parse_key("hello").unwrap_err().contains("isn't a key"));
+        assert!(parse_key("F13").is_err());
+        // Down with its text when it types one, a raw key down when it doesn't.
+        let (down, up) = key_events(&p);
+        assert_eq!((down["type"].as_str(), down["text"].as_str(), up["type"].as_str()), (Some("keyDown"), Some("p"), Some("keyUp")));
+        assert!(up.get("text").is_none());
+        let (down, _) = key_events(&left);
+        assert_eq!(down["type"], "rawKeyDown");
+        assert!(down.get("text").is_none());
+    }
+
+    #[test]
+    fn a_click_s_x_and_y_are_in_the_tab_s_last_screenshot_s_pixels() {
+        assert_eq!(shot_scale("agent-browser-test-1"), None, "none before its first screenshot");
+        note_shot_scale("agent-browser-test-1", 0.8);
+        note_shot_scale("agent-browser-test-2", 1.5);
+        note_shot_scale("agent-browser-test-1", 0.5);
+        assert_eq!(shot_scale("agent-browser-test-1"), Some(0.5), "the last one");
+        assert_eq!(shot_scale("agent-browser-test-2"), Some(1.5));
+        note_shot_scale("agent-browser-test-2", f64::NAN);
+        assert_eq!(shot_scale("agent-browser-test-2"), Some(1.5), "a size it couldn't read changes nothing");
+        for i in 0..MAX_TABS * 3 {
+            note_shot_scale(&format!("agent-browser-test-many-{i}"), 1.0);
+        }
+        assert!(SHOT_SCALES.lock().unwrap().len() <= MAX_TABS * 2, "a few more than the tabs that can be open");
+    }
+
+    #[test]
     fn numbers_and_flags_are_json_ones_only_as_the_card_reads_them() {
         let input = json!({ "tab": 2, "ref": "7", "x": 10.5, "bad": "x", "neg": -1, "half": 1.5, "clear": "false", "submit": true });
         assert_eq!(whole(&input, "tab"), Some(2));
@@ -2715,7 +3032,7 @@ mod tests {
         for tool in LOOKING {
             assert!(!changes(tool), "{tool}");
         }
-        for tool in ["browser_open", "browser_click", "browser_type", "browser_scroll", "browser_close"] {
+        for tool in ["browser_open", "browser_click", "browser_type", "browser_key", "browser_scroll", "browser_close"] {
             assert!(changes(tool), "{tool}");
         }
         assert!(!changes("mail_send"), "only the browser's");
