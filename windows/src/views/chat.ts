@@ -3539,7 +3539,12 @@ export function buildPrompt(
   });
 
   void onEvent<{ chat: string; activity: ChatActivity }>("chat-activity", ({ chat, activity }) => {
-    if (orchestra.activity(chat, activity)) return;
+    if (orchestra.activity(chat, activity)) {
+      // A project's member went back to its tools or its reasoning: what it
+      // wrote is whole for now, its last word shows too, as a chat's (showActivity).
+      if (activity && ink && inkChat === chat) ink.pause();
+      return;
+    }
     const run = runs.get(chat);
     if (!run || !activity) return;
     clearTimeout(run.timer);
