@@ -17,6 +17,9 @@ Approve Claude Code permissions, watch your session work, drop a file, chat with
 
 <img src="screenshots/home.png" width="760" alt="Lumo's home: a permission waiting with N and Y, two sessions at work, a timer, the music, the next meeting and the newest email as tiles, the services and the field to the chat">
 
+> [!IMPORTANT]
+> **Antigravity CLI now runs over ACP (since 0.24.0).** Google's terms don't let another app use Antigravity with your Google account on its own, and headless mode (`agy -p`) is for your own scripts, not for apps like Lumo. What Google allows is what an editor does: the official `agy acp`, driven by you. So Lumo's chat now talks to Antigravity CLI over ACP: every turn is a message you wrote, agy asks for its commands on Lumo's card, and only Gemini's models are offered. What Lumo used to start with agy on its own (a separate request for the chat's name, a tool's review, the plan's usage, the voice's helper, agy as another coordinator's thread) no longer uses agy; a project can still be led by agy's own Orchestrator. The old way is kept in the code behind one switch, off, in case Google allows it. [Details](#chat-with-your-google-account-antigravity-cli)
+
 ---
 
 ## Install
@@ -635,10 +638,10 @@ not at all. A program that sets `LUMO_BATCH_TOTAL` (how many questions in all) g
 
 The island's header can show your plan limits: a small pill
 ("Claude 73%", green below 75 %, orange up to 90 %, red above) for the 5-hour and
-weekly Claude limits, another for Codex and one for Antigravity CLI. Click one for
+weekly Claude limits and another for Codex. Click one for
 the details and the reset times. All are off by default; turn them on in
-**Settings… → Agents**: **Plan usage** on the Claude Code and Antigravity cards,
-Codex's under **Plan usage**.
+**Settings… → Agents**: **Plan usage** on Claude Code's card, Codex's under
+**Plan usage**.
 
 - **Claude** (Pro and Max plans): the numbers come from Claude Code's own status
   line. **Plan usage** on Claude Code's card first shows you the diff of the `statusLine` change in
@@ -655,7 +658,11 @@ Codex's under **Plan usage**.
   once a minute) Lumo starts `codex app-server` and asks it
   `account/rateLimits/read`, as Codex's `/status` does, then stops it (15 s at
   most, never while paused). Codex must be signed in with ChatGPT.
-- **Antigravity CLI**: nothing is installed either. When the
+- **Antigravity CLI**: off since 0.24.0, as it would run agy on its own with
+  your Google account, which Google's terms don't allow
+  ([why](#chat-with-your-google-account-antigravity-cli)); while chatting
+  with Antigravity CLI the usage ring shows how full its session is instead.
+  With the switch on, nothing is installed either. When the
   pill shows (or is clicked, at most once a minute) Lumo runs
   `agy -p /usage --output-format json --log-file NUL`, agy's own `/usage` printed
   once, with agy's own sign-in (20 s at most, never while paused). The pill shows
@@ -979,9 +986,9 @@ permission requests do, as a card over the chat.
 says what the CLI may do without a card, from the next message on: **Ask every
 time** (the default), **Auto** (the AI decides what is safe to do without
 asking, and asks for the rest: Claude Code's own auto mode) or **Plan only**
-(it reads and plans, and changes nothing). With Antigravity CLI, **Auto** is
-Antigravity's own **Turbo** preset: every command runs and any file changes
-without a card. It lights up while it may do more than ask. Claude Code never
+(it reads and plans, and changes nothing). With Antigravity CLI the modes are
+agy's own, **Accept edits** among them, and agy asks on Lumo's card for what
+its mode doesn't let through. It lights up while it may do more than ask. Claude Code never
 gets a mode that lets every action through: Lumo never passes it
 `bypassPermissions`.
 
@@ -989,14 +996,65 @@ gets a mode that lets every action through: Lumo never passes it
 
 Pick **Antigravity CLI** above the chat box and the island talks to the
 Antigravity CLI (`agy`), signed in with your own Google account: no API key.
-Lumo runs the unmodified `agy` in headless mode (prompt on stdin as
-stream-json), in the same folder as Claude Code; it never reads, stores or
-forwards any Google credential. Install it with
-`irm https://antigravity.google/cli/install.ps1 | iex` in PowerShell and run
-`agy` once in a terminal to sign in. Lumo looks for it on `PATH`, then in
-`%LOCALAPPDATA%\agy\bin`.
+Install it with `irm https://antigravity.google/cli/install.ps1 | iex` in
+PowerShell and run `agy` once in a terminal to sign in. Lumo looks for it on
+`PATH`, then in `%LOCALAPPDATA%\agy\bin`, and never reads, stores or forwards
+any Google credential.
 
-Like Claude Code, it reads the files you drop or attach and the folder you
+**Within Google's terms (since 0.24.0).** Google's terms don't let another
+app use Antigravity with your Google account on its own: using third-party
+software to access Antigravity is a breach of them
+([terms](https://antigravity.google/terms)), and headless mode (`agy -p`) is
+meant for your own scripts and CI, not to be wrapped inside another app on a
+consumer plan ([FAQ](https://antigravity.google/docs/faq)). What Google allows
+is what an editor does: run the official, unmodified `agy acp` (the Agent
+Client Protocol) for one person who drives each session. So that is how Lumo
+talks to agy now, and only that way:
+
+- **The chat is yours to drive.** Every turn is a message you wrote: Lumo runs
+  `agy acp` (one server per chat, kept between messages, one ACP session that
+  continues until **New chat**) and never sends agy a message of its own.
+  Lumo's instructions go in front of your first question, as ACP has no system
+  prompt.
+- **agy asks, you click.** What agy would ask in a terminal (a command, a change
+  to a file) comes to Lumo as agy's own permission request, and shows as a
+  card over the chat: only your click allows, and no answer denies. Lumo never
+  passes `--dangerously-skip-permissions` and agy's hooks are no longer needed
+  for the chat. The shield's modes are agy's own: **Ask every time**, **Accept
+  edits**, **Auto** (agy's auto mode, which still asks before what it can't
+  undo) and **Plan only** (agy's plan mode).
+- **Gemini's models, with their effort.** The picker lists the Gemini models
+  agy offers over ACP, one row per model with an effort slider under the list
+  (agy names each effort a model of its own, `gemini-3.8-flash-low`, `-medium`,
+  `-high`, and gets the whole name).
+- **As before**: the files you drop or attach and the folder you share, what it
+  does next to the typing dots, **Stop** (`session/cancel`), Lumo's tools,
+  email, the agents' browser and computer use, and `/compact`. The context ring
+  shows how full agy's session is. agy names the chat itself in its first
+  answer.
+- **A project led by agy**: pick Antigravity CLI's **Orchestrator** as a
+  project's coordinator and the project is one agy session you write to, its
+  plans shown as threads to follow ([Projects](#projects)). Antigravity CLI
+  can't be another coordinator's thread, since then the coordinator, not you,
+  would write to it.
+
+**What is off, because Lumo would start agy on its own.** agy is no longer
+asked for a chat's name apart, for a tool's review (another chat model reviews
+it), as Gemini Live's helper (Claude Code takes its place), or for the plan's
+usage: the Antigravity pill in the header, **Plan usage** on its card,
+`/usage`, `/credits` and `/skills` are gone from the chat and Settings (type
+them in agy, in a terminal). Antigravity's sessions in a terminal or in its
+editor still show on the island through its hooks, as before.
+
+**Kept behind one switch.** The way Lumo ran agy before (headless, with the
+Google sign-in) is kept whole in the code behind one switch,
+`HEADLESS_WITH_ACCOUNT` in `src-tauri/src/antigravity_cli.rs` (off), to turn
+back on if Google allows it one day; the rest of this section describes that
+way, which a build with the switch on brings back as it was.
+
+**With the switch on (headless).**
+Lumo runs the unmodified `agy` in headless mode (prompt on stdin as
+stream-json), in the same folder as Claude Code. Like Claude Code, it reads the files you drop or attach and the folder you
 share, says what it is doing next to the typing dots, stops on **Stop**, and
 continues the same conversation (`--conversation`) until **New chat**. Its
 models come from `agy models` (**Default** leaves agy's own choice), in the
@@ -1604,7 +1662,7 @@ Gemini uses the computer by itself, when it decides it needs to:
 - **It sets reminders at a time** ("remind me tomorrow at 9 to call the
   bank"): they ring on the island like a timer, are kept across restarts, and
   one that came due while Lumo wasn't running rings when it starts again.
-- **Anything else goes to Claude Code or Antigravity CLI** (Settings →
+- **Anything else goes to Claude Code** (Settings →
   Voice → Helper, with the helper's model and, for Claude Code, its
   effort), which works on the task in its own session and reports back;
   Gemini tells you what it found or did. That includes the apps and
