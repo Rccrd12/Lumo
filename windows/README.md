@@ -680,7 +680,8 @@ the details and the reset times. All are off by default; turn them on in
   sends agy nothing and closes it once the quotas have come (20 s at most,
   never while paused). A window that resets shows reset by itself. Google then
   sees agy open with your account, as when you open it. The agy chat's usage
-  menu shows the same quotas under the context. Lumo makes no network call of
+  menu shows the same quotas under the context, with **Refresh** under them
+  while the background option is on. Lumo makes no network call of
   its own and reads no credential.
 
   Asking agy headless, the way before 0.24.0, stays off, as it would run agy on

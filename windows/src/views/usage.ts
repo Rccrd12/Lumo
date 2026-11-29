@@ -351,10 +351,10 @@ export function agyOpenWanted(u: AntigravityPlanUsage | null, usedAt: number, op
  * (agy_status_line.rs), only with Refresh by opening agy in the background
  * on, when agyOpenWanted says so or at once (the card's Refresh).
  */
-function openAgyForQuota(force: boolean): void {
+function openAgyForQuota(force: boolean): Promise<boolean> | null {
   const s = State.settings;
-  if (!s.agyQuotaBackground || !s.agyPlanRelayInstalled || antigravityInFlight || State.paused) return;
-  if (!force && !agyOpenWanted(State.antigravityPlanUsage, agyUsedAt, agyOpenedAt)) return;
+  if (!s.agyQuotaBackground || !s.agyPlanRelayInstalled || antigravityInFlight || State.paused) return null;
+  if (!force && !agyOpenWanted(State.antigravityPlanUsage, agyUsedAt, agyOpenedAt)) return null;
   agyOpenedAt = Date.now();
   antigravityInFlight = true;
   const started = Date.now();
@@ -362,17 +362,34 @@ function openAgyForQuota(force: boolean): void {
     antigravityRefresh = { busy: true, failed: false };
     State.notify();
   }
-  void Bridge.agyQuotaOpen()
-    .then((came) => {
-      if (force) antigravityRefresh = { busy: true, failed: came !== true };
+  let came = false;
+  return Bridge.agyQuotaOpen()
+    .then((ok) => {
+      came = ok === true;
+      if (force) antigravityRefresh = { busy: true, failed: !came };
     })
-    .finally(() => {
+    .then(() => new Promise<boolean>((done) => {
       window.setTimeout(() => {
         antigravityInFlight = false;
         if (force) antigravityRefresh = { ...antigravityRefresh, busy: false };
         State.notify();
+        done(came);
       }, Math.max(0, 500 - (Date.now() - started)));
-    });
+    }));
+}
+
+/**
+ * The agy chat's usage menu's Refresh: a hidden agy opened at once for the
+ * quotas, as the card's Refresh. Null when it can't (the option off, already
+ * at work, paused); else whether they came.
+ */
+export function refreshAgyQuotaNow(): Promise<boolean> | null {
+  return agyHeadless() ? null : openAgyForQuota(true);
+}
+
+/** Whether the menu's Refresh is offered: quotas from agy's status line, refreshed in the background. */
+export function agyQuotaRefreshable(s: Settings = State.settings): boolean {
+  return !agyHeadless() && s.agyPlanRelayInstalled && s.agyQuotaBackground;
 }
 
 /** Asks Codex or agy again, as `kind`'s pill does when it shows or is clicked. */

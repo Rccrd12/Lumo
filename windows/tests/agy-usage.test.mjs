@@ -124,3 +124,14 @@ test("A hidden agy is opened once, then only after agy answered in Lumo's chat, 
   // …but not within 10 minutes of the last opening.
   assert.equal(agyOpenWanted(u, NOW - 1 * MIN, NOW - 5 * MIN, NOW), false);
 });
+
+test("The agy chat's usage menu offers Refresh only with the quotas refreshed in the background", async () => {
+  const { agyQuotaRefreshable } = await import("../src/views/usage.ts");
+  setAgyHeadless(false);
+  assert.equal(agyQuotaRefreshable(on({ agyPlanRelayInstalled: true, agyQuotaBackground: true })), true);
+  assert.equal(agyQuotaRefreshable(on({ agyPlanRelayInstalled: true, agyQuotaBackground: false })), false);
+  assert.equal(agyQuotaRefreshable(on({ agyPlanRelayInstalled: false, agyQuotaBackground: true })), false);
+  setAgyHeadless(true);
+  assert.equal(agyQuotaRefreshable(on({ agyPlanRelayInstalled: true, agyQuotaBackground: true })), false);
+  setAgyHeadless(false);
+});
