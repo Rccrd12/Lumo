@@ -315,6 +315,8 @@ export const Bridge = {
    * not signed in or slow (20 s).
    */
   antigravityPlanUsage: () => call<unknown>("antigravity_plan_usage"),
+  /** Lumo runs agy headless with the user's Google sign-in (antigravity_cli.rs HEADLESS_WITH_ACCOUNT). */
+  antigravityHeadless: () => call<boolean>("antigravity_headless"),
   /** The Claude plan's usage from Anthropic, as the status line's `rate_limits` (plan_usage.rs). Throws why it could not. */
   planUsageFetch: () => callOrThrow<unknown>("plan_usage_fetch"),
 
@@ -1089,6 +1091,8 @@ export interface ChatReply {
   warning?: ChatWarning;
   /** What would have let the CLI do more (chat.rs `fix`): a card under the answer (views/chat-fix.ts). */
   fix?: ChatFix;
+  /** The chat's name, as the AI gave it in its first answer (Antigravity CLI over ACP). */
+  title?: string;
 }
 
 /** What a card in the chat puts right (chat.rs FIX_*, views/chat-fix.ts). */

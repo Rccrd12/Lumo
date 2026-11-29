@@ -9,6 +9,7 @@
 // mode or the focused pill changes.
 
 import { Bridge } from "../core/bridge";
+import { agyHeadless } from "../core/antigravity-terms";
 import {
   agentPlanOn, mergeWindow, parseClaudePlan, PLAN_AGENT, PLAN_TEXT, claudeSubtitle, codexIsStale, codexResetsLabel, codexSubtitle, dominantPct,
   effectivePct, parseCodexPlan, pillLabel, planColor, resetLabel, parseAntigravityPlan, antigravityGroupName,
@@ -229,6 +230,8 @@ let antigravityRefresh: { busy: boolean; failed: boolean } = { busy: false, fail
  * clicked) and its card, never on a timer, never while paused.
  */
 export function refreshAntigravityPlanUsage(force = false): void {
+  // Asked of agy headless (`agy -p /usage`): never while Google's terms don't allow it.
+  if (!agyHeadless()) return;
   if (antigravityInFlight || State.paused || (!force && !codexIsStale(State.antigravityPlanUsage))) return;
   antigravityInFlight = true;
   const started = Date.now();

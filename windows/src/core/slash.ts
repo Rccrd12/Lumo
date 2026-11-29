@@ -13,6 +13,7 @@
 // supervisor has read the tool as it is (as agents get it). Pure data and
 // helpers, so they can be tested without a webview.
 
+import { agyHeadless } from "./antigravity-terms";
 import { N_ } from "../i18n/i18n";
 import { effortsFor, hasPermissions, isCliProvider, localCapsOf } from "./providers";
 
@@ -132,7 +133,8 @@ export function slashCommands(provider: string, reported: readonly string[] | nu
   const lumo = [...own, ...toolCommands(provider, tools)];
   const taken = new Set(lumo.map((c) => c.name));
   if (provider === "antigravity-cli") {
-    const agy = ANTIGRAVITY_COMMANDS.filter((name) => !taken.has(name));
+    // `/usage`, `/credits`, `/skills` ran agy headless: only while Google's terms allow it (core/antigravity-terms.ts).
+    const agy = ANTIGRAVITY_COMMANDS.filter((name) => !taken.has(name) && (name === "compact" || agyHeadless()));
     return [...lumo, ...agy.map((name): SlashCommand => ({ name, note: CLI_NOTES[name], icon: "terminal", kind: "cli" }))];
   }
   if (provider !== "claude-code") return lumo;

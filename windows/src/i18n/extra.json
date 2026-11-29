@@ -25566,6 +25566,30 @@
    "ru": "Забыть",
    "id": "Lupakan",
    "it": "Dimentica"
+  },
+  "Lumo doesn't start Antigravity CLI on its own with your Google account: Google's terms don't allow it.": {
+   "zh-Hans": "Lumo 不会用你的 Google 账号自行启动 Antigravity CLI：Google 的条款不允许这样做。",
+   "hi": "Lumo आपके Google खाते से Antigravity CLI को अपने आप शुरू नहीं करता: Google की शर्तें इसकी अनुमति नहीं देतीं।",
+   "es": "Lumo no inicia Antigravity CLI por su cuenta con tu cuenta de Google: los términos de Google no lo permiten.",
+   "ar": "لا يشغّل Lumo ‏Antigravity CLI من تلقاء نفسه بحسابك على Google: شروط Google لا تسمح بذلك.",
+   "fr": "Lumo ne lance pas Antigravity CLI de lui-même avec votre compte Google : les conditions de Google ne le permettent pas.",
+   "bn": "Lumo আপনার Google অ্যাকাউন্ট দিয়ে নিজে থেকে Antigravity CLI চালু করে না: Google-এর শর্তাবলী এটি অনুমতি দেয় না।",
+   "pt-BR": "O Lumo não inicia o Antigravity CLI sozinho com a sua conta Google: os termos do Google não permitem.",
+   "ru": "Lumo не запускает Antigravity CLI сам с вашим аккаунтом Google: условия Google этого не разрешают.",
+   "id": "Lumo tidak menjalankan Antigravity CLI sendiri dengan akun Google Anda: ketentuan Google tidak mengizinkannya.",
+   "it": "Lumo non avvia Antigravity CLI da solo con il tuo account Google: i termini di Google non lo consentono."
+  },
+  "Antigravity CLI doesn't answer this command in Lumo's chat. Type it in agy, in a terminal.": {
+   "zh-Hans": "Antigravity CLI 不会在 Lumo 的聊天中响应此命令。请在终端的 agy 中输入。",
+   "hi": "Antigravity CLI, Lumo की चैट में इस कमांड का जवाब नहीं देता। इसे टर्मिनल में agy में टाइप करें।",
+   "es": "Antigravity CLI no responde a este comando en el chat de Lumo. Escríbelo en agy, en una terminal.",
+   "ar": "لا يجيب Antigravity CLI عن هذا الأمر في دردشة Lumo. اكتبه في agy داخل الطرفية.",
+   "fr": "Antigravity CLI ne répond pas à cette commande dans le chat de Lumo. Tapez-la dans agy, dans un terminal.",
+   "bn": "Antigravity CLI, Lumo-র চ্যাটে এই কমান্ডের উত্তর দেয় না। এটি টার্মিনালে agy-তে টাইপ করুন।",
+   "pt-BR": "O Antigravity CLI não responde a este comando no chat do Lumo. Digite-o no agy, em um terminal.",
+   "ru": "Antigravity CLI не отвечает на эту команду в чате Lumo. Введите её в agy в терминале.",
+   "id": "Antigravity CLI tidak menjawab perintah ini di obrolan Lumo. Ketik di agy, di terminal.",
+   "it": "Antigravity CLI non risponde a questo comando nella chat di Lumo. Scrivilo in agy, in un terminale."
   }
  }
 }

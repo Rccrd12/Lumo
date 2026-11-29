@@ -713,10 +713,19 @@ async fn codex_plan_usage() -> Option<serde_json::Value> {
 }
 
 /// Antigravity CLI quotas, asked of agy (`agy -p /usage`) when its pill
-/// shows. Off the main thread: it can take a few seconds.
+/// shows. Off the main thread: it can take a few seconds. None while Lumo
+/// may not run agy headless (antigravity_cli.rs HEADLESS_WITH_ACCOUNT).
 #[tauri::command]
 async fn antigravity_plan_usage() -> Option<serde_json::Value> {
     tauri::async_runtime::spawn_blocking(antigravity_plan::read).await.ok().flatten()
+}
+
+/// Lumo runs agy headless with the user's Google sign-in (the chat names,
+/// the plan's usage, the voice's helper): false while Google's terms don't
+/// allow it, and the page hides what needs it (src/core/antigravity-terms.ts).
+#[tauri::command]
+fn antigravity_headless() -> bool {
+    antigravity_cli::headless()
 }
 
 /// The Claude plan's usage asked of Anthropic with Claude Code's sign-in
@@ -1368,7 +1377,8 @@ async fn chat_providers() -> Vec<String> {
         if claude_code::ready() {
             ready.push("claude-code".to_string());
         }
-        let antigravity_hooks = agents::list().iter().any(|a| a.id == "antigravity" && a.installed);
+        // Over ACP agy asks for its commands itself: its hooks aren't needed.
+        let antigravity_hooks = !antigravity_cli::headless() || agents::list().iter().any(|a| a.id == "antigravity" && a.installed);
         if !platform::agy_candidates().is_empty() && antigravity_hooks {
             ready.push("antigravity-cli".to_string());
         }
@@ -1662,6 +1672,7 @@ pub fn run() {
             status_line_apply,
             codex_plan_usage,
             antigravity_plan_usage,
+            antigravity_headless,
             plan_usage_fetch,
             approval_decision,
             approval_answer,

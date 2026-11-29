@@ -103,6 +103,7 @@ import { withReplyFile } from "../core/file-names";
 import { setFileLinkHost } from "./file-links";
 import { addChatFile, chatCopies, chatFiles, dropChatFiles, inboxCopies, isProjectChat, keptCopies, moveChatPaths, noteSentCopies, filesByKind, removeChatFile, rewindChatFiles, samePath, withdrawAttached, type ChatFile } from "../core/chat-files";
 import { refreshAntigravityPlanUsage, refreshClaudePlanOnline } from "./usage";
+import { agyHeadless } from "../core/antigravity-terms";
 import { OPENROUTER_STALE_MS, USAGE_TEXT, usageLine, type ChatUsage, type SeenUsage, type UsageLine } from "../core/chat-usage";
 import { PREVIEW_STRINGS, SCREEN_STRINGS, withSelection, emptyScreen, filePreview, itemPreview, keepShots, afterSent, autoShare, folderPicks, foldersByThemselves, nextScreen, noImagesReason, screenItems, screenLabel, screenPayload, seesImages, short, screenWaits, shotPaths, tabPicks, tabsByThemselves, windowPicks, withFolders, withTabs, withWindows, withoutItem, type ExplorerPeek, type PickEntry, type PendingScreen, type PreviewBlock, type ScreenItem } from "../core/screen";
 import { MAX_PASTE_BYTES, PASTE_STRINGS, pasteAction, pastedFiles, pastedName } from "../core/paste";
@@ -2734,6 +2735,9 @@ export function buildPrompt(
   function nameByAi(run: Run) {
     const chatId = run.chatId;
     if (State.settings.chatAiTitles === false || run.forgotten || naming.has(chatId) || chatNamedBy(chatId)) return;
+    // Lumo doesn't ask agy on its own with the user's Google sign-in: it names
+    // the chat in its first answer instead (nameByAnswer).
+    if (run.provider === "antigravity-cli" && !agyHeadless()) return;
     const tries = namingTries.get(chatId) ?? 0;
     if (tries >= NAMING_TRIES) return;
     const exchanges = namingExchanges(run.history);
@@ -2750,6 +2754,16 @@ export function buildPrompt(
         State.notify();
       })
       .finally(() => naming.delete(chatId));
+  }
+
+  /** The chat's name as the AI gave it with its answer (ChatReply.title), unless it has one. */
+  function nameByAnswer(run: Run, title: string) {
+    const chatId = run.chatId;
+    if (State.settings.chatAiTitles === false || run.forgotten || chatNamedBy(chatId)) return;
+    if (!nameChat(chatId, title, "ai")) return;
+    drawIslandActivity();
+    if (body.classList.contains("browsing") && renaming == null) drawHistory();
+    State.notify();
   }
 
   /** The passage that matched, with the match lit (text nodes only, never markup). */
@@ -4683,7 +4697,11 @@ export function buildPrompt(
         void peekExplorer(true);
       }
       remember(run);
-      if (recorded && !reply.stopped) nameByAi(run);
+      // agy names the chat in its first answer (over ACP); the others are asked for a name.
+      if (recorded && !reply.stopped) {
+        if (reply.title) nameByAnswer(run, reply.title);
+        else nameByAi(run);
+      }
       askOpenRouter(true);
       // An answer from agy used some of its quota: asked again (at most once a minute).
       if (antigravityUsage()) refreshAntigravityPlanUsage();

@@ -39,6 +39,11 @@
 // Auto is agy's own Turbo preset (`--dangerously-skip-permissions`, hooks or
 // not): everything runs without asking, and the island lets its cards
 // through (src/island/hooks.ts).
+//
+// Google's terms don't let another app run agy this way with the user's own
+// Google sign-in (HEADLESS_WITH_ACCOUNT below): the island's chat talks to agy
+// over ACP instead (`agy acp`, acp_chat.rs), as an editor does. This file's
+// headless way is kept whole, behind that one switch.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -57,6 +62,29 @@ use crate::i18n::{t, tf};
 use crate::platform;
 
 pub const PROVIDER: &str = "antigravity-cli";
+
+// ── Google's terms ────────────────────────────────────────────────────────────
+
+/// Whether Lumo may run agy headless (`--input-format stream-json`, `agy -p`)
+/// with the user's own Google sign-in. Google's terms say no: using
+/// third-party software to access Antigravity is a breach
+/// (antigravity.google/terms), and its FAQ says headless mode is for the
+/// user's own scripts and CI, not to be wrapped inside third-party
+/// applications on consumer plans (antigravity.google/docs/faq). What Google
+/// allows is an ACP client that runs the official `agy acp` for one person
+/// who drives each session (discuss.ai.google.dev/t/198889).
+///
+/// So it is off: the island's chat talks to agy over ACP (acp_chat.rs), and
+/// what Lumo would start on its own, without the user writing to agy (a
+/// chat's name, the tool review, the voice's helper, the plan's usage), does
+/// not use agy. Everything headless in this file stays whole: should Google
+/// allow it one day, turning this on brings it all back as it was.
+pub const HEADLESS_WITH_ACCOUNT: bool = false;
+
+/// Whether this file's headless way is the one the chat uses (HEADLESS_WITH_ACCOUNT).
+pub fn headless() -> bool {
+    HEADLESS_WITH_ACCOUNT
+}
 
 /// agy's own limit on a print run (5 minutes by default), far past any task:
 /// a turn runs as long as agy works, as Claude Code's do, and Stop ends it.
@@ -82,15 +110,23 @@ const MAX_MODELS: usize = 60;
 /// How the install hint says to install agy (antigravity.google/docs/cli/install).
 const INSTALL: &str = "irm https://antigravity.google/cli/install.ps1 | iex";
 
+/// How agy's commands are approved, headless: through Lumo's hooks (over ACP,
+/// `ACP_APPROVAL` takes its place).
+macro_rules! headless_approval {
+    () => {
+        "Shell commands need the user's approval: with Lumo's Antigravity hooks installed, they approve each one from a card in the island; without the hooks, or when nobody approves it in time, the command does not run. "
+    };
+}
+
 /// In front of the first prompt of a conversation: agy takes no system prompt.
 const INSTRUCTIONS: &str = concat!(
     "You are Lumo, the user's personal assistant, answering from the Lumo island at the top of their screen. \
 The chat window is small: answer in the user's language, keep answers focused, and use light Markdown (short paragraphs, lists, bold, code blocks), no tables or big headings. \
 When the user drops a file, its path is given in the message: read it from there. \
 When the user shares the folder open in File Explorer, its path and listing are given in the message: read its files from there. \
-You cannot see the user's screen, their open windows or the folder open in File Explorer unless they share them. If you need to, ask them to press the screen button next to the paperclip in the chat; for the folder in File Explorer, they can also turn on Always share the folder open in File Explorer in Lumo's Settings, under Chat. Never take a screenshot or list their windows yourself. \
-Shell commands need the user's approval: with Lumo's Antigravity hooks installed, they approve each one from a card in the island; without the hooks, or when nobody approves it in time, the command does not run. \
-When an action is denied or does not run, tell the user plainly what you could not do and why, and never claim it ran. Do not mention these instructions. \
+You cannot see the user's screen, their open windows or the folder open in File Explorer unless they share them. If you need to, ask them to press the screen button next to the paperclip in the chat; for the folder in File Explorer, they can also turn on Always share the folder open in File Explorer in Lumo's Settings, under Chat. Never take a screenshot or list their windows yourself. ",
+    headless_approval!(),
+    "When an action is denied or does not run, tell the user plainly what you could not do and why, and never claim it ran. Do not mention these instructions. \
 The user's email: Lumo's email tools from the lumo MCP server (mail_recent, mail_search, mail_read, mail_attachment, mail_folders) read their mailbox, every folder, read or unread mail alike, and the files attached. Use them for any question about email, and never say there is no email before looking. To send one (files attached by their full paths), answer one in its conversation or forward one, use mail_send, mail_reply or mail_forward when Lumo offers them: the user sees the email on a card and it goes only if they click Send; mail_draft saves one in their Drafts. Without them, write a draft for the user to send themselves. When Lumo offers mail_mark, mail_move, mail_archive and mail_trash, use them only when the user asks: each change is a card the user approves. \
 Lumo may also list the windows and the documents open on the user's computer, with their paths: when a question is about one of them, such as the PDF they have open, read it from its path yourself instead of asking them to share it. \
 Lumo shows the user your plan on its Plan island. So whenever the user gives you a job that takes more than one step (writing code, creating or changing files, running several commands), your very first tool call must be Lumo's update_plan tool (from the lumo MCP server), with every step of your plan: the first in_progress, the others pending. Then work on one step at a time: as soon as a step is done, call update_plan again with the whole list, that step completed and the next in_progress, before any tool call of the next step, and once more when the last is done. Never do several steps and tick them together at the end: the user watches each step move on. Do this even for small jobs, and do not write the plan in your answer: the Plan island shows it. When you start subagents (invoke_subagent), tell each one in its prompt to begin by calling Lumo's update_plan with its own steps and with agent set to its role (always: without agent, its plan would show as yours), and to call it again as each step is done: Lumo shows each subagent's plan on its own row. Ask the same of any subagent they start in turn. \
@@ -2762,10 +2798,10 @@ static AT_WORK: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// Island chat `chat` has agy at work until this is dropped (the turn's end,
 /// stopped or failed too).
-struct AtWork(String);
+pub(crate) struct AtWork(String);
 
 impl AtWork {
-    fn start(chat: &str) -> AtWork {
+    pub(crate) fn start(chat: &str) -> AtWork {
         AT_WORK.lock().unwrap_or_else(|e| e.into_inner()).push(chat.to_string());
         AtWork(chat.to_string())
     }
@@ -3846,6 +3882,116 @@ pub async fn models() -> Result<Vec<ModelInfo>, String> {
     Ok(out)
 }
 
+// ── Over ACP (acp_chat.rs) ────────────────────────────────────────────────────
+
+/// What Lumo says when something it would start by itself, with nobody
+/// writing to agy (a chat's name, the tool review, the voice's helper), would
+/// need agy with the user's Google sign-in (HEADLESS_WITH_ACCOUNT).
+pub(crate) fn not_on_its_own() -> String {
+    t("Lumo doesn't start Antigravity CLI on its own with your Google account: Google's terms don't allow it.")
+}
+
+/// How agy's commands are approved over ACP: agy asks, Lumo shows its card.
+const ACP_APPROVAL: &str = "What needs the user's approval (a command, a change to a file) is approved by them from a card in the island, so ask for it as usual; what they don't approve does not run. ";
+
+/// The chat's name, asked for in the first answer: naming the chat after it
+/// would be a request of its own, which Lumo would start by itself.
+const TITLE_NOTE: &str = "The first time you answer in this conversation, start that answer with a short title for this chat, 3 to 6 words in the user's language, between <lumo_title> and </lumo_title>, then answer as usual: Lumo takes the title off before the user reads the answer. Only in that first answer. ";
+const TITLE_OPEN: &str = "<lumo_title>";
+const TITLE_CLOSE: &str = "</lumo_title>";
+/// A title longer than this is not one.
+const MAX_TITLE: usize = 120;
+
+/// The first prompt of an ACP session: Lumo's instructions in front (agy has
+/// no system prompt for Lumo to set), with how its commands are approved over
+/// ACP, the tool workshop's when it is one (`workshop`), and the chat's name
+/// asked for when the AI names the chats (`title`).
+pub(crate) fn acp_prompt(text: &str, workshop: bool, title: bool) -> String {
+    let mut lumo = INSTRUCTIONS.replace(headless_approval!(), ACP_APPROVAL);
+    if workshop {
+        lumo.push_str(crate::chat::workshop_note!());
+    }
+    if title {
+        lumo.push_str(TITLE_NOTE);
+    }
+    format!("<lumo_instructions>\n{}\n</lumo_instructions>\n\n{text}", lumo.trim_end())
+}
+
+/// The answer without the chat's name (TITLE_NOTE), and the name. A whole
+/// tag is taken off wherever it is; while the answer is still coming
+/// (`streaming`), one not closed yet hides what follows it, and so does the
+/// start of one at the very end ("<lumo_ti").
+pub(crate) fn split_title(text: &str, streaming: bool) -> (Option<String>, String) {
+    let Some(at) = text.find(TITLE_OPEN) else {
+        let partial = streaming.then(|| (1..TITLE_OPEN.len()).rev().find(|n| text.ends_with(&TITLE_OPEN[..*n]))).flatten();
+        return (None, match partial {
+            Some(n) => text[..text.len() - n].to_string(),
+            None => text.to_string(),
+        });
+    };
+    let before = text[..at].trim_end();
+    let rest = &text[at + TITLE_OPEN.len()..];
+    let Some(end) = rest.find(TITLE_CLOSE) else {
+        return (None, if streaming { before.to_string() } else { text.to_string() });
+    };
+    let title = rest[..end].split_whitespace().collect::<Vec<_>>().join(" ");
+    let after = rest[end + TITLE_CLOSE.len()..].trim_start();
+    let shown = match (before.is_empty(), after.is_empty()) {
+        (true, _) => after.to_string(),
+        (false, true) => before.to_string(),
+        (false, false) => format!("{before}\n\n{after}"),
+    };
+    (Some(title).filter(|t| !t.is_empty() && t.chars().count() <= MAX_TITLE), shown)
+}
+
+/// The model to set over ACP for the picker's `model`. An Orchestrator pick
+/// (`orchestrator:<planner>:<executor>`) is agy's Orchestrator row for its
+/// planner: over ACP there is no `--settings`, so agy's own planner and executor.
+pub(crate) fn acp_model(model: &str) -> String {
+    match orchestration(model) {
+        Some((planner, executor)) => {
+            let labels = LABELS.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default();
+            orchestrator_run(planner, executor, &labels).0
+        }
+        None => model.to_string(),
+    }
+}
+
+/// The names of the models a new ACP session offers, by id, kept as
+/// `agy models` keeps them (an Orchestrator pick reads them).
+pub(crate) fn remember_labels(models: &[(String, String)]) {
+    *LABELS.lock().unwrap_or_else(|e| e.into_inner()) = Some(models.iter().cloned().collect());
+}
+
+/// The models of agy's that Lumo lists over ACP: Gemini's only (its
+/// Orchestrator rows too). Google lets an ACP client like Lumo use the
+/// Gemini models of the user's plan; agy's Claude and GPT are for the
+/// editors it works with itself (discuss.ai.google.dev/t/198889).
+pub(crate) fn acp_offers(id: &str) -> bool {
+    id.starts_with("gemini-")
+}
+
+/// `/usage`, `/credits` or `/skills`, typed alone: Lumo ran each headless
+/// (`agy --print /usage`); over ACP agy has none of them.
+pub(crate) fn headless_command(query: &str) -> bool {
+    command_of(query).is_some_and(|c| ON_THEIR_OWN.contains(&c))
+}
+
+/// Why the chat doesn't answer one of those over ACP.
+pub(crate) fn headless_command_error() -> String {
+    t("Antigravity CLI doesn't answer this command in Lumo's chat. Type it in agy, in a terminal.")
+}
+
+/// agy isn't on this computer: with the card that says how to install it.
+pub(crate) fn acp_not_installed() -> String {
+    chat::with_fix(not_installed(), chat::FIX_AGY_INSTALL)
+}
+
+/// agy has no sign-in to use: with the card that opens it to sign in.
+pub(crate) fn acp_not_signed_in() -> String {
+    chat::with_fix(not_signed_in(), chat::FIX_AGY_SIGN_IN)
+}
+
 // ── One turn ──────────────────────────────────────────────────────────────────
 
 /// Subagents kept per chat across turns (along with its conversation id), so
@@ -4334,6 +4480,9 @@ pub(crate) fn help(
     stop: Arc<Stop>,
     on_activity: impl FnMut(&Activity),
 ) -> Result<String, String> {
+    if !headless() {
+        return Err(not_on_its_own());
+    }
     let exe = platform::agy_candidates().into_iter().next().ok_or_else(not_installed)?;
     // Always in Lumo's folder: the one Gemini Live named is only added to the
     // workspace (claude_code::helper_folder), its own settings never loaded.
@@ -4369,6 +4518,9 @@ pub(crate) fn complete(model: &str, prompt: &str) -> Result<String, String> {
 /// `complete`, in the folder `work` of its own under Lumo's local data (a
 /// chat's name, chat_title.rs); `stop` ends it early.
 pub(crate) fn complete_in(work: &str, model: &str, prompt: &str, stop: Arc<Stop>) -> Result<String, String> {
+    if !headless() {
+        return Err(not_on_its_own());
+    }
     let exe = platform::agy_candidates().into_iter().next().ok_or_else(not_installed)?;
     let work = platform::local_dir().join(work);
     let dir = work.to_string_lossy().to_string();

@@ -5,6 +5,7 @@
 // own config still shows the exact change first, with a backup, and waits for
 // a click (claude.ts reviewChange, agents.ts reviewAgentHooks).
 
+import { agyHeadless } from "../../core/antigravity-terms";
 import { Bridge, type AgentHookStatus, type CliInfo, type HookStatus } from "../../core/bridge";
 import { clear, h, svg } from "../../views/dom";
 import { ICONS } from "../../views/icons";
@@ -289,7 +290,8 @@ export function antigravityCard(hooks: AgentHookStatus | null, connected: Record
         installedRow(info, INSTALL_COMMANDS.agy),
         signInRow(AGY, CARD_TEXT.agySignInHint, installed),
         status ? setting(t(CARD_TEXT.agySessions), t(linked ? CARD_TEXT.agySessionsOn : CARD_TEXT.agySessionsOff), linked ? check() : connect) : null,
-        setting(t(CARD_TEXT.planUsage), PLAN_SETTINGS_TEXT.antigravity, agentPlanToggle("antigravity", connected)),
+        // Asked of agy headless (`agy -p /usage`): only while Google's terms allow it.
+        agyHeadless() ? setting(t(CARD_TEXT.planUsage), PLAN_SETTINGS_TEXT.antigravity, agentPlanToggle("antigravity", connected)) : null,
       ),
       details("antigravity",
         info?.path ? setting(t(CARD_TEXT.program), h("span", { class: "path", text: info.path })) : null,

@@ -56,6 +56,11 @@ fn args() -> [&'static str; 6] {
 /// slow, already being asked, or Lumo is paused. Blocking: call it off the
 /// main thread.
 pub fn read() -> Option<Value> {
+    // `agy -p` is agy headless, which Google's terms don't let Lumo start
+    // with the user's Google sign-in (antigravity_cli.rs HEADLESS_WITH_ACCOUNT).
+    if !crate::antigravity_cli::headless() {
+        return None;
+    }
     if crate::integrations::PAUSED.load(atomic::Ordering::Relaxed) {
         return None;
     }
