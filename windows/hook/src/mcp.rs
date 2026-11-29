@@ -758,7 +758,7 @@ fn call(params: &Value, kit: Kit, lumo: &dyn Fn(&Value) -> Result<Value, String>
         return answer(lumo(&json!({ "lumo_island": { "tool": name, "input": input, "chat": chat_id() } })));
     }
     // The orchestra's (the app's orchestra.rs): the messages that came for the member come with the answer.
-    if crate::orchestra_tools::NAMES.contains(&name) {
+    if crate::orchestra_tools::NAMES.contains(&name) || crate::orchestra_tools::READ_NAMES.contains(&name) {
         return answer(lumo(&json!({ "lumo_orchestra": { "tool": name, "input": input, "chat": chat_id() } })));
     }
     if BROWSER_NAMES.contains(&name) {

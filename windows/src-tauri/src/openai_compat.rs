@@ -506,6 +506,8 @@ pub async fn send(
                     crate::github_tools::activity(name, &input)
                 } else if crate::browser::NAMES.contains(&name) {
                     crate::browser::activity(&input)
+                } else if crate::orchestra_reads::NAMES.contains(&name) {
+                    crate::orchestra_reads::activity(name, &input)
                 } else {
                     crate::claude_code::Activity::new("tool", crate::claude_code::pretty_tool(name))
                 };

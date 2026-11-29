@@ -671,11 +671,24 @@ async fn run_tool(app: &AppHandle, chat: &str, server: &'static str, agent: Opti
     let (text, failed, image) = crate::tools::call_for_chat(app, chat, server, agent, name, input, asking, high).await;
     match (image, pictures) {
         (Some(png), Some(pictures)) => pictures.lock().unwrap_or_else(|e| e.into_inner()).push(png),
-        (Some(_), None) => return (format!("{text}\n\n{}", lumo_local::guard::NO_PICTURES), failed),
+        (Some(_), None) => return (format!("{text}\n\n{}", no_pictures_note(name)), failed),
         (None, _) => {}
     }
     (text, failed)
 }
+
+/// What a model that sees no pictures is told in place of the one a tool gave:
+/// for the browser, to read the page as text; for a picture a project's
+/// coordinator read (orchestra_reads.rs), that it can't see it.
+fn no_pictures_note(tool: &str) -> &'static str {
+    if tool == crate::orchestra_reads::READ_FILE {
+        NO_PICTURE_READ
+    } else {
+        lumo_local::guard::NO_PICTURES
+    }
+}
+
+const NO_PICTURE_READ: &str = "(This model doesn't see pictures: the picture can't be shown to you. Don't guess what it shows: tell the user, or start a thread whose model sees pictures to look at it.)";
 
 /// What the island says a tool is doing, for the tools every chat has.
 fn tool_activity(name: &str, input: &Value) -> Activity {
@@ -689,6 +702,8 @@ fn tool_activity(name: &str, input: &Value) -> Activity {
         crate::terminal::activity(input)
     } else if crate::github_tools::NAMES.contains(&name) {
         crate::github_tools::activity(name, input)
+    } else if crate::orchestra_reads::NAMES.contains(&name) {
+        crate::orchestra_reads::activity(name, input)
     } else {
         Activity::new("tool", crate::claude_code::pretty_tool(name))
     }
