@@ -33,7 +33,7 @@ import {
   BACKGROUND_COLOR, BACKGROUND_TEXT, BackgroundRuns, QUIET_MS, STALE_MS, answerLine, answerText, backgroundGroupId, batchTotal, backgroundLine,
   launcherName, parseBackgroundMode, subjectOf, type BackgroundEvent,
 } from "../core/background";
-import { keepPlanUsage, startPlanUsagePolling, storedClaudePlanUsage } from "../views/usage";
+import { keepAgyQuota, keepPlanUsage, restoreAgyQuota, startPlanUsagePolling, storedClaudePlanUsage } from "../views/usage";
 import { N_, t } from "../i18n/i18n";
 
 const CLAUDE_ID = "integration_claude";
@@ -350,6 +350,8 @@ interface HookPayload {
   lumo_card_secs?: number;
   /** StatusLine (the plan usage relay): Claude Code's 5-hour and weekly limits. */
   rate_limits?: unknown;
+  /** agy's quota buckets, from its status line (AgyQuota). */
+  quota?: unknown;
   /** PostToolUse of TaskCreate: the id of the task made (the relay keeps it of the result). */
   lumo_task_id?: string;
   /** The card may offer "Allow for this session" (session_rules.rs): the request has a session to keep it for. */
@@ -719,6 +721,7 @@ function recordDiff(agentId: string, payload: HookPayload) {
 export function registerHookHandlers(island: Island) {
   // The last plan numbers seen survive a restart.
   State.planUsage ??= restorePlanUsage(storedClaudePlanUsage());
+  restoreAgyQuota();
   void onEvent<unknown>("hook", (raw) => {
     const payload = cleanPayload(raw);
     if (payload) handleHook(island, payload);
@@ -738,6 +741,11 @@ function handleHook(island: Island, payload: HookPayload) {
   // keep the latest, nothing else (no reveal, no sound), paused or not.
   if (payload.hook_event_name === "StatusLine") {
     keepPlanUsage(payload.rate_limits);
+    return;
+  }
+  // agy's quotas, from its status line (lumo-hook --statusline agy).
+  if (payload.hook_event_name === "AgyQuota") {
+    keepAgyQuota(payload.quota);
     return;
   }
 

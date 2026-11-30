@@ -102,7 +102,7 @@ import { messageScope, nextMessage } from "../core/checklists";
 import { withReplyFile } from "../core/file-names";
 import { setFileLinkHost } from "./file-links";
 import { addChatFile, chatCopies, chatFiles, dropChatFiles, inboxCopies, isProjectChat, keptCopies, moveChatPaths, noteSentCopies, filesByKind, removeChatFile, rewindChatFiles, samePath, withdrawAttached, type ChatFile } from "../core/chat-files";
-import { refreshAntigravityPlanUsage, refreshClaudePlanOnline } from "./usage";
+import { agyQuotaRefreshable, agyQuotaUsed, refreshAgyQuotaNow, refreshAntigravityPlanUsage, refreshClaudePlanOnline } from "./usage";
 import { agyHeadless } from "../core/terms";
 import { OPENROUTER_STALE_MS, USAGE_TEXT, agyContextLine, usageLine, type ChatUsage, type SeenUsage, type UsageLine } from "../core/chat-usage";
 import { PREVIEW_STRINGS, SCREEN_STRINGS, withSelection, emptyScreen, filePreview, itemPreview, keepShots, afterSent, autoShare, folderPicks, foldersByThemselves, nextScreen, noImagesReason, screenItems, screenLabel, screenPayload, seesImages, short, screenWaits, shotPaths, tabPicks, tabsByThemselves, windowPicks, withFolders, withTabs, withWindows, withoutItem, type ExplorerPeek, type PickEntry, type PendingScreen, type PreviewBlock, type ScreenItem } from "../core/screen";
@@ -1077,7 +1077,8 @@ export function buildPrompt(
     const context = isApiProvider(settings.chatProvider) ? seenContext.get(chatId) : undefined;
     // Antigravity CLI over ACP tells no quotas: the ring is how full the chat is.
     const line = settings.chatProvider === "antigravity-cli" && !agyHeadless()
-      ? agyContextLine(settings, seenContext.get(chatId), chatId, agyContextWindow(activeModel(settings)))
+      ? agyContextLine(settings, seenContext.get(chatId), chatId, agyContextWindow(activeModel(settings)),
+        settings.agyPlanRelayInstalled ? State.antigravityPlanUsage : null, now)
       : usageLine(settings, State.planUsage, seen, now, State.antigravityPlanUsage, chatId, context);
     // The countdowns move once a minute: the ring and its menu are redrawn when they do.
     const key = line ? `${JSON.stringify(line)}\t${Math.floor(now / 60_000)}` : "";
@@ -1136,6 +1137,24 @@ export function buildPrompt(
       const compact = h("button", { class: "usage-compact", title: t(SLASH_STRINGS.compact), onclick: () => void compactChat() },
         svg(COMPACT_ICON, 12, { stroke: 1.8 }), h("span", { text: t(COMPACT_STRINGS.action) }));
       usageList.append(h("div", { class: "usage-compact-row" }, compact));
+    }
+    // Antigravity CLI's quotas, refreshed in the background: Refresh opens a hidden agy for them at once (views/usage.ts).
+    if (agy && line.rows.length > 0 && agyQuotaRefreshable(settings)) {
+      const label = h("span", { text: tl("Refresh") });
+      const refresh = h("button", { class: "usage-compact", type: "button" }, svg(ICONS.arrowClockwise, 12, { stroke: 1.8 }), label);
+      refresh.addEventListener("click", () => {
+        const asked = refreshAgyQuotaNow();
+        if (!asked) return;
+        refresh.toggleAttribute("disabled", true);
+        label.textContent = tl("Refreshing…").toString();
+        void asked.then((came) => {
+          // Came: the menu is drawn again with them. Not: said a moment, then Refresh again.
+          refresh.toggleAttribute("disabled", false);
+          label.textContent = came ? tl("Refresh").toString() : t("Antigravity CLI did not answer");
+          if (!came) window.setTimeout(() => (label.textContent = tl("Refresh").toString()), 3000);
+        });
+      });
+      usageList.append(h("div", { class: "usage-compact-row" }, refresh));
     }
   }
 
@@ -4746,6 +4765,7 @@ export function buildPrompt(
       }
       askOpenRouter(true);
       // An answer from agy used some of its quota: asked again (at most once a minute).
+      if (run.provider === "antigravity-cli") agyQuotaUsed();
       if (antigravityUsage()) refreshAntigravityPlanUsage();
       outcome = reply.stopped ? null : "finished";
       // Answered while another chat was on screen: Past chats say so until it is opened.

@@ -50,6 +50,19 @@ export const STATUS_LINE_CHANGE: Change = {
     : t("Done. The numbers appear after the next reply of a Claude Code session."),
 };
 
+/** Lumo's relay as agy's status line, which brings its quotas (agy_status_line.rs). */
+export const AGY_STATUS_LINE_CHANGE: Change = {
+  preview: Bridge.agyStatusLinePreview,
+  apply: Bridge.agyStatusLineApply,
+  get installText() { return t("This is exactly what will change in agy's settings.json: only the status line. agy's own stays under it, and one you already have keeps working, Lumo's relay runs it for you."); },
+  get removeText() { return t("This puts your previous status line back, or removes the entry if there was none."); },
+  get installButton() { return t("Back up and write"); },
+  get removeButton() { return t("Back up and remove"); },
+  done: (backup) => backup
+    ? t("Done. Previous settings saved as {backup}. The quotas appear the next time you open agy in a terminal.", { backup })
+    : t("Done. The quotas appear the next time you open agy in a terminal."),
+};
+
 /**
  * Shows the diff of a change in `body` and writes it only after an explicit
  * click, and only if settings.json still matches the diff that was shown.
@@ -168,6 +181,9 @@ export const PLAN_SETTINGS_TEXT = {
   get codex() { return t("Shows your Codex plan's weekly limit in the island's header, asked from the Codex CLI; nothing is installed. Codex must be signed in with ChatGPT."); },
   get showCodex() { return t("Show Codex plan in the island"); },
   get antigravity() { return t("Shows your Antigravity CLI quotas (5-hour and weekly) in the island's header, asked from agy as its /usage does; nothing is installed. agy must be signed in with your Google account."); },
+  get antigravityStatusLine() { return t("Shows your Antigravity CLI quotas (5-hour and weekly) in the island's header, from agy's status line when you open agy in a terminal. Adds a status line to ~/.gemini/antigravity-cli/settings.json; one you already have stays visible."); },
+  get agyBackground() { return t("Refresh by opening agy in the background"); },
+  get agyBackgroundHint() { return t("Lumo opens agy in a hidden window to read the quotas once, then again only after agy has answered you in Lumo's chat, at most every 10 minutes. It sends agy nothing and closes it once the quotas have come. Google sees agy opening with your account, as when you open it."); },
 };
 
 /** Codex's or agy's switch: on by itself once the agent is added, until turned off here. */

@@ -638,7 +638,7 @@ not at all. A program that sets `LUMO_BATCH_TOTAL` (how many questions in all) g
 
 The island's header can show your plan limits: a small pill
 ("Claude 73%", green below 75 %, orange up to 90 %, red above) for the 5-hour and
-weekly Claude limits and another for Codex. Click one for
+weekly Claude limits, another for Codex and one for Antigravity CLI. Click one for
 the details and the reset times. All are off by default; turn them on in
 **Settings… → Agents**: **Plan usage** on Claude Code's card, Codex's under
 **Plan usage**.
@@ -658,11 +658,36 @@ the details and the reset times. All are off by default; turn them on in
   once a minute) Lumo starts `codex app-server` and asks it
   `account/rateLimits/read`, as Codex's `/status` does, then stops it (15 s at
   most, never while paused). Codex must be signed in with ChatGPT.
-- **Antigravity CLI**: off since 0.24.0, as it would run agy on its own with
-  your Google account, which Google's terms don't allow
-  ([why](#chat-with-your-google-account-antigravity-cli)); while chatting
-  with Antigravity CLI the usage ring shows how full its session is instead.
-  With the switch on, nothing is installed either. When the
+- **Antigravity CLI**: the quotas come from agy's own status line, which agy
+  draws in its terminal window (not in the island's chat, which talks to agy
+  over ACP). **Plan usage** on the Antigravity card first shows you the diff of
+  the `statusLine` change in `%USERPROFILE%\.gemini\antigravity-cli\settings.json`,
+  takes a dated backup and writes only after your click: the status line
+  becomes `lumo-hook --statusline agy` (by its short path when Lumo's folder
+  has a space, since agy runs it through `cmd /c`), with agy's own still drawn
+  under it. agy hands it a JSON of its state; only `quota` goes on to Lumo
+  (each bucket's fraction left and reset), never the email, the folder or the
+  conversation. A status line you had before is kept in
+  `statusline-agy-previous.json` next to the relay and run through `cmd /c`,
+  as agy would; **Uninstall relay** puts it back. agy sends the quotas as soon
+  as it opens, before you write anything, and after each answer: the card
+  shows the last ones with their age, kept across restarts, and **Open agy**
+  opens agy in a window of its own. **Refresh by opening agy in the
+  background** (off by default, your choice) has Lumo open agy in a hidden
+  console window when the island shows the quotas and none are known yet, then
+  again only after agy has answered you in Lumo's chat (which its status line
+  doesn't see), never twice within 10 minutes, or on the card's **Refresh**: it
+  sends agy nothing and closes it once the quotas have come (20 s at most,
+  never while paused). A window that resets shows reset by itself. Google then
+  sees agy open with your account, as when you open it. The agy chat's usage
+  menu shows the same quotas under the context, with **Refresh** under them
+  while the background option is on. Lumo makes no network call of
+  its own and reads no credential.
+
+  Asking agy headless, the way before 0.24.0, stays off, as it would run agy on
+  its own with your Google account, which Google's terms don't allow
+  ([why](#chat-with-your-google-account-antigravity-cli)). With that switch
+  on, nothing is installed. When the
   pill shows (or is clicked, at most once a minute) Lumo runs
   `agy -p /usage --output-format json --log-file NUL`, agy's own `/usage` printed
   once, with agy's own sign-in (20 s at most, never while paused). The pill shows

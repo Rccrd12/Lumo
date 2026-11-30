@@ -91,6 +91,12 @@ pub struct Settings {
     /// Show the Antigravity CLI pill (quotas from `agy -p /usage`).
     /// Off by default; nothing is installed for it.
     pub show_antigravity_plan_in_notch: bool,
+    /// Lumo's relay is agy's status line (agy_status_line.rs), which brings
+    /// its quotas. The real state wins at launch over what was stored.
+    pub agy_plan_relay_installed: bool,
+    /// Lumo opens agy in a hidden console now and then for its quotas
+    /// (agy_status_line.rs open_hidden). Off by default: the user's choice.
+    pub agy_quota_background: bool,
     /// The plan pills turned off in Settings ("codex", "antigravity"). Without
     /// that, an agent whose hooks are in shows its pill on its own.
     pub hidden_plan_pills: Vec<String>,
@@ -407,6 +413,8 @@ impl Default for Settings {
             plan_relay_installed: false,
             show_codex_plan_in_notch: false,
             show_antigravity_plan_in_notch: false,
+            agy_plan_relay_installed: false,
+            agy_quota_background: false,
             hidden_plan_pills: Vec::new(),
             plan_usage_online: false,
             quick_approvals: true,
@@ -834,6 +842,8 @@ mod tests {
   "planRelayInstalled": true,
   "showCodexPlanInNotch": true,
   "showAntigravityPlanInNotch": true,
+  "agyPlanRelayInstalled": true,
+  "agyQuotaBackground": true,
   "hiddenPlanPills": ["codex"],
   "planUsageOnline": true,
   "quickApprovals": false,
@@ -1465,6 +1475,8 @@ mod tests {
                 "planRelayInstalled",
                 "showCodexPlanInNotch",
                 "showAntigravityPlanInNotch",
+                "agyPlanRelayInstalled",
+                "agyQuotaBackground",
                 "hiddenPlanPills",
                 "planUsageOnline",
                 "quickApprovals",
