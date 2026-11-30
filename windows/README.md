@@ -1057,6 +1057,18 @@ talks to agy now, and only that way:
   email, the agents' browser and computer use, and `/compact`. The context ring
   shows how full agy's session is. agy names the chat itself in its first
   answer.
+- **Its subagents on the Agents card.** agy's ACP stream says nothing of the
+  subagents it starts (`invoke_subagent`), so Lumo reads them where agy keeps
+  them: the session's own folder under `.gemini\antigravity-cli\brain` (named
+  by the ACP session) lists each one (`.system_generated\subagents`), and each
+  one's transcript says what it does, what it wrote and when it is done, with
+  the ones they start in turn under them, as with the other providers. agy
+  keeps your turn open while they work, and they end with it. A row has no
+  **Stop** or **Ask**: those would have Lumo write to agy. A subagent asks in a
+  session of its own: its request is a card like the chat's, never a refusal
+  (agy stops a subagent whose request is cancelled). Lumo's own `update_plan`,
+  which only draws a plan on the island, goes through without a card, for the
+  chat and its subagents, as it does with Copilot and Cursor.
 - **A project led by agy**: pick Antigravity CLI's **Orchestrator** as a
   project's coordinator and the project is one agy session you write to, its
   plans shown as threads to follow ([Projects](#projects)). Antigravity CLI

@@ -3884,6 +3884,101 @@ pub async fn models() -> Result<Vec<ModelInfo>, String> {
 
 // ── Over ACP (acp_chat.rs) ────────────────────────────────────────────────────
 
+/// `path` as a `file:///` address, as agy writes its `log_uri`s.
+fn file_uri(path: &Path) -> String {
+    let text = path.to_string_lossy().replace('\\', "/");
+    format!("file:///{}", text.trim_start_matches('/'))
+}
+
+/// The subagents of a chat's turn over ACP. agy's ACP stream says nothing of
+/// them, its folder of conversations does: the session's own folder in
+/// `brain` (the ACP session id is its name) lists each subagent it started
+/// (`children_of`), and each one's transcript says what it does, what it
+/// found and when it is done, read as the headless way reads them
+/// (`Subagents`). agy keeps the turn open while they work, so they are
+/// followed for as long as it lasts. Read only: Lumo never writes to them.
+pub(crate) struct AcpSubagents {
+    inner: Subagents,
+    /// The session's subagents of its earlier turns: none of this one's.
+    earlier: HashSet<String>,
+    /// The ones of this turn already shown.
+    shown: HashSet<String>,
+    /// When it last looked.
+    looked: Option<Instant>,
+}
+
+impl AcpSubagents {
+    /// Session `session`'s subagents, as `brain` (agy's folder of conversations) keeps them.
+    pub(crate) fn new(session: &str) -> Option<AcpSubagents> {
+        let brain = platform::home_dir().join(".gemini").join("antigravity-cli").join("brain");
+        AcpSubagents::in_brain(brain, session)
+    }
+
+    fn in_brain(brain: PathBuf, session: &str) -> Option<AcpSubagents> {
+        let main = safe_id(session)?.to_string();
+        let earlier = children_of(&brain, &main).unwrap_or_default().into_iter().map(|c| c.conversation).collect();
+        let inner = Subagents { brain: Some(brain), main: Some(main), child_files: true, ..Subagents::default() };
+        Some(AcpSubagents { inner, earlier, shown: HashSet::new(), looked: None })
+    }
+
+    /// Looks again, at most every TRANSCRIPT_POLL (`now`: at once): the
+    /// subagents the session started since, and what they all did. Whether a
+    /// row changed.
+    pub(crate) fn look(&mut self, now: bool) -> bool {
+        if !now && self.looked.is_some_and(|at| at.elapsed() < TRANSCRIPT_POLL) {
+            return false;
+        }
+        self.looked = Some(Instant::now());
+        let mut changed = false;
+        let (Some(brain), Some(main)) = (self.inner.brain.clone(), self.inner.main.clone()) else { return false };
+        for child in children_of(&brain, &main).unwrap_or_default() {
+            if self.earlier.contains(&child.conversation) || !self.shown.insert(child.conversation.clone()) {
+                continue;
+            }
+            let log = brain.join(&child.conversation).join(".system_generated").join("logs").join("transcript.jsonl");
+            let entry = json!({
+                "conversation_id": child.conversation,
+                "role": child.role.clone().unwrap_or_default(),
+                "log_uri": file_uri(&log),
+            });
+            // One step each: the order agy started them in, never two on one row.
+            let index = self.shown.len() as u64;
+            self.inner.spawned(index, &[entry]);
+            changed = true;
+        }
+        let (more, _) = self.inner.read_transcripts();
+        changed |= more;
+        // agy's own: Lumo neither stops them nor writes to them.
+        for id in self.inner.agents.ids().collect::<Vec<_>>() {
+            if self.inner.agents.get(&id).is_some_and(|r| r.can_stop || r.can_ask) {
+                if let Some(row) = self.inner.agents.touch(&id) {
+                    row.can_stop = false;
+                    row.can_ask = false;
+                }
+            }
+        }
+        changed
+    }
+
+    /// The turn ended (`state`: as it did, with `error`): what they did last,
+    /// then those still open end with it, as agy waits for them before it ends.
+    pub(crate) fn turn_ended(&mut self, state: AgentState, error: &str) {
+        self.look(true);
+        if self.inner.agents.open() > 0 {
+            self.inner.agents.end_open(state, error);
+        }
+    }
+
+    pub(crate) fn agents(&mut self) -> &mut Agents {
+        &mut self.inner.agents
+    }
+
+    /// The files they wrote, not passed on yet.
+    pub(crate) fn take_files(&mut self) -> Vec<FileTouch> {
+        std::mem::take(&mut self.inner.files)
+    }
+}
+
 /// What Lumo says when something it would start by itself, with nobody
 /// writing to agy (a chat's name, the tool review, the voice's helper), would
 /// need agy with the user's Google sign-in (HEADLESS_WITH_ACCOUNT).
@@ -6354,6 +6449,49 @@ claude-sonnet-5-5-medium       Claude Sonnet 5.5 (Medium)
 
     fn calls(calls: Value) -> String {
         json!({ "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "tool_calls": calls }).to_string()
+    }
+
+    /// Over ACP agy's stream names no subagent: they are read from the
+    /// session's folder in agy's `brain`, as it was on Riccardo's PC (agy
+    /// 1.5.20): a file per subagent in `subagents`, its transcript in its own
+    /// folder. Those of earlier turns are not this turn's, and Lumo neither
+    /// stops them nor writes to them.
+    #[test]
+    fn acp_subagents_are_read_from_the_session_folder() {
+        let brain = std::env::temp_dir().join(format!("lumo-acp-sub-{}", chat_agents::run_mark())).join(".gemini").join("antigravity-cli").join("brain");
+        let kids = brain.join("sess-1").join(".system_generated").join("subagents");
+        std::fs::create_dir_all(&kids).unwrap();
+        let child = |id: &str, role: &str, step: u64| {
+            let v = json!({ "conversationId": id, "subagentDescriptor": { "typeName": "research", "role": role }, "state": "SUBAGENT_STATE_ALIVE", "spawnStepIndex": step });
+            std::fs::write(kids.join(format!("{id}.json")), v.to_string()).unwrap();
+        };
+        child("old-1", "Earlier one", 1);
+        let mut sub = AcpSubagents::in_brain(brain.clone(), "sess-1").unwrap();
+        assert!(!sub.look(true), "an earlier turn's subagent is not shown");
+        // Two started by one call (one step), as agy wrote them.
+        child("md-1", "Lettore file Markdown", 3);
+        child("count-1", "Contatore file", 3);
+        let (md, _) = transcript(&brain, "md-1");
+        let (count, _) = transcript(&brain, "count-1");
+        append(&md, &[started_by("sess-1", "Riassumi un .md"), calls(json!([{ "name": "read_file", "args": { "Path": "README.md" } }]))]);
+        append(&count, &[started_by("sess-1", "Conta i file")]);
+        assert!(sub.look(true));
+        let agents = sub.agents();
+        let rows: Vec<AgentRow> = agents.ids().filter_map(|id| agents.get(&id).cloned()).collect();
+        let mut titles: Vec<&str> = rows.iter().map(|r| r.title.as_str()).collect();
+        titles.sort();
+        assert_eq!(titles, ["Contatore file", "Lettore file Markdown"]);
+        assert!(rows.iter().all(|r| !r.can_stop && !r.can_ask), "Lumo writes nothing to agy's subagents");
+        assert_eq!(sub.agents().open(), 2);
+        // One answers: done; the turn ends, the other with it.
+        append(&md, &[json!({ "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "content": "README: tre righe." }).to_string()]);
+        sub.look(true);
+        assert_eq!(sub.agents().open(), 1);
+        sub.turn_ended(AgentState::Done, "");
+        assert_eq!(sub.agents().open(), 0);
+        // A session id that is not a plain one is no folder of agy's.
+        assert!(AcpSubagents::in_brain(brain.clone(), "../x").is_none());
+        let _ = std::fs::remove_dir_all(brain.parent().unwrap().parent().unwrap().parent().unwrap());
     }
 
     fn result(content: &str) -> String {

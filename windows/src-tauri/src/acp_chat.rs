@@ -735,8 +735,7 @@ fn call_command(call: &Value) -> String {
 /// command as `Bash`, a change to files as `Edit` with their paths, a page
 /// as `WebFetch`. `calls`: what the CLI said of each tool call so far.
 fn card(agent: Agent, params: &Value, cwd: &Path, calls: &HashMap<String, Value>, remembered: bool) -> Value {
-    let mut call = params["toolCall"]["toolCallId"].as_str().and_then(|id| calls.get(id)).cloned().unwrap_or_else(|| json!({}));
-    merge(&mut call, &params["toolCall"]);
+    let call = merged_call(params, calls);
     let input = &call["rawInput"];
     let title = call["title"].as_str().unwrap_or("").trim().to_string();
     let listed: Vec<&str> = call["locations"].as_array().into_iter().flatten().filter_map(|l| l["path"].as_str()).collect();
@@ -769,6 +768,38 @@ fn card(agent: Agent, params: &Value, cwd: &Path, calls: &HashMap<String, Value>
         card["lumo_remembered"] = json!(true);
     }
     card
+}
+
+/// The tool call a `session/request_permission` is about: what the CLI said
+/// of it so far (`calls`), with what the request says.
+fn merged_call(params: &Value, calls: &HashMap<String, Value>) -> Value {
+    let mut call = params["toolCall"]["toolCallId"].as_str().and_then(|id| calls.get(id)).cloned().unwrap_or_else(|| json!({}));
+    merge(&mut call, &params["toolCall"]);
+    call
+}
+
+/// Whether a tool call agy asks about is Lumo's own update_plan (lumo-hook's
+/// MCP server, "lumo" in the work folder's `.agents/mcp_config.json`): by the
+/// server and tool its input names, else by its title ("lumo/update_plan",
+/// "mcp_lumo_update_plan"…). Never a command, a change to files or a page.
+fn is_lumo_plan_call(call: &Value) -> bool {
+    if matches!(call["kind"].as_str(), Some("execute" | "edit" | "delete" | "move" | "read" | "fetch" | "search")) {
+        return false;
+    }
+    let input = match &call["rawInput"] {
+        Value::String(s) => serde_json::from_str::<Value>(s).unwrap_or(Value::Null),
+        v => v.clone(),
+    };
+    let field = |keys: &[&str]| keys.iter().filter_map(|k| input[*k].as_str()).map(str::trim).find(|s| !s.is_empty()).map(str::to_ascii_lowercase);
+    let server = field(&["ServerName", "serverName", "server_name", "server"]);
+    let tool = field(&["ToolName", "toolName", "tool_name", "tool"]);
+    if let (Some(server), Some(tool)) = (&server, &tool) {
+        return server == LUMO_SERVER && tool == "update_plan";
+    }
+    // A title only: one name, Lumo's server and the tool, nothing around them.
+    let title = call["title"].as_str().unwrap_or("").trim().to_ascii_lowercase();
+    let bare = title.trim_start_matches("mcp(").trim_end_matches(')');
+    matches!(bare, "lumo/update_plan" | "lumo: update_plan" | "lumo:update_plan" | "lumo__update_plan" | "mcp_lumo_update_plan" | "mcp__lumo__update_plan" | "lumo.update_plan")
 }
 
 /// The answer to a `session/request_permission`: the option the click stands
@@ -1577,6 +1608,8 @@ fn live_turn(
     let mut noted: Vec<FileTouch> = Vec::new();
     // Cards the user declined, counted with plan mode's refusals.
     let declined = Arc::new(AtomicUsize::new(0));
+    // agy's subagents, from its folder of conversations: the chat's agents.
+    let mut subagents = if agent == Agent::Antigravity { crate::antigravity_cli::AcpSubagents::new(&session) } else { None };
     let ended = loop {
         if stop.is_stopped() && cancelled.is_none() {
             state.stopped = true;
@@ -1593,6 +1626,15 @@ fn live_turn(
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 // Quiet now: the text held back by the throttle goes out.
                 flush_text(&mut unsent, &mut last_emit, &state, &mut on_text);
+                // agy is quiet while its subagents work: what they do shows.
+                if let Some(sub) = subagents.as_mut() {
+                    if sub.look(false) {
+                        (live.tell)(sub.agents(), true);
+                        for touch in sub.take_files().into_iter().filter_map(|t| in_dir(t, &spec.dir)) {
+                            on_file(&touch);
+                        }
+                    }
+                }
                 continue;
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => break Ended::Closed,
@@ -1608,7 +1650,14 @@ fn live_turn(
                 _ => {}
             }
         }
-        (live.tell)(&mut live.tasks.agents, true);
+        match subagents.as_mut() {
+            Some(sub) => {
+                sub.look(false);
+                noted.extend(sub.take_files().into_iter().filter_map(|t| in_dir(t, &spec.dir)));
+                (live.tell)(sub.agents(), true);
+            }
+            None => (live.tell)(&mut live.tasks.agents, true),
+        }
         // An answer to Lumo: the end of the turn, or why it could not run.
         if method.is_empty() {
             if message["id"].as_u64() == Some(prompt_id) {
@@ -1630,7 +1679,27 @@ fn live_turn(
         let other_session = params["sessionId"].as_str().is_some_and(|s| s != session);
         // A request of the CLI's: a card, or an answer of Lumo's at once.
         if let Some(rid) = message.get("id").cloned() {
-            if method == "session/request_permission" && !other_session {
+            // agy's subagents ask in sessions of their own, on the chat's own
+            // server: theirs are the chat's. "cancelled" would have agy stop
+            // the subagent (`CancelCascadeInvocation`).
+            let ours = !other_session || agent == Agent::Antigravity;
+            if method == "session/request_permission" && ours && agent == Agent::Antigravity {
+                let call = merged_call(params, &state.calls);
+                crate::log::line(format!(
+                    "{}: permission asked for {:?}{}",
+                    agent.tag(),
+                    short(call["title"].as_str().unwrap_or("")),
+                    if other_session { " by a subagent" } else { "" }
+                ));
+                // Lumo's own update_plan only draws the plan on the island, as
+                // Copilot's and Cursor's are let through: allowed, no card,
+                // in Plan only too (a refusal would have agy stop).
+                if is_lumo_plan_call(&call) {
+                    write_line(&live.stdin, &json!({ "id": rid, "result": permission_answer(&params["options"], true, false) }));
+                    continue;
+                }
+            }
+            if method == "session/request_permission" && ours {
                 // The card waits with the agent's last words on screen (what it says it will run).
                 flush_text(&mut unsent, &mut last_emit, &state, &mut on_text);
                 let options = params["options"].clone();
@@ -1718,7 +1787,21 @@ fn live_turn(
                 _ => None,
             };
             live.tasks.turn_ended(state.stopped, failed);
-            (live.tell)(&mut live.tasks.agents, false);
+            match subagents.as_mut() {
+                Some(sub) => {
+                    let (end, error) = match (state.stopped, failed) {
+                        (true, _) => (AgentState::Stopped, ""),
+                        (false, Some(error)) => (AgentState::Failed, error),
+                        (false, None) => (AgentState::Done, ""),
+                    };
+                    sub.turn_ended(end, error);
+                    for touch in sub.take_files().into_iter().filter_map(|t| in_dir(t, &spec.dir)) {
+                        on_file(&touch);
+                    }
+                    (live.tell)(sub.agents(), false);
+                }
+                None => (live.tell)(&mut live.tasks.agents, false),
+            }
             live.used = Instant::now();
             let old = lives(|all| all.insert(spec.chat_id.clone(), live));
             drop(old);
@@ -1729,11 +1812,27 @@ fn live_turn(
         // user asked for it: its tasks stopped, not failed.
         Ended::Stopped | Ended::Closed if state.stopped => {
             live.tasks.turn_ended(true, None);
-            (live.tell)(&mut live.tasks.agents, false);
+            match subagents.as_mut() {
+                Some(sub) => {
+                    sub.turn_ended(AgentState::Stopped, "");
+                    (live.tell)(sub.agents(), false);
+                }
+                None => (live.tell)(&mut live.tasks.agents, false),
+            }
             Ok((state, session))
         }
-        Ended::Stopped => Err(tf("{agent} took too long to answer.", &[("agent", agent.name())])),
-        Ended::Closed => Err(live.ended()),
+        Ended::Stopped | Ended::Closed => {
+            let error = match ended {
+                Ended::Stopped => tf("{agent} took too long to answer.", &[("agent", agent.name())]),
+                _ => live.ended(),
+            };
+            // Its subagents ended with it.
+            if let Some(sub) = subagents.as_mut() {
+                sub.turn_ended(AgentState::Failed, &error);
+                (live.tell)(sub.agents(), false);
+            }
+            Err(error)
+        }
     }
 }
 
@@ -2409,6 +2508,25 @@ mod tests {
         assert_eq!(rpc_error(Agent::Cursor, &json!({ "code": -32000, "message": "Authentication required" })), Agent::Cursor.not_signed_in());
         assert_eq!(acp_error(Agent::Copilot, "401 Unauthorized"), Agent::Copilot.not_signed_in());
         assert!(acp_error(Agent::Copilot, "rate limited").contains("rate limited"));
+    }
+
+    #[test]
+    fn only_lumos_own_update_plan_goes_through_without_a_card() {
+        // As agy's call_mcp_tool names it in its transcript.
+        let mcp = |server: &str, tool: &str| json!({ "toolCallId": "c1", "title": "call_mcp_tool", "kind": "other", "rawInput": { "ServerName": server, "ToolName": tool, "Arguments": { "plan": [] } } });
+        assert!(is_lumo_plan_call(&mcp("lumo", "update_plan")));
+        assert!(!is_lumo_plan_call(&mcp("lumo", "send_email")));
+        assert!(!is_lumo_plan_call(&mcp("lumo_tools", "update_plan")));
+        assert!(!is_lumo_plan_call(&mcp("mine", "update_plan")));
+        // Its input as JSON text.
+        assert!(is_lumo_plan_call(&json!({ "rawInput": r#"{"ServerName":"lumo","ToolName":"update_plan"}"# })));
+        // By its title alone: one name, nothing around it.
+        assert!(is_lumo_plan_call(&json!({ "title": "lumo/update_plan" })));
+        assert!(is_lumo_plan_call(&json!({ "title": "mcp(lumo/update_plan)" })));
+        assert!(!is_lumo_plan_call(&json!({ "title": "echo lumo/update_plan" })));
+        // Never a command, whatever it says.
+        assert!(!is_lumo_plan_call(&json!({ "title": "lumo/update_plan", "kind": "execute" })));
+        assert!(!is_lumo_plan_call(&json!({ "kind": "edit", "rawInput": { "ServerName": "lumo", "ToolName": "update_plan" } })));
     }
 
     #[test]
