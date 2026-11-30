@@ -87,11 +87,6 @@ tokio::task_local! {
 /// mistake in the page can never allow a Claude Code or Codex request.
 static AUTO_ALLOWABLE: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 
-/// A request of the island chat's own Antigravity CLI run.
-fn is_island_agy(payload: &Value) -> bool {
-    payload.get("lumo_island") == Some(&json!(true)) && payload.get("lumo_agent").and_then(Value::as_str) == Some("antigravity")
-}
-
 fn with_auto_allowable<T>(f: impl FnOnce(&mut HashSet<String>) -> T) -> T {
     f(AUTO_ALLOWABLE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashSet::new))
 }
@@ -363,7 +358,8 @@ async fn handle(app: AppHandle, mut pipe: impl Relay) {
     if crate::session_rules::can_remember(&id) {
         payload["lumo_session_allow"] = json!(true);
     }
-    let island_agy = is_island_agy(&payload);
+    let island_agy = payload.get("lumo_island") == Some(&json!(true))
+        && payload.get("lumo_agent").and_then(Value::as_str) == Some("antigravity");
     if island_agy {
         with_auto_allowable(|set| set.insert(id.clone()));
     }
@@ -587,13 +583,6 @@ pub async fn ask(app: &AppHandle, payload: Value) -> Option<String> {
 pub async fn ask_keeping(app: &AppHandle, mut payload: Value) -> Option<String> {
     let (id, mut rx) = pending_request(app);
     payload["request_id"] = json!(id);
-    // A request the chat's Antigravity CLI asked over ACP (acp_chat.rs card):
-    // in that chat's Auto the island allows it by itself (`auto_allow`), as it
-    // does the relay's. Without this the island's allow was refused, no card
-    // went up, and a second later the request was denied unseen.
-    if is_island_agy(&payload) && payload.get("lumo_acp") == Some(&json!(true)) {
-        with_auto_allowable(|set| set.insert(id.clone()));
-    }
     let mail = payload.get("lumo_mail_send").is_some_and(Value::is_object);
     let wait = if mail { MAIL_CARD_TIMEOUT } else { DECISION_TIMEOUT };
     if mail {
@@ -620,7 +609,6 @@ pub async fn ask_keeping(app: &AppHandle, mut payload: Value) -> Option<String> 
             crate::chat_agents::signal_waiting(app, &chat, None);
             app.state::<Pending>().0.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
             with_mail_cards(|set| set.remove(&id));
-            with_auto_allowable(|set| set.remove(&id));
             // Nobody answers it any more: it leaves the island.
             if !answered {
                 let _ = app.emit_to(WINDOW_LABEL, "hook-settled", id.clone());
@@ -801,8 +789,8 @@ pub fn answer_mail(app: &AppHandle, request_id: &str, revised: Value) {
     send(app, request_id, Reply::Decision(json!({ "revised": revised }).to_string()), false);
 }
 
-/// Auto in the island chat's Antigravity CLI run allows what agy asks, through
-/// the relay or over ACP. Refused for any other request: those always wait for a click.
+/// Auto in the island chat's Antigravity CLI run allows a command that only
+/// looks. Refused for any other request: those always wait for a click.
 pub fn auto_allow(app: &AppHandle, request_id: &str) {
     if !with_auto_allowable(|set| set.contains(request_id)) {
         log::line(format!("auto-allow refused id={request_id}: not the island chat's Antigravity CLI run"));
@@ -826,16 +814,6 @@ mod tests {
     use super::*;
 
     impl Relay for tokio::io::DuplexStream {}
-
-    /// Only the island chat's own agy run is ever allowed by Auto: never a
-    /// terminal's agy, never another agent's request.
-    #[test]
-    fn only_the_island_chats_agy_can_be_allowed_by_auto() {
-        assert!(is_island_agy(&json!({ "lumo_island": true, "lumo_agent": "antigravity", "lumo_acp": true })));
-        assert!(!is_island_agy(&json!({ "lumo_agent": "antigravity" })), "agy in a terminal");
-        assert!(!is_island_agy(&json!({ "lumo_island": true, "lumo_agent": "cursor", "lumo_acp": true })), "another CLI over ACP");
-        assert!(!is_island_agy(&json!({ "lumo_island": true })), "Claude Code in the chat");
-    }
 
     /// A card an API or local model's agent raises names it; the chat's own,
     /// one that names an agent already, and a terminal's do not change.

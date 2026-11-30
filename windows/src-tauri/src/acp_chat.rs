@@ -759,7 +759,8 @@ fn card(agent: Agent, params: &Value, cwd: &Path, calls: &HashMap<String, Value>
         "hook_event_name": "PermissionRequest",
         "lumo_island": true,
         "lumo_agent": agent.tag(),
-        // Asked over ACP (pipe.rs ask_keeping): in a chat of agy's on Auto, the island allows it by itself.
+        // Asked over ACP: only a click answers it, whatever the chat's mode
+        // (the island's Auto allows on its own only what the relay asks, pipe.rs).
         "lumo_acp": true,
         "session_id": params["sessionId"],
         "cwd": cwd.to_string_lossy(),
@@ -2196,7 +2197,7 @@ mod tests {
         assert_eq!(c["hook_event_name"], "PermissionRequest");
         assert_eq!(c["lumo_island"], true);
         assert_eq!(c["lumo_agent"], "copilot");
-        assert_eq!(c["lumo_acp"], true);
+        assert_eq!(c["lumo_acp"], true, "the island's Auto never answers it by itself");
         assert_eq!(c["tool_name"], "Bash");
         assert_eq!(c["tool_input"]["command"], "npm test");
         assert_eq!(c["session_id"], "s1");
