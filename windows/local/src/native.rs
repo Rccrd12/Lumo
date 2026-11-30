@@ -37,6 +37,29 @@ pub fn calls_in_text(text: &str, names: &[String]) -> Option<(Vec<Value>, String
     (!calls.is_empty()).then(|| (calls, rest.trim().to_string()))
 }
 
+/// An answer cut at the length limit while it wrote a call as text (Maya's
+/// `{"name":"workspace_run","args":{"command":"python -c \"…` with no room
+/// left): the text before it, the half call left out. The text as it was
+/// when it doesn't end in one of `names`' calls.
+pub fn without_cut_call(text: &str, names: &[String]) -> String {
+    let starts = |i: usize| {
+        let tail = text[i..].trim_start_matches(['{', ' ', '\n']);
+        let tail = tail.strip_prefix("\"name\"").map(|t| t.trim_start().trim_start_matches(':').trim_start());
+        tail.is_some_and(|t| names.iter().any(|n| t.starts_with(&format!("\"{n}\""))))
+    };
+    // An opened tag never closed, else the last bare `{"name": "<tool>"`.
+    let open_tag = [(OPEN, CLOSE), (GEMMA_OPEN, GEMMA_CLOSE)]
+        .iter()
+        .filter_map(|(o, c)| text.rfind(o).filter(|&i| !text[i..].contains(c)))
+        .max();
+    let last = open_tag.or_else(|| text.match_indices('{').map(|(i, _)| i).filter(|&i| starts(i)).last());
+    match last {
+        // A whole one would have been made a call: what is left is cut.
+        Some(i) if calls_in_text(&text[i..], names).is_none() => text[..i].trim_end().to_string(),
+        _ => text.to_string(),
+    }
+}
+
 /// The next call written at or after `from`: where it starts and ends, and
 /// its name and input when they could be read.
 fn next_call(text: &str, from: usize) -> Option<(usize, usize, Option<Named>)> {
@@ -193,6 +216,18 @@ mod tests {
         assert_eq!((calls.len(), rest.as_str()), (1, "Lo rileggo."));
         let (calls, _) = calls_in_text("<|tool_call>call:set_timer{seconds:180,label:<|\"|>Pasta<|\"|>,repeat:false}<tool_call|>", &names()).unwrap();
         assert_eq!(calls[0]["arguments"], json!({ "seconds": 180, "label": "Pasta", "repeat": false }).to_string());
+    }
+
+    #[test]
+    fn a_call_cut_at_the_length_limit_leaves_the_answer() {
+        // Maya's own words, cut while the call was written: the words before it stay.
+        let cut = "Conto le righe.\n\n{\"name\":\"workspace_read\",\"args\":{\"path\":\"Fisica2.";
+        assert_eq!(without_cut_call(cut, &names()), "Conto le righe.");
+        assert_eq!(without_cut_call("<tool_call>\n{\"name\": \"set_timer\", \"argu", &names()), "");
+        // A tool not offered, or plain braces: as they were.
+        let other = "Vedi {\"name\":\"nessuno\",\"args\":{";
+        assert_eq!(without_cut_call(other, &names()), other);
+        assert_eq!(without_cut_call("La formula {x + y} è", &names()), "La formula {x + y} è");
     }
 
     #[test]

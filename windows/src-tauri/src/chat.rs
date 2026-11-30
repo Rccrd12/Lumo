@@ -462,6 +462,17 @@ impl Chat {
         compacted(turns, &c.compact).iter().map(|t| t.to_string().len()).sum()
     }
 
+    /// How long the history sent to the model is now, and would be with the
+    /// first `upto` turns summed up as `summary` (characters). What goes is
+    /// what is measured: a local model's turns as they went, a dropped file's
+    /// text in its question, not the plain text `to_compact` sums up.
+    pub fn chars_if_compacted(&self, upto: usize, summary: &str) -> (usize, usize) {
+        let c = self.inner.lock().unwrap();
+        let turns = if c.owner.is_some() { &c.native } else { &c.plain };
+        let len = |v: Vec<Value>| v.iter().map(|t| t.to_string().len()).sum::<usize>();
+        (len(compacted(turns, &c.compact)), len(compacted(turns, &Some((upto, summary.to_string())))))
+    }
+
     /// The summary of the first `upto` turns goes to the model in their place.
     #[cfg(test)]
     pub fn set_compact(&self, upto: usize, summary: String) {
@@ -1570,13 +1581,25 @@ pub async fn compact(chat: &Chat, settings: &Settings) -> Result<Option<Compacte
     } else {
         return Err(format!("Unknown chat provider: {provider}"));
     };
-    let summary = summary.trim().to_string();
+    let mut summary = summary.trim().to_string();
     if summary.is_empty() {
         return Err(crate::i18n::t("The model gave no summary. Try again."));
     }
-    // A short chat (its long part a picture or a file, sent with its own
-    // question only): a summary as long as the turns would only add to it.
-    if summary.len() >= text.len() {
+    // The files dropped in the chat go out with the turns that carried their
+    // text: where they are, for the model to read them again with its tools.
+    let files = chat.files();
+    if !files.is_empty() {
+        summary.push_str("\n\nFiles attached earlier (their text is not in this summary; read them again if needed):");
+        for (name, path) in &files {
+            summary.push_str(&format!("\n- {name}: {path}"));
+        }
+    }
+    // Measured on what goes to the model, not on the text summed up: a
+    // dropped file's text rides in its question (a local model's history
+    // keeps it), and only the turns replaced take it out. A chat whose
+    // summary would not make it shorter is left as it is.
+    let (before, after) = chat.chars_if_compacted(upto, &summary);
+    if after >= before {
         return Err(crate::i18n::t("The chat is already short: its summary would take more room than the messages it replaces."));
     }
     let before = chat.history_chars();
@@ -1965,6 +1988,27 @@ mod tests {
         assert!(chat.begin("ollama").history[0]["content"].as_str().unwrap().contains('S'));
         chat.restore(vec![("user".into(), "a".into())], None, None, Some((4, "S".into())));
         assert_eq!(chat.begin("ollama").history[0]["content"], "a");
+    }
+
+    #[test]
+    fn a_dropped_file_s_text_counts_when_a_local_chat_is_compacted() {
+        // A local model's question went with a long file's text; its plain
+        // record says only the file's name.
+        let chat = Chat::default();
+        let t = chat.begin("maya");
+        let file = "x".repeat(300_000);
+        chat.commit(&t, json!({ "role": "user", "content": format!("File: Fisica2.tex\nFile contents:\n{file}\n\nChe ne pensi?") }), json!({ "role": "assistant", "content": "Bello." }), "File: Fisica2.tex\n\nChe ne pensi?", "Bello.");
+        let (upto, text) = chat.to_compact().unwrap();
+        // The text summed up is short; what goes to the model is not.
+        let summary = "The user asked about Fisica2.tex; the assistant liked it, and more words than the turns summed up had.".repeat(3);
+        assert!(summary.len() > text.len());
+        let (before, after) = chat.chars_if_compacted(upto, &summary);
+        assert!(before > 300_000 && after < 1_000, "{before} {after}");
+        // Compacted, the file's text no longer goes with the next question.
+        let epoch = chat.epoch();
+        assert!(chat.set_compact_since(epoch, upto, summary));
+        let next = chat.begin("maya");
+        assert!(next.history.iter().all(|m| m.to_string().len() < 1_000), "{:?}", next.history);
     }
 
     #[test]
