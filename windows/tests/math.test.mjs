@@ -104,6 +104,21 @@ test("vectors written with the notes' own macros keep their arrow", () => {
   assert.equal(mathText("\\operatorname*{argmax}_x f"), "argmaxxf");
 });
 
+test("an accent over a slanted letter sits over its top, as in TeX", () => {
+  // The WebView centres the mark on the letter's box: \bar{A}'s bar sat over A's left leg.
+  const shift = (tex) => renderMath(tex).find("mover")[0].children[1].getAttribute("style");
+  assert.equal(shift("\\bar{A} = A \\cup \\partial A"), "transform: translateX(0.175em)");
+  assert.equal(shift("\\hat{\\theta}"), "transform: translateX(0.076em)");
+  assert.equal(shift("\\bar{\\mathit{A}}"), "transform: translateX(0.175em)");
+  // Both marks of \hat{\bar{x}} over the letter's top; \vec's smaller arrow by its own em.
+  assert.equal(shift("\\hat{\\bar{x}}"), "transform: translateX(0.043em)");
+  assert.equal(shift("\\vec{v}"), "transform: translateX(0.072em)");
+  // Upright letters, several letters and wide accents: in the middle.
+  for (const t of ["\\bar{\\mathrm{A}}", "\\bar{\\Omega}", "\\bar{AB}", "\\bar{1}", "\\widehat{A}", "\\mathbf{\\bar{A}}"]) {
+    assert.equal(shift(t), null, t);
+  }
+});
+
 test("\\left and \\right make one pair of brackets as tall as what they hold", () => {
   const a = renderMath("A=\\left( \\begin{matrix} a_{11} & a_{12} & a_{13} \\\\ a_{21} & a_{22} & a_{23} \\\\ a_{31} & a_{32} & a_{33} \\end{matrix} \\right)", true);
   assert.equal(a.textContent, "A=(a11a12a13a21a22a23a31a32a33)");
