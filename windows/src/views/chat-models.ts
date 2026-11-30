@@ -503,7 +503,7 @@ export function buildPicker(onChange: () => void, openSettings: () => void, onPi
     if (error) server.append(h("span", { class: "picker-server-error", text: error, title: error }));
     const starting = s.state === "starting";
     const on = s.state === "on";
-    const seconds = starting && s.seconds >= 2 ? ` ${t(ACTIVITY_STRINGS.seconds, { seconds: s.seconds })}` : "";
+    const seconds = starting && s.seconds >= 2 ? ` ${t(MAYA_SERVER_STRINGS.seconds, { seconds: s.seconds })}` : "";
     const b = h(
       "button",
       { class: on ? "picker-server-btn" : "picker-server-btn start", style: `--accent:${providerDef("maya").accent}` },

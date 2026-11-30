@@ -155,6 +155,7 @@ export const MAYA_SERVER_STRINGS = {
   start: N_("Start Maya"),
   stop: N_("Stop Maya"),
   starting: N_("Starting Maya…"),
+  seconds: N_("{seconds} s"),
 };
 const LOAD_RING = "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17z";
 export const LOAD_MINUS = `${LOAD_RING}M8.5 12h7`;
