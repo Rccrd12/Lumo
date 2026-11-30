@@ -3892,13 +3892,6 @@ fn last_step_answers(tail: &[u8]) -> bool {
     v["type"] == "PLANNER_RESPONSE" && v["status"] == "DONE" && v["tool_calls"].as_array().is_none_or(|c| c.is_empty())
 }
 
-/// Whether the last step of a transcript's `tail` is one cut short by a cancel.
-fn last_step_cancelled(tail: &[u8]) -> bool {
-    let Some(line) = tail.split(|b| *b == b'\n').rev().find(|l| !l.iter().all(u8::is_ascii_whitespace)) else { return false };
-    let Ok(v) = serde_json::from_slice::<Value>(line) else { return false };
-    v["status"] == "ERROR" && v["error"].as_str().is_some_and(|e| e.to_ascii_lowercase().contains("cancel"))
-}
-
 /// The last TRANSCRIPT_CHUNK bytes of the file at `path` (nothing when it can't be read).
 fn tail_of(path: &Path) -> Vec<u8> {
     use std::io::{Seek, SeekFrom};
@@ -4049,12 +4042,9 @@ impl AcpSubagents {
             .collect()
     }
 
-    /// Whether row `row`'s last step is one agy cut short (`session/cancel`):
-    /// its model's request "canceled", or agy ended it.
-    pub(crate) fn cut_short(&self, row: &str) -> bool {
-        let Some(brain) = &self.inner.brain else { return false };
-        let Some(conversation) = self.inner.spawns.iter().find(|s| s.row == row).and_then(|s| s.conversation.as_deref()) else { return false };
-        last_step_cancelled(&tail_of(&child_log(brain, conversation)))
+    /// Row `row` was stopped (its Stop: agy cancels its session, and those it started with it).
+    pub(crate) fn stopped(&mut self, row: &str) {
+        self.inner.stopped(row);
     }
 
     /// The turn ended (`state`: as it did, with `error`): what they did last,
@@ -4064,6 +4054,8 @@ impl AcpSubagents {
         if self.inner.agents.open() > 0 {
             self.inner.agents.end_open(state, error);
         }
+        // Ended: nothing to stop or ask any more.
+        self.offer();
     }
 
     pub(crate) fn agents(&mut self) -> &mut Agents {
@@ -6623,21 +6615,25 @@ claude-sonnet-5-5-medium       Claude Sonnet 5.5 (Medium)
             let open = !r.state.is_final();
             assert_eq!((r.can_stop, r.can_ask, r.ask_direct), (open, open, open), "{}", r.title);
         }
+        // Stop on one: stopped, nothing more offered on it.
         let count_row = rows.iter().find(|r| r.title == "Contatore file").unwrap().id.clone();
-        assert!(!sub.cut_short(&count_row));
+        sub.stopped(&count_row);
+        sub.controls(true, true);
+        let stopped = sub.agents().get(&count_row).cloned().unwrap();
+        assert_eq!(stopped.state, AgentState::Stopped);
+        assert!(!stopped.can_stop && !stopped.can_ask && !stopped.ask_direct);
         // agy refused Ask: none offers it any more.
         sub.controls(true, false);
         let agents = sub.agents();
         assert!(agents.ids().filter_map(|id| agents.get(&id)).all(|r| !r.can_ask && !r.ask_direct));
-        // One answers: done; the turn ends, the other with it.
-        append(&md, &[json!({ "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "content": "README: tre righe." }).to_string()]);
-        sub.look(true);
+        // The turn ends: the one still at work with it, as it ended; nothing offered any more.
         assert_eq!(sub.agents().open(), 1);
+        sub.controls(true, true);
         sub.turn_ended(AgentState::Done, "");
         assert_eq!(sub.agents().open(), 0);
-        // Stop cut a step short: its transcript says so.
-        append(&count, &[json!({ "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "ERROR", "error": "request failed: context canceled by user" }).to_string()]);
-        assert!(sub.cut_short(&count_row));
+        let agents = sub.agents();
+        assert!(agents.ids().filter_map(|id| agents.get(&id)).all(|r| !r.can_stop && !r.can_ask && !r.ask_direct));
+        assert_eq!(agents.get(&count_row).unwrap().state, AgentState::Stopped, "stopped stays stopped");
         // A session id that is not a plain one is no folder of agy's.
         assert!(AcpSubagents::in_brain(brain.clone(), "../x").is_none());
         let _ = std::fs::remove_dir_all(brain.parent().unwrap().parent().unwrap().parent().unwrap());

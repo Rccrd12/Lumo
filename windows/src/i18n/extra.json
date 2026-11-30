@@ -25311,18 +25311,6 @@
    "id": "Agen ini tidak bisa dikirimi pesan sendiri.",
    "it": "A questo agente non si può scrivere da solo."
   },
-  "Antigravity CLI doesn't let Lumo stop one agent alone.": {
-   "zh-Hans": "Antigravity CLI 不允许 Lumo 单独停止一个智能体。",
-   "hi": "Antigravity CLI, Lumo को किसी एक एजेंट को अलग से रोकने नहीं देता।",
-   "es": "Antigravity CLI no deja que Lumo detenga un solo agente.",
-   "ar": "لا يسمح Antigravity CLI لـ Lumo بإيقاف وكيل واحد وحده.",
-   "fr": "Antigravity CLI ne laisse pas Lumo arrêter un agent seul.",
-   "bn": "Antigravity CLI, Lumo-কে আলাদাভাবে একটি এজেন্ট থামাতে দেয় না।",
-   "pt-BR": "O Antigravity CLI não deixa o Lumo parar um agente sozinho.",
-   "ru": "Antigravity CLI не даёт Lumo остановить один агент отдельно.",
-   "id": "Antigravity CLI tidak mengizinkan Lumo menghentikan satu agen saja.",
-   "it": "Antigravity CLI non lascia che Lumo fermi un solo agente."
-  },
   "Antigravity CLI doesn't let Lumo write to one agent alone.": {
    "zh-Hans": "Antigravity CLI 不允许 Lumo 单独给一个智能体发消息。",
    "hi": "Antigravity CLI, Lumo को किसी एक एजेंट को अलग से लिखने नहीं देता।",

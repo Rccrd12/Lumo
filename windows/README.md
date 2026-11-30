@@ -1068,9 +1068,12 @@ talks to agy now, and only that way:
   background, what it writes when they wake it joining the chat. Your next
   message goes to agy at once; if agy refuses a message while its turn is
   open, it waits and goes when they are done. A row's **Stop** is ACP's own
-  cancel for that subagent's session, its **Ask** sends that subagent your
-  text as you typed it, nothing of Lumo's: if agy ignores the Stop or refuses
-  the message, the rows stop offering it. A subagent asks in a
+  cancel for that subagent's session (agy stops it and the ones it started;
+  agy can wake it again later), its **Ask** on a subagent at work sends it
+  your text as you typed it, nothing of Lumo's: if agy refuses the message,
+  the rows stop offering Ask. A subagent's call of Lumo's `update_plan` goes
+  through without a card too, as long as no other MCP server agy knows has a
+  tool of that name. A subagent asks in a
   session of its own: its request is a card like the chat's, never a refusal
   (agy stops a subagent whose request is cancelled). Lumo's own `update_plan`,
   which only draws a plan on the island, goes through without a card, for the

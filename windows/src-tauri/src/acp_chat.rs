@@ -47,7 +47,7 @@
 // Lumo keeps its own entries in, agy from the `.agents/mcp_config.json` there
 // (computer.rs agy_workspace), with Lumo's computer use.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -783,7 +783,15 @@ fn merged_call(params: &Value, calls: &HashMap<String, Value>) -> Value {
 /// server and tool its input names, else by its title ("lumo/update_plan",
 /// "mcp_lumo_update_plan"…). Never a command, a change to files or a page.
 fn is_lumo_plan_call(call: &Value) -> bool {
-    if matches!(call["kind"].as_str(), Some("execute" | "edit" | "delete" | "move" | "read" | "fetch" | "search")) {
+    is_lumo_plan_call_with(call, || servers_with_tool("update_plan"))
+}
+
+/// `is_lumo_plan_call`, `holders` naming the MCP servers that have a tool
+/// called update_plan. agy asks for a subagent's MCP call as one to "execute",
+/// titled "MCP Tool update_plan" with no server: Lumo's only when no other
+/// server has such a tool.
+fn is_lumo_plan_call_with(call: &Value, holders: impl FnOnce() -> Vec<String>) -> bool {
+    if matches!(call["kind"].as_str(), Some("edit" | "delete" | "move" | "read" | "fetch" | "search")) {
         return false;
     }
     let input = match &call["rawInput"] {
@@ -791,6 +799,10 @@ fn is_lumo_plan_call(call: &Value) -> bool {
         v => v.clone(),
     };
     let field = |keys: &[&str]| keys.iter().filter_map(|k| input[*k].as_str()).map(str::trim).find(|s| !s.is_empty()).map(str::to_ascii_lowercase);
+    // Never a command, whatever its title says.
+    if field(&["command", "CommandLine", "cmd"]).is_some() {
+        return false;
+    }
     let server = field(&["ServerName", "serverName", "server_name", "server"]);
     let tool = field(&["ToolName", "toolName", "tool_name", "tool"]);
     if let (Some(server), Some(tool)) = (&server, &tool) {
@@ -798,8 +810,29 @@ fn is_lumo_plan_call(call: &Value) -> bool {
     }
     // A title only: one name, Lumo's server and the tool, nothing around them.
     let title = call["title"].as_str().unwrap_or("").trim().to_ascii_lowercase();
+    if title == "mcp tool update_plan" && server.as_deref().is_none_or(|s| s == LUMO_SERVER) {
+        return holders() == [LUMO_SERVER];
+    }
+    if call["kind"] == "execute" {
+        return false;
+    }
     let bare = title.trim_start_matches("mcp(").trim_end_matches(')');
     matches!(bare, "lumo/update_plan" | "lumo: update_plan" | "lumo:update_plan" | "lumo__update_plan" | "mcp_lumo_update_plan" | "mcp__lumo__update_plan" | "lumo.update_plan")
+}
+
+/// The MCP servers agy knows with a tool called `tool`: agy keeps a copy of
+/// each server's tools as `~/.gemini/antigravity-cli/mcp/<server>/<tool>.json`.
+fn servers_with_tool(tool: &str) -> Vec<String> {
+    let dir = platform::home_dir().join(".gemini").join("antigravity-cli").join("mcp");
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut out: Vec<String> = entries
+        .flatten()
+        .take(200)
+        .filter(|e| e.path().join(format!("{tool}.json")).is_file())
+        .map(|e| e.file_name().to_string_lossy().to_ascii_lowercase())
+        .collect();
+    out.sort();
+    out
 }
 
 /// The answer to a `session/request_permission`: the option the click stands
@@ -1569,16 +1602,15 @@ fn live_for(spec: &TurnSpec, key: &str) -> Result<Live, String> {
 // agy's subagents are conversations of its own, each an ACP session of the
 // chat's server. Stop on a row is the protocol's own cancel for that session
 // (`session/cancel`), Ask sends the user's text to it as typed
-// (`session/prompt`): only on the user's click, never words of Lumo's. Once
-// agy refuses either, the rows stop offering it (until Lumo starts again).
+// (`session/prompt`): only on the user's click, never words of Lumo's. agy
+// cancels the session and the ones it started (`kill_background_tasks`); it
+// can wake it again later. Once agy refuses a message, the rows stop
+// offering Ask (until Lumo starts again).
 
 /// The ids of what the rows send: far from a turn's own.
 static SIDE_ID: AtomicU64 = AtomicU64::new(1 << 40);
-/// agy did not let a row's Stop or Ask through: the rows offer it no more.
-static STOP_REFUSED: AtomicBool = AtomicBool::new(false);
+/// agy did not take a row's message: the rows offer Ask no more.
 static ASK_REFUSED: AtomicBool = AtomicBool::new(false);
-/// How long Stop has to show in the subagent's transcript before agy is taken to ignore it.
-const STOP_CHECK: Duration = Duration::from_secs(20);
 /// How long Ask waits for agy to refuse it; past that it went through.
 const ASK_WAIT: Duration = Duration::from_secs(3);
 
@@ -1598,8 +1630,8 @@ struct SideState {
     /// Each row at work, with its session.
     sessions: HashMap<String, String>,
     asks: HashMap<u64, Asked>,
-    /// Rows asked to stop, since when.
-    stops: HashMap<String, Instant>,
+    /// Rows asked to stop.
+    stops: HashSet<String>,
     /// Messages sent (row, call, text), and their ends (row, call, answer or why it failed), for the rows.
     sent: Vec<(String, String, String)>,
     ended: Vec<(String, String, Result<String, String>)>,
@@ -1636,16 +1668,13 @@ fn side_controls(chat_id: &str, stdin: &Writer, side: &Side) -> Option<SideContr
         chat_id,
         crate::antigravity_cli::PROVIDER,
         Box::new(move |row: &str| {
-            if STOP_REFUSED.load(Ordering::SeqCst) {
-                return Err(t("Antigravity CLI doesn't let Lumo stop one agent alone."));
-            }
             let mut s = side_of(&rows);
             let session = s.sessions.get(row).cloned().ok_or_else(|| t("This agent can't be stopped on its own."))?;
             if !write_line(&pipe, &json!({ "method": "session/cancel", "params": { "sessionId": session } })) {
                 return Err(t("Antigravity is closing and can no longer stop one agent alone."));
             }
             crate::log::line(format!("agy-acp: Stop sent to a subagent ({})", short(row)));
-            s.stops.insert(row.to_string(), Instant::now());
+            s.stops.insert(row.to_string());
             Ok(())
         }),
     );
@@ -1744,36 +1773,17 @@ fn apply_side(side: &Side, sub: &mut crate::antigravity_cli::AcpSubagents) -> bo
             changed = true;
         }
     }
-    // Stop shows in the subagent's transcript, or agy ignores it.
-    let stops: Vec<(String, Instant)> = s.stops.iter().map(|(r, at)| (r.clone(), *at)).collect();
+    // agy cancels a subagent's session at once (its log says so; its
+    // transcript keeps no trace): stopped, with those it started.
+    let stops: Vec<String> = s.stops.drain().collect();
     drop(s);
-    for (row, at) in stops {
-        let cut = sub.cut_short(&row);
-        let agents = sub.agents();
-        let open = agents.get(&row).is_some_and(|r| !r.state.is_final());
-        if !open || cut {
-            if open {
-                if let Some(r) = agents.touch(&row) {
-                    r.end(AgentState::Stopped, None);
-                    r.stopping = false;
-                }
-            }
-            side_of(side).stops.remove(&row);
-        } else if at.elapsed() > STOP_CHECK {
-            STOP_REFUSED.store(true, Ordering::SeqCst);
-            crate::log::line(format!("agy-acp: Stop on a subagent showed no effect in {}s ({})", STOP_CHECK.as_secs(), short(&row)));
-            if let Some(r) = agents.touch(&row) {
-                r.stopping = false;
-            }
-            side_of(side).stops.remove(&row);
-        } else if agents.get(&row).is_some_and(|r| !r.stopping) {
-            if let Some(r) = agents.touch(&row) {
-                r.stopping = true;
-            }
+    for row in stops {
+        if sub.agents().get(&row).is_some_and(|r| !r.state.is_final()) {
+            sub.stopped(&row);
+            changed = true;
         }
-        changed = true;
     }
-    changed | sub.controls(!STOP_REFUSED.load(Ordering::SeqCst), !ASK_REFUSED.load(Ordering::SeqCst))
+    changed | sub.controls(true, !ASK_REFUSED.load(Ordering::SeqCst))
 }
 
 // ── agy goes on with its subagents ────────────────────────────────────────────
@@ -3112,6 +3122,16 @@ mod tests {
         // Never a command, whatever it says.
         assert!(!is_lumo_plan_call(&json!({ "title": "lumo/update_plan", "kind": "execute" })));
         assert!(!is_lumo_plan_call(&json!({ "kind": "edit", "rawInput": { "ServerName": "lumo", "ToolName": "update_plan" } })));
+        assert!(!is_lumo_plan_call(&json!({ "kind": "execute", "title": "MCP Tool update_plan", "rawInput": { "CommandLine": "rm -rf x" } })));
+        // A subagent's, as agy asks for it: "execute", its title only. Lumo's
+        // when only Lumo's server has an update_plan, else a card.
+        let subagent = json!({ "kind": "execute", "title": "MCP Tool update_plan" });
+        assert!(is_lumo_plan_call_with(&subagent, || vec!["lumo".into()]));
+        assert!(!is_lumo_plan_call_with(&subagent, || vec!["lumo".into(), "planner".into()]));
+        assert!(!is_lumo_plan_call_with(&subagent, Vec::new));
+        assert!(is_lumo_plan_call_with(&json!({ "kind": "execute", "title": "MCP Tool update_plan", "rawInput": { "ServerName": "lumo", "ToolName": "update_plan" } }), Vec::new));
+        assert!(!is_lumo_plan_call_with(&json!({ "kind": "execute", "title": "MCP Tool update_plan", "rawInput": { "ServerName": "planner", "ToolName": "update_plan" } }), || vec!["lumo".into()]));
+        assert!(!is_lumo_plan_call_with(&json!({ "kind": "execute", "title": "MCP Tool send_email" }), || vec!["lumo".into()]));
     }
 
     #[test]
