@@ -16976,30 +16976,6 @@
    "id": "Membaca pesanmu: {read} dari {of} token",
    "it": "Legge il messaggio: {read} di {of} token"
   },
-  "Rises as it writes": {
-   "zh-Hans": "随写作增加",
-   "hi": "लिखते समय बढ़ता है",
-   "es": "Sube mientras escribe",
-   "ar": "يرتفع أثناء الكتابة",
-   "fr": "Monte pendant qu'il écrit",
-   "bn": "লেখার সঙ্গে সঙ্গে বাড়ে",
-   "pt-BR": "Sobe enquanto escreve",
-   "ru": "Растёт, пока пишет",
-   "id": "Naik selagi menulis",
-   "it": "Sale mentre scrive"
-  },
-  "the exact count when the answer ends": {
-   "zh-Hans": "回答结束时显示准确数字",
-   "hi": "जवाब खत्म होने पर सटीक संख्या",
-   "es": "la cifra exacta al terminar la respuesta",
-   "ar": "العدد الدقيق عند انتهاء الإجابة",
-   "fr": "le chiffre exact à la fin de la réponse",
-   "bn": "উত্তর শেষে সঠিক সংখ্যা",
-   "pt-BR": "o número exato no fim da resposta",
-   "ru": "точное число в конце ответа",
-   "id": "angka pastinya saat jawaban selesai",
-   "it": "il numero esatto a fine risposta"
-  },
   "Live": {
    "zh-Hans": "实时",
    "hi": "लाइव",
