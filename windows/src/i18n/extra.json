@@ -26143,6 +26143,30 @@
    "ru": "{read} из {total} токенов",
    "id": "{read} dari {total} token",
    "it": "{read} di {total} token"
+  },
+  "Start Maya": {
+   "zh-Hans": "启动 Maya",
+   "hi": "Maya शुरू करें",
+   "es": "Iniciar Maya",
+   "ar": "تشغيل Maya",
+   "fr": "Démarrer Maya",
+   "bn": "Maya চালু করুন",
+   "pt-BR": "Iniciar o Maya",
+   "ru": "Запустить Maya",
+   "id": "Jalankan Maya",
+   "it": "Avvia Maya"
+  },
+  "Stop Maya": {
+   "zh-Hans": "停止 Maya",
+   "hi": "Maya बंद करें",
+   "es": "Detener Maya",
+   "ar": "إيقاف Maya",
+   "fr": "Arrêter Maya",
+   "bn": "Maya বন্ধ করুন",
+   "pt-BR": "Parar o Maya",
+   "ru": "Остановить Maya",
+   "id": "Hentikan Maya",
+   "it": "Spegni Maya"
   }
  }
 }
