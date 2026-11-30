@@ -711,6 +711,8 @@ const BRACKETS = new Set([..."()[]{}|‖⟨⟩⌊⌋⌈⌉⟦⟧⟮⟯⌜⌝⌞�
 /** Symbols that are things, not operations, though they sit among the operators in Unicode. */
 const ORDINARY = new Set([..."∂∇∞∅∠∡∢∟∴∵⊤⊥△▽◊□■★"]);
 /** Letters set upright, as TeX does: capital Greek and the letter-like symbols. */
+/** Greek small letters: they lean like Latin ones. */
+const GREEK_SMALL = /^[α-ωϑϕϖϰϱϵϝ]$/u;
 const UPRIGHT_LETTERS = /^[ΓΔΘΛΞΠΣΥΦΨΩ∇ℏℓ℘ℜℑℵℶℷℸð℧Ⅎ⅁]$/u;
 /** The widths of the spaces: \, \: \; \quad, \qquad, ~ and \enspace. */
 const SPACE_WIDTHS: Record<string, number> = { " ": 0.1667, " ": 0.2222, " ": 0.2778, " ": 0.5, " ": 1, " ": 0.3333 };
@@ -801,7 +803,7 @@ function symbol(v: string, upright: boolean | undefined): Element {
   }
   if (chars.length === 1) {
     // Greek small letters lean like Latin ones; capitals and ℝ, ℏ… stand.
-    if (/^[α-ωϑϕϖϰϱϵϝ]$/u.test(v) && !letterStyle) return m("mi", {}, v);
+    if (GREEK_SMALL.test(v) && !letterStyle) return m("mi", {}, v);
     if (letterStyle === "bold" || letterStyle === "boldit") return m("mi", { mathvariant: "normal", class: "mx-bold" }, v);
     if (UPRIGHT_LETTERS.test(v) || upright) return m("mi", { mathvariant: "normal" }, v);
     return m("mi", {}, v);
@@ -831,14 +833,62 @@ function isBigOperator(node: Node | null): boolean {
   return false;
 }
 
+/**
+ * Where TeX puts an accent over a slanted letter: right of the middle of its
+ * box, over the top of the letter, as far as the math font's top accent
+ * attachment says (Latin Modern Math's MATH table, the face style.css loads),
+ * in thousandths of an em. The WebView centres the mark on the box, which
+ * for a slanted letter is left of its top: \bar{A}'s bar sat over A's left leg.
+ */
+const ACCENT_SKEW: Record<string, number> = {
+  A: 175, B: 40, C: 238, D: 13, E: 114, F: 154, G: 203, H: 126, I: 127, J: 210, K: 120, L: 20, M: 140,
+  N: 140, O: 114, P: 95, Q: 100, R: 18, S: 192, T: 106, U: 80, V: 122, W: 80, X: 114, Y: 108, Z: 144,
+  a: 22, b: -50, c: 100, d: 182, e: 67, f: 219, g: 78, h: -75, i: 74, j: 153, k: -48, l: 35, m: -35,
+  n: -35, o: 72, p: -6, q: 126, r: 22, s: 62, t: 44, u: 19, v: 52, w: 47, x: 43, y: 59, z: 104,
+  α: 72, β: 154, δ: 113, ε: 51, ζ: 94, η: 24, θ: 76, ι: 7, κ: 43, λ: -54, μ: 48, ν: 50,
+  ξ: 66, π: 43, ρ: 96, τ: 50, υ: 36, φ: 28, χ: 18, ψ: 144, ω: 34, ϵ: 66, ϑ: 116, ϰ: 53, ϕ: 125, ϱ: 102, ϖ: 39,
+};
+/**
+ * How much higher than the WebView TeX sets each mark, in thousandths of an
+ * em: TeX keeps the room the math font gives under it (the mark sits as high
+ * over a capital as over an x), the WebView puts it right on the letter.
+ * Measured with Latin Modern Math over A and x.
+ */
+const ACCENT_LIFT: Record<string, number> = {
+  "¯": 125, "ˆ": 65, "˜": 95, "˙": 93, "¨": 93, "´": 50, "`": 50, "ˇ": 64, "˘": 65, "˚": 62, "→": 65,
+};
+/** \vec's arrow is drawn smaller (style.css .mx-vec): its em is this much of the letter's. */
+const VEC_SCALE = 0.72;
+
+/** How far right of the middle of `node` an accent over it goes, in em: only over one slanted letter, as in TeX. */
+function accentSkew(node: Node, style: LetterStyle): number {
+  if (node.t === "group" && node.c.length === 1) return accentSkew(node.c[0], style);
+  // \hat{\bar{x}}: both marks over the letter's top.
+  if (node.t === "accent" && !node.under && !node.stretchy) return accentSkew(node.body, style);
+  if (node.t === "style") return node.style === "italic" ? accentSkew(node.body, "italic") : 0;
+  if (node.t !== "sym") return 0;
+  // As symbol() draws them: \alpha… lean though they come as upright symbols, \mathit's do not.
+  const slanted = GREEK_SMALL.test(node.v) ? !style : !node.upright && (!style || style === "italic");
+  return slanted ? (ACCENT_SKEW[node.v] ?? 0) / 1000 : 0;
+}
+
 /** The marks of the accents, as MathML draws them over a letter. */
 function accent(node: Extract<Node, { t: "accent" }>): Element {
   // \widetilde and \widecheck: the math font stretches only the hat, so
   // style.css draws these two as wide as what they cover.
   const wide = node.stretchy && !node.under ? WIDE_DRAWN[node.mark] : undefined;
   if (wide) return m("mrow", { class: wide }, draw(node.body));
-  const mark = m("mo", { stretchy: node.stretchy ? "true" : "false", class: node.mark === "→" && !node.stretchy ? "mx-vec" : "mx-accent" }, node.mark);
+  const vec = node.mark === "→" && !node.stretchy;
+  const mark = m("mo", { stretchy: node.stretchy ? "true" : "false", class: vec ? "mx-vec" : "mx-accent" }, node.mark);
   if (node.under) return m("munder", { accentunder: "true" }, draw(node.body), mark);
+  if (!node.stretchy) {
+    // In the mark's own em: \vec's arrow is smaller than the letter.
+    const em = (x: number) => `${+(x / (vec ? VEC_SCALE : 1)).toFixed(3)}em`;
+    const skew = accentSkew(node.body, letterStyle);
+    const lift = (ACCENT_LIFT[node.mark] ?? 0) / 1000;
+    const style = [lift ? `padding-bottom: ${em(lift)}` : "", skew ? `transform: translateX(${em(skew)})` : ""].filter(Boolean);
+    if (style.length) mark.setAttribute("style", style.join("; "));
+  }
   return m("mover", { accent: "true", class: node.mark === "→" ? "mx-vecover" : "" }, draw(node.body), mark);
 }
 
