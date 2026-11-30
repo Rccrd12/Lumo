@@ -54,6 +54,8 @@ export function buildPicker(onChange: () => void, openSettings: () => void, onPi
   const efforts = h("div", { class: "picker-efforts" });
   /** Maya's server, under its model: Start Maya, its seconds while it starts, Stop Maya. */
   const server = h("div", { class: "picker-server", hidden: true });
+  /** Maya as it was last seen: the button is drawn with it while Lumo is asked again. */
+  let lastMaya: MayaServer = { installed: true, state: "off", owned: false, seconds: 0, outdated: false };
   const el = h("div", { class: "picker models" }, chips, h("div", { class: "picker-rule" }), list, server, efforts);
   // Asked once ahead, so the first opening already shows the right chips.
   void Bridge.chatProviders().then((ids) => {
@@ -481,14 +483,24 @@ export function buildPicker(onChange: () => void, openSettings: () => void, onPi
     if (groups) drawEfforts();
     list.querySelector(".picker-model.on")?.scrollIntoView({ block: "nearest" });
     if (holds(p)) void drawLoaded(p, models.map((m) => m.id));
-    if (p.id === "maya") void drawServer();
+    if (p.id === "maya") {
+      // Shown at once as it was last seen (off the first time), then as Lumo says it is now.
+      paintServer(lastMaya);
+      void drawServer();
+    }
   }
 
   /** Maya as it is now, under its model. */
   async function drawServer() {
-    const ticket = request;
-    const s = await Bridge.mayaStatus().catch(() => null);
-    if (ticket === request && isOpen && s) paintServer(s);
+    const s = await Bridge.mayaStatus();
+    // No answer: the button stays as it was drawn, and the log says so.
+    if (!s) {
+      void Bridge.log("[maya] the model picker got no answer from maya_status");
+      return;
+    }
+    lastMaya = s;
+    if (s.state === "on" && !s.owned) void Bridge.log("[maya] the model picker: Maya answers but Lumo didn't start it, so no Start or Stop");
+    if (isOpen && State.settings.chatProvider === "maya") paintServer(s);
   }
 
   /**
@@ -500,6 +512,7 @@ export function buildPicker(onChange: () => void, openSettings: () => void, onPi
     clear(server);
     server.hidden = State.settings.chatProvider !== "maya" || (s.state === "on" && !s.owned);
     if (server.hidden) return;
+    lastMaya = s;
     if (error) server.append(h("span", { class: "picker-server-error", text: error, title: error }));
     const starting = s.state === "starting";
     const on = s.state === "on";
@@ -543,7 +556,8 @@ export function buildPicker(onChange: () => void, openSettings: () => void, onPi
 
   // Maya starting (from here, Settings or a first message): its seconds under its model.
   void onEvent<MayaServer>(MAYA_EVENT, (s) => {
-    if (isOpen && State.settings.chatProvider === "maya" && !server.hidden) paintServer(s);
+    lastMaya = s;
+    if (isOpen && State.settings.chatProvider === "maya") paintServer(s);
   });
 
   /** Ollama and LM Studio load and eject models; a custom server doesn't say. */

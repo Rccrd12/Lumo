@@ -925,7 +925,7 @@ async fn chat_models(app: AppHandle, shared: State<'_, Shared>, provider: String
     // picker (a chat restored when Lumo opens) started an engine that holds
     // ~23 GB of RAM and the card's memory; the first message starts it (chat.rs),
     // or Start Maya under its model (maya_start). Off with "Start and stop it by itself"
-    // off too: the row is there, its + starts it.
+    // off too: the model is there, and Start Maya under it.
     if provider == "maya" && !settings.maya_url.trim().is_empty() {
         return Ok(vec![ModelInfo { id: maya::MODEL.into(), label: maya::MODEL.into(), ..Default::default() }]);
     }
