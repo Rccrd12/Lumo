@@ -1603,9 +1603,12 @@ fn live_for(spec: &TurnSpec, key: &str) -> Result<Live, String> {
 // chat's server. Stop on a row is the protocol's own cancel for that session
 // (`session/cancel`), Ask sends the user's text to it as typed
 // (`session/prompt`): only on the user's click, never words of Lumo's. agy
-// cancels the session and the ones it started (`kill_background_tasks`); it
-// can wake it again later. Once agy refuses a message, the rows stop
-// offering Ask (until Lumo starts again).
+// takes a prompt only in a session it has open: the subagent's conversation
+// is opened first (`session/resume`, which tells it nothing), once. Its
+// answer is the first message it writes after the user's text: it goes on
+// with its work after that. agy cancels the session and the ones it started
+// (`kill_background_tasks`); it can wake it again later. Once agy refuses a
+// message, the rows stop offering Ask (until Lumo starts again).
 
 /// The ids of what the rows send: far from a turn's own.
 static SIDE_ID: AtomicU64 = AtomicU64::new(1 << 40);
@@ -1624,6 +1627,8 @@ struct Asked {
     taken: Option<mpsc::Sender<Result<(), String>>>,
     /// The user's message (its answer goes to the row), not the session's resume before it.
     talk: bool,
+    /// Its answer went to the row: what the subagent writes after it is its work.
+    answered: bool,
 }
 
 /// What the rows sent agy's subagents, and what came of it.
@@ -1634,6 +1639,8 @@ struct SideState {
     asks: HashMap<u64, Asked>,
     /// Rows asked to stop.
     stops: HashSet<String>,
+    /// The subagents' sessions agy opened for the rows (`session/resume`).
+    opened: HashSet<String>,
     /// Messages sent (row, call, text), and their ends (row, call, answer or why it failed), for the rows.
     sent: Vec<(String, String, String)>,
     ended: Vec<(String, String, Result<String, String>)>,
@@ -1694,7 +1701,7 @@ fn side_request(pipe: &Writer, side: &Side, row: &str, method: &str, mut params:
         let mut s = side_of(side);
         let session = s.sessions.get(row).cloned().ok_or_else(|| t("This agent can't be written to on its own."))?;
         params["sessionId"] = json!(session);
-        s.asks.insert(id, Asked { row: row.to_string(), session, reply: String::new(), taken: Some(tx), talk: talk.is_some() });
+        s.asks.insert(id, Asked { row: row.to_string(), session, reply: String::new(), taken: Some(tx), talk: talk.is_some(), answered: false });
         if let Some(text) = talk {
             s.sent.push((row.to_string(), format!("acp-{id}"), text.to_string()));
         }
@@ -1709,10 +1716,8 @@ fn side_request(pipe: &Writer, side: &Side, row: &str, method: &str, mut params:
     }
 }
 
-/// Ask on a row: the user's `text`, as typed, to that subagent. agy takes a
-/// prompt only in a session it has open: refused, the subagent's
-/// conversation is opened (`session/resume`, which tells nothing again) and
-/// the text sent once more. Refused again, the rows offer Ask no more.
+/// Ask on a row: the user's `text`, as typed, to that subagent, in its
+/// conversation opened first (once). Refused, the rows offer Ask no more.
 fn write_to_subagent(pipe: &Writer, side: &Side, dir: &Path, row: &str, text: &str) -> Result<(), String> {
     if ASK_REFUSED.load(Ordering::SeqCst) {
         return Err(t("Antigravity CLI doesn't let Lumo write to one agent alone."));
@@ -1721,13 +1726,19 @@ fn write_to_subagent(pipe: &Writer, side: &Side, dir: &Path, row: &str, text: &s
     if text.is_empty() {
         return Ok(());
     }
-    let prompt = json!({ "prompt": [{ "type": "text", "text": text }] });
+    let session = side_of(side).sessions.get(row).cloned().ok_or_else(|| t("This agent can't be written to on its own."))?;
+    if !side_of(side).opened.contains(&session) {
+        match side_request(pipe, side, row, "session/resume", json!({ "cwd": dir.to_string_lossy(), "mcpServers": [] }), None) {
+            Ok(()) => {
+                side_of(side).opened.insert(session);
+            }
+            // Open already, maybe: the prompt says.
+            Err(e) => crate::log::line(format!("agy-acp: a subagent's conversation not opened ({e})")),
+        }
+    }
     crate::log::line(format!("agy-acp: a message sent to a subagent ({})", short(row)));
-    let Err(first) = side_request(pipe, side, row, "session/prompt", prompt.clone(), Some(text)) else { return Ok(()) };
-    crate::log::line(format!("agy-acp: the message refused ({first}); its conversation opened, then again"));
-    let opened = side_request(pipe, side, row, "session/resume", json!({ "cwd": dir.to_string_lossy(), "mcpServers": [] }), None)
-        .and_then(|_| side_request(pipe, side, row, "session/prompt", prompt, Some(text)));
-    opened.map_err(|e| {
+    let prompt = json!({ "prompt": [{ "type": "text", "text": text }] });
+    side_request(pipe, side, row, "session/prompt", prompt, Some(text)).map_err(|e| {
         ASK_REFUSED.store(true, Ordering::SeqCst);
         crate::log::line(format!("agy-acp: a message to a subagent refused: {e}"));
         tf("Antigravity CLI didn't take the message: {error}", &[("error", &e)])
@@ -1751,7 +1762,7 @@ fn side_line(side: &Side, message: &Value) -> bool {
         if let Some(tx) = asked.taken.take() {
             let _ = tx.send(result.as_ref().map(|_| ()).map_err(String::clone));
         }
-        if asked.talk {
+        if asked.talk && !asked.answered {
             s.ended.push((asked.row, format!("acp-{id}"), result));
         }
         return true;
@@ -1763,12 +1774,23 @@ fn side_line(side: &Side, message: &Value) -> bool {
     if !s.asks.values().any(|a| a.session == session) {
         return false;
     }
-    let Some(asked) = s.asks.values_mut().find(|a| a.session == session && a.talk) else { return true };
+    let Some((&id, asked)) = s.asks.iter_mut().find(|(_, a)| a.session == session && a.talk && !a.answered) else { return true };
     let update = &message["params"]["update"];
-    if update["sessionUpdate"] == "agent_message_chunk" {
-        if let Some(text) = update["content"]["text"].as_str() {
-            asked.reply.push_str(text);
+    match update["sessionUpdate"].as_str().unwrap_or("") {
+        "agent_message_chunk" => {
+            if let Some(text) = update["content"]["text"].as_str() {
+                asked.reply.push_str(text);
+            }
         }
+        // Its thoughts, and what it echoes of the user's text, are no answer.
+        "agent_thought_chunk" | "user_message_chunk" => {}
+        // Back to its work after writing: its answer is whole, and goes to the row now.
+        _ if !asked.reply.trim().is_empty() => {
+            asked.answered = true;
+            let (row, reply) = (asked.row.clone(), asked.reply.trim().to_string());
+            s.ended.push((row, format!("acp-{id}"), Ok(reply)));
+        }
+        _ => {}
     }
     true
 }
@@ -3164,14 +3186,22 @@ mod tests {
         // Nothing sent: no line is the rows'.
         assert!(!side_line(&side, &chunk("sub-1", "ciao")));
         let (tx, taken) = mpsc::channel();
-        side_of(&side).asks.insert(1 << 40, Asked { row: "agy-row-1".into(), session: "sub-1".into(), reply: String::new(), taken: Some(tx), talk: true });
-        side_of(&side).asks.insert((1 << 40) + 1, Asked { row: "agy-row-2".into(), session: "sub-2".into(), reply: String::new(), taken: None, talk: true });
+        side_of(&side).asks.insert(1 << 40, Asked { row: "agy-row-1".into(), session: "sub-1".into(), reply: String::new(), taken: Some(tx), talk: true, answered: false });
+        side_of(&side).asks.insert((1 << 40) + 1, Asked { row: "agy-row-2".into(), session: "sub-2".into(), reply: String::new(), taken: None, talk: true, answered: false });
         // A subagent's conversation being opened before a message: its news are no turn's, its answer no row's.
-        side_of(&side).asks.insert((1 << 40) + 2, Asked { row: "agy-row-3".into(), session: "sub-3".into(), reply: String::new(), taken: None, talk: false });
+        side_of(&side).asks.insert((1 << 40) + 2, Asked { row: "agy-row-3".into(), session: "sub-3".into(), reply: String::new(), taken: None, talk: false, answered: false });
         assert!(side_line(&side, &chunk("sub-3", "old words")));
         assert!(side_line(&side, &json!({ "id": (1u64 << 40) + 2, "result": {} })));
+        let update = |session: &str, kind: &str| json!({ "method": "session/update", "params": { "sessionId": session, "update": { "sessionUpdate": kind, "toolCallId": "c1" } } });
+        // Before it writes, its thoughts and its work are no answer.
+        assert!(side_line(&side, &update("sub-1", "agent_thought_chunk")));
+        assert!(side_line(&side, &update("sub-1", "tool_call")));
         assert!(side_line(&side, &chunk("sub-1", "Fatto: ")));
         assert!(side_line(&side, &chunk("sub-1", "36/36.")));
+        // Back to its work: its answer is whole and goes to the row at once, nothing after it.
+        assert!(side_line(&side, &update("sub-1", "tool_call")));
+        assert_eq!(side_of(&side).ended.len(), 1);
+        assert!(side_line(&side, &chunk("sub-1", "Ecco il resoconto finale.")));
         // The chat's own session, a request (a permission it asks), another answer: not the rows'.
         assert!(!side_line(&side, &chunk("main", "Sto aspettando.")));
         assert!(!side_line(&side, &json!({ "id": 7, "method": "session/request_permission", "params": { "sessionId": "sub-1" } })));

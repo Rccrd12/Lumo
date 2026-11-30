@@ -185,10 +185,10 @@ function sameActivity(a: ChatActivity | undefined, b: ChatActivity | undefined):
  * (asked only then, when a function): agents started together, or between
  * two turns under the same answer, share a card; one a later answer started
  * has a card of its own under that answer, even while an earlier answer's
- * agents still work. Its talk (a message its CLI
- * sent it) joins the chat's talks. True when something changed.
+ * agents still work. Its talk (a message its CLI, or the user, sent it)
+ * joins the chat's talks, under `talkAnchor` when given. True when something changed.
  */
-export function applyAgent(store: AgentStore, ev: ChatAgentEvent, anchor: number | (() => number)): boolean {
+export function applyAgent(store: AgentStore, ev: ChatAgentEvent, anchor: number | (() => number), talkAnchor?: () => number): boolean {
   const agent = ev?.agent;
   if (!ev?.chat || !agent?.id || isDeleted(store, ev.chat)) return false;
   const c = chatAgentsOf(store, ev.chat);
@@ -200,7 +200,7 @@ export function applyAgent(store: AgentStore, ev: ChatAgentEvent, anchor: number
   const entry: AgentEntry = known ?? { row: agent, steps: [] };
   // Worked out only when needed: the chat may have to be read from Past chats.
   const at = () => (typeof anchor === "function" ? (anchor = anchor()) : anchor);
-  if (agent.talk) noteTalk(c, agent, at);
+  if (agent.talk) noteTalk(c, agent, talkAnchor ?? at);
   if (!known) {
     const anchor = at();
     // Started by one of the chat's agents: on its starter's card, wherever that is.

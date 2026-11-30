@@ -1071,9 +1071,11 @@ talks to agy now, and only that way:
   cancel for that subagent's session (agy stops it and the ones it started;
   agy can wake it again later), its **Ask** on a subagent at work sends it
   your text as you typed it, nothing of Lumo's (agy takes it only in a
-  conversation it has open: refused, Lumo opens the subagent's with
-  `session/resume` and sends it once more); if agy refuses it again, the rows
-  stop offering Ask. A subagent's call of Lumo's `update_plan` goes
+  conversation it has open: Lumo opens the subagent's first, once, with
+  `session/resume`, which tells it nothing); its answer is the first
+  message it writes after your text, shown under the chat's last answer as
+  soon as it is written, the subagent going on with its work after it. If
+  agy refuses a message, the rows stop offering Ask. A subagent's call of Lumo's `update_plan` goes
   through without a card too, as long as no other MCP server agy knows has a
   tool of that name. A subagent asks in a
   session of its own: its request is a card like the chat's, never a refusal

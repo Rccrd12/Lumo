@@ -3663,7 +3663,9 @@ pub(crate) fn own_answer(app: &AppHandle, chat_id: &str, conversation: &str, tex
         chat.add_own(PROVIDER, Some(conversation), text);
         cli = chat.cli_state();
     }
-    let _ = app.emit_to(crate::island::WINDOW_LABEL, "chat-own-answer", json!({ "chat": chat_id, "text": text, "session": conversation, "cli": cli }));
+    // The island knows the chat's session as `chat.cli_session()` gives it: with its CLI's name.
+    let session = format!("{PROVIDER}:{conversation}");
+    let _ = app.emit_to(crate::island::WINDOW_LABEL, "chat-own-answer", json!({ "chat": chat_id, "text": text, "session": session, "cli": cli }));
 }
 
 /// Whether a turn whose result came at `result_at` waited long enough for agy

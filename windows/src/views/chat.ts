@@ -3603,8 +3603,8 @@ export function buildPrompt(
     waiting: N_("waiting for your permission"),
   };
 
-  /** Which answer of `chatId` a new batch of agents goes under: the one being written, else the last. */
-  function anchorFor(chatId: string): number {
+  /** Which answer of `chatId` a new batch of agents goes under: the one being written, else the last (`talk`: a message to an agent, after the last). */
+  function anchorFor(chatId: string, talk = false): number {
     // A project member's: its answers in the project (views/orchestra.ts).
     const member = orchestra.anchorOf(chatId);
     if (member != null) return member;
@@ -3613,7 +3613,9 @@ export function buildPrompt(
     const answers = history
       ? history.filter((m) => m.role === "assistant" && !m.failed).length
       : (loadChats().find((c) => c.id === chatId)?.turns.filter((x) => x.role === "assistant").length ?? 0);
-    return run ? answers : Math.max(0, answers - 1);
+    // A message sent to an agent between two answers goes after the last one,
+    // before the next: in the order it was written.
+    return run || talk ? answers : Math.max(0, answers - 1);
   }
 
   /** The permission cards waiting for the user, from the island's own chat. */
@@ -3895,7 +3897,7 @@ export function buildPrompt(
   void onEvent<ChatAgentEvent>("chat-agent", (ev) => {
     if (!ev?.chat || !ev.agent) return;
     const before = agentStore.get(ev.chat)?.rows.get(ev.agent.id)?.row.state;
-    if (!applyAgent(agentStore, ev, () => anchorFor(ev.chat))) return;
+    if (!applyAgent(agentStore, ev, () => anchorFor(ev.chat), () => anchorFor(ev.chat, true))) return;
     drawAgents(ev.chat);
     drawIslandActivity();
     tickAgents();
