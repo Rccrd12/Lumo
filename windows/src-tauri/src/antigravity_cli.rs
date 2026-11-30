@@ -3884,6 +3884,11 @@ pub async fn models() -> Result<Vec<ModelInfo>, String> {
 
 // ── Over ACP (acp_chat.rs) ────────────────────────────────────────────────────
 
+/// Subagent `conversation`'s transcript in `brain`.
+fn child_log(brain: &Path, conversation: &str) -> PathBuf {
+    brain.join(conversation).join(".system_generated").join("logs").join("transcript.jsonl")
+}
+
 /// `path` as a `file:///` address, as agy writes its `log_uri`s.
 fn file_uri(path: &Path) -> String {
     let text = path.to_string_lossy().replace('\\', "/");
@@ -3899,8 +3904,10 @@ fn file_uri(path: &Path) -> String {
 /// followed for as long as it lasts. Read only: Lumo never writes to them.
 pub(crate) struct AcpSubagents {
     inner: Subagents,
-    /// The session's subagents of its earlier turns: none of this one's.
-    earlier: HashSet<String>,
+    /// The session's subagents of its earlier turns, with how long each one's
+    /// transcript was as this turn began: one shows once agy wakes it again
+    /// (its transcript grows), read from there.
+    earlier: HashMap<String, u64>,
     /// The ones of this turn already shown.
     shown: HashSet<String>,
     /// When it last looked.
@@ -3916,7 +3923,14 @@ impl AcpSubagents {
 
     fn in_brain(brain: PathBuf, session: &str) -> Option<AcpSubagents> {
         let main = safe_id(session)?.to_string();
-        let earlier = children_of(&brain, &main).unwrap_or_default().into_iter().map(|c| c.conversation).collect();
+        let earlier = children_of(&brain, &main)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|c| {
+                let len = std::fs::metadata(child_log(&brain, &c.conversation)).map(|m| m.len()).unwrap_or(0);
+                (c.conversation, len)
+            })
+            .collect();
         let inner = Subagents { brain: Some(brain), main: Some(main), child_files: true, ..Subagents::default() };
         Some(AcpSubagents { inner, earlier, shown: HashSet::new(), looked: None })
     }
@@ -3932,10 +3946,17 @@ impl AcpSubagents {
         let mut changed = false;
         let (Some(brain), Some(main)) = (self.inner.brain.clone(), self.inner.main.clone()) else { return false };
         for child in children_of(&brain, &main).unwrap_or_default() {
-            if self.earlier.contains(&child.conversation) || !self.shown.insert(child.conversation.clone()) {
+            if self.shown.contains(&child.conversation) {
                 continue;
             }
-            let log = brain.join(&child.conversation).join(".system_generated").join("logs").join("transcript.jsonl");
+            let log = child_log(&brain, &child.conversation);
+            // An earlier turn's: only once agy woke it again, from where it was.
+            let from = match self.earlier.get(&child.conversation) {
+                Some(&len) if std::fs::metadata(&log).map(|m| m.len()).unwrap_or(0) <= len => continue,
+                Some(&len) => len,
+                None => 0,
+            };
+            self.shown.insert(child.conversation.clone());
             let entry = json!({
                 "conversation_id": child.conversation,
                 "role": child.role.clone().unwrap_or_default(),
@@ -3944,6 +3965,13 @@ impl AcpSubagents {
             // One step each: the order agy started them in, never two on one row.
             let index = self.shown.len() as u64;
             self.inner.spawned(index, &[entry]);
+            if from > 0 {
+                if let Some(spawn) = self.inner.spawns.last_mut().filter(|s| s.conversation.as_deref() == Some(child.conversation.as_str())) {
+                    spawn.read = from;
+                    // Its first line (who started it) was read long ago: the chat's conversation did.
+                    spawn.began = true;
+                }
+            }
             changed = true;
         }
         let (more, _) = self.inner.read_transcripts();
@@ -6466,8 +6494,10 @@ claude-sonnet-5-5-medium       Claude Sonnet 5.5 (Medium)
             std::fs::write(kids.join(format!("{id}.json")), v.to_string()).unwrap();
         };
         child("old-1", "Earlier one", 1);
+        let (old, _) = transcript(&brain, "old-1");
+        append(&old, &[started_by("sess-1", "Shard 060"), json!({ "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "content": "Fatto." }).to_string()]);
         let mut sub = AcpSubagents::in_brain(brain.clone(), "sess-1").unwrap();
-        assert!(!sub.look(true), "an earlier turn's subagent is not shown");
+        assert!(!sub.look(true), "an earlier turn's subagent is not shown while agy leaves it be");
         // Two started by one call (one step), as agy wrote them.
         child("md-1", "Lettore file Markdown", 3);
         child("count-1", "Contatore file", 3);
@@ -6481,9 +6511,19 @@ claude-sonnet-5-5-medium       Claude Sonnet 5.5 (Medium)
         let mut titles: Vec<&str> = rows.iter().map(|r| r.title.as_str()).collect();
         titles.sort();
         assert_eq!(titles, ["Contatore file", "Lettore file Markdown"]);
+        // agy wakes the earlier one again (send_message): it shows, at work, read from there.
+        append(&old, &[json!({ "source": "SYSTEM", "type": "SYSTEM_MESSAGE", "status": "DONE", "content": "riprendi" }).to_string(), calls(json!([{ "name": "run_command", "args": { "CommandLine": "python build.py" } }]))]);
+        assert!(sub.look(true));
+        let agents = sub.agents();
+        let woken = agents.ids().filter_map(|id| agents.get(&id).cloned()).find(|r| r.title == "Earlier one").expect("woken again, it shows");
+        assert!(!woken.state.is_final(), "at work, not the answer it gave before");
+        assert_eq!(sub.agents().open(), 3);
+        append(&old, &[json!({ "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "content": "Ora sì." }).to_string()]);
+        sub.look(true);
         assert!(rows.iter().all(|r| !r.can_stop && !r.can_ask), "Lumo writes nothing to agy's subagents");
         assert_eq!(sub.agents().open(), 2);
         // One answers: done; the turn ends, the other with it.
+        assert_eq!(sub.agents().open(), 2, "the woken one answered");
         append(&md, &[json!({ "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "content": "README: tre righe." }).to_string()]);
         sub.look(true);
         assert_eq!(sub.agents().open(), 1);
