@@ -7,6 +7,7 @@ import { h, clear } from "../../views/dom";
 import { accentDot, group, sectionHead, setting, statusDot, wideSetting } from "../parts";
 import { localModelsBlock, type UnslothMemory } from "../local-models";
 import { mayaBlock } from "../maya";
+import { durationText } from "../../core/duration";
 import { N_, t } from "../../i18n/i18n";
 import { CHAT_STRINGS } from "./chat";
 import { save, select, settings, toggle } from "../store";
@@ -83,7 +84,6 @@ const UNSLOTH_START = {
   start: N_("Start now"),
   stop: N_("Stop now"),
   starting: N_("Starting Unsloth Studio…"),
-  seconds: N_("{seconds} s"),
   ownedAfter: N_("Started by Lumo: it stops after {minutes} minutes with no question."),
   ownedExit: N_("Started by Lumo: it stops when Lumo quits."),
   ownedNever: N_("Started by Lumo: it stays on."),
@@ -132,7 +132,7 @@ const unslothMemory: UnslothMemory = {
     const s = live ?? (await Bridge.unslothStudioStatus());
     if (!s) return null;
     if (s.state === "starting") {
-      const seconds = s.seconds >= 2 ? t(UNSLOTH_START.seconds, { seconds: s.seconds }) : "";
+      const seconds = s.seconds >= 2 ? durationText(s.seconds * 1000) : "";
       return { starting: t(UNSLOTH_START.starting), seconds };
     }
     if (reachable) {

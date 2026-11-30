@@ -104,7 +104,7 @@ test("those nothing is asked of the user for are grey: in line, paused, stopped;
     "agents-mark queued", "agents-mark paused", "agents-mark stopped", "agents-mark done", "agents-mark done", "agents-mark waiting",
   ]);
   assert.deepEqual(texts(el, ".agents-line"), [
-    "Waiting for the rate limit", "Paused", "Stopped after 4 min", "Finished without a report",
+    "Waiting for the rate limit", "Paused", "Stopped after 4 min 00 s", "Finished without a report",
     "Finished without a report · «Checking the tests again»", "Waiting for your permission",
   ]);
   // The header's segments: grey for the three, the agent's own colour for the rest.
@@ -137,7 +137,7 @@ test("an opened row lists the commands its agent left running, each since when",
   el.find(".agents-row-head")[0].fire("click");
   const open = card(store, "b");
   assert.deepEqual(texts(open, ".agents-command"), ["cargo test --workspace", "npm run dev -- --port 1420"]);
-  assert.deepEqual(open.querySelector(".agents-commands").find(".agents-time").map((x) => x.textContent), ["for 10 s", "for 1 min"]);
+  assert.deepEqual(open.querySelector(".agents-commands").find(".agents-time").map((x) => x.textContent), ["for 10 s", "for 1 min 00 s"]);
   const labels = open.querySelector(".agents-detail").find(".agents-numbers").map((x) => x.textContent);
   assert.deepEqual(labels.slice(0, 2), ["In the background", "Latest actions"]);
 });

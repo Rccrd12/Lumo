@@ -44,8 +44,8 @@ test("a command at work, its writing, its retry: blue or grey, never a warning",
     agent("late", { state: "waiting", waitingFor: "retry", retry: { attempt: 2, max: 10, delayMs: 5 * S, at: now - 20 * S } }),
   ], now);
   assert.deepEqual(texts(el, ".agents-line"), [
-    "Running npm run build · for 6 min",
-    "Writing its answer or a long file · for 3 min",
+    "Running npm run build · for 6 min 00 s",
+    "Writing its answer or a long file · for 3 min 00 s",
     "API overloaded: retrying in 30 s (attempt 3 of 10)",
     "Rate limit reached: retrying in 20 s (attempt 1 of 10)",
     "Retrying the request (attempt 2 of 10)",
@@ -53,7 +53,7 @@ test("a command at work, its writing, its retry: blue or grey, never a warning",
   const rows = el.find(".agents-row");
   assert.deepEqual(rows.map((r) => r.className.split(" ").slice(1, 3).join(" ")), ["working", "working", "waiting queued", "waiting queued", "waiting queued"]);
   // Quiet for what it is: how long it has worked, not how long since its last word.
-  assert.equal(rows[0].querySelector(".agents-time").textContent, "14 min");
+  assert.equal(rows[0].querySelector(".agents-time").textContent, "14 min 00 s");
   assert.equal(el.querySelector(".agents-status").textContent, "0 of 5 done");
   assert.equal(countAgents([...c.rows.values()], now).stalled, 0);
 });
@@ -62,7 +62,7 @@ test("writing only past a minute of silence, and only when no call of its waits"
   const now = T0 + 10 * MIN;
   const at = (s, extra = {}) => cardOf([agent("a", { lastSignalAt: now - s * S, now: { kind: "read", detail: "x.md" }, ...extra })], now).el.querySelector(".agents-line").textContent;
   assert.equal(at(WRITING_AFTER_S - 1), "read x.md");
-  assert.equal(at(WRITING_AFTER_S), "Writing its answer or a long file · for 1 min");
+  assert.equal(at(WRITING_AFTER_S), "Writing its answer or a long file · for 1 min 00 s");
   assert.equal(at(5 * 60, { inCall: true }), "read x.md", "a tool it waits on");
   // A terminal session's row (its CLI tells no calls): its last step, as before.
   assert.equal(at(5 * 60, { inCall: undefined, heartbeat: undefined }), "read x.md");
@@ -76,8 +76,8 @@ test("needs a look: a command past the limit, ten minutes of silence with none, 
     agent("ok", { lastSignalAt: now - S, now: { kind: "edit", detail: "a.py" } }),
   ], now);
   assert.deepEqual(texts(el, ".agents-line"), [
-    "Command running for 13 min, past the 10 min limit",
-    "No sign for 12 min, no command running",
+    "Command running for 13 min 00 s, past the 10 min limit",
+    "No sign for 12 min 00 s, no command running",
     "edit a.py",
   ]);
   const rows = el.find(".agents-row");
@@ -93,7 +93,7 @@ test("Claude Code no longer answering: red, Stop only, and only for a CLI that b
   const now = T0 + 20 * MIN;
   const lastWord = now - CLI_LOST_S * S - MIN;
   const { store: card, c, el } = cardOf([agent("gone", { lastSignalAt: lastWord })], now, lastWord);
-  assert.equal(el.querySelector(".agents-line").textContent, "Claude Code has not answered for 4 min");
+  assert.equal(el.querySelector(".agents-line").textContent, "Claude Code has not answered for 4 min 00 s");
   const row = el.querySelector(".agents-row");
   assert.ok(row.className.includes("stalled") && row.className.includes("lost"));
   assert.deepEqual(texts(row, ".agents-btn"), ["Stop"]);

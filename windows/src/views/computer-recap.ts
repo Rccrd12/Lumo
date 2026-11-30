@@ -7,23 +7,15 @@
 import "./computer-recap.css";
 import type { ComputerRecap } from "../core/computer-use";
 import { N_, t, tn } from "../i18n/i18n";
+import { durationText } from "../core/duration";
 import { ICONS } from "./icons";
 import { dot, h, svg } from "./dom";
 
 const RECAP_TEXT = {
   used: N_("Used the computer"),
-  seconds: N_("{seconds} s"),
-  minutes: N_("{minutes} min {seconds} s"),
   stoppedAt: N_("Stopped at step {step} of {total}"),
   stoppedAfter: N_("Stopped at step {step} of {total} · last done: {text}"),
 };
-
-/** How long it took, short: "41 s", "2 min 05 s". */
-export function recapDuration(ms: number): string {
-  const all = Math.max(0, Math.round((Number.isFinite(ms) ? ms : 0) / 1000));
-  if (all < 60) return t(RECAP_TEXT.seconds, { seconds: all });
-  return t(RECAP_TEXT.minutes, { minutes: Math.floor(all / 60), seconds: String(all % 60).padStart(2, "0") });
-}
 
 /**
  * Where a stopped turn ended: the step it was at (the first not done; the
@@ -63,7 +55,7 @@ const PICTURE = /^[A-Za-z0-9+/]+=*$/;
 export function computerRecapBox(recap: ComputerRecap, id?: number): HTMLElement {
   const steps = recap.steps ?? [];
   const open = id != null && opened.has(id);
-  const meta = [tn("{count} step", "{count} steps", steps.length), recapDuration(recap.ms)].join(" · ");
+  const meta = [tn("{count} step", "{count} steps", steps.length), durationText(recap.ms)].join(" · ");
   const chevron = svg(ICONS.chevronRight, 11, { stroke: 2 });
   chevron.classList.add("cu-recap-chevron");
   const head = h("button", { class: "cu-recap-head", type: "button", "aria-expanded": open ? "true" : "false" },

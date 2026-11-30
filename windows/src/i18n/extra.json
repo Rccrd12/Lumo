@@ -21188,29 +21188,17 @@
    "id": "{minutes} mnt",
    "it": "{minutes} min"
   },
-  "{hours} h": {
-   "zh-Hans": "{hours} 小时",
-   "hi": "{hours} घंटे",
-   "es": "{hours} h",
-   "ar": "{hours} س",
-   "fr": "{hours} h",
-   "bn": "{hours} ঘণ্টা",
-   "pt-BR": "{hours} h",
-   "ru": "{hours} ч",
-   "id": "{hours} j",
-   "it": "{hours} h"
-  },
-  "{hours} h {minutes} min": {
-   "zh-Hans": "{hours} 小时 {minutes} 分钟",
-   "hi": "{hours} घंटे {minutes} मिनट",
-   "es": "{hours} h {minutes} min",
-   "ar": "{hours} س {minutes} د",
-   "fr": "{hours} h {minutes} min",
-   "bn": "{hours} ঘণ্টা {minutes} মিনিট",
-   "pt-BR": "{hours} h {minutes} min",
-   "ru": "{hours} ч {minutes} мин",
-   "id": "{hours} j {minutes} mnt",
-   "it": "{hours} h {minutes} min"
+  "{hours} h {minutes} min {seconds} s": {
+   "zh-Hans": "{hours} 小时 {minutes} 分 {seconds} 秒",
+   "hi": "{hours} घं. {minutes} मि. {seconds} से.",
+   "es": "{hours} h {minutes} min {seconds} s",
+   "ar": "{hours} س {minutes} د {seconds} ث",
+   "fr": "{hours} h {minutes} min {seconds} s",
+   "bn": "{hours} ঘ. {minutes} মি. {seconds} সে.",
+   "pt-BR": "{hours} h {minutes} min {seconds} s",
+   "ru": "{hours} ч {minutes} мин {seconds} с",
+   "id": "{hours} j {minutes} mnt {seconds} dtk",
+   "it": "{hours} h {minutes} min {seconds} s"
   },
   "{count} agents working": {
    "zh-Hans": {

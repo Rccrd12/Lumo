@@ -10,7 +10,7 @@ import { calls, internals } from "./tauri.mjs";
 installFakeDom();
 
 const { cleanRecap, fromSavedTurn, toSavedTurn } = await import("../src/core/chats.ts");
-const { computerRecapBox, recapDuration, stoppedLine, stoppedPlace } = await import("../src/views/computer-recap.ts");
+const { computerRecapBox, stoppedLine, stoppedPlace } = await import("../src/views/computer-recap.ts");
 const { computerTargetBox, pausedCardLine } = await import("../src/views/computer-card.ts");
 const { State } = await import("../src/core/state.ts");
 
@@ -56,11 +56,7 @@ test("an answer's recap is saved with the chat and comes back with it", () => {
   assert.deepEqual(toSavedTurn({ role: "assistant", content: "x", kept: "y" }), { role: "assistant", content: "x", kept: "y" });
 });
 
-test("how long, and where a stopped turn ended", () => {
-  assert.equal(recapDuration(41_000), "41 s");
-  assert.equal(recapDuration(400), "0 s");
-  assert.equal(recapDuration(125_000), "2 min 05 s");
-  assert.equal(recapDuration(NaN), "0 s");
+test("where a stopped turn ended", () => {
   assert.deepEqual(stoppedPlace(recap()), { step: 3, total: 4, last: "Write the text" });
   assert.equal(stoppedLine(recap()), "Stopped at step 3 of 4 · last done: Write the text");
   assert.equal(stoppedLine({ steps: [{ text: "A", status: "active" }, { text: "B", status: "pending" }] }), "Stopped at step 1 of 2");
