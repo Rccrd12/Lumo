@@ -17586,17 +17586,17 @@
    "id": "tidak disertakan: pemeriksaannya gagal",
    "it": "esclusa: i controlli falliscono"
   },
-  "left out: its checks are still running": {
-   "zh-Hans": "未包含：检查仍在运行",
-   "hi": "शामिल नहीं: इसकी जाँच अभी चल रही है",
-   "es": "excluida: sus comprobaciones aún están en curso",
-   "ar": "مستبعد: لا تزال فحوصاته قيد التشغيل",
-   "fr": "exclue : ses vérifications sont en cours",
-   "bn": "বাদ: এর পরীক্ষা এখনও চলছে",
-   "pt-BR": "excluída: as verificações dela ainda estão rodando",
-   "ru": "не вошёл: проверки ещё идут",
-   "id": "tidak disertakan: pemeriksaannya masih berjalan",
-   "it": "esclusa: i controlli sono ancora in corso"
+  "left out: its checks were still running at the build": {
+   "zh-Hans": "未包含：构建时检查仍在运行",
+   "hi": "शामिल नहीं: बिल्ड के समय इसकी जाँच अभी चल रही थी",
+   "es": "excluida: sus comprobaciones aún estaban en curso al construirla",
+   "ar": "مستبعد: كانت فحوصاته لا تزال قيد التشغيل وقت البناء",
+   "fr": "exclue : ses vérifications étaient encore en cours lors de la build",
+   "bn": "বাদ: বিল্ডের সময় এর পরীক্ষা তখনও চলছিল",
+   "pt-BR": "excluída: as verificações dela ainda estavam rodando na hora da build",
+   "ru": "не вошёл: при сборке проверки ещё шли",
+   "id": "tidak disertakan: pemeriksaannya masih berjalan saat build dibuat",
+   "it": "esclusa: alla build i controlli erano ancora in corso"
   },
   "Approve and let it edit files without asking": {
    "zh-Hans": "批准，并允许它直接编辑文件而不再询问",

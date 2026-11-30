@@ -23,7 +23,7 @@ export function isBetaVersion(version: string): boolean {
 export function pullRow(pr: BetaPull, left: boolean): HTMLElement {
   let state = ago(pr.updatedAt);
   if (left && pr.reason === "checks") state = t("left out: its checks fail");
-  else if (left && pr.reason === "pending") state = t("left out: its checks are still running");
+  else if (left && pr.reason === "pending") state = t("left out: its checks were still running at the build");
   else if (left && pr.with === "main") state = t("left out: conflicts with main");
   else if (left && pr.with) state = t("left out: conflicts with #{number}", { number: pr.with });
   else if (left) state = t("left out: conflicts with the other changes");
