@@ -148,8 +148,13 @@ export const LOAD_STRINGS = {
   load: N_("Load into memory"),
   eject: N_("Eject from memory"),
   loading: N_("Loading the model…"),
-  startMaya: N_("Start Maya"),
-  stopMaya: N_("Stop Maya"),
+};
+
+/** Maya's server, under its model in the picker (chat-models.ts paintServer). */
+export const MAYA_SERVER_STRINGS = {
+  start: N_("Start Maya"),
+  stop: N_("Stop Maya"),
+  starting: N_("Starting Maya…"),
 };
 const LOAD_RING = "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17z";
 export const LOAD_MINUS = `${LOAD_RING}M8.5 12h7`;

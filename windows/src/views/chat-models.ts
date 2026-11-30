@@ -14,7 +14,7 @@ import { t, tl } from "../i18n/i18n";
 import { CONTEXT_STRINGS } from "../core/context-usage";
 import { AGY, saveSettings } from "./chat-attach";
 import { ACTIVITY_STRINGS } from "./chat-messages";
-import { LOAD_MINUS, LOAD_PLUS, LOAD_STRINGS, STRINGS, effortLabel } from "./chat-strings";
+import { LOAD_MINUS, LOAD_PLUS, LOAD_STRINGS, MAYA_SERVER_STRINGS, STRINGS, effortLabel } from "./chat-strings";
 
 // ── Model picker ──────────────────────────────────────────────────────────────
 
@@ -52,7 +52,9 @@ export function buildPicker(onChange: () => void, openSettings: () => void, onPi
   // Claude Code only: how hard it thinks (claude --effort), on a short slider
   // with the level it is on beside it, and Auto (its model's own level) above.
   const efforts = h("div", { class: "picker-efforts" });
-  const el = h("div", { class: "picker models" }, chips, h("div", { class: "picker-rule" }), list, efforts);
+  /** Maya's server, under its model: Start Maya, its seconds while it starts, Stop Maya. */
+  const server = h("div", { class: "picker-server", hidden: true });
+  const el = h("div", { class: "picker models" }, chips, h("div", { class: "picker-rule" }), list, server, efforts);
   // Asked once ahead, so the first opening already shows the right chips.
   void Bridge.chatProviders().then((ids) => {
     if (Array.isArray(ids)) readyProviders = new Set(ids);
@@ -479,24 +481,80 @@ export function buildPicker(onChange: () => void, openSettings: () => void, onPi
     if (groups) drawEfforts();
     list.querySelector(".picker-model.on")?.scrollIntoView({ block: "nearest" });
     if (holds(p)) void drawLoaded(p, models.map((m) => m.id));
+    if (p.id === "maya") void drawServer();
+  }
+
+  /** Maya as it is now, under its model. */
+  async function drawServer() {
+    const ticket = request;
+    const s = await Bridge.mayaStatus().catch(() => null);
+    if (ticket === request && isOpen && s) paintServer(s);
   }
 
   /**
-   * Ollama and LM Studio load and eject models; a custom server doesn't say.
-   * Maya's one model is in memory while its server runs: + starts it, − stops it.
+   * Start Maya while it is off, its seconds while it starts, Stop Maya once
+   * Lumo started it. One the user started has none: Lumo doesn't stop it
+   * (maya.rs stop_owned), as in Settings.
    */
+  function paintServer(s: MayaServer, error = "") {
+    clear(server);
+    server.hidden = State.settings.chatProvider !== "maya" || (s.state === "on" && !s.owned);
+    if (server.hidden) return;
+    if (error) server.append(h("span", { class: "picker-server-error", text: error, title: error }));
+    const starting = s.state === "starting";
+    const on = s.state === "on";
+    const seconds = starting && s.seconds >= 2 ? ` ${t(ACTIVITY_STRINGS.seconds, { seconds: s.seconds })}` : "";
+    const b = h(
+      "button",
+      { class: on ? "picker-server-btn" : "picker-server-btn start", style: `--accent:${providerDef("maya").accent}` },
+      svg(ICONS.power, 12, { stroke: 2 }),
+      h("span", { text: `${t(starting ? MAYA_SERVER_STRINGS.starting : on ? MAYA_SERVER_STRINGS.stop : MAYA_SERVER_STRINGS.start)}${seconds}` }),
+    ) as HTMLButtonElement;
+    b.disabled = starting;
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      Sound.play("blip");
+      if (on) {
+        b.disabled = true;
+        void Bridge.mayaStop()
+          .catch(() => false)
+          .then(() => {
+            setLocalCaps("maya", null);
+            capsKey = "";
+            drawCaps();
+            drawEfforts();
+            onChange();
+            return drawServer();
+          });
+        return;
+      }
+      paintServer({ ...s, state: "starting", owned: true, seconds: 0 });
+      void Bridge.mayaStart()
+        .then(() => {
+          refreshCaps(true);
+          return drawServer();
+        })
+        .catch(async (err) => {
+          const now = await Bridge.mayaStatus().catch(() => null);
+          if (isOpen) paintServer(now ?? { ...s, state: "off" }, String(err).replace(/^Error:\s*/, ""));
+        });
+    });
+    server.append(b);
+  }
+
+  // Maya starting (from here, Settings or a first message): its seconds under its model.
+  void onEvent<MayaServer>(MAYA_EVENT, (s) => {
+    if (isOpen && State.settings.chatProvider === "maya" && !server.hidden) paintServer(s);
+  });
+
+  /** Ollama and LM Studio load and eject models; a custom server doesn't say. */
   function holds(p: ProviderDef): boolean {
-    return p.id === "ollama" || p.id === "lmstudio" || p.id === "unsloth" || p.id === "maya";
+    return p.id === "ollama" || p.id === "lmstudio" || p.id === "unsloth";
   }
 
   /** Which models are in memory: − on those, + on the others. */
   async function drawLoaded(p: ProviderDef, ids: string[]) {
     const ticket = request;
-    if (p.id === "maya") {
-      const s = await Bridge.mayaStatus().catch(() => null);
-      if (ticket === request && isOpen && s) drawMaya(s);
-      return;
-    }
     let loaded: string[];
     try {
       loaded = await Bridge.localLoadedOf(p.id, ids);
@@ -510,38 +568,18 @@ export function buildPicker(onChange: () => void, openSettings: () => void, onPi
     }
   }
 
-  /**
-   * Maya's row as its server is: + while it is off, the seconds while it
-   * starts, − once Lumo started it. One started by the user has none: Lumo
-   * doesn't stop it (maya.rs stop_owned).
-   */
-  function drawMaya(s: MayaServer) {
-    const b = list.querySelector<HTMLElement>(".picker-model-load");
-    if (!b) return;
-    if (s.state === "starting") {
-      setLoadState(b, "busy", undefined, s.seconds);
-    } else if (s.state === "on" && !s.owned) {
-      delete b.dataset.busy;
-      b.hidden = true;
-    } else {
-      setLoadState(b, s.state === "on" ? "loaded" : "unloaded");
-    }
-  }
-
-  function setLoadState(b: HTMLElement, state: "loaded" | "unloaded" | "busy", percent?: number, seconds?: number) {
-    const maya = State.settings.chatProvider === "maya";
+  function setLoadState(b: HTMLElement, state: "loaded" | "unloaded" | "busy", percent?: number) {
     b.dataset.state = state;
     b.hidden = false;
     clear(b);
     if (state === "busy") {
       b.dataset.busy = "1";
-      b.title = t(maya ? ACTIVITY_STRINGS.startingMaya : LOAD_STRINGS.loading);
-      const text = seconds != null && seconds >= 1 ? t(ACTIVITY_STRINGS.seconds, { seconds }) : percent != null ? `${percent}%` : "…";
-      b.append(h("span", { class: "picker-model-load-pct", text }));
+      b.title = t(LOAD_STRINGS.loading);
+      b.append(h("span", { class: "picker-model-load-pct", text: percent != null ? `${percent}%` : "…" }));
       return;
     }
     delete b.dataset.busy;
-    b.title = t(maya ? (state === "loaded" ? LOAD_STRINGS.stopMaya : LOAD_STRINGS.startMaya) : state === "loaded" ? LOAD_STRINGS.eject : LOAD_STRINGS.load);
+    b.title = t(state === "loaded" ? LOAD_STRINGS.eject : LOAD_STRINGS.load);
     b.append(svg(state === "loaded" ? LOAD_MINUS : LOAD_PLUS, 15, { stroke: 1.6 }));
   }
 
@@ -555,14 +593,7 @@ export function buildPicker(onChange: () => void, openSettings: () => void, onPi
       if (b.dataset.busy) return;
       const eject = b.dataset.state === "loaded";
       setLoadState(b, "busy");
-      const done =
-        p.id === "maya"
-          ? eject
-            ? Bridge.mayaStop()
-            : Bridge.mayaStart()
-          : eject
-            ? Bridge.localUnloadModel(p.id, model)
-            : Bridge.localLoad(p.id, model);
+      const done = eject ? Bridge.localUnloadModel(p.id, model) : Bridge.localLoad(p.id, model);
       Sound.play("blip");
       void done
         .then(() => setLoadState(b, eject ? "unloaded" : "loaded"))
@@ -580,11 +611,6 @@ export function buildPicker(onChange: () => void, openSettings: () => void, onPi
     return b;
   }
 
-  // Maya starting (from here, Settings or a first message): its seconds on the row.
-  void onEvent<MayaServer>(MAYA_EVENT, (s) => {
-    if (isOpen && State.settings.chatProvider === "maya") drawMaya(s);
-  });
-
   void onEvent<LocalLoad>("local-load", (e) => {
     for (const b of list.querySelectorAll<HTMLElement>(".picker-model-load")) {
       if (b.dataset.model === e.model && b.dataset.busy) setLoadState(b, "busy", Math.round(e.percent));
@@ -594,6 +620,7 @@ export function buildPicker(onChange: () => void, openSettings: () => void, onPi
   async function loadModels() {
     const p = providerDef(State.settings.chatProvider);
     const ticket = ++request;
+    server.hidden = true;
     const cached = p.urlField ? undefined : cache.get(p.id);
     if (cached) {
       drawModels(p, cached);
