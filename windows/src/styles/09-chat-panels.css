@@ -338,8 +338,8 @@
   display: none;
 }
 
-/* Maya's server under its model: Start Maya (its colour), its seconds while
-   it starts, Stop Maya; at the right, like Auto under it. */
+/* Maya's server under its model, its words only: Start Maya (its colour),
+   its seconds while it starts, Stop Maya; at the right, like Auto under it. */
 .picker-server {
   flex: 0 0 auto;
   display: flex;
@@ -356,8 +356,7 @@
 .picker-server-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 3px 11px;
+  padding: 3px 12px;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.1);
   background: rgba(255, 255, 255, 0.06);

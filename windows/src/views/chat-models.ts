@@ -507,7 +507,6 @@ export function buildPicker(onChange: () => void, openSettings: () => void, onPi
     const b = h(
       "button",
       { class: on ? "picker-server-btn" : "picker-server-btn start", style: `--accent:${providerDef("maya").accent}` },
-      svg(ICONS.power, 12, { stroke: 2 }),
       h("span", { text: `${t(starting ? MAYA_SERVER_STRINGS.starting : on ? MAYA_SERVER_STRINGS.stop : MAYA_SERVER_STRINGS.start)}${seconds}` }),
     ) as HTMLButtonElement;
     b.disabled = starting;
