@@ -71,6 +71,17 @@ export function agyCardMs(secs: unknown): number {
   return Math.max(500, wait * 1000 - 1000);
 }
 
+/**
+ * How long a chat CLI's question over ACP stays (acp_chat.rs, `lumo_acp`):
+ * a little less than Lumo waits for it (`lumo_card_secs`, pipe.rs
+ * ACP_CARD_TIMEOUT, an hour), never the 8 s of the relay's own runs: the
+ * CLI waits for the click as long as it takes.
+ */
+export function acpCardMs(secs: unknown): number {
+  const wait = typeof secs === "number" && Number.isFinite(secs) ? Math.min(3600, Math.max(1, secs)) : 107;
+  return Math.max(500, wait * 1000 - 1000);
+}
+
 /** Takes the approval or question card down and gives the island back, or to the next request in line. */
 function dropPendingCard(island: Island): void {
   if (!State.pendingApproval) return;
@@ -1236,8 +1247,10 @@ function handleHook(island: Island, payload: HookPayload) {
       };
       // Lumo answers within 108 s (DECISION_TIMEOUT in pipe.rs) or not at all.
       // For the chat's Antigravity CLI and Claude Code runs, the relay says how
-      // long it waits. Either way the card goes just before.
+      // long it waits; a chat CLI's question over ACP waits up to an hour
+      // (pipe.rs ACP_CARD_TIMEOUT). Either way the card goes just before.
       const cardMs = email ? mailCardMs(payload.lumo_card_secs)
+        : payload.lumo_acp === true ? acpCardMs(payload.lumo_card_secs)
         : chatAgy || typeof payload.lumo_card_secs === "number" ? agyCardMs(payload.lumo_card_secs) : 107_000;
       if (inLine) {
         State.approvalQueue.push({ ...info, ...(!questions && !email && !change && !terminal && !info.cut && !info.unread && isSimpleRequest(tool, input) ? { simple: true } : {}) });

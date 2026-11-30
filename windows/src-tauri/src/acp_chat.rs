@@ -1910,6 +1910,10 @@ pub async fn send(
     let stop = chat.stopper();
     // The chat its plan belongs to, whichever chat is on screen when it comes.
     let plan_chat = chat.id().to_string();
+    // The CLI's questions still waiting for a click: they go with the turn
+    // (stopped, or over), so no card waits an hour for a turn that is gone.
+    let cards: std::sync::Arc<std::sync::Mutex<Vec<tauri::async_runtime::JoinHandle<()>>>> = Default::default();
+    let asking = cards.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         live_turn(
             spec,
@@ -1918,10 +1922,11 @@ pub async fn send(
             // The CLI's own question, as a card in the island; only a click allows.
             |payload, answer| {
                 let app = app3.clone();
-                tauri::async_runtime::spawn(async move {
+                let card = tauri::async_runtime::spawn(async move {
                     let decision = crate::pipe::ask(&app, payload).await;
                     answer(decision.as_deref() == Some("allow"));
                 });
+                asking.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(card);
             },
             // agy's title (TITLE_NOTE) is never on screen.
             |text| {
@@ -1945,7 +1950,11 @@ pub async fn send(
         )
     })
     .await
-    .map_err(|e| e.to_string())?;
+    .map_err(|e| e.to_string());
+    for card in cards.lock().unwrap_or_else(std::sync::PoisonError::into_inner).drain(..) {
+        card.abort();
+    }
+    let result = result?;
     // What the turn did on the computer, for under its answer.
     let recap = computer_turn.and_then(|t| t.finish(matches!(&result, Ok((s, _)) if s.stopped)));
     let plain = chat::plain_question(true, context.as_ref(), &query);
