@@ -2639,6 +2639,12 @@ pub async fn send(
     // For a plan of Lumo's update_plan that names no chat (agy's).
     let _at_work = agy.then(|| crate::antigravity_cli::AtWork::start(chat.id()));
 
+    // agy's subagents still at work once its answer is written: it goes on with them, the chat free.
+    let linger: Option<Box<dyn FnOnce(Handed) + Send>> = agy.then(|| {
+        let (app, chat_id) = (app.clone(), chat.id().to_string());
+        Box::new(move |handed: Handed| keep_going(&app, &chat_id, handed)) as Box<dyn FnOnce(Handed) + Send>
+    });
+
     // The tasks the CLI hands to subagents, and the turn's sign of life.
     let tell = chat_agents::teller(app, chat.id(), agent.provider());
     let app2 = app.clone();
@@ -2647,11 +2653,6 @@ pub async fn send(
     let stop = chat.stopper();
     // The chat its plan belongs to, whichever chat is on screen when it comes.
     let plan_chat = chat.id().to_string();
-    // agy's subagents still at work once its answer is written: it goes on with them, the chat free.
-    let linger: Option<Box<dyn FnOnce(Handed) + Send>> = agy.then(|| {
-        let (app, chat_id) = (app.clone(), chat.id().to_string());
-        Box::new(move |handed: Handed| keep_going(&app, &chat_id, handed)) as Box<dyn FnOnce(Handed) + Send>
-    });
     let result = tauri::async_runtime::spawn_blocking(move || {
         live_turn(
             spec,
