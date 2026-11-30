@@ -804,7 +804,8 @@ models get the same tools as the API providers, the chat's permission modes
 and `/compact`; the tools not loaded are in a catalog the model loads by name.
 With a local model, or a provider called by its API, the shield offers **Ask for approval** (a card for every
 call of your tools and every web search or page read), **Approve for me** (a
-trusted tool asks only for risky calls), **Run automatically** (a trusted tool
+trusted tool asks only for risky calls; in the Windows sandbox, only for one
+that reaches the internet), **Run automatically** (a trusted tool
 never asks when it can run in the Windows sandbox, and otherwise asks as
 Approve for me does) and **Plan only**. A tool left on **Ask every time** in
 the Tools tab always asks, whatever the mode. The **Sandbox** chip beside the title picks how far your tools are kept
@@ -860,8 +861,9 @@ It has no internet; with **Internet in commands** on **Ask every time** (the
 default), a command that needs it (`pip install --target .libs …`, where
 `.libs` is on `PYTHONPATH`) says so and its card asks, in amber, for that
 command only; on **Never** it runs without. The card says who asks, the command
-and where it runs; **Ask for approval** and **Approve for me** ask for every
-command, **Run automatically** only for one that wants the internet, and
+and where it runs; **Ask for approval** asks for every command, **Approve for
+me** and **Run automatically** only for one that wants the internet (a
+command always runs in the sandbox, in the chat's folder only), and
 **Allow for this chat** lets the chat's next commands run without a card
 until Lumo closes (never one that wants the internet). The terminal is offered
 only with **Sandbox High** and never on **Plan only**. Above the answer, each
