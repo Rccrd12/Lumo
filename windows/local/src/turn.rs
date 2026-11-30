@@ -280,7 +280,7 @@ fn free_tool_results(body: &mut Value, keep: usize) -> bool {
         return false;
     }
     let held: usize = tools.iter().map(|&i| messages[i]["content"].as_str().map_or(0, str::len)).sum();
-    old.sort_by(|a, b| b.1.cmp(&a.1));
+    old.sort_by_key(|a| std::cmp::Reverse(a.1));
     let mut freed = 0;
     for (i, len) in old {
         messages[i]["content"] = json!(FREED);

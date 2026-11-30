@@ -52,7 +52,7 @@ pub fn without_cut_call(text: &str, names: &[String]) -> String {
         .iter()
         .filter_map(|(o, c)| text.rfind(o).filter(|&i| !text[i..].contains(c)))
         .max();
-    let last = open_tag.or_else(|| text.match_indices('{').map(|(i, _)| i).filter(|&i| starts(i)).last());
+    let last = open_tag.or_else(|| text.match_indices('{').map(|(i, _)| i).rfind(|&i| starts(i)));
     match last {
         // A whole one would have been made a call: what is left is cut.
         Some(i) if calls_in_text(&text[i..], names).is_none() => text[..i].trim_end().to_string(),
