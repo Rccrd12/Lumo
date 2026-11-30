@@ -829,8 +829,10 @@ fn parse_lmstudio_caps(model: &str, body: &Value) -> Caps {
 /// What the chat sends as `reasoning_effort` (Ollama and LM Studio both take
 /// it on their OpenAI-compatible API) for the level picked, when the model
 /// takes that level: "off" is "none", "on" is "medium", the others go by
-/// their own name.
+/// their own name. Auto ("") is Medium on a model that takes it, rather than
+/// the model's own default (Inkling 2 Mini's, with no level said, is about High).
 pub fn reasoning_effort(caps: &Caps, picked: &str) -> Option<&'static str> {
+    let picked = if picked.is_empty() { "medium" } else { picked };
     if !caps.reasoning.iter().any(|l| l == picked) {
         return None;
     }
@@ -1298,6 +1300,8 @@ mod tests {
         let levels = Caps { reasoning: vec!["low".into(), "medium".into(), "high".into()], ..Caps::default() };
         assert_eq!(reasoning_effort(&levels, "low"), Some("low"));
         assert_eq!(reasoning_effort(&levels, "max"), None, "a level the model doesn't take");
+        assert_eq!(reasoning_effort(&levels, ""), Some("medium"), "Auto is Medium where the model takes it");
+        assert_eq!(reasoning_effort(&Caps::default(), ""), None, "and nothing on a model that doesn't say");
         assert_eq!(reasoning_effort(&Caps::default(), "low"), None);
         // Every level of a template that has them all (Unsloth Studio's reasoning_effort).
         let all: Vec<String> = LEVELS.iter().filter(|l| **l != "on").map(|l| l.to_string()).collect();
