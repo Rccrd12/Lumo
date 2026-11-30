@@ -375,6 +375,8 @@ interface HookPayload {
   lumo_title?: string;
   /** A command of an Antigravity session that none of its rules covers (hook/src/main.rs): a card, else Antigravity asks. */
   lumo_agy_gate?: boolean;
+  /** A request a chat's CLI asked over ACP (acp_chat.rs card): only a click answers it, in Auto too. */
+  lumo_acp?: boolean;
   /** A local model's command, asked for by Lumo itself (terminal.rs): who asks, with the internet or not, for how long. */
   lumo_terminal?: { agent?: unknown; color?: unknown; internet?: unknown; seconds?: unknown };
   /** A call of one of the user's tools, asked for by Lumo itself (tools.rs approve). */
@@ -1142,7 +1144,11 @@ function handleHook(island: Island, payload: HookPayload) {
       // The chat's Antigravity CLI run in Auto, agy's own Turbo preset: everything runs.
       // That chat's own mode (chats.ts permissionsFor), the default where it names none.
       const agyMode = chatAgy ? parsePermissionMode(storedPermissionMode(permissionsFor(payload.lumo_chat ?? "", State.settings), "antigravity-cli"), "antigravity-cli") : "default";
-      if (chatAgy && requestId && !email && !change && agyMode === "auto") {
+      // Over ACP agy's own Auto already lets through what can be undone, and
+      // asks only before the rest (a command outside its sandbox): that one is
+      // a card, never allowed here (pipe.rs auto_allow would refuse it, and
+      // with no card up the request was denied a second later).
+      if (chatAgy && payload.lumo_acp !== true && requestId && !email && !change && agyMode === "auto") {
         void Bridge.log(`permission ${payload.tool_name} req=${requestId} (chat, allowed by ${agyMode})`);
         void Bridge.approvalAutoAllow(requestId);
         break;
