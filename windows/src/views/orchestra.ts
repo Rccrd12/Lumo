@@ -748,8 +748,9 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
 
   function drawRail() {
     clear(rail);
-    // Back to the chat: a chevron before the project's name.
-    const back = h("button", { class: "orc-back", title: t(S.backToChats), "aria-label": t(S.backToChats) }, svg(ICONS.chevronLeft, 10, { stroke: 2.2 }));
+    // Back to the chat: "‹ Chat" before the project's name, as on the projects' list.
+    const back = h("button", { class: "orc-back", title: t(S.backToChats), "aria-label": t(S.backToChats) },
+      svg(ICONS.chevronLeft, 10, { stroke: 2.2 }), h("span", { text: t(S.chat) }));
     back.addEventListener("click", () => toChats());
     const title = snap?.title || t(S.untitled);
     const top = h("button", { class: menuOpen ? "orc-top open" : "orc-top", title: t(S.projects), "aria-expanded": String(menuOpen) },
