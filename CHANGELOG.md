@@ -1,5 +1,9 @@
 # Changelog
 
+## Windows 0.24.1 — November 30, 2026
+
+- **Start Maya from the model picker** (concept: `concepts/maya-tasto-avvio`): under Maya's model, at the bottom right of the chat's model picker, **Start Maya** starts its server without a message to send, its seconds showing while it starts ("Starting Maya… 14 s"); once Lumo started it, **Stop Maya** stops it. A Maya you started yourself has no button: Lumo doesn't stop it, as in Settings. With **Start and stop it by itself** off, the picker shows Maya's model while it is off, with the button, instead of an error
+
 ## Windows 0.24.0 — November 30, 2026
 
 - **Keys in the agents' browser**: a new tool, `browser_key`, presses a key on a tab's page as a keyboard does (arrows, Escape, Enter, Tab, a game's letters, Ctrl+Z…, as many times as asked and held as long as asked): `browser_type` only ever typed text and Enter, so a game's arrows, Esc, P or R never reached the page. Its card says "Press a key in browser tab 2 · ArrowLeft ×3", and Watch "Presses ArrowLeft"
