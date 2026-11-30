@@ -1622,6 +1622,8 @@ struct Asked {
     reply: String,
     /// Told whether agy took it (the click waits for that, ASK_WAIT at most).
     taken: Option<mpsc::Sender<Result<(), String>>>,
+    /// The user's message (its answer goes to the row), not the session's resume before it.
+    talk: bool,
 }
 
 /// What the rows sent agy's subagents, and what came of it.
@@ -1659,7 +1661,7 @@ impl Drop for SideControls {
 
 /// Registers what Stop and Ask on agy's subagents of chat `chat_id` do,
 /// written on `stdin` (the chat's server).
-fn side_controls(chat_id: &str, stdin: &Writer, side: &Side) -> Option<SideControls> {
+fn side_controls(chat_id: &str, stdin: &Writer, side: &Side, dir: &Path) -> Option<SideControls> {
     if chat_id.is_empty() {
         return None;
     }
@@ -1678,42 +1680,58 @@ fn side_controls(chat_id: &str, stdin: &Writer, side: &Side) -> Option<SideContr
             Ok(())
         }),
     );
-    let (pipe, rows) = (stdin.clone(), side.clone());
-    let write = chat_agents::register_writer(
-        chat_id,
-        Box::new(move |row: &str, text: &str| {
-            if ASK_REFUSED.load(Ordering::SeqCst) {
-                return Err(t("Antigravity CLI doesn't let Lumo write to one agent alone."));
-            }
-            let text = text.trim();
-            if text.is_empty() {
-                return Ok(());
-            }
-            let id = SIDE_ID.fetch_add(1, Ordering::SeqCst);
-            let (tx, taken) = mpsc::channel();
-            {
-                let mut s = side_of(&rows);
-                let session = s.sessions.get(row).cloned().ok_or_else(|| t("This agent can't be written to on its own."))?;
-                let prompt = json!({ "id": id, "method": "session/prompt", "params": { "sessionId": session, "prompt": [{ "type": "text", "text": text }] } });
-                s.asks.insert(id, Asked { row: row.to_string(), session, reply: String::new(), taken: Some(tx) });
-                s.sent.push((row.to_string(), format!("acp-{id}"), text.to_string()));
-                if !write_line(&pipe, &prompt) {
-                    s.asks.remove(&id);
-                    return Err(t("Antigravity CLI has closed: the message didn't go."));
-                }
-            }
-            crate::log::line(format!("agy-acp: a message sent to a subagent ({})", short(row)));
-            match taken.recv_timeout(ASK_WAIT) {
-                Ok(Err(e)) => {
-                    ASK_REFUSED.store(true, Ordering::SeqCst);
-                    crate::log::line(format!("agy-acp: a message to a subagent refused: {e}"));
-                    Err(tf("Antigravity CLI didn't take the message: {error}", &[("error", &e)]))
-                }
-                _ => Ok(()),
-            }
-        }),
-    );
+    let (pipe, rows, dir) = (stdin.clone(), side.clone(), dir.to_path_buf());
+    let write = chat_agents::register_writer(chat_id, Box::new(move |row: &str, text: &str| write_to_subagent(&pipe, &rows, &dir, row, text)));
     Some(SideControls { chat: chat_id.to_string(), stop, write })
+}
+
+/// Sends `method` for row `row`'s subagent (`talk`: the user's text, for its
+/// row); what agy answers within ASK_WAIT, `Ok` when it answered nothing yet.
+fn side_request(pipe: &Writer, side: &Side, row: &str, method: &str, mut params: Value, talk: Option<&str>) -> Result<(), String> {
+    let id = SIDE_ID.fetch_add(1, Ordering::SeqCst);
+    let (tx, taken) = mpsc::channel();
+    {
+        let mut s = side_of(side);
+        let session = s.sessions.get(row).cloned().ok_or_else(|| t("This agent can't be written to on its own."))?;
+        params["sessionId"] = json!(session);
+        s.asks.insert(id, Asked { row: row.to_string(), session, reply: String::new(), taken: Some(tx), talk: talk.is_some() });
+        if let Some(text) = talk {
+            s.sent.push((row.to_string(), format!("acp-{id}"), text.to_string()));
+        }
+        if !write_line(pipe, &json!({ "id": id, "method": method, "params": params })) {
+            s.asks.remove(&id);
+            return Err(t("Antigravity CLI has closed: the message didn't go."));
+        }
+    }
+    match taken.recv_timeout(ASK_WAIT) {
+        Ok(result) => result,
+        Err(_) => Ok(()),
+    }
+}
+
+/// Ask on a row: the user's `text`, as typed, to that subagent. agy takes a
+/// prompt only in a session it has open: refused, the subagent's
+/// conversation is opened (`session/resume`, which tells nothing again) and
+/// the text sent once more. Refused again, the rows offer Ask no more.
+fn write_to_subagent(pipe: &Writer, side: &Side, dir: &Path, row: &str, text: &str) -> Result<(), String> {
+    if ASK_REFUSED.load(Ordering::SeqCst) {
+        return Err(t("Antigravity CLI doesn't let Lumo write to one agent alone."));
+    }
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(());
+    }
+    let prompt = json!({ "prompt": [{ "type": "text", "text": text }] });
+    crate::log::line(format!("agy-acp: a message sent to a subagent ({})", short(row)));
+    let Err(first) = side_request(pipe, side, row, "session/prompt", prompt.clone(), Some(text)) else { return Ok(()) };
+    crate::log::line(format!("agy-acp: the message refused ({first}); its conversation opened, then again"));
+    let opened = side_request(pipe, side, row, "session/resume", json!({ "cwd": dir.to_string_lossy(), "mcpServers": [] }), None)
+        .and_then(|_| side_request(pipe, side, row, "session/prompt", prompt, Some(text)));
+    opened.map_err(|e| {
+        ASK_REFUSED.store(true, Ordering::SeqCst);
+        crate::log::line(format!("agy-acp: a message to a subagent refused: {e}"));
+        tf("Antigravity CLI didn't take the message: {error}", &[("error", &e)])
+    })
 }
 
 /// Whether `message` is about what a row sent (an answer to it, or the
@@ -1733,14 +1751,19 @@ fn side_line(side: &Side, message: &Value) -> bool {
         if let Some(tx) = asked.taken.take() {
             let _ = tx.send(result.as_ref().map(|_| ()).map_err(String::clone));
         }
-        s.ended.push((asked.row, format!("acp-{id}"), result));
+        if asked.talk {
+            s.ended.push((asked.row, format!("acp-{id}"), result));
+        }
         return true;
     }
     let Some(session) = message["params"]["sessionId"].as_str() else { return false };
     if message.get("id").is_some() {
         return false;
     }
-    let Some(asked) = s.asks.values_mut().find(|a| a.session == session) else { return false };
+    if !s.asks.values().any(|a| a.session == session) {
+        return false;
+    }
+    let Some(asked) = s.asks.values_mut().find(|a| a.session == session && a.talk) else { return true };
     let update = &message["params"]["update"];
     if update["sessionUpdate"] == "agent_message_chunk" {
         if let Some(text) = update["content"]["text"].as_str() {
@@ -1906,7 +1929,7 @@ fn keep_going(app: &AppHandle, chat_id: &str, mut h: Handed) {
                 all.remove(&chat_id);
             }
         };
-        let controls = side_controls(&chat_id, &h.live.stdin, &h.live.side);
+        let controls = side_controls(&chat_id, &h.live.stdin, &h.live.side, &h.dir);
         let events = chat::ChatEvents::new(&chat_id);
         let mut run = Run { dir: Some(h.dir.clone()), ..Run::default() };
         let mut said = String::new();
@@ -2129,7 +2152,7 @@ fn live_turn(
         None => None,
     };
     // Stop and Ask on their rows, while this turn runs.
-    let controls = subagents.as_ref().and_then(|_| side_controls(&spec.chat_id, &live.stdin, &live.side));
+    let controls = subagents.as_ref().and_then(|_| side_controls(&spec.chat_id, &live.stdin, &live.side, &spec.dir));
     // When agy's own conversation last said something, cards still waiting
     // for a click, and when its transcript was last looked at for an answer
     // written (`Ended::Early`).
@@ -3141,8 +3164,12 @@ mod tests {
         // Nothing sent: no line is the rows'.
         assert!(!side_line(&side, &chunk("sub-1", "ciao")));
         let (tx, taken) = mpsc::channel();
-        side_of(&side).asks.insert(1 << 40, Asked { row: "agy-row-1".into(), session: "sub-1".into(), reply: String::new(), taken: Some(tx) });
-        side_of(&side).asks.insert((1 << 40) + 1, Asked { row: "agy-row-2".into(), session: "sub-2".into(), reply: String::new(), taken: None });
+        side_of(&side).asks.insert(1 << 40, Asked { row: "agy-row-1".into(), session: "sub-1".into(), reply: String::new(), taken: Some(tx), talk: true });
+        side_of(&side).asks.insert((1 << 40) + 1, Asked { row: "agy-row-2".into(), session: "sub-2".into(), reply: String::new(), taken: None, talk: true });
+        // A subagent's conversation being opened before a message: its news are no turn's, its answer no row's.
+        side_of(&side).asks.insert((1 << 40) + 2, Asked { row: "agy-row-3".into(), session: "sub-3".into(), reply: String::new(), taken: None, talk: false });
+        assert!(side_line(&side, &chunk("sub-3", "old words")));
+        assert!(side_line(&side, &json!({ "id": (1u64 << 40) + 2, "result": {} })));
         assert!(side_line(&side, &chunk("sub-1", "Fatto: ")));
         assert!(side_line(&side, &chunk("sub-1", "36/36.")));
         // The chat's own session, a request (a permission it asks), another answer: not the rows'.
@@ -3156,6 +3183,7 @@ mod tests {
         assert!(side_line(&side, &json!({ "id": (1u64 << 40) + 1, "error": { "code": -32602, "message": "session not found" } })));
         let s = side_of(&side);
         assert!(s.asks.is_empty());
+        assert_eq!(s.ended.len(), 2, "the opening is no row's answer");
         assert_eq!(s.ended[0], ("agy-row-1".to_string(), format!("acp-{}", 1u64 << 40), Ok("Fatto: 36/36.".to_string())));
         assert_eq!(s.ended[1].0, "agy-row-2");
         assert!(s.ended[1].2.as_ref().is_err_and(|e| e.contains("session not found")));
