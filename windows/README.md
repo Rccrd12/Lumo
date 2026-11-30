@@ -18,7 +18,7 @@ Approve Claude Code permissions, watch your session work, drop a file, chat with
 <img src="screenshots/home.png" width="760" alt="Lumo's home: a permission waiting with N and Y, two sessions at work, a timer, the music, the next meeting and the newest email as tiles, the services and the field to the chat">
 
 > [!IMPORTANT]
-> **Antigravity CLI now runs over ACP (since 0.24.0).** Google's terms don't let another app use Antigravity with your Google account on its own, and headless mode (`agy -p`) is for your own scripts, not for apps like Lumo. What Google allows is what an editor does: the official `agy acp`, driven by you. So Lumo's chat now talks to Antigravity CLI over ACP: every turn is a message you wrote, agy asks for its commands on Lumo's card, and only Gemini's models are offered. What Lumo used to start with agy on its own (a separate request for the chat's name, a tool's review, the plan's usage, the voice's helper, agy as another coordinator's thread) no longer uses agy; a project can still be led by agy's own Orchestrator. The old way is kept in the code behind one switch, off, in case Google allows it. [Details](#chat-with-your-google-account-antigravity-cli)
+> **Antigravity CLI now runs over ACP (since 0.24.0).** Google's terms don't let another app use Antigravity with your Google account on its own, and headless mode (`agy -p`) is for your own scripts, not for apps like Lumo. What Google allows is what an editor does: the official `agy acp`, driven by you. So Lumo's chat now talks to Antigravity CLI over ACP: every turn is a message you wrote, agy asks for its commands on Lumo's card, and only Gemini's models are offered. What Lumo used to start with agy on its own (a separate request for the chat's name, a tool's review, `agy -p /usage` for the plan's usage, the voice's helper, agy as another coordinator's thread) no longer uses agy, and the plan's quotas now come from agy's own status line; a project can still be led by agy's own Orchestrator. The old way is kept in the code behind one switch, off, in case Google allows it. [Details](#chat-with-your-google-account-antigravity-cli)
 
 ---
 
@@ -1066,9 +1066,9 @@ talks to agy now, and only that way:
 **What is off, because Lumo would start agy on its own.** agy is no longer
 asked for a chat's name apart, for a tool's review (another chat model reviews
 it), as Gemini Live's helper (Claude Code takes its place), or for the plan's
-usage: the Antigravity pill in the header, **Plan usage** on its card,
-`/usage`, `/credits` and `/skills` are gone from the chat and Settings (type
-them in agy, in a terminal). Antigravity's sessions in a terminal or in its
+usage with `agy -p /usage`: the plan's quotas now come from agy's own status
+line ([Plan usage](#plan-usage)), and `/usage`, `/credits` and `/skills` are
+gone from the chat (type them in agy, in a terminal). Antigravity's sessions in a terminal or in its
 editor still show on the island through its hooks, as before.
 
 **Kept behind one switch.** The way Lumo ran agy before (headless, with the

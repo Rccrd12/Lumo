@@ -1,6 +1,6 @@
 # Changelog
 
-## Windows 0.24.0 — November 29, 2026
+## Windows 0.24.0 — November 30, 2026
 
 - **Keys in the agents' browser**: a new tool, `browser_key`, presses a key on a tab's page as a keyboard does (arrows, Escape, Enter, Tab, a game's letters, Ctrl+Z…, as many times as asked and held as long as asked): `browser_type` only ever typed text and Enter, so a game's arrows, Esc, P or R never reached the page. Its card says "Press a key in browser tab 2 · ArrowLeft ×3", and Watch "Presses ArrowLeft"
 - **Smaller screenshots for local models**: a local model's `browser_screenshot` is 1024 pixels at most on its longest side instead of the tab's full 1920×1200 on a 150 % screen, so Maya's image encoder has a fraction of the pixels to read and the picture takes far fewer tokens; the API providers and the CLIs keep theirs as they were. A click by x and y follows the size of the tab's last screenshot
@@ -49,6 +49,7 @@
 - **Claude Code's own messages stay off the island**: what Claude Code writes in your place (the note that a background task is over, reminders for the model, what a slash or `!` command printed) no longer shows its raw tags as the session's step. A background task's note is a step in words ("Background task finished · npm test"), a slash or `!` command shows as typed, and the closed island draws a step on one line
 - **Chart card**: the hover box shows every series, rising over the card's top line instead of running past its bottom, and a fence line written as attributes (```` ```lumo-chart bar title="…" unit="ms" ````) is read for its title and keys
 - **Glow only** in the wardrobe is **Soft light**'s glow without its line, no longer a wider, stronger halo
+- **Accents in math sit as in TeX**: over a slanted letter an accent's mark is over the letter's top, not its left leg (`\bar{A}`), and it keeps the room the math font gives under it instead of touching the letter
 - **Fixed**: after each answer in the Claude app, and during a `/compact`, a helper of Claude Code's kept the Claude Desktop chat at work for good, and the closed island said "• subagent done" until Lumo restarted
 - **Fixed**: a local model's words before a tool call or its reasoning showed without their last word until the answer moved on, and reasoning after some words was never shown
 
