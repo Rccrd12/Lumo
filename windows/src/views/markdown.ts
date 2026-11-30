@@ -602,7 +602,7 @@ function appendInline(into: HTMLElement, nodes: Inline[]) {
         into.append(h("code", { class: "md-code", text: node.text }));
         break;
       case "math":
-        into.append(node.display ? mathBlock(node.tex) : renderMath(node.tex));
+        into.append(node.display ? mathBlock(node.tex) : renderMath(node.tex, false, true));
         break;
       case "strong":
       case "em": {
