@@ -586,7 +586,21 @@ export const Bridge = {
   workspaceDiff: (chat: string, path: string) => callOrThrow<CopyDiff>("workspace_diff", { chat, path }),
   /** The copy written over its original, after a click. */
   workspacePutBack: (chat: string, path: string) => callOrThrow<void>("workspace_put_back", { chat, path }),
-  workspaceDelete: (chat: string) => call<void>("workspace_delete", { chat }),
+  /**
+   * The chat is deleted (`reason` "deleted"), or left Past chats ("left"):
+   * its files saved in its backup a last time, its folders to the Recycle Bin.
+   */
+  workspaceDelete: (chat: string, reason: "deleted" | "left" = "deleted") => call<void>("workspace_delete", { chat, reason }),
+  /** A chat's conversation into its backup, with its files (backup.rs; core/chat-backup.ts). */
+  backupChat: (chat: string, data: string) => callOrThrow<void>("backup_chat", { chat, data }),
+  /** Settings → Chat: where the backups are and what each holds. */
+  backupList: () => call<ChatBackups>("backup_list"),
+  /** The files of a chat's backup that its folder lost go back in it; the conversation, for Past chats. */
+  backupRestore: (folder: string) => callOrThrow<BackupRestored>("backup_restore", { folder }),
+  /** File Explorer on the backups' folder, or on one chat's. */
+  backupReveal: (folder: string | null = null) => call<void>("backup_reveal", { folder }),
+  /** The backups moved into a folder of their own in `to`: its path, to save as the setting. */
+  backupMove: (to: string) => callOrThrow<string>("backup_move", { to }),
   /**
    * The files and folders an answer named, among the chat's `known` files,
    * the inbox and beside them (chat_files.rs chat_file_find): each one's path
@@ -1359,6 +1373,33 @@ export interface GoogleCalendarStatus {
   signingIn: boolean;
   /** The calendars Google no longer lets the account read (no longer shared, deleted), by ID, with why. */
   unreadable: Record<string, string>;
+}
+
+/** A chat's backup as Settings lists it (backup.rs ChatBackup). */
+export interface ChatBackup {
+  /** Its folder's name: the chat's id, as a folder may be named. */
+  folder: string;
+  /** The conversation saved (core/chat-backup.ts backupOf); null when only files were. */
+  chat: string | null;
+  savedAt: number;
+  files: number;
+  bytes: number;
+  /** Saved files that are no longer in the chat's folder. */
+  missing: number;
+  deletedAt: number | null;
+}
+
+export interface ChatBackups {
+  root: string;
+  chatsDir: string;
+  /** What the backups take on the disk that the chats' own files don't. */
+  onDisk: number;
+  chats: ChatBackup[];
+}
+
+export interface BackupRestored {
+  files: number;
+  chat: string | null;
 }
 
 export interface DragDropPayload {

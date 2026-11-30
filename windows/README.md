@@ -1377,13 +1377,29 @@ it, and the question that takes it moves it into the chat's folder, under the
 name it had on your computer. From then on it is the chat's: the chat's Claude
 Code and Antigravity CLI read only that folder without asking, never the files
 of another chat, and the AI writes its own files beside it. Nothing sweeps the
-folder: a deleted chat takes it with it, the × of a file in **Chat files**
+folder: a deleted chat (or one that leaves Past chats) puts it in Windows'
+Recycle Bin (**Settings → Chat → Deleted chats** off: deleted for good), a line
+in `lumo.log` saying which folder went and why, the × of a file in **Chat files**
 deletes that file, and editing a question deletes the files it no longer
 sends. An email's file that an agent saves with `mail_attachment` goes in its
 chat's folder too. **Settings → Security → Other chats' files** (off by
 default) gives them the whole inbox instead. A task Gemini Live hands to
 Claude Code or Antigravity CLI gets no inbox folder unless that switch is on;
 Gemini Live itself can read any file of the inbox, switch or not.
+
+Every chat also has a backup (**Settings → Chat → The chats' files**, on by
+default), in `%LOCALAPPDATA%\com.rccrd12.lumo\backup`, one folder per chat:
+`chat.json`, its conversation as Past chats keeps it, written a moment after
+each change, and `files\`, each file of the chat's folder as soon as it comes
+in or changes (Windows tells Lumo, which waits at no CPU in between). What
+leaves the chat's folder never leaves the backup. On the same drive a file of
+the backup is a hard link to the chat's own: it takes no room, a change made in
+the file in place is in both at once, and deleting the file or the chat's whole
+folder leaves the backup's. Moved to another drive with **Change…**, the files
+are copied, in a folder NTFS compresses. A deleted chat's backup goes to the
+Recycle Bin after 7, 30 or 90 days, or never. **Chat backups** lists only the
+chats with something to give back: **Restore** puts back the files their folder
+lost (never over one that is there) and a chat no longer in Past chats.
 
 Claude Code reads the screenshots from their path; Anthropic, Google AI, OpenAI
 and OpenRouter receive them as images; the local model servers take the window

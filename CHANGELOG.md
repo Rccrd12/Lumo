@@ -1,5 +1,11 @@
 # Changelog
 
+## Windows 0.24.1 — November 30, 2026
+
+- **Chat backups** (concept: `concepts/backup-cartelle-chat`): every chat is saved as it goes in `%LOCALAPPDATA%\com.rccrd12.lumo\backup`, one folder per chat: its conversation (with its model, summary and CLI sessions) after each message, and each file of the chat's folder as soon as it comes in or changes, watched by Windows itself, at no CPU while nothing changes. What leaves the chat's folder stays in the backup. A file in the backup is a second name of the chat's own (a hard link), so it takes no room and outlives the deletion of the file or of the whole folder; on another drive it is copied, in a folder NTFS compresses. **Settings → Chat → The chats' files** turns it off, opens the folder or moves it (**Change…**) and keeps a deleted chat's backup 7, 30 or 90 days or always before it goes to the Recycle Bin. **Chat backups** lists only the chats with something to give back (files their folder lost, or a chat no longer in Past chats): **Restore** puts the missing files back without writing over any, and the chat back in Past chats. A backup protects from deletion, not from a file rewritten badly in place
+- **A deleted chat's folder goes to the Recycle Bin**: a chat you delete, or that leaves Past chats, puts its folder in Windows' Recycle Bin instead of deleting it for good (**Settings → Chat → Deleted chats**, on by default), and `lumo.log` says which folder went, where and why
+- **Antigravity CLI in Auto asks again**: what agy stops for in Auto (something outside its sandbox) was taken as allowed by the island and refused by the relay, so it was denied unseen after a second ("Antigravity CLI needed a permission that wasn't given"); it is a card again, Allow or Deny
+
 ## Windows 0.24.0 — November 30, 2026
 
 - **Keys in the agents' browser**: a new tool, `browser_key`, presses a key on a tab's page as a keyboard does (arrows, Escape, Enter, Tab, a game's letters, Ctrl+Z…, as many times as asked and held as long as asked): `browser_type` only ever typed text and Enter, so a game's arrows, Esc, P or R never reached the page. Its card says "Press a key in browser tab 2 · ArrowLeft ×3", and Watch "Presses ArrowLeft"
