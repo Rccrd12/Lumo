@@ -848,6 +848,15 @@ const ACCENT_SKEW: Record<string, number> = {
   α: 72, β: 154, δ: 113, ε: 51, ζ: 94, η: 24, θ: 76, ι: 7, κ: 43, λ: -54, μ: 48, ν: 50,
   ξ: 66, π: 43, ρ: 96, τ: 50, υ: 36, φ: 28, χ: 18, ψ: 144, ω: 34, ϵ: 66, ϑ: 116, ϰ: 53, ϕ: 125, ϱ: 102, ϖ: 39,
 };
+/**
+ * How much higher than the WebView TeX sets each mark, in thousandths of an
+ * em: TeX keeps the room the math font gives under it (the mark sits as high
+ * over a capital as over an x), the WebView puts it right on the letter.
+ * Measured with Latin Modern Math over A and x.
+ */
+const ACCENT_LIFT: Record<string, number> = {
+  "¯": 125, "ˆ": 65, "˜": 95, "˙": 93, "¨": 93, "´": 50, "`": 50, "ˇ": 64, "˘": 65, "˚": 62, "→": 65,
+};
 /** \vec's arrow is drawn smaller (style.css .mx-vec): its em is this much of the letter's. */
 const VEC_SCALE = 0.72;
 
@@ -872,8 +881,14 @@ function accent(node: Extract<Node, { t: "accent" }>): Element {
   const vec = node.mark === "→" && !node.stretchy;
   const mark = m("mo", { stretchy: node.stretchy ? "true" : "false", class: vec ? "mx-vec" : "mx-accent" }, node.mark);
   if (node.under) return m("munder", { accentunder: "true" }, draw(node.body), mark);
-  const skew = node.stretchy ? 0 : accentSkew(node.body, letterStyle);
-  if (skew) mark.setAttribute("style", `transform: translateX(${+(skew / (vec ? VEC_SCALE : 1)).toFixed(3)}em)`);
+  if (!node.stretchy) {
+    // In the mark's own em: \vec's arrow is smaller than the letter.
+    const em = (x: number) => `${+(x / (vec ? VEC_SCALE : 1)).toFixed(3)}em`;
+    const skew = accentSkew(node.body, letterStyle);
+    const lift = (ACCENT_LIFT[node.mark] ?? 0) / 1000;
+    const style = [lift ? `padding-bottom: ${em(lift)}` : "", skew ? `transform: translateX(${em(skew)})` : ""].filter(Boolean);
+    if (style.length) mark.setAttribute("style", style.join("; "));
+  }
   return m("mover", { accent: "true", class: node.mark === "→" ? "mx-vecover" : "" }, draw(node.body), mark);
 }
 

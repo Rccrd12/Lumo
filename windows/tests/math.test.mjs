@@ -104,19 +104,22 @@ test("vectors written with the notes' own macros keep their arrow", () => {
   assert.equal(mathText("\\operatorname*{argmax}_x f"), "argmaxxf");
 });
 
-test("an accent over a slanted letter sits over its top, as in TeX", () => {
-  // The WebView centres the mark on the letter's box: \bar{A}'s bar sat over A's left leg.
-  const shift = (tex) => renderMath(tex).find("mover")[0].children[1].getAttribute("style");
-  assert.equal(shift("\\bar{A} = A \\cup \\partial A"), "transform: translateX(0.175em)");
-  assert.equal(shift("\\hat{\\theta}"), "transform: translateX(0.076em)");
-  assert.equal(shift("\\bar{\\mathit{A}}"), "transform: translateX(0.175em)");
+test("an accent sits over a slanted letter's top, as high as TeX sets it", () => {
+  // The WebView centres the mark on the letter's box: \bar{A}'s bar sat over A's left leg,
+  // and right on the letter, where TeX leaves the font's room under it.
+  const mark = (tex) => renderMath(tex).find("mover")[0].children[1].getAttribute("style");
+  assert.equal(mark("\\bar{A} = A \\cup \\partial A"), "padding-bottom: 0.125em; transform: translateX(0.175em)");
+  assert.equal(mark("\\hat{\\theta}"), "padding-bottom: 0.065em; transform: translateX(0.076em)");
+  assert.equal(mark("\\bar{\\mathit{A}}"), "padding-bottom: 0.125em; transform: translateX(0.175em)");
   // Both marks of \hat{\bar{x}} over the letter's top; \vec's smaller arrow by its own em.
-  assert.equal(shift("\\hat{\\bar{x}}"), "transform: translateX(0.043em)");
-  assert.equal(shift("\\vec{v}"), "transform: translateX(0.072em)");
-  // Upright letters, several letters and wide accents: in the middle.
-  for (const t of ["\\bar{\\mathrm{A}}", "\\bar{\\Omega}", "\\bar{AB}", "\\bar{1}", "\\widehat{A}", "\\mathbf{\\bar{A}}"]) {
-    assert.equal(shift(t), null, t);
+  assert.equal(mark("\\hat{\\bar{x}}"), "padding-bottom: 0.065em; transform: translateX(0.043em)");
+  assert.equal(mark("\\vec{v}"), "padding-bottom: 0.09em; transform: translateX(0.072em)");
+  // Upright letters and several letters: in the middle, only higher.
+  for (const t of ["\\bar{\\mathrm{A}}", "\\bar{\\Omega}", "\\bar{AB}", "\\bar{1}", "\\mathbf{\\bar{A}}"]) {
+    assert.equal(mark(t), "padding-bottom: 0.125em", t);
   }
+  // The wide accents keep the font's own placing.
+  assert.equal(mark("\\widehat{A}"), null);
 });
 
 test("\\left and \\right make one pair of brackets as tall as what they hold", () => {
