@@ -12995,7 +12995,6 @@
    "id": "Mencapai batas {count} putaran alat dalam satu giliran: Lumo membiarkannya lanjut.",
    "it": "Ha raggiunto il limite di {count} giri di strumenti per turno: Lumo lo fa continuare."
   },
-
   "Projects": {
    "zh-Hans": "项目",
    "hi": "प्रोजेक्ट",
@@ -26143,6 +26142,78 @@
    "ru": "{read} из {total} токенов",
    "id": "{read} dari {total} token",
    "it": "{read} di {total} token"
+  },
+  "This agent can't be written to on its own.": {
+   "zh-Hans": "无法单独给这个智能体发消息。",
+   "hi": "इस एजेंट को अलग से संदेश नहीं भेजा जा सकता।",
+   "es": "No se puede escribir a este agente por separado.",
+   "ar": "لا يمكن مراسلة هذا الوكيل وحده.",
+   "fr": "Impossible d'écrire à cet agent seul.",
+   "bn": "এই এজেন্টকে আলাদাভাবে লেখা যায় না।",
+   "pt-BR": "Não é possível escrever só para este agente.",
+   "ru": "Этому агенту нельзя написать отдельно.",
+   "id": "Agen ini tidak bisa dikirimi pesan sendiri.",
+   "it": "A questo agente non si può scrivere da solo."
+  },
+  "Antigravity CLI doesn't let Lumo stop one agent alone.": {
+   "zh-Hans": "Antigravity CLI 不允许 Lumo 单独停止一个智能体。",
+   "hi": "Antigravity CLI, Lumo को किसी एक एजेंट को अलग से रोकने नहीं देता।",
+   "es": "Antigravity CLI no deja que Lumo detenga un solo agente.",
+   "ar": "لا يسمح Antigravity CLI لـ Lumo بإيقاف وكيل واحد وحده.",
+   "fr": "Antigravity CLI ne laisse pas Lumo arrêter un agent seul.",
+   "bn": "Antigravity CLI, Lumo-কে আলাদাভাবে একটি এজেন্ট থামাতে দেয় না।",
+   "pt-BR": "O Antigravity CLI não deixa o Lumo parar um agente sozinho.",
+   "ru": "Antigravity CLI не даёт Lumo остановить один агент отдельно.",
+   "id": "Antigravity CLI tidak mengizinkan Lumo menghentikan satu agen saja.",
+   "it": "Antigravity CLI non lascia che Lumo fermi un solo agente."
+  },
+  "Antigravity CLI doesn't let Lumo write to one agent alone.": {
+   "zh-Hans": "Antigravity CLI 不允许 Lumo 单独给一个智能体发消息。",
+   "hi": "Antigravity CLI, Lumo को किसी एक एजेंट को अलग से लिखने नहीं देता।",
+   "es": "Antigravity CLI no deja que Lumo escriba a un solo agente.",
+   "ar": "لا يسمح Antigravity CLI لـ Lumo بمراسلة وكيل واحد وحده.",
+   "fr": "Antigravity CLI ne laisse pas Lumo écrire à un agent seul.",
+   "bn": "Antigravity CLI, Lumo-কে আলাদাভাবে একটি এজেন্টকে লিখতে দেয় না।",
+   "pt-BR": "O Antigravity CLI não deixa o Lumo escrever para um agente sozinho.",
+   "ru": "Antigravity CLI не даёт Lumo написать одному агенту отдельно.",
+   "id": "Antigravity CLI tidak mengizinkan Lumo menulis ke satu agen saja.",
+   "it": "Antigravity CLI non lascia che Lumo scriva a un solo agente."
+  },
+  "Antigravity CLI didn't take the message: {error}": {
+   "zh-Hans": "Antigravity CLI 没有接收这条消息：{error}",
+   "hi": "Antigravity CLI ने संदेश नहीं लिया: {error}",
+   "es": "Antigravity CLI no aceptó el mensaje: {error}",
+   "ar": "لم يقبل Antigravity CLI الرسالة: {error}",
+   "fr": "Antigravity CLI n'a pas pris le message : {error}",
+   "bn": "Antigravity CLI বার্তাটি নেয়নি: {error}",
+   "pt-BR": "O Antigravity CLI não aceitou a mensagem: {error}",
+   "ru": "Antigravity CLI не принял сообщение: {error}",
+   "id": "Antigravity CLI tidak menerima pesan: {error}",
+   "it": "Antigravity CLI non ha preso il messaggio: {error}"
+  },
+  "Antigravity CLI has closed: the message didn't go.": {
+   "zh-Hans": "Antigravity CLI 已关闭：消息没有发出。",
+   "hi": "Antigravity CLI बंद हो गया है: संदेश नहीं गया।",
+   "es": "Antigravity CLI se cerró: el mensaje no se envió.",
+   "ar": "أُغلق Antigravity CLI: لم تُرسل الرسالة.",
+   "fr": "Antigravity CLI s'est fermé : le message n'est pas parti.",
+   "bn": "Antigravity CLI বন্ধ হয়ে গেছে: বার্তাটি যায়নি।",
+   "pt-BR": "O Antigravity CLI fechou: a mensagem não foi.",
+   "ru": "Antigravity CLI закрылся: сообщение не ушло.",
+   "id": "Antigravity CLI sudah tertutup: pesan tidak terkirim.",
+   "it": "Antigravity CLI si è chiuso: il messaggio non è partito."
+  },
+  "This agent can't be stopped on its own.": {
+   "zh-Hans": "无法单独停止这个智能体。",
+   "hi": "इस एजेंट को अलग से नहीं रोका जा सकता।",
+   "es": "Este agente no se puede detener por separado.",
+   "ar": "لا يمكن إيقاف هذا الوكيل وحده.",
+   "fr": "Impossible d'arrêter cet agent seul.",
+   "bn": "এই এজেন্টকে আলাদাভাবে থামানো যায় না।",
+   "pt-BR": "Não é possível parar só este agente.",
+   "ru": "Этот агент нельзя остановить отдельно.",
+   "id": "Agen ini tidak bisa dihentikan sendiri.",
+   "it": "Questo agente non si può fermare da solo."
   }
  }
 }

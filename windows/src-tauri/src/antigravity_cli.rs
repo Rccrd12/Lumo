@@ -3657,7 +3657,7 @@ fn own_text(state: &mut Run, said: &mut String) -> Option<String> {
 /// What agy wrote by itself in the chat `chat_id`, woken by its subagents:
 /// it joins the chat's last answer, here (chat.rs `add_own`) and on the
 /// island (`chat-own-answer`), as Claude Code's do.
-fn own_answer(app: &AppHandle, chat_id: &str, conversation: &str, text: &str) {
+pub(crate) fn own_answer(app: &AppHandle, chat_id: &str, conversation: &str, text: &str) {
     let mut cli = None;
     if let Some(chat) = tauri::Manager::try_state::<chat::Chats>(app).and_then(|c| c.find(chat_id)) {
         chat.add_own(PROVIDER, Some(conversation), text);
@@ -3884,6 +3884,33 @@ pub async fn models() -> Result<Vec<ModelInfo>, String> {
 
 // ── Over ACP (acp_chat.rs) ────────────────────────────────────────────────────
 
+/// Whether the last whole line of a transcript's `tail` is an answer: the
+/// model's, done, calling no tool.
+fn last_step_answers(tail: &[u8]) -> bool {
+    let Some(line) = tail.split(|b| *b == b'\n').rev().find(|l| !l.iter().all(u8::is_ascii_whitespace)) else { return false };
+    let Ok(v) = serde_json::from_slice::<Value>(line) else { return false };
+    v["type"] == "PLANNER_RESPONSE" && v["status"] == "DONE" && v["tool_calls"].as_array().is_none_or(|c| c.is_empty())
+}
+
+/// Whether the last step of a transcript's `tail` is one cut short by a cancel.
+fn last_step_cancelled(tail: &[u8]) -> bool {
+    let Some(line) = tail.split(|b| *b == b'\n').rev().find(|l| !l.iter().all(u8::is_ascii_whitespace)) else { return false };
+    let Ok(v) = serde_json::from_slice::<Value>(line) else { return false };
+    v["status"] == "ERROR" && v["error"].as_str().is_some_and(|e| e.to_ascii_lowercase().contains("cancel"))
+}
+
+/// The last TRANSCRIPT_CHUNK bytes of the file at `path` (nothing when it can't be read).
+fn tail_of(path: &Path) -> Vec<u8> {
+    use std::io::{Seek, SeekFrom};
+    let mut tail = Vec::new();
+    let Ok(mut file) = std::fs::File::open(path) else { return tail };
+    let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+    if file.seek(SeekFrom::Start(len.saturating_sub(TRANSCRIPT_CHUNK))).is_ok() {
+        let _ = (&mut file).take(TRANSCRIPT_CHUNK).read_to_end(&mut tail);
+    }
+    tail
+}
+
 /// Subagent `conversation`'s transcript in `brain`.
 fn child_log(brain: &Path, conversation: &str) -> PathBuf {
     brain.join(conversation).join(".system_generated").join("logs").join("transcript.jsonl")
@@ -3901,7 +3928,9 @@ fn file_uri(path: &Path) -> String {
 /// (`children_of`), and each one's transcript says what it does, what it
 /// found and when it is done, read as the headless way reads them
 /// (`Subagents`). agy keeps the turn open while they work, so they are
-/// followed for as long as it lasts. Read only: Lumo never writes to them.
+/// followed for as long as it lasts, and after it while the chat waits for
+/// them (acp_chat.rs `keep_going`). Lumo writes to them only what the user
+/// asks on their rows (Stop, Ask: acp_chat.rs `side_controls`).
 pub(crate) struct AcpSubagents {
     inner: Subagents,
     /// The session's subagents of its earlier turns, with how long each one's
@@ -3912,6 +3941,9 @@ pub(crate) struct AcpSubagents {
     shown: HashSet<String>,
     /// When it last looked.
     looked: Option<Instant>,
+    /// What their rows offer: Stop, Ask (agy hasn't refused it, and the chat's agy can be reached).
+    can_stop: bool,
+    can_ask: bool,
 }
 
 impl AcpSubagents {
@@ -3932,7 +3964,7 @@ impl AcpSubagents {
             })
             .collect();
         let inner = Subagents { brain: Some(brain), main: Some(main), child_files: true, ..Subagents::default() };
-        Some(AcpSubagents { inner, earlier, shown: HashSet::new(), looked: None })
+        Some(AcpSubagents { inner, earlier, shown: HashSet::new(), looked: None, can_stop: false, can_ask: false })
     }
 
     /// Looks again, at most every TRANSCRIPT_POLL (`now`: at once): the
@@ -3976,16 +4008,53 @@ impl AcpSubagents {
         }
         let (more, _) = self.inner.read_transcripts();
         changed |= more;
-        // agy's own: Lumo neither stops them nor writes to them.
+        changed |= self.offer();
+        changed
+    }
+
+    /// Stop and Ask on their rows from now on (`stop`, `ask`): only on those at work.
+    pub(crate) fn controls(&mut self, stop: bool, ask: bool) -> bool {
+        self.can_stop = stop;
+        self.can_ask = ask;
+        self.offer()
+    }
+
+    /// Each row offers what agy may be asked for it now. Whether one changed.
+    fn offer(&mut self) -> bool {
+        let mut changed = false;
+        let reachable: HashSet<String> = self.conversations().into_iter().map(|(row, _)| row).collect();
         for id in self.inner.agents.ids().collect::<Vec<_>>() {
-            if self.inner.agents.get(&id).is_some_and(|r| r.can_stop || r.can_ask) {
+            let Some(r) = self.inner.agents.get(&id) else { continue };
+            let open = !r.state.is_final() && reachable.contains(&id);
+            let (stop, ask) = (open && self.can_stop && !r.stopping, open && self.can_ask);
+            if (r.can_stop, r.can_ask, r.ask_direct) != (stop, ask, ask) {
                 if let Some(row) = self.inner.agents.touch(&id) {
-                    row.can_stop = false;
-                    row.can_ask = false;
+                    row.can_stop = stop;
+                    row.can_ask = ask;
+                    row.ask_direct = ask;
                 }
+                changed = true;
             }
         }
         changed
+    }
+
+    /// Each row at work, with its conversation (the ACP session its Stop and Ask go to).
+    pub(crate) fn conversations(&self) -> Vec<(String, String)> {
+        self.inner
+            .spawns
+            .iter()
+            .filter(|s| self.inner.agents.get(&s.row).is_some_and(|r| !r.state.is_final()))
+            .filter_map(|s| Some((s.row.clone(), s.conversation.clone()?)))
+            .collect()
+    }
+
+    /// Whether row `row`'s last step is one agy cut short (`session/cancel`):
+    /// its model's request "canceled", or agy ended it.
+    pub(crate) fn cut_short(&self, row: &str) -> bool {
+        let Some(brain) = &self.inner.brain else { return false };
+        let Some(conversation) = self.inner.spawns.iter().find(|s| s.row == row).and_then(|s| s.conversation.as_deref()) else { return false };
+        last_step_cancelled(&tail_of(&child_log(brain, conversation)))
     }
 
     /// The turn ended (`state`: as it did, with `error`): what they did last,
@@ -3999,6 +4068,27 @@ impl AcpSubagents {
 
     pub(crate) fn agents(&mut self) -> &mut Agents {
         &mut self.inner.agents
+    }
+
+    /// How many are at work.
+    pub(crate) fn open(&self) -> usize {
+        self.inner.agents.open()
+    }
+
+    /// The chat's answer is over and they go on in the background.
+    pub(crate) fn go_background(&mut self) {
+        for id in self.inner.agents.open_ids() {
+            if let Some(row) = self.inner.agents.touch(&id) {
+                row.background = true;
+            }
+        }
+    }
+
+    /// Whether the chat's own conversation has answered and waits: the last
+    /// step of its transcript is an answer that calls no tool.
+    pub(crate) fn main_answered(&self) -> bool {
+        let (Some(brain), Some(main)) = (&self.inner.brain, &self.inner.main) else { return false };
+        last_step_answers(&tail_of(&child_log(brain, main)))
     }
 
     /// The files they wrote, not passed on yet.
@@ -6520,15 +6610,34 @@ claude-sonnet-5-5-medium       Claude Sonnet 5.5 (Medium)
         assert_eq!(sub.agents().open(), 3);
         append(&old, &[json!({ "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "content": "Ora sì." }).to_string()]);
         sub.look(true);
-        assert!(rows.iter().all(|r| !r.can_stop && !r.can_ask), "Lumo writes nothing to agy's subagents");
-        assert_eq!(sub.agents().open(), 2);
-        // One answers: done; the turn ends, the other with it.
+        assert!(rows.iter().all(|r| !r.can_stop && !r.can_ask), "no Stop nor Ask until the chat's agy can be reached");
         assert_eq!(sub.agents().open(), 2, "the woken one answered");
+        // Stop and Ask on those at work, each with its own session; none on the one done.
+        sub.controls(true, true);
+        let mut reachable: Vec<String> = sub.conversations().into_iter().map(|(_, c)| c).collect();
+        reachable.sort();
+        assert_eq!(reachable, ["count-1", "md-1"]);
+        let agents = sub.agents();
+        let rows: Vec<AgentRow> = agents.ids().filter_map(|id| agents.get(&id).cloned()).collect();
+        for r in &rows {
+            let open = !r.state.is_final();
+            assert_eq!((r.can_stop, r.can_ask, r.ask_direct), (open, open, open), "{}", r.title);
+        }
+        let count_row = rows.iter().find(|r| r.title == "Contatore file").unwrap().id.clone();
+        assert!(!sub.cut_short(&count_row));
+        // agy refused Ask: none offers it any more.
+        sub.controls(true, false);
+        let agents = sub.agents();
+        assert!(agents.ids().filter_map(|id| agents.get(&id)).all(|r| !r.can_ask && !r.ask_direct));
+        // One answers: done; the turn ends, the other with it.
         append(&md, &[json!({ "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "content": "README: tre righe." }).to_string()]);
         sub.look(true);
         assert_eq!(sub.agents().open(), 1);
         sub.turn_ended(AgentState::Done, "");
         assert_eq!(sub.agents().open(), 0);
+        // Stop cut a step short: its transcript says so.
+        append(&count, &[json!({ "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "ERROR", "error": "request failed: context canceled by user" }).to_string()]);
+        assert!(sub.cut_short(&count_row));
         // A session id that is not a plain one is no folder of agy's.
         assert!(AcpSubagents::in_brain(brain.clone(), "../x").is_none());
         let _ = std::fs::remove_dir_all(brain.parent().unwrap().parent().unwrap().parent().unwrap());

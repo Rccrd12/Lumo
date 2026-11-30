@@ -4081,6 +4081,20 @@ export function buildPrompt(
     onHeightChange();
   }
 
+  /** The user's `text` to the agent `quote` names, as typed (`chat_write_agent`): its row shows it, then its answer. */
+  function writeToAgent(chatId: string, quote: AskQuote, text: string) {
+    setInput("");
+    askFor.delete(chatId);
+    drawAsk();
+    Sound.play("send");
+    invoke("chat_write_agent", { chatId, agentId: quote.agentId, text }).catch((err) => {
+      compactNotice(String(err).replace(/^Error:\s*/, ""), "#f4505e");
+      void Bridge.log(`[agents] write ${quote.agentId}: ${String(err)}`);
+      // Not lost: back in the field, if nothing was typed since.
+      if (State.chatId === chatId && !input.value.trim()) setInput(text);
+    });
+  }
+
   askClose.addEventListener("click", (e) => {
     e.stopPropagation();
     askFor.delete(State.chatId);
@@ -4472,6 +4486,11 @@ export function buildPrompt(
     const command = !called && query.trim().startsWith("/");
     const quoted = quote && !command ? quote : undefined;
     const asked = quoted ? agentAsk(quoted, called ? toolAsk(called.tool, called.rest) : query, State.settings.chatProvider) : called ? toolAsk(called.tool, called.rest) : query;
+    // Ask on one of agy's subagents over ACP: the text as typed goes to that agent alone, now.
+    if (quoted && typed && query && !called && editing == null && agentStore.get(State.chatId)?.rows.get(quoted.agentId)?.row.askDirect) {
+      writeToAgent(State.chatId, quoted, query);
+      return;
+    }
     // "/new", "/model"…: Lumo's own, run here like a pick in the menu.
     const own = auto || editing != null ? null : lumoCommand(query, State.settings.chatProvider);
     if (own) {

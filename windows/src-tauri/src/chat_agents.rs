@@ -109,6 +109,10 @@ pub struct AgentRow {
     /// Its CLI can pass it a message from the chat (Claude Code's SendMessage):
     /// the island offers Ask on it.
     pub can_ask: bool,
+    /// Ask sends the user's text to this agent itself (`chat_write_agent`),
+    /// not through its CLI's chat: agy's subagents over ACP.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub ask_direct: bool,
     /// How many times it was taken up again after it ended (a message sent
     /// to it resumes it): a row of a later round replaces the ended one.
     pub round: u32,
@@ -332,6 +336,7 @@ impl AgentRow {
             background: false,
             can_stop: false,
             can_ask: false,
+            ask_direct: false,
             round: 0,
             talk: None,
             queue: None,
@@ -818,6 +823,42 @@ pub fn stop(chat: &str, agent: &str, source: Option<&str>) -> Result<(), String>
     match found {
         Some((_, _, stop)) => stop(agent),
         None => Err("This agent can't be stopped on its own.".into()),
+    }
+}
+
+// ── Writing to one agent ──────────────────────────────────────────────────────
+
+/// What passes the user's own text to one agent of a chat's CLI (agy's
+/// subagents over ACP, `ask_direct`): registered while that CLI runs.
+pub type WriteAgent = Box<dyn Fn(&str, &str) -> Result<(), String> + Send + Sync>;
+
+static WRITERS: Mutex<Option<HashMap<String, (u64, WriteAgent)>>> = Mutex::new(None);
+
+/// The chat `chat`'s CLI can pass a message to one of its agents with
+/// `write` from now on. The number it gives is for `forget_writer_of`.
+pub fn register_writer(chat: &str, write: WriteAgent) -> u64 {
+    let n = NEXT_STOPPER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let mut all = WRITERS.lock().unwrap_or_else(|e| e.into_inner());
+    all.get_or_insert_with(HashMap::new).insert(chat.to_string(), (n, write));
+    n
+}
+
+/// The writer registered as `n` goes, and only it.
+pub fn forget_writer_of(chat: &str, n: u64) {
+    let mut all = WRITERS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(all) = all.as_mut() {
+        if all.get(chat).is_some_and(|(have, _)| *have == n) {
+            all.remove(chat);
+        }
+    }
+}
+
+/// Passes the user's `text` to the agent `agent` of the chat `chat`, if its CLI can.
+pub fn write(chat: &str, agent: &str, text: &str) -> Result<(), String> {
+    let all = WRITERS.lock().unwrap_or_else(|e| e.into_inner());
+    match all.as_ref().and_then(|all| all.get(chat)) {
+        Some((_, write)) => write(agent, text),
+        None => Err(crate::i18n::t("This agent can't be written to on its own.")),
     }
 }
 

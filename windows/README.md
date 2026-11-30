@@ -1063,8 +1063,14 @@ talks to agy now, and only that way:
   by the ACP session) lists each one (`.system_generated\subagents`), and each
   one's transcript says what it does, what it wrote and when it is done, with
   the ones they start in turn under them, as with the other providers. agy
-  keeps your turn open while they work, and they end with it. A row has no
-  **Stop** or **Ask**: those would have Lumo write to agy. A subagent asks in a
+  keeps your turn open while they work; once its answer is written and only
+  they work, the chat is free again and agy goes on with them in the
+  background, what it writes when they wake it joining the chat. Your next
+  message goes to agy at once; if agy refuses a message while its turn is
+  open, it waits and goes when they are done. A row's **Stop** is ACP's own
+  cancel for that subagent's session, its **Ask** sends that subagent your
+  text as you typed it, nothing of Lumo's: if agy ignores the Stop or refuses
+  the message, the rows stop offering it. A subagent asks in a
   session of its own: its request is a card like the chat's, never a refusal
   (agy stops a subagent whose request is cancelled). Lumo's own `update_plan`,
   which only draws a plan on the island, goes through without a card, for the

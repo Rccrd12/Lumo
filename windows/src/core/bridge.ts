@@ -904,6 +904,8 @@ export interface ChatAgent {
   canStop: boolean;
   /** Its CLI can pass it a message from the chat (Claude Code's SendMessage): Ask. */
   canAsk?: boolean;
+  /** Ask sends the user's text to this agent itself (`chat_write_agent`), not through the chat: agy's subagents over ACP. */
+  askDirect?: boolean;
   /** How many times a message took it up again after it ended: a higher round replaces an ended row. */
   round?: number;
   /** The last message its CLI sent it, and its answer once it came. */

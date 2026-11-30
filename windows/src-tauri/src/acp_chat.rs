@@ -47,11 +47,11 @@
 // Lumo keeps its own entries in, agy from the `.agents/mcp_config.json` there
 // (computer.rs agy_workspace), with Lumo's computer use.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -1232,6 +1232,14 @@ struct Live {
     /// The tasks it handed to subagents, and who hears of them.
     tasks: Tasks,
     tell: Tell,
+    /// While agy's subagents may be at work (a turn taken up from `keep_going`),
+    /// what `call` reads that is not its answer waits here for the turn,
+    /// a subagent's permission request with it: answered "cancelled", it
+    /// would have agy stop that subagent.
+    holding: bool,
+    held: VecDeque<Vec<u8>>,
+    /// What the Agents card sends agy's subagents (Stop, Ask).
+    side: Side,
 }
 
 impl Drop for Live {
@@ -1293,6 +1301,9 @@ impl Live {
             used: Instant::now(),
             tasks: Tasks::default(),
             tell: chat_agents::silent(),
+            holding: false,
+            held: VecDeque::new(),
+            side: Side::default(),
         };
         let hello = live.call(
             "initialize",
@@ -1333,6 +1344,13 @@ impl Live {
                 Err(mpsc::RecvTimeoutError::Disconnected) => return Err(self.ended()),
             };
             let Ok(message) = serde_json::from_slice::<Value>(&line) else { continue };
+            if self.holding && message["id"].as_u64() != Some(id) {
+                if message["params"]["update"]["sessionUpdate"] == "config_option_update" {
+                    self.offer.set_choices(&message["params"]["update"]["configOptions"]);
+                }
+                self.held.push_back(line);
+                continue;
+            }
             if let Some(asked) = message["method"].as_str() {
                 if let Some(rid) = message.get("id") {
                     let mut answer = if asked == "session/request_permission" {
@@ -1354,6 +1372,14 @@ impl Live {
                 Some(e) => Err(rpc_error(self.agent, e)),
                 None => Ok(message["result"].clone()),
             };
+        }
+    }
+
+    /// The next line: one held by `call` first, else what comes within `wait`.
+    fn next_line(&mut self, wait: Duration) -> Result<Vec<u8>, mpsc::RecvTimeoutError> {
+        match self.held.pop_front() {
+            Some(line) => Ok(line),
+            None => self.rx.recv_timeout(wait),
         }
     }
 
@@ -1488,6 +1514,9 @@ fn reap_idle() {
 
 /// Ends the chat's CLI, if one waits between two turns (the chat starts afresh).
 pub fn close(chat_id: &str) {
+    if let Some(l) = lingering(|all| all.remove(chat_id)) {
+        l.end.stop();
+    }
     // Ending it waits for taskkill: never on the caller's thread, which is
     // the window's for a new chat or an edited message.
     if let Some(gone) = lives(|all| all.remove(chat_id)) {
@@ -1535,9 +1564,470 @@ fn live_for(spec: &TurnSpec, key: &str) -> Result<Live, String> {
     Live::start(spec.agent, &spec.exe, &spec.args, &spec.dir, &spec.chat_id, key)
 }
 
+// ── agy's subagents: Stop and Ask on their rows ───────────────────────────────
+//
+// agy's subagents are conversations of its own, each an ACP session of the
+// chat's server. Stop on a row is the protocol's own cancel for that session
+// (`session/cancel`), Ask sends the user's text to it as typed
+// (`session/prompt`): only on the user's click, never words of Lumo's. Once
+// agy refuses either, the rows stop offering it (until Lumo starts again).
+
+/// The ids of what the rows send: far from a turn's own.
+static SIDE_ID: AtomicU64 = AtomicU64::new(1 << 40);
+/// agy did not let a row's Stop or Ask through: the rows offer it no more.
+static STOP_REFUSED: AtomicBool = AtomicBool::new(false);
+static ASK_REFUSED: AtomicBool = AtomicBool::new(false);
+/// How long Stop has to show in the subagent's transcript before agy is taken to ignore it.
+const STOP_CHECK: Duration = Duration::from_secs(20);
+/// How long Ask waits for agy to refuse it; past that it went through.
+const ASK_WAIT: Duration = Duration::from_secs(3);
+
+/// A message the user sent one subagent.
+struct Asked {
+    row: String,
+    session: String,
+    /// What it answers, as it comes.
+    reply: String,
+    /// Told whether agy took it (the click waits for that, ASK_WAIT at most).
+    taken: Option<mpsc::Sender<Result<(), String>>>,
+}
+
+/// What the rows sent agy's subagents, and what came of it.
+#[derive(Default)]
+struct SideState {
+    /// Each row at work, with its session.
+    sessions: HashMap<String, String>,
+    asks: HashMap<u64, Asked>,
+    /// Rows asked to stop, since when.
+    stops: HashMap<String, Instant>,
+    /// Messages sent (row, call, text), and their ends (row, call, answer or why it failed), for the rows.
+    sent: Vec<(String, String, String)>,
+    ended: Vec<(String, String, Result<String, String>)>,
+}
+
+type Side = Arc<Mutex<SideState>>;
+
+fn side_of(side: &Side) -> std::sync::MutexGuard<'_, SideState> {
+    side.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Stop and Ask on the rows of chat `chat_id`, for as long as it lives.
+struct SideControls {
+    chat: String,
+    stop: u64,
+    write: u64,
+}
+
+impl Drop for SideControls {
+    fn drop(&mut self) {
+        chat_agents::forget_stopper_of(&self.chat, self.stop);
+        chat_agents::forget_writer_of(&self.chat, self.write);
+    }
+}
+
+/// Registers what Stop and Ask on agy's subagents of chat `chat_id` do,
+/// written on `stdin` (the chat's server).
+fn side_controls(chat_id: &str, stdin: &Writer, side: &Side) -> Option<SideControls> {
+    if chat_id.is_empty() {
+        return None;
+    }
+    let (pipe, rows) = (stdin.clone(), side.clone());
+    let stop = chat_agents::register_stopper(
+        chat_id,
+        crate::antigravity_cli::PROVIDER,
+        Box::new(move |row: &str| {
+            if STOP_REFUSED.load(Ordering::SeqCst) {
+                return Err(t("Antigravity CLI doesn't let Lumo stop one agent alone."));
+            }
+            let mut s = side_of(&rows);
+            let session = s.sessions.get(row).cloned().ok_or_else(|| t("This agent can't be stopped on its own."))?;
+            if !write_line(&pipe, &json!({ "method": "session/cancel", "params": { "sessionId": session } })) {
+                return Err(t("Antigravity is closing and can no longer stop one agent alone."));
+            }
+            crate::log::line(format!("agy-acp: Stop sent to a subagent ({})", short(row)));
+            s.stops.insert(row.to_string(), Instant::now());
+            Ok(())
+        }),
+    );
+    let (pipe, rows) = (stdin.clone(), side.clone());
+    let write = chat_agents::register_writer(
+        chat_id,
+        Box::new(move |row: &str, text: &str| {
+            if ASK_REFUSED.load(Ordering::SeqCst) {
+                return Err(t("Antigravity CLI doesn't let Lumo write to one agent alone."));
+            }
+            let text = text.trim();
+            if text.is_empty() {
+                return Ok(());
+            }
+            let id = SIDE_ID.fetch_add(1, Ordering::SeqCst);
+            let (tx, taken) = mpsc::channel();
+            {
+                let mut s = side_of(&rows);
+                let session = s.sessions.get(row).cloned().ok_or_else(|| t("This agent can't be written to on its own."))?;
+                let prompt = json!({ "id": id, "method": "session/prompt", "params": { "sessionId": session, "prompt": [{ "type": "text", "text": text }] } });
+                s.asks.insert(id, Asked { row: row.to_string(), session, reply: String::new(), taken: Some(tx) });
+                s.sent.push((row.to_string(), format!("acp-{id}"), text.to_string()));
+                if !write_line(&pipe, &prompt) {
+                    s.asks.remove(&id);
+                    return Err(t("Antigravity CLI has closed: the message didn't go."));
+                }
+            }
+            crate::log::line(format!("agy-acp: a message sent to a subagent ({})", short(row)));
+            match taken.recv_timeout(ASK_WAIT) {
+                Ok(Err(e)) => {
+                    ASK_REFUSED.store(true, Ordering::SeqCst);
+                    crate::log::line(format!("agy-acp: a message to a subagent refused: {e}"));
+                    Err(tf("Antigravity CLI didn't take the message: {error}", &[("error", &e)]))
+                }
+                _ => Ok(()),
+            }
+        }),
+    );
+    Some(SideControls { chat: chat_id.to_string(), stop, write })
+}
+
+/// Whether `message` is about what a row sent (an answer to it, or the
+/// subagent's words for it): then it is taken here, and is no turn's.
+fn side_line(side: &Side, message: &Value) -> bool {
+    let mut s = side_of(side);
+    if s.asks.is_empty() {
+        return false;
+    }
+    if message.get("method").is_none() {
+        let Some(id) = message["id"].as_u64() else { return false };
+        let Some(mut asked) = s.asks.remove(&id) else { return false };
+        let result = match message.get("error") {
+            Some(e) => Err(rpc_error(Agent::Antigravity, e)),
+            None => Ok(asked.reply.trim().to_string()),
+        };
+        if let Some(tx) = asked.taken.take() {
+            let _ = tx.send(result.as_ref().map(|_| ()).map_err(String::clone));
+        }
+        s.ended.push((asked.row, format!("acp-{id}"), result));
+        return true;
+    }
+    let Some(session) = message["params"]["sessionId"].as_str() else { return false };
+    if message.get("id").is_some() {
+        return false;
+    }
+    let Some(asked) = s.asks.values_mut().find(|a| a.session == session) else { return false };
+    let update = &message["params"]["update"];
+    if update["sessionUpdate"] == "agent_message_chunk" {
+        if let Some(text) = update["content"]["text"].as_str() {
+            asked.reply.push_str(text);
+        }
+    }
+    true
+}
+
+/// What the rows sent and what came of it, on the rows; which rows can be
+/// reached, for Stop and Ask. Whether a row changed.
+fn apply_side(side: &Side, sub: &mut crate::antigravity_cli::AcpSubagents) -> bool {
+    let mut s = side_of(side);
+    s.sessions = sub.conversations().into_iter().collect();
+    let mut changed = false;
+    let agents = sub.agents();
+    for (row, call, text) in std::mem::take(&mut s.sent) {
+        if let Some(r) = agents.touch(&row) {
+            r.talk = Some(chat_agents::AgentTalk::new(&call, &text));
+            changed = true;
+        }
+    }
+    for (row, call, result) in std::mem::take(&mut s.ended) {
+        if let Some(talk) = agents.touch(&row).and_then(|r| r.talk.as_mut()).filter(|t| t.call == call) {
+            match result {
+                Ok(reply) if !reply.is_empty() => talk.answer(&reply),
+                Ok(_) => {}
+                Err(e) => talk.failed = Some(e),
+            }
+            changed = true;
+        }
+    }
+    // Stop shows in the subagent's transcript, or agy ignores it.
+    let stops: Vec<(String, Instant)> = s.stops.iter().map(|(r, at)| (r.clone(), *at)).collect();
+    drop(s);
+    for (row, at) in stops {
+        let cut = sub.cut_short(&row);
+        let agents = sub.agents();
+        let open = agents.get(&row).is_some_and(|r| !r.state.is_final());
+        if !open || cut {
+            if open {
+                if let Some(r) = agents.touch(&row) {
+                    r.end(AgentState::Stopped, None);
+                    r.stopping = false;
+                }
+            }
+            side_of(side).stops.remove(&row);
+        } else if at.elapsed() > STOP_CHECK {
+            STOP_REFUSED.store(true, Ordering::SeqCst);
+            crate::log::line(format!("agy-acp: Stop on a subagent showed no effect in {}s ({})", STOP_CHECK.as_secs(), short(&row)));
+            if let Some(r) = agents.touch(&row) {
+                r.stopping = false;
+            }
+            side_of(side).stops.remove(&row);
+        } else if agents.get(&row).is_some_and(|r| !r.stopping) {
+            if let Some(r) = agents.touch(&row) {
+                r.stopping = true;
+            }
+        }
+        changed = true;
+    }
+    changed | sub.controls(!STOP_REFUSED.load(Ordering::SeqCst), !ASK_REFUSED.load(Ordering::SeqCst))
+}
+
+// ── agy goes on with its subagents ────────────────────────────────────────────
+//
+// agy keeps the chat's prompt open while its subagents work. Once its answer
+// is written and only they are at work (`Ended::Early`), the chat's answer
+// ends and the chat is free: agy goes on here, on a thread of its own, its
+// rows moving, what it writes when they wake it joining the chat
+// (`own_answer`), its cards asked as in a turn. The chat's next message takes
+// it back (`take_lingering`): sent at once, or, if agy refuses a prompt while
+// one is open, once that one ends. When agy answers the open prompt, it goes
+// back among the chat's servers (LIVES).
+
+/// How long agy's own conversation is quiet, its answer written, before the
+/// chat's answer ends with its subagents at work, or what it wrote by itself goes to the chat.
+const ACP_QUIET: Duration = Duration::from_secs(4);
+/// How long agy's own conversation is quiet before the chat's next message takes it back.
+const HAND_BACK_QUIET: Duration = Duration::from_millis(1500);
+
+/// A chat's agy handed from its turn to `keep_going`, and back.
+struct Handed {
+    live: Live,
+    /// The prompts still open (agy answers each once all is done).
+    waiting: Vec<u64>,
+    subagents: crate::antigravity_cli::AcpSubagents,
+    plan_only: bool,
+    session: String,
+    dir: PathBuf,
+}
+
+/// A chat's agy going on with its subagents.
+struct Lingering {
+    key: String,
+    session: String,
+    /// The chat's next message wants it (handed back on `back`), or the chat ends it (`end`).
+    want: Arc<AtomicBool>,
+    end: Arc<Stop>,
+    back: mpsc::Receiver<Handed>,
+    /// Its subagents at work.
+    open: Arc<AtomicUsize>,
+}
+
+static LINGERING: Mutex<Option<HashMap<String, Lingering>>> = Mutex::new(None);
+
+fn lingering<T>(f: impl FnOnce(&mut HashMap<String, Lingering>) -> T) -> T {
+    f(LINGERING.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new))
+}
+
+/// The chat's agy going on with its subagents, for its next message: handed
+/// back when it has the same settings and session; `Err(WOULD_STOP)` when a
+/// new one would end subagents at work and the user did not say to; else
+/// nothing (one still going ends).
+fn take_lingering(chat_id: &str, key: &str, session: Option<&str>, stop: &Stop) -> Result<Option<Handed>, String> {
+    let Some(l) = lingering(|all| all.remove(chat_id)) else { return Ok(None) };
+    if l.key != key || Some(l.session.as_str()) != session {
+        if let Some(open) = chat_agents::in_the_way(chat_id, l.open.load(Ordering::SeqCst)) {
+            lingering(|all| all.insert(chat_id.to_string(), l));
+            return Err(chat_agents::would_stop(open));
+        }
+        l.end.stop();
+        return Ok(None);
+    }
+    l.want.store(true, Ordering::SeqCst);
+    loop {
+        match l.back.recv_timeout(STOP_POLL) {
+            Ok(handed) => return Ok(Some(handed)),
+            // It ended meanwhile: back among the chat's servers, or gone.
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(None),
+            Err(mpsc::RecvTimeoutError::Timeout) if stop.is_stopped() => {
+                l.want.store(false, Ordering::SeqCst);
+                if let Ok(handed) = l.back.try_recv() {
+                    return Ok(Some(handed));
+                }
+                lingering(|all| all.insert(chat_id.to_string(), l));
+                return Ok(None);
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+    }
+}
+
+/// The chat's plan, on the island (Lumo's `update_plan`).
+fn show_plan(app: &AppHandle, chat_id: &str, agent: Agent, plan: &Value) {
+    crate::orchestra::cli_plan(app, chat_id, "update_plan", plan);
+    let _ = app.emit_to(
+        crate::island::WINDOW_LABEL,
+        "chat-plan",
+        json!({ "chat": chat_id, "tool": "update_plan", "input": plan, "agent": agent.name(), "color": agent.color() }),
+    );
+}
+
+/// What agy wrote by itself, woken by its subagents, to the chat (once: not what it said already).
+fn own_words(app: &AppHandle, chat_id: &str, session: &str, run: &Run, said: &mut String) {
+    let text = chat::keep_lumo_lines(run.shown(), &run.said());
+    let text = crate::antigravity_cli::split_title(&text, false).1.trim().to_string();
+    if text.is_empty() || text == *said {
+        return;
+    }
+    crate::antigravity_cli::own_answer(app, chat_id, session, &text);
+    *said = text;
+}
+
+/// agy goes on with its subagents for chat `chat_id`, between two of its turns.
+fn keep_going(app: &AppHandle, chat_id: &str, mut h: Handed) {
+    let want = Arc::new(AtomicBool::new(false));
+    let end = Arc::new(Stop::default());
+    let open = Arc::new(AtomicUsize::new(h.subagents.open()));
+    let (tx, back) = mpsc::channel();
+    let slot = Lingering { key: h.live.key.clone(), session: h.session.clone(), want: want.clone(), end: end.clone(), back, open: open.clone() };
+    if let Some(old) = lingering(|all| all.insert(chat_id.to_string(), slot)) {
+        old.end.stop();
+    }
+    let app = app.clone();
+    let chat_id = chat_id.to_string();
+    crate::log::line(format!("agy-acp: the chat is free, {} subagent(s) at work", h.subagents.open()));
+    std::thread::spawn(move || {
+        let agent = h.live.agent;
+        let mine = |all: &mut HashMap<String, Lingering>| {
+            if all.get(&chat_id).is_some_and(|l| Arc::ptr_eq(&l.end, &end)) {
+                all.remove(&chat_id);
+            }
+        };
+        let controls = side_controls(&chat_id, &h.live.stdin, &h.live.side);
+        let events = chat::ChatEvents::new(&chat_id);
+        let mut run = Run { dir: Some(h.dir.clone()), ..Run::default() };
+        let mut said = String::new();
+        let mut last_main = Instant::now();
+        let mut own_looked = Instant::now();
+        loop {
+            if end.is_stopped() {
+                h.subagents.turn_ended(AgentState::Stopped, "");
+                (h.live.tell)(h.subagents.agents(), false);
+                lingering(mine);
+                drop(controls);
+                drop(h);
+                return;
+            }
+            // The chat's next message, once agy is not writing by itself.
+            if want.load(Ordering::SeqCst) && last_main.elapsed() >= HAND_BACK_QUIET {
+                own_words(&app, &chat_id, &h.session, &run, &mut said);
+                lingering(mine);
+                drop(controls);
+                h.live.holding = true;
+                let _ = tx.send(h);
+                return;
+            }
+            let line = match h.live.next_line(STOP_POLL) {
+                Ok(line) => Some(line),
+                Err(mpsc::RecvTimeoutError::Timeout) => None,
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    own_words(&app, &chat_id, &h.session, &run, &mut said);
+                    let error = h.live.ended();
+                    h.subagents.turn_ended(AgentState::Failed, &error);
+                    (h.live.tell)(h.subagents.agents(), false);
+                    lingering(mine);
+                    return;
+                }
+            };
+            let message = line.and_then(|l| serde_json::from_slice::<Value>(&l).ok());
+            // What they did, and what agy wrote by itself once it is quiet again.
+            let moved = h.subagents.look(false) | apply_side(&h.live.side, &mut h.subagents);
+            if moved || message.is_some() {
+                (h.live.tell)(h.subagents.agents(), true);
+            }
+            open.store(h.subagents.open(), Ordering::SeqCst);
+            for touch in h.subagents.take_files().into_iter().filter_map(|t| in_dir(t, &h.dir)) {
+                events.file(&app, &touch);
+            }
+            if last_main.elapsed() >= ACP_QUIET && own_looked.elapsed() >= Duration::from_secs(2) && !run.shown().trim().is_empty() {
+                own_looked = Instant::now();
+                if h.subagents.main_answered() {
+                        own_words(&app, &chat_id, &h.session, &run, &mut said);
+                    run = Run { dir: Some(h.dir.clone()), ..Run::default() };
+                }
+            }
+            let Some(message) = message else { continue };
+            if side_line(&h.live.side, &message) {
+                continue;
+            }
+            let method = message["method"].as_str().unwrap_or("");
+            let params = &message["params"];
+            // agy answered an open prompt: once none is left, all is done.
+            if method.is_empty() {
+                let Some(id) = message["id"].as_u64() else { continue };
+                h.waiting.retain(|w| *w != id);
+                if h.waiting.is_empty() {
+                    own_words(&app, &chat_id, &h.session, &run, &mut said);
+                    h.subagents.turn_ended(AgentState::Done, "");
+                    for touch in h.subagents.take_files().into_iter().filter_map(|t| in_dir(t, &h.dir)) {
+                        events.file(&app, &touch);
+                    }
+                    (h.live.tell)(h.subagents.agents(), false);
+                    drop(controls);
+                    crate::log::line("agy-acp: its subagents are done, the turn it held is over");
+                    h.live.used = Instant::now();
+                    // Among the chat's servers before the slot goes: the next message finds it.
+                    let old = lives(|all| all.insert(chat_id.clone(), h.live));
+                    drop(old);
+                    reap_idle();
+                    lingering(mine);
+                    return;
+                }
+                continue;
+            }
+            let other_session = params["sessionId"].as_str().is_some_and(|s| s != h.session);
+            if let Some(rid) = message.get("id").cloned() {
+                if method != "session/request_permission" {
+                    let mut answer = other_answer(method);
+                    answer["id"] = rid;
+                    write_line(&h.live.stdin, &answer);
+                    continue;
+                }
+                let call = merged_call(params, &run.calls);
+                crate::log::line(format!(
+                    "agy-acp: permission asked for {:?}{}, the chat free",
+                    short(call["title"].as_str().unwrap_or("")),
+                    if other_session { " by a subagent" } else { "" }
+                ));
+                let options = params["options"].clone();
+                if is_lumo_plan_call(&call) || h.plan_only {
+                    let allowed = is_lumo_plan_call(&call);
+                    write_line(&h.live.stdin, &json!({ "id": rid, "result": permission_answer(&options, allowed, false) }));
+                    continue;
+                }
+                let stdin = h.live.stdin.clone();
+                let payload = card(agent, params, &h.dir, &run.calls, false);
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    let decision = crate::pipe::ask(&app, payload).await;
+                    write_line(&stdin, &json!({ "id": rid, "result": permission_answer(&options, decision.as_deref() == Some("allow"), false) }));
+                });
+                continue;
+            }
+            if other_session || method != "session/update" {
+                continue;
+            }
+            last_main = Instant::now();
+            run.feed(&params["update"]);
+            for touch in run.take_files().into_iter().filter_map(|t| in_dir(t, &h.dir)) {
+                events.file(&app, &touch);
+            }
+            if let Some(plan) = run.take_plan() {
+                show_plan(&app, &chat_id, agent, &plan);
+            }
+        }
+    });
+}
+
 /// How a turn ended.
 enum Ended {
     Completed,
+    /// agy's answer is written and only its subagents work: they go on
+    /// with it (`keep_going`), the chat is free.
+    Early,
     /// The server's output closed first.
     Closed,
     /// Stopped, and not ended in time: the server must go.
@@ -1572,10 +2062,19 @@ fn live_turn(
     mut on_file: impl FnMut(&FileTouch),
     mut on_plan: impl FnMut(&Value),
     tell: Tell,
+    linger: Option<Box<dyn FnOnce(Handed) + Send>>,
 ) -> Result<(Run, Option<String>), String> {
     let agent = spec.agent;
     let key = format!("{}\n{:?}\n{}\n{}", spec.exe.to_string_lossy(), spec.args, spec.mcp, spec.extra_key);
-    let mut live = live_for(&spec, &key)?;
+    // agy going on with its subagents since the chat's last answer: this message is for it.
+    let handed = match &linger {
+        Some(_) if agent == Agent::Antigravity => take_lingering(&spec.chat_id, &key, spec.session.as_deref(), &stop)?,
+        _ => None,
+    };
+    let (mut live, mut waiting, carried) = match handed {
+        Some(h) => (h.live, h.waiting, Some(h.subagents)),
+        None => (live_for(&spec, &key)?, Vec::new(), None),
+    };
     let fresh = match live.open_session(spec.session.as_deref(), &spec.dir, &spec.mcp) {
         Ok(fresh) => fresh,
         // It ended between two messages: once more, with a new one.
@@ -1592,12 +2091,16 @@ fn live_turn(
     let mode = claude_code::permission_mode(&spec.mode);
     let plan_only = mode == "plan";
     live.prepare(&spec.model, plan_only, agent.mode_for(mode));
+    live.holding = false;
     let question = if plan_only { format!("{PLAN_ONLY}{}", text(fresh)) } else { text(fresh) };
-    let prompt_id = live.next_id;
+    let mut prompt_id = live.next_id;
     live.next_id += 1;
-    let prompt = json!({ "id": prompt_id, "method": "session/prompt", "params": { "sessionId": session, "prompt": [{ "type": "text", "text": question }] } });
+    let mut prompt = json!({ "id": prompt_id, "method": "session/prompt", "params": { "sessionId": session, "prompt": [{ "type": "text", "text": question }] } });
     if !write_line(&live.stdin, &prompt) {
         return Err(live.ended());
+    }
+    if !waiting.is_empty() {
+        crate::log::line(format!("{}: a message sent while its subagents work ({} prompt(s) open)", agent.tag(), waiting.len()));
     }
 
     let mut state = Run { dir: Some(spec.dir.clone()), ..Run::default() };
@@ -1608,9 +2111,40 @@ fn live_turn(
     let mut noted: Vec<FileTouch> = Vec::new();
     // Cards the user declined, counted with plan mode's refusals.
     let declined = Arc::new(AtomicUsize::new(0));
-    // agy's subagents, from its folder of conversations: the chat's agents.
-    let mut subagents = if agent == Agent::Antigravity { crate::antigravity_cli::AcpSubagents::new(&session) } else { None };
+    // agy's subagents, from its folder of conversations: the chat's agents
+    // (those it went on with since the last answer, when it did).
+    let mut subagents = match carried {
+        Some(sub) => Some(sub),
+        None if agent == Agent::Antigravity => crate::antigravity_cli::AcpSubagents::new(&session),
+        None => None,
+    };
+    // Stop and Ask on their rows, while this turn runs.
+    let controls = subagents.as_ref().and_then(|_| side_controls(&spec.chat_id, &live.stdin, &live.side));
+    // When agy's own conversation last said something, cards still waiting
+    // for a click, and when its transcript was last looked at for an answer
+    // written (`Ended::Early`).
+    let mut last_main = Instant::now();
+    let asking = Arc::new(AtomicUsize::new(0));
+    let mut early_looked = Instant::now();
+    // agy refused this message while a prompt of before was open: it goes once that one ends.
+    let mut resend = false;
     let ended = loop {
+        // Its answer written, agy only waits for its subagents: the chat is free.
+        if let (Some(sub), Some(_)) = (subagents.as_ref(), linger.as_ref()) {
+            // Something of this turn's answer written, then quiet: not a turn still thinking.
+            let ready = !state.stopped
+                && !resend
+                && sub.open() > 0
+                && asking.load(Ordering::SeqCst) == 0
+                && last_main.elapsed() >= ACP_QUIET
+                && !state.shown().trim().is_empty();
+            if ready && early_looked.elapsed() >= Duration::from_secs(1) {
+                early_looked = Instant::now();
+                if sub.main_answered() {
+                    break Ended::Early;
+                }
+            }
+        }
         if stop.is_stopped() && cancelled.is_none() {
             state.stopped = true;
             cancelled = Some(Instant::now());
@@ -1621,14 +2155,14 @@ fn live_turn(
         if cancelled.is_some_and(|at| at.elapsed() > INTERRUPT_GRACE) {
             break Ended::Stopped;
         }
-        let line = match live.rx.recv_timeout(STOP_POLL) {
+        let line = match live.next_line(STOP_POLL) {
             Ok(line) => line,
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 // Quiet now: the text held back by the throttle goes out.
                 flush_text(&mut unsent, &mut last_emit, &state, &mut on_text);
                 // agy is quiet while its subagents work: what they do shows.
                 if let Some(sub) = subagents.as_mut() {
-                    if sub.look(false) {
+                    if sub.look(false) | apply_side(&live.side, sub) {
                         (live.tell)(sub.agents(), true);
                         for touch in sub.take_files().into_iter().filter_map(|t| in_dir(t, &spec.dir)) {
                             on_file(&touch);
@@ -1640,8 +2174,15 @@ fn live_turn(
             Err(mpsc::RecvTimeoutError::Disconnected) => break Ended::Closed,
         };
         let Ok(message) = serde_json::from_slice::<Value>(&line) else { continue };
+        // What a row sent one of agy's subagents, and its answer: not this turn's.
+        if side_line(&live.side, &message) {
+            continue;
+        }
         let method = message["method"].as_str().unwrap_or("");
         let params = &message["params"];
+        if params["sessionId"].as_str() == Some(session.as_str()) {
+            last_main = Instant::now();
+        }
         // Every line is a sign of life; the session's tasks are its agents.
         if params["sessionId"].as_str().is_none_or(|s| s == session) {
             match method {
@@ -1653,6 +2194,7 @@ fn live_turn(
         match subagents.as_mut() {
             Some(sub) => {
                 sub.look(false);
+                apply_side(&live.side, sub);
                 noted.extend(sub.take_files().into_iter().filter_map(|t| in_dir(t, &spec.dir)));
                 (live.tell)(sub.agents(), true);
             }
@@ -1660,7 +2202,29 @@ fn live_turn(
         }
         // An answer to Lumo: the end of the turn, or why it could not run.
         if method.is_empty() {
-            if message["id"].as_u64() == Some(prompt_id) {
+            let id = message["id"].as_u64();
+            // A prompt of before, agy went on with: its subagents are done.
+            if id.is_some_and(|id| waiting.contains(&id)) {
+                waiting.retain(|w| Some(*w) != id);
+                if waiting.is_empty() && resend {
+                    resend = false;
+                    prompt_id = live.next_id;
+                    live.next_id += 1;
+                    prompt["id"] = json!(prompt_id);
+                    crate::log::line(format!("{}: the message that waited for its subagents goes now", agent.tag()));
+                    if !write_line(&live.stdin, &prompt) {
+                        break Ended::Closed;
+                    }
+                }
+                continue;
+            }
+            if id == Some(prompt_id) {
+                // Refused while one of before is open: it waits for that one.
+                if message.get("error").is_some() && !waiting.is_empty() && !resend {
+                    crate::log::line(format!("{}: the message waits for its subagents: {}", agent.tag(), short(&message["error"].to_string())));
+                    resend = true;
+                    continue;
+                }
                 match message.get("error") {
                     Some(e) => state.done = Some(Err(rpc_error(agent, e))),
                     None => {
@@ -1712,9 +2276,12 @@ fn live_turn(
                     // undone: each of those cards allows once.
                     let remember = mode == "auto" && agent != Agent::Antigravity;
                     let declined = declined.clone();
+                    let asking = asking.clone();
+                    asking.fetch_add(1, Ordering::SeqCst);
                     ask(
                         card(agent, params, &spec.dir, &state.calls, remember),
                         Box::new(move |allowed| {
+                            asking.fetch_sub(1, Ordering::SeqCst);
                             if !allowed {
                                 declined.fetch_add(1, Ordering::SeqCst);
                             }
@@ -1778,9 +2345,28 @@ fn live_turn(
         on_file(&touch);
     }
     state.denied += declined.load(Ordering::SeqCst);
+    // Its subagents go on with it, the chat free: its answer written
+    // (Early), or this prompt answered while one of before is still open.
+    let answered_early = matches!(ended, Ended::Completed) && !state.stopped && !waiting.is_empty() && matches!(state.done, Some(Ok(())));
+    if matches!(ended, Ended::Early) || answered_early {
+        if let (Some(hook), Some(mut sub)) = (linger, subagents.take()) {
+            drop(controls);
+            if matches!(ended, Ended::Early) {
+                waiting.push(prompt_id);
+            }
+            sub.go_background();
+            for touch in sub.take_files().into_iter().filter_map(|t| in_dir(t, &spec.dir)) {
+                on_file(&touch);
+            }
+            (live.tell)(sub.agents(), false);
+            hook(Handed { live, waiting, subagents: sub, plan_only, session: session.clone(), dir: spec.dir.clone() });
+            return Ok((state, Some(session).filter(|s| !s.is_empty())));
+        }
+    }
+    drop(controls);
     let session = Some(session).filter(|s| !s.is_empty());
     match ended {
-        Ended::Completed => {
+        Ended::Completed | Ended::Early => {
             // Nothing reads the CLI between turns: its tasks end with this one.
             let failed = match &state.done {
                 Some(Err(e)) => Some(e.as_str()),
@@ -2006,6 +2592,11 @@ pub async fn send(
     let stop = chat.stopper();
     // The chat its plan belongs to, whichever chat is on screen when it comes.
     let plan_chat = chat.id().to_string();
+    // agy's subagents still at work once its answer is written: it goes on with them, the chat free.
+    let linger: Option<Box<dyn FnOnce(Handed) + Send>> = agy.then(|| {
+        let (app, chat_id) = (app.clone(), chat.id().to_string());
+        Box::new(move |handed: Handed| keep_going(&app, &chat_id, handed)) as Box<dyn FnOnce(Handed) + Send>
+    });
     let result = tauri::async_runtime::spawn_blocking(move || {
         live_turn(
             spec,
@@ -2029,15 +2620,9 @@ pub async fn send(
             },
             |activity| events.activity(&app2, activity),
             |file| events.file(&app2, file),
-            |plan| {
-                crate::orchestra::cli_plan(&app2, &plan_chat, "update_plan", plan);
-                let _ = app2.emit_to(
-                    crate::island::WINDOW_LABEL,
-                    "chat-plan",
-                    json!({ "chat": plan_chat, "tool": "update_plan", "input": plan, "agent": agent.name(), "color": agent.color() }),
-                );
-            },
+            |plan| show_plan(&app2, &plan_chat, agent, plan),
             tell,
+            linger,
         )
     })
     .await
@@ -2145,7 +2730,7 @@ pub(crate) fn complete_in(work: &str, provider: &str, model: &str, prompt: &str,
         mode: "plan".into(),
     };
     let prompt = prompt.to_string();
-    let result = live_turn(spec, move |_| prompt, stop, |_, answer| answer(false), |_| {}, |_| {}, |_| {}, |_| {}, chat_agents::silent());
+    let result = live_turn(spec, move |_| prompt, stop, |_, answer| answer(false), |_| {}, |_| {}, |_| {}, |_| {}, chat_agents::silent(), None);
     close(&id);
     let (state, _) = result?;
     if let Some(Err(e)) = &state.done {
@@ -2527,6 +3112,33 @@ mod tests {
         // Never a command, whatever it says.
         assert!(!is_lumo_plan_call(&json!({ "title": "lumo/update_plan", "kind": "execute" })));
         assert!(!is_lumo_plan_call(&json!({ "kind": "edit", "rawInput": { "ServerName": "lumo", "ToolName": "update_plan" } })));
+    }
+
+    #[test]
+    fn a_message_to_a_subagent_takes_its_words_and_its_answer_and_nothing_else() {
+        let side = Side::default();
+        let chunk = |session: &str, text: &str| json!({ "method": "session/update", "params": { "sessionId": session, "update": { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": text } } } });
+        // Nothing sent: no line is the rows'.
+        assert!(!side_line(&side, &chunk("sub-1", "ciao")));
+        let (tx, taken) = mpsc::channel();
+        side_of(&side).asks.insert(1 << 40, Asked { row: "agy-row-1".into(), session: "sub-1".into(), reply: String::new(), taken: Some(tx) });
+        side_of(&side).asks.insert((1 << 40) + 1, Asked { row: "agy-row-2".into(), session: "sub-2".into(), reply: String::new(), taken: None });
+        assert!(side_line(&side, &chunk("sub-1", "Fatto: ")));
+        assert!(side_line(&side, &chunk("sub-1", "36/36.")));
+        // The chat's own session, a request (a permission it asks), another answer: not the rows'.
+        assert!(!side_line(&side, &chunk("main", "Sto aspettando.")));
+        assert!(!side_line(&side, &json!({ "id": 7, "method": "session/request_permission", "params": { "sessionId": "sub-1" } })));
+        assert!(!side_line(&side, &json!({ "id": 3, "result": { "stopReason": "end_turn" } })));
+        // Its answer: what it said, for its row; the click hears it was taken.
+        assert!(side_line(&side, &json!({ "id": 1u64 << 40, "result": { "stopReason": "end_turn" } })));
+        assert_eq!(taken.try_recv().unwrap(), Ok(()));
+        // The other refused.
+        assert!(side_line(&side, &json!({ "id": (1u64 << 40) + 1, "error": { "code": -32602, "message": "session not found" } })));
+        let s = side_of(&side);
+        assert!(s.asks.is_empty());
+        assert_eq!(s.ended[0], ("agy-row-1".to_string(), format!("acp-{}", 1u64 << 40), Ok("Fatto: 36/36.".to_string())));
+        assert_eq!(s.ended[1].0, "agy-row-2");
+        assert!(s.ended[1].2.as_ref().is_err_and(|e| e.contains("session not found")));
     }
 
     #[test]
