@@ -1073,8 +1073,10 @@ talks to agy now, and only that way:
   your text as you typed it, nothing of Lumo's (agy takes it only in a
   conversation it has open: Lumo opens the subagent's first, once, with
   `session/resume`, which tells it nothing); its answer is the first
-  message it writes after your text, shown under the chat's last answer as
-  soon as it is written, the subagent going on with its work after it. If
+  message it writes after your text reaches it, as its transcript keeps it
+  (what streams right then may still be its earlier work), shown under the
+  chat's last answer as soon as it is written, the subagent going on with
+  its work after it. If
   agy refuses a message, the rows stop offering Ask. A subagent's call of Lumo's `update_plan` goes
   through without a card too, as long as no other MCP server agy knows has a
   tool of that name. A subagent asks in a

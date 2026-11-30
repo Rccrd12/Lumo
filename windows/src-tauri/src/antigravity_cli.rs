@@ -3906,6 +3906,20 @@ fn tail_of(path: &Path) -> Vec<u8> {
     tail
 }
 
+/// The first message of the model's, done, after the user's last input
+/// `text` in a transcript's `tail`: its answer to it. What it wrote before
+/// (its work, a message to agy) is not.
+fn first_answer_after(tail: &[u8], text: &str) -> Option<String> {
+    let text = text.trim();
+    let steps: Vec<Value> = tail.split(|b| *b == b'\n').filter_map(|l| serde_json::from_slice(l).ok()).collect();
+    let asked = steps.iter().rposition(|v| v["type"] == "USER_INPUT" && v["content"].as_str().is_some_and(|c| !text.is_empty() && c.contains(text)))?;
+    steps[asked + 1..]
+        .iter()
+        .filter(|v| v["type"] == "PLANNER_RESPONSE" && v["status"] == "DONE")
+        .find_map(|v| v["content"].as_str().map(str::trim).filter(|c| !c.is_empty()))
+        .map(str::to_string)
+}
+
 /// Subagent `conversation`'s transcript in `brain`.
 fn child_log(brain: &Path, conversation: &str) -> PathBuf {
     brain.join(conversation).join(".system_generated").join("logs").join("transcript.jsonl")
@@ -4042,6 +4056,14 @@ impl AcpSubagents {
             .filter(|s| self.inner.agents.get(&s.row).is_some_and(|r| !r.state.is_final()))
             .filter_map(|s| Some((s.row.clone(), s.conversation.clone()?)))
             .collect()
+    }
+
+    /// What subagent `conversation` wrote first once the user's `text` reached
+    /// it, as its transcript keeps it; None until it has.
+    pub(crate) fn answer_to(&self, conversation: &str, text: &str) -> Option<String> {
+        let log = self.inner.spawns.iter().find(|s| s.conversation.as_deref() == Some(conversation)).and_then(|s| s.log.clone());
+        let log = log.or_else(|| Some(child_log(self.inner.brain.as_ref()?, safe_id(conversation)?)))?;
+        first_answer_after(&tail_of(&log), text)
     }
 
     /// Row `row` was stopped (its Stop: agy cancels its session, and those it started with it).
@@ -6568,6 +6590,25 @@ claude-sonnet-5-5-medium       Claude Sonnet 5.5 (Medium)
     /// 1.5.20): a file per subagent in `subagents`, its transcript in its own
     /// folder. Those of earlier turns are not this turn's, and Lumo neither
     /// stops them nor writes to them.
+    #[test]
+    fn a_subagents_answer_is_what_it_wrote_first_after_the_users_text() {
+        let line = |v: Value| format!("{v}\n");
+        let mut tail = String::new();
+        tail += &line(json!({ "step_index": 23, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "content": "" }));
+        // Its message to agy, written as the user's text came: not its answer.
+        tail += &line(json!({ "step_index": 24, "source": "MODEL", "type": "GENERIC", "status": "DONE", "content": "Message: \"Ecco i 10 file\"" }));
+        assert_eq!(first_answer_after(tail.as_bytes(), "Cosa stai facendo?"), None, "not asked yet");
+        tail += &line(json!({ "step_index": 25, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "content": "<USER_REQUEST>\nCosa stai facendo?\n</USER_REQUEST>" }));
+        assert_eq!(first_answer_after(tail.as_bytes(), "Cosa stai facendo?"), None, "not answered yet");
+        tail += &line(json!({ "step_index": 26, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "RUNNING", "content": "Ho app" }));
+        assert_eq!(first_answer_after(tail.as_bytes(), "Cosa stai facendo?"), None, "still being written");
+        tail += &line(json!({ "step_index": 26, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "content": " Ho appena finito i 10 file. " }));
+        tail += &line(json!({ "step_index": 27, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "content": "Continuo." }));
+        assert_eq!(first_answer_after(tail.as_bytes(), "  Cosa stai facendo?\n").as_deref(), Some("Ho appena finito i 10 file."));
+        assert_eq!(first_answer_after(tail.as_bytes(), "Altro?"), None, "another text was never asked");
+        assert_eq!(first_answer_after(tail.as_bytes(), " "), None);
+    }
+
     #[test]
     fn acp_subagents_are_read_from_the_session_folder() {
         let brain = std::env::temp_dir().join(format!("lumo-acp-sub-{}", chat_agents::run_mark())).join(".gemini").join("antigravity-cli").join("brain");

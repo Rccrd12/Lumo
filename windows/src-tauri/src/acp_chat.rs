@@ -1606,7 +1606,8 @@ fn live_for(spec: &TurnSpec, key: &str) -> Result<Live, String> {
 // takes a prompt only in a session it has open: the subagent's conversation
 // is opened first (`session/resume`, which tells it nothing), once. Its
 // answer is the first message it writes after the user's text: it goes on
-// with its work after that. agy cancels the session and the ones it started
+// with its work after that, and its transcript says which it is (what
+// streams for its session right then may be what it was writing before). agy cancels the session and the ones it started
 // (`kill_background_tasks`); it can wake it again later. Once agy refuses a
 // message, the rows stop offering Ask (until Lumo starts again).
 
@@ -1621,15 +1622,25 @@ const ASK_WAIT: Duration = Duration::from_secs(3);
 struct Asked {
     row: String,
     session: String,
-    /// What it answers, as it comes.
-    reply: String,
     /// Told whether agy took it (the click waits for that, ASK_WAIT at most).
     taken: Option<mpsc::Sender<Result<(), String>>>,
     /// The user's message (its answer goes to the row), not the session's resume before it.
     talk: bool,
-    /// Its answer went to the row: what the subagent writes after it is its work.
-    answered: bool,
 }
+
+/// A message sent, waiting for its answer in the subagent's transcript.
+struct Listen {
+    row: String,
+    call: String,
+    session: String,
+    text: String,
+    sent: Instant,
+    looked: Option<Instant>,
+}
+
+/// How often a subagent's transcript is read for its answer, and for how long.
+const LISTEN_POLL: Duration = Duration::from_millis(700);
+const LISTEN_FOR: Duration = Duration::from_secs(30 * 60);
 
 /// What the rows sent agy's subagents, and what came of it.
 #[derive(Default)]
@@ -1644,6 +1655,8 @@ struct SideState {
     /// Messages sent (row, call, text), and their ends (row, call, answer or why it failed), for the rows.
     sent: Vec<(String, String, String)>,
     ended: Vec<(String, String, Result<String, String>)>,
+    /// Messages that went, until their answer is found.
+    listening: Vec<Listen>,
 }
 
 type Side = Arc<Mutex<SideState>>;
@@ -1701,9 +1714,11 @@ fn side_request(pipe: &Writer, side: &Side, row: &str, method: &str, mut params:
         let mut s = side_of(side);
         let session = s.sessions.get(row).cloned().ok_or_else(|| t("This agent can't be written to on its own."))?;
         params["sessionId"] = json!(session);
-        s.asks.insert(id, Asked { row: row.to_string(), session, reply: String::new(), taken: Some(tx), talk: talk.is_some(), answered: false });
+        s.asks.insert(id, Asked { row: row.to_string(), session: session.clone(), taken: Some(tx), talk: talk.is_some() });
         if let Some(text) = talk {
-            s.sent.push((row.to_string(), format!("acp-{id}"), text.to_string()));
+            let call = format!("acp-{id}");
+            s.sent.push((row.to_string(), call.clone(), text.to_string()));
+            s.listening.push(Listen { row: row.to_string(), call, session, text: text.to_string(), sent: Instant::now(), looked: None });
         }
         if !write_line(pipe, &json!({ "id": id, "method": method, "params": params })) {
             s.asks.remove(&id);
@@ -1757,13 +1772,16 @@ fn side_line(side: &Side, message: &Value) -> bool {
         let Some(mut asked) = s.asks.remove(&id) else { return false };
         let result = match message.get("error") {
             Some(e) => Err(rpc_error(Agent::Antigravity, e)),
-            None => Ok(asked.reply.trim().to_string()),
+            None => Ok(()),
         };
         if let Some(tx) = asked.taken.take() {
-            let _ = tx.send(result.as_ref().map(|_| ()).map_err(String::clone));
+            let _ = tx.send(result.clone());
         }
-        if asked.talk && !asked.answered {
-            s.ended.push((asked.row, format!("acp-{id}"), result));
+        // Refused: no answer will come. Taken, its answer is in its transcript.
+        if let (true, Err(e)) = (asked.talk, result) {
+            let call = format!("acp-{id}");
+            s.listening.retain(|l| l.call != call);
+            s.ended.push((asked.row, call, Err(e)));
         }
         return true;
     }
@@ -1771,28 +1789,7 @@ fn side_line(side: &Side, message: &Value) -> bool {
     if message.get("id").is_some() {
         return false;
     }
-    if !s.asks.values().any(|a| a.session == session) {
-        return false;
-    }
-    let Some((&id, asked)) = s.asks.iter_mut().find(|(_, a)| a.session == session && a.talk && !a.answered) else { return true };
-    let update = &message["params"]["update"];
-    match update["sessionUpdate"].as_str().unwrap_or("") {
-        "agent_message_chunk" => {
-            if let Some(text) = update["content"]["text"].as_str() {
-                asked.reply.push_str(text);
-            }
-        }
-        // Its thoughts, and what it echoes of the user's text, are no answer.
-        "agent_thought_chunk" | "user_message_chunk" => {}
-        // Back to its work after writing: its answer is whole, and goes to the row now.
-        _ if !asked.reply.trim().is_empty() => {
-            asked.answered = true;
-            let (row, reply) = (asked.row.clone(), asked.reply.trim().to_string());
-            s.ended.push((row, format!("acp-{id}"), Ok(reply)));
-        }
-        _ => {}
-    }
-    true
+    s.asks.values().any(|a| a.session == session)
 }
 
 /// What the rows sent and what came of it, on the rows; which rows can be
@@ -1801,6 +1798,22 @@ fn apply_side(side: &Side, sub: &mut crate::antigravity_cli::AcpSubagents) -> bo
     let mut s = side_of(side);
     s.sessions = sub.conversations().into_iter().collect();
     let mut changed = false;
+    // Each message's answer, once its subagent's transcript has it.
+    let mut found = Vec::new();
+    s.listening.retain_mut(|l| {
+        if l.looked.is_some_and(|at| at.elapsed() < LISTEN_POLL) {
+            return true;
+        }
+        l.looked = Some(Instant::now());
+        match sub.answer_to(&l.session, &l.text) {
+            Some(reply) => {
+                found.push((l.row.clone(), l.call.clone(), Ok(reply)));
+                false
+            }
+            None => l.sent.elapsed() < LISTEN_FOR,
+        }
+    });
+    s.ended.extend(found);
     let agents = sub.agents();
     for (row, call, text) in std::mem::take(&mut s.sent) {
         if let Some(r) = agents.touch(&row) {
@@ -3181,43 +3194,36 @@ mod tests {
     }
 
     #[test]
-    fn a_message_to_a_subagent_takes_its_words_and_its_answer_and_nothing_else() {
+    fn a_message_to_a_subagent_takes_its_words_and_nothing_else() {
         let side = Side::default();
         let chunk = |session: &str, text: &str| json!({ "method": "session/update", "params": { "sessionId": session, "update": { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": text } } } });
         // Nothing sent: no line is the rows'.
         assert!(!side_line(&side, &chunk("sub-1", "ciao")));
         let (tx, taken) = mpsc::channel();
-        side_of(&side).asks.insert(1 << 40, Asked { row: "agy-row-1".into(), session: "sub-1".into(), reply: String::new(), taken: Some(tx), talk: true, answered: false });
-        side_of(&side).asks.insert((1 << 40) + 1, Asked { row: "agy-row-2".into(), session: "sub-2".into(), reply: String::new(), taken: None, talk: true, answered: false });
+        side_of(&side).asks.insert(1 << 40, Asked { row: "agy-row-1".into(), session: "sub-1".into(), taken: Some(tx), talk: true });
+        side_of(&side).asks.insert((1 << 40) + 1, Asked { row: "agy-row-2".into(), session: "sub-2".into(), taken: None, talk: true });
         // A subagent's conversation being opened before a message: its news are no turn's, its answer no row's.
-        side_of(&side).asks.insert((1 << 40) + 2, Asked { row: "agy-row-3".into(), session: "sub-3".into(), reply: String::new(), taken: None, talk: false, answered: false });
+        side_of(&side).asks.insert((1 << 40) + 2, Asked { row: "agy-row-3".into(), session: "sub-3".into(), taken: None, talk: false });
         assert!(side_line(&side, &chunk("sub-3", "old words")));
         assert!(side_line(&side, &json!({ "id": (1u64 << 40) + 2, "result": {} })));
-        let update = |session: &str, kind: &str| json!({ "method": "session/update", "params": { "sessionId": session, "update": { "sessionUpdate": kind, "toolCallId": "c1" } } });
-        // Before it writes, its thoughts and its work are no answer.
-        assert!(side_line(&side, &update("sub-1", "agent_thought_chunk")));
-        assert!(side_line(&side, &update("sub-1", "tool_call")));
-        assert!(side_line(&side, &chunk("sub-1", "Fatto: ")));
-        assert!(side_line(&side, &chunk("sub-1", "36/36.")));
-        // Back to its work: its answer is whole and goes to the row at once, nothing after it.
-        assert!(side_line(&side, &update("sub-1", "tool_call")));
-        assert_eq!(side_of(&side).ended.len(), 1);
-        assert!(side_line(&side, &chunk("sub-1", "Ecco il resoconto finale.")));
+        // What streams for its session is no turn's (its answer is read from its transcript).
+        assert!(side_line(&side, &chunk("sub-1", "Fatto: 36/36.")));
         // The chat's own session, a request (a permission it asks), another answer: not the rows'.
         assert!(!side_line(&side, &chunk("main", "Sto aspettando.")));
         assert!(!side_line(&side, &json!({ "id": 7, "method": "session/request_permission", "params": { "sessionId": "sub-1" } })));
         assert!(!side_line(&side, &json!({ "id": 3, "result": { "stopReason": "end_turn" } })));
-        // Its answer: what it said, for its row; the click hears it was taken.
+        // Taken: the click hears it, nothing ends yet.
         assert!(side_line(&side, &json!({ "id": 1u64 << 40, "result": { "stopReason": "end_turn" } })));
         assert_eq!(taken.try_recv().unwrap(), Ok(()));
-        // The other refused.
+        // The other refused: it ends, failed.
+        side_of(&side).listening.push(Listen { row: "agy-row-2".into(), call: format!("acp-{}", (1u64 << 40) + 1), session: "sub-2".into(), text: "?".into(), sent: Instant::now(), looked: None });
         assert!(side_line(&side, &json!({ "id": (1u64 << 40) + 1, "error": { "code": -32602, "message": "session not found" } })));
         let s = side_of(&side);
         assert!(s.asks.is_empty());
-        assert_eq!(s.ended.len(), 2, "the opening is no row's answer");
-        assert_eq!(s.ended[0], ("agy-row-1".to_string(), format!("acp-{}", 1u64 << 40), Ok("Fatto: 36/36.".to_string())));
-        assert_eq!(s.ended[1].0, "agy-row-2");
-        assert!(s.ended[1].2.as_ref().is_err_and(|e| e.contains("session not found")));
+        assert!(s.listening.is_empty(), "no answer is waited for once refused");
+        assert_eq!(s.ended.len(), 1);
+        assert_eq!(s.ended[0].0, "agy-row-2");
+        assert!(s.ended[0].2.as_ref().is_err_and(|e| e.contains("session not found")));
     }
 
     #[test]
