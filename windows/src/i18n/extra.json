@@ -26581,6 +26581,30 @@
     "one": "{count} file è di nuovo nella sua cartella.",
     "other": "{count} file sono di nuovo nella loro cartella."
    }
+  },
+  "Rounds of tools per answer": {
+   "zh-Hans": "每个回答的工具轮数",
+   "hi": "हर जवाब में टूल के दौर",
+   "es": "Rondas de herramientas por respuesta",
+   "ar": "جولات الأدوات لكل إجابة",
+   "fr": "Tours d'outils par réponse",
+   "bn": "প্রতি উত্তরে টুলের রাউন্ড",
+   "pt-BR": "Rodadas de ferramentas por resposta",
+   "ru": "Раундов инструментов на ответ",
+   "id": "Putaran alat per jawaban",
+   "it": "Giri di strumenti per risposta"
+  },
+  "How many times one answer may call its tools before it must stop and answer. A long coding job (read, edit, run the tests, fix) takes many.": {
+   "zh-Hans": "一个回答在必须停下并作答之前可以调用工具多少次。较长的编程任务（读取、编辑、运行测试、修复）需要很多次。",
+   "hi": "एक जवाब रुककर उत्तर देने से पहले कितनी बार अपने टूल बुला सकता है। लंबा कोडिंग काम (पढ़ना, बदलना, टेस्ट चलाना, ठीक करना) कई बार लेता है।",
+   "es": "Cuántas veces una respuesta puede llamar a sus herramientas antes de tener que parar y responder. Un trabajo de código largo (leer, editar, ejecutar las pruebas, corregir) necesita muchas.",
+   "ar": "عدد المرات التي يمكن أن تستدعي فيها إجابة واحدة أدواتها قبل أن تتوقف وتجيب. مهمة برمجة طويلة (قراءة، تعديل، تشغيل الاختبارات، إصلاح) تحتاج إلى كثير منها.",
+   "fr": "Combien de fois une réponse peut appeler ses outils avant de devoir s'arrêter et répondre. Un long travail de code (lire, modifier, lancer les tests, corriger) en demande beaucoup.",
+   "bn": "একটি উত্তর থেমে উত্তর দেওয়ার আগে কতবার তার টুল ডাকতে পারে। লম্বা কোডিং কাজে (পড়া, বদলানো, টেস্ট চালানো, ঠিক করা) অনেকবার লাগে।",
+   "pt-BR": "Quantas vezes uma resposta pode chamar suas ferramentas antes de ter que parar e responder. Um trabalho de código longo (ler, editar, rodar os testes, corrigir) precisa de muitas.",
+   "ru": "Сколько раз один ответ может вызвать инструменты, прежде чем остановиться и ответить. Долгая работа с кодом (прочитать, изменить, запустить тесты, исправить) требует многих.",
+   "id": "Berapa kali satu jawaban boleh memanggil alatnya sebelum harus berhenti dan menjawab. Pekerjaan kode yang panjang (membaca, mengedit, menjalankan tes, memperbaiki) butuh banyak.",
+   "it": "Quante volte una risposta può usare i suoi strumenti prima di doversi fermare e rispondere. Un lavoro di codice lungo (leggere, modificare, lanciare i test, correggere) ne richiede molti."
   }
  }
 }

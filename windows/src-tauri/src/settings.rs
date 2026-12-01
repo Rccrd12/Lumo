@@ -215,6 +215,10 @@ pub struct Settings {
     /// A local model's answer shows how many tokens it made and how many a
     /// second, on a line under its text (views/chat.ts). On by default.
     pub chat_token_speed: bool,
+    /// Settings → Local models: the rounds of tools one answer of a local
+    /// model may take before it must answer: 25, 50, 100, 200 or 500
+    /// (anything else reads as 100, local_chat.rs tool_rounds).
+    pub local_tool_rounds: u64,
     /// Settings → Chat → Chat names: once its first answer is in, the chat's
     /// own provider names the chat in a few words (chat_title.rs). Off, a
     /// chat's name is the start of its first question. On by default.
@@ -460,6 +464,7 @@ impl Default for Settings {
             local_terminal_timeout: 120,
             chat_auto_compact: true,
             chat_token_speed: true,
+            local_tool_rounds: 100,
             chat_ai_titles: true,
             chat_title_model: "light".into(),
             chat_backup: true,
@@ -893,6 +898,7 @@ mod tests {
   "localTerminalTimeout": 600,
   "chatAutoCompact": false,
   "chatTokenSpeed": false,
+  "localToolRounds": 200,
   "chatAiTitles": false,
   "chatTitleModel": "chat",
   "chatBackup": false,
@@ -1530,6 +1536,7 @@ mod tests {
                 "localTerminalTimeout",
                 "chatAutoCompact",
                 "chatTokenSpeed",
+                "localToolRounds",
                 "chatAiTitles",
                 "chatTitleModel",
                 "chatBackup",
