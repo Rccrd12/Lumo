@@ -40,6 +40,8 @@ use ::windows::Win32::UI::WindowsAndMessaging::{
 use ::windows::Win32::UI::WindowsAndMessaging::{GetGUIThreadInfo, WindowFromPoint, GUITHREADINFO, GUI_INMOVESIZE};
 // The windows above the island (overlay_above_island).
 use ::windows::Win32::UI::WindowsAndMessaging::GW_HWNDPREV;
+// The island's window moved and sized at once (set_frame).
+use ::windows::Win32::UI::WindowsAndMessaging::SWP_NOZORDER;
 
 use super::LocalTime;
 use crate::session_window::{self, Proc};
@@ -762,6 +764,20 @@ pub fn raise_topmost(win: &WebviewWindow) {
             0,
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
         );
+    }
+}
+
+/// Moves and sizes the window in one change (x, y, width, height, physical
+/// pixels), where set_size then set_position show it for a moment at its new
+/// size in its old place.
+pub fn set_frame(win: &WebviewWindow, (x, y, w, h): (i32, i32, u32, u32)) {
+    let Some(hwnd) = hwnd_of(win) else {
+        let _ = win.set_size(tauri::PhysicalSize::new(w, h));
+        let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
+        return;
+    };
+    unsafe {
+        let _ = SetWindowPos(hwnd, None, x, y, w as i32, h as i32, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
     }
 }
 

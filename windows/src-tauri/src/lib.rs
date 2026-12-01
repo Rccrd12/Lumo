@@ -302,20 +302,23 @@ fn placement(shared: &Shared) -> (String, island::Placement) {
 /// Saves what `change` does to the settings, places the island for them and
 /// tells both windows.
 pub(crate) fn update_island(app: &AppHandle, change: impl FnOnce(&mut Settings)) {
-    let shared = app.state::<Shared>();
-    let settings = {
-        let mut s = shared.settings.lock().unwrap();
-        change(&mut s);
-        // Saved under the lock, as save_settings does: the saves reach the
-        // disk in the order the changes were made.
-        if let Err(err) = settings::save(&s) {
-            log::line(format!("could not save settings: {err}"));
-        }
-        s.clone()
-    };
-    let collapsed = shared.gate.collapsed.load(Ordering::Relaxed);
+    let settings = save_island(app, change);
+    let collapsed = app.state::<Shared>().gate.collapsed.load(Ordering::Relaxed);
     island::apply_geometry(app, &settings.screen, island::Placement::of(&settings), collapsed);
     let _ = app.emit("settings-changed", settings);
+}
+
+/// Changes and saves the island's settings, leaving the window as it is.
+fn save_island(app: &AppHandle, change: impl FnOnce(&mut Settings)) -> Settings {
+    let shared = app.state::<Shared>();
+    let mut s = shared.settings.lock().unwrap();
+    change(&mut s);
+    // Saved under the lock, as save_settings does: the saves reach the
+    // disk in the order the changes were made.
+    if let Err(err) = settings::save(&s) {
+        log::line(format!("could not save settings: {err}"));
+    }
+    s.clone()
 }
 
 /// A drag from the island's top (or Alt + drag): it follows the mouse until
@@ -371,7 +374,10 @@ fn island_resize(app: AppHandle, fx: f64, fy: f64, height: f64, min_width: Optio
             return;
         }
         let size = (island::clamp_width_to(p.width, min), island::clamp_height(p.height));
-        update_island(&app, |s| keep_size(s, slot, size));
+        // The window keeps the room the drag gave it (island::resize): fitted
+        // to the new size now, it would move under the island.
+        let settings = save_island(&app, |s| keep_size(s, slot, size));
+        let _ = app.emit("settings-changed", settings);
     });
 }
 
@@ -394,11 +400,19 @@ fn keep_size(s: &mut Settings, slot: Option<&str>, (width, height): (f64, f64)) 
 #[tauri::command]
 fn island_reset_size(app: AppHandle, width: bool, height: bool, view: Option<String>) {
     let slot = island::size_slot(view.as_deref());
-    update_island(&app, |s| {
+    let settings = save_island(&app, |s| {
         let (w, h) = island::size_of(s, slot);
         let size = (if width { island::DEFAULT_WIDTH } else { w }, if height { 0.0 } else { h });
         keep_size(s, slot, size);
     });
+    // As after a drag (island_resize), the window is not fitted under the
+    // island while it shows: only when it lacks the room.
+    let collapsed = app.state::<Shared>().gate.collapsed.load(Ordering::Relaxed);
+    let placement = island::Placement::of(&settings);
+    if collapsed || !island::window_holds(&app, &settings.screen, placement) {
+        island::apply_geometry(&app, &settings.screen, placement, collapsed);
+    }
+    let _ = app.emit("settings-changed", settings);
 }
 
 /// Puts the island back at the top centre of its display.

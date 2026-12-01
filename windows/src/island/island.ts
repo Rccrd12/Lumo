@@ -7,6 +7,7 @@ import {
   ROUNDED_CORNER, VIEW_LAYOUTS, NEW_LOOK_BOT, botGlowColor, botGlowOpacity, botPosition, edgeLightColor, newLookBot, NEW_LOOK_COMPACT_DIAMETER, NEW_LOOK_HEIGHT, homeWidth, browserViewHeight, NEW_LOOK_HOME_MIN_SHARED, NEW_LOOK_PLAN_CARD_H, NEW_LOOK_GH_LIST_H, newLookBackgroundHeight, questionsHeight, NEW_LOOK_SESSION_ALLOW_H, planAskExtra, errorCardHeight, finishedCardHeight, chatAutoHeight, toolsViewHeight,
   GRIPS, cornerOf, gripFactors, isUpright, islandSize, pickedHeight, parseDock, parseEdgeLight, sizeSlot, viewShape, type Dock, type Grip, type IslandShape,
   QUESTION_PICKER_H,
+  pinnedRect, type ResizePin,
   EMAIL_CARD_H,
   APPROVAL_MAX_H,
   type BotEmoteName, type IslandMode, type IslandViewName,
@@ -71,6 +72,8 @@ const SPARING_FRAME_MS = 1000 / SAVER_FPS - 8;
 const GESTURE_WINDOW = 1500;
 /** How far a press on the island's top travels before it moves the island. */
 const MOVE_THRESHOLD = 4;
+/** The spring (s, critically damped) the island's size follows a dragged grip on: close behind the mouse. */
+const RESIZE_FOLLOW = 0.1;
 /** The open island's top bar (8 pt inset + 34 pt header): pressing there can move it. */
 const TOP_BAR_H = 42;
 /** "Close when the mouse leaves": a short grace, so brushing past the edge doesn't fold it (s). */
@@ -162,6 +165,13 @@ export class Island {
   /** Grips on the island's free edges and corners: dragging them resizes it. */
   private grips: { el: HTMLElement; grip: Grip }[] = [];
   private resizing = false;
+  /**
+   * While a grip is dragged, and until Rust says where the island is drawn in
+   * the window it left bigger (onResizeEnd): it stays where it was on the
+   * screen (layout.ts pinnedRect).
+   */
+  private resizePin: ResizePin | null = null;
+  private resizePinTimer: number | null = null;
   /** Moving and resizing follow the global cursor, which the browser preview does not give. */
   private canResize = true;
   private lastShape = "";
@@ -1726,6 +1736,8 @@ export class Island {
   private anchoredRect(vw = window.innerWidth, vh = window.innerHeight): { x: number; y: number; w: number; h: number } {
     const w = this.width.value;
     const hh = this.height.value;
+    // A grip being dragged: where it was on the screen, whatever the window does.
+    if (this.resizePin) return pinnedRect(this.resizePin, w, hh);
     const { x: sx, y: sy } = this.shift;
     const gap = this.gap.value;
     let x: number;
@@ -1821,6 +1833,7 @@ export class Island {
         e.preventDefault();
         this.resizing = true;
         cardsFollowDrag(true);
+        this.pinForResize(f.fx, f.fy);
         // The home goes narrower than the other views, but not with three tiles in a row.
         const home = State.view === "home" && !homeTilesInARow(this.activities.data());
         // Only the view being shown takes the new size: the chat made big leaves the home small.
@@ -1833,6 +1846,7 @@ export class Island {
       });
     }
     window.addEventListener("mouseup", () => {
+      if (this.resizing) this.unpinLater();
       this.resizing = false;
       cardsFollowDrag(false);
       // Rust says where a moved island went; should it never say, put it down anyway.
@@ -1847,6 +1861,7 @@ export class Island {
     });
     window.addEventListener("mousemove", (e) => {
       if (!(e.buttons & 1)) {
+        if (this.resizing) this.unpinLater();
         this.resizing = false;
         cardsFollowDrag(false);
         this.pendingMove = null;
@@ -2509,16 +2524,74 @@ export class Island {
   }
 
   /** A new size while a grip is dragged: followed closely, on a stiff spring. */
-  onResize(size: { width: number; height: number; slot?: string | null }) {
+  onResize(size: { width: number; height: number; slot?: string | null; movedX?: number; movedY?: number }) {
+    if (this.resizePin) {
+      this.resizePin.moved = {
+        x: Number.isFinite(size.movedX) ? size.movedX as number : 0,
+        y: Number.isFinite(size.movedY) ? size.movedY as number : 0,
+      };
+    }
     const kept = { width: size.width, height: size.height };
     State.settings = size.slot
       ? { ...State.settings, islandSizes: { ...State.settings.islandSizes, [size.slot]: kept } }
       : { ...State.settings, islandWidth: kept.width, islandHeight: kept.height };
     this.lastShape = JSON.stringify(this.shape);
     const { w, h } = this.targetSize();
-    this.width.springTo(w, 0.22, 0.9);
-    this.height.springTo(h, 0.22, 0.9);
+    // Close behind the mouse: it trailed it by up to 50 px on a 0.22 s spring.
+    this.width.springTo(w, RESIZE_FOLLOW, 1);
+    this.height.springTo(h, RESIZE_FOLLOW, 1);
     this.ensureRunning();
+  }
+
+  /** Pressed on a grip: the island stays where it is on the screen while the window grows around it. */
+  private pinForResize(fx: number, fy: number) {
+    this.clearResizePinTimer();
+    const from = this.anchoredRect();
+    this.resizePin = { fx, fy, dock: this.dock, from, moved: { x: 0, y: 0 } };
+  }
+
+  /**
+   * The grip let go (island.rs resize): where the island is drawn in the
+   * window, which kept the room the drag gave it. Placed from there again, it
+   * is where it was kept; should it not quite be, it glides there.
+   */
+  onResizeEnd(shift: { x: number; y: number; edge?: string }) {
+    if (!this.resizePin) {
+      this.onShift(shift);
+      return;
+    }
+    const drawn = this.islandRect();
+    this.clearResizePinTimer();
+    this.resizePin = null;
+    this.setHideEdge(shift.edge);
+    if (Number.isFinite(shift.x) && Number.isFinite(shift.y)) this.shift = { x: shift.x, y: shift.y };
+    this.settleFromPin(drawn);
+  }
+
+  /** Rust never said (no cursor poll, or its answer was lost): placed as usual again, gliding there. */
+  private unpinLater() {
+    this.clearResizePinTimer();
+    this.resizePinTimer = window.setTimeout(() => {
+      this.resizePinTimer = null;
+      if (!this.resizePin) return;
+      const drawn = this.islandRect();
+      this.resizePin = null;
+      this.settleFromPin(drawn);
+    }, 1500);
+  }
+
+  private settleFromPin(drawn: { x: number; y: number }) {
+    const anchored = this.anchoredRect();
+    if (Math.abs(drawn.x - anchored.x) > 0.5 || Math.abs(drawn.y - anchored.y) > 0.5) {
+      const now = performance.now();
+      this.dockEase.start(drawn, anchored, now, now);
+    }
+    this.ensureRunning();
+  }
+
+  private clearResizePinTimer() {
+    if (this.resizePinTimer != null) window.clearTimeout(this.resizePinTimer);
+    this.resizePinTimer = null;
   }
 
   /** Picked up: Rust carries the window; the island lifts and Lumo notices. */
