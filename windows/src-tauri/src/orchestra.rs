@@ -2877,7 +2877,11 @@ mod tests {
         use crate::agy_project::{End, Plan};
         let agy = Pick { provider: crate::antigravity_cli::PROVIDER.into(), model: "gemini-pro-orchestrator-neon".into(), effort: String::new() };
         let mut o = Orchestra::new("o1", agy, Pick::default());
-        assert!(o.agy_led(), "while Lumo may not run agy on its own");
+        // Led by agy only while Lumo may not run it headless: otherwise agy is a thread like the other CLIs.
+        assert_eq!(o.agy_led(), !crate::antigravity_cli::headless());
+        if !o.agy_led() {
+            return;
+        }
         assert_eq!(o.snapshot()["led"], crate::antigravity_cli::PROVIDER);
         let mut plan = Plan {
             plan: "1. Read the leases.".into(),
