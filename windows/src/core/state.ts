@@ -439,6 +439,8 @@ export interface Settings {
   chatAutoCompact: boolean;
   /** A local model's answer shows the tokens it made and how many a second, on a line under it (settings.rs). */
   chatTokenSpeed: boolean;
+  /** The rounds of tools one answer of a local model may take: 25, 50, 100, 200 or 500 (local_chat.rs tool_rounds). */
+  localToolRounds: number;
   /** Once its first answer is in, the chat's own provider names the chat (chat_title.rs). Off: the start of the first question. */
   chatAiTitles: boolean;
   /** The model that names the chats: "light", the provider's lightest, or "chat", the chat's own. */
@@ -604,6 +606,7 @@ export const DEFAULT_SETTINGS: Settings = {
   localTerminalTimeout: 120,
   chatAutoCompact: true,
   chatTokenSpeed: true,
+  localToolRounds: 100,
   chatAiTitles: true,
   chatTitleModel: "light",
   webImages: false,
