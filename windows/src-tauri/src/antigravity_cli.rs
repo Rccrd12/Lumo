@@ -288,19 +288,24 @@ fn with_workshop_instructions(text: &str, title: bool, ruled: bool) -> String {
     opening_prompt(text, crate::chat::workshop_note!(), title, ruled)
 }
 
-/// A conversation's first prompt: Lumo's instructions in front of it, or,
-/// once agy has them as a rule of Lumo's folder (`ruled`, ISLAND_RULE), the
-/// mark that turns that rule on; then what goes for this chat only (`extra`,
-/// the chat's name asked with `title`).
+/// A conversation's first prompt: Lumo's instructions in front of it, unless
+/// agy has them as a rule of Lumo's folder (`ruled`, ISLAND_RULE); then what
+/// goes for this chat only (`extra`, the chat's name asked with `title`). The
+/// mark that turns the rule on goes in front of it all (`island_marked`).
 fn opening_prompt(text: &str, extra: &str, title: bool, ruled: bool) -> String {
     let title = if title { TITLE_NOTE } else { "" };
     let lumo = if ruled { "" } else { INSTRUCTIONS };
     let notes = format!("{lumo}{extra}{title}");
-    let mark = if ruled { format!("{ISLAND_MARK}\n") } else { String::new() };
     if notes.trim().is_empty() {
-        return format!("{mark}{text}");
+        return text.to_string();
     }
-    format!("{mark}<lumo_instructions>\n{}\n</lumo_instructions>\n\n{text}", notes.trim_end())
+    format!("<lumo_instructions>\n{}\n</lumo_instructions>\n\n{text}", notes.trim_end())
+}
+
+/// The first prompt with the mark of Lumo's chat at its very start, in front
+/// of the computer's note too: the rule holds for a first message starting with it.
+fn island_marked(text: &str) -> String {
+    format!("{ISLAND_MARK}\n{text}")
 }
 
 // ── Lumo's instructions as agy's rule ─────────────────────────────────────────
@@ -4376,6 +4381,7 @@ pub async fn send(
     } else {
         text
     };
+    let text = if conversation.is_none() && ruled { island_marked(&text) } else { text };
     // This chat's folder of the inbox, or all of it with "Other chats' files" on.
     let inbox = crate::files::cli_inbox(chat.id(), crate::settings::load().chat_other_files);
     let picked = model.to_string();
@@ -5192,14 +5198,17 @@ mod tests {
         assert!(rule.contains(&format!("first message starts with {ISLAND_MARK}")) && rule.contains("ignore them completely"));
         assert!(rule.contains(INSTRUCTIONS.trim_end()));
         assert!(rule.len() < 24_000, "agy cuts a rule past 24,000 bytes");
-        // The prompt: the mark first, the chat's name asked, no instructions.
+        // The prompt: the chat's name asked, no instructions.
         let first = with_instructions("Ciao", true, true);
-        assert!(first.starts_with(&format!("{ISLAND_MARK}\n<lumo_instructions>\n")));
+        assert!(first.starts_with("<lumo_instructions>\n"));
         assert!(first.contains(TITLE_OPEN) && !first.contains("You are Lumo") && first.ends_with("\n\nCiao"));
-        assert_eq!(with_instructions("Ciao", false, true), format!("{ISLAND_MARK}\nCiao"));
+        assert_eq!(with_instructions("Ciao", false, true), "Ciao");
         // The workshop's note goes with its chat.
         let workshop = with_workshop_instructions("Ciao", false, true);
-        assert!(workshop.starts_with(ISLAND_MARK) && workshop.contains(crate::chat::workshop_note!().trim()) && !workshop.contains("You are Lumo"));
+        assert!(workshop.contains(crate::chat::workshop_note!().trim()) && !workshop.contains("You are Lumo"));
+        // The mark first, in front of the computer's note too.
+        let marked = island_marked(&crate::computer::with_note(&first, true, true));
+        assert!(marked.starts_with(&format!("{ISLAND_MARK}\n<lumo_computer>\n")) && marked.ends_with("\n\nCiao"));
 
         // Written in `.agents/rules`, once; changed, written again; never over the user's own file.
         let work = std::env::temp_dir().join(format!("lumo-rule-{}", std::process::id()));
