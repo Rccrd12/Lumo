@@ -797,6 +797,8 @@ the server's log beside it (the run before kept as `server.previous.log`), and
 starts and stops it as it does Unsloth Studio, on `127.0.0.1:18000` with
 `--fit-max-tokens`. A change of those settings applies at its next start: one
 Lumo started is started again at the next question, never under an answer.
+In the chat's model picker, **Start Maya** under its model starts it without a
+question to send, and **Stop Maya** stops the one Lumo started.
 The chat reads its real context and offers Inkling's reasoning levels, Off to
 Max; on Auto it reasons at Medium. Answers stream in as they are
 written, and the `<think>` blocks of reasoning models stay hidden. Local
