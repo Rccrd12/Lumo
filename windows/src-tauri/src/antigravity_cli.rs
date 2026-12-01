@@ -719,6 +719,26 @@ struct Subagents {
     main_plans: Vec<Vec<PlanStep>>,
     /// Every plan a subagent gave, each version: never the chat's.
     their_plans: Vec<Vec<PlanStep>>,
+    /// The tasks agy's `schedule` runs on a timer (`Scheduled`).
+    scheduled: Vec<Scheduled>,
+}
+
+/// A task agy runs again and again on a timer: its `schedule` tool starts it
+/// in the background ("Tool is running as a background task with task id
+/// <conversation>/task-<step>"), its step stays RUNNING until the task is
+/// killed (`manage_task`), and each time comes, it wakes agy with a message
+/// from the task. agy never ends its turn while one runs: the answer ends
+/// once written, as with subagents (`Run::answered_with_agents`), agy goes
+/// on with the task (`keep_going`), and the task is a row of the Agents
+/// card, with Stop, waiting for its next time.
+#[derive(Debug)]
+struct Scheduled {
+    /// The step that started it.
+    step: u64,
+    /// Its row's id.
+    row: String,
+    /// agy's id of the task (`manage_task`'s TaskId).
+    task: String,
 }
 
 /// A subagent `invoke_subagent` started. agy's stream says nothing of its
@@ -1625,6 +1645,9 @@ impl Subagents {
         if !self.agents.get(id).is_some_and(|r| !r.state.is_final() && r.can_stop) {
             return None;
         }
+        if self.scheduled.iter().any(|s| s.row == id) {
+            return self.stop_task(id);
+        }
         let spawn = self.spawns.iter_mut().rev().find(|s| s.row == id)?;
         let swarm_name = spawn.name.as_deref().filter(|_| spawn.row.starts_with("swarm-"));
         let target = spawn.conversation.as_deref().unwrap_or(id);
@@ -1655,6 +1678,141 @@ impl Subagents {
                 }
             }
         }
+    }
+
+    /// Whether a task of agy's `schedule` still runs.
+    fn scheduled_open(&self) -> bool {
+        self.scheduled.iter().any(|s| self.agents.get(&s.row).is_some_and(|r| !r.state.is_final()))
+    }
+
+    /// Whether agy waits for something of its own after its answer: a
+    /// subagent at work, or a task on a timer.
+    fn waits_open(&self) -> bool {
+        self.spawns_open() || self.scheduled_open()
+    }
+
+    /// agy's `schedule` step `index` began (or says more about itself): a row
+    /// for its task, waiting for its first time, the first time.
+    fn schedule_started(&mut self, index: u64, params: &Value) {
+        if self.scheduled.iter().any(|s| s.step == index) {
+            return;
+        }
+        let params = params_of(params);
+        let field = |keys: &[&str]| {
+            keys.iter()
+                .filter_map(|k| params[*k].as_str())
+                .map(|v| chat_agents::unquoted(v).trim().to_string())
+                .find(|v| !v.is_empty())
+        };
+        let cron = field(&["CronExpression", "cronExpression", "cron_expression", "Cron", "cron", "Schedule", "schedule"]);
+        let title = field(&["Prompt", "prompt", "Description", "description", "Task", "task"]).unwrap_or_else(|| t("Scheduled task"));
+        // agy names the task after its conversation and the step that started it.
+        let task = match &self.main {
+            Some(main) => format!("{main}/task-{index}"),
+            None => format!("task-{index}"),
+        };
+        let row = format!("agy-{}-task-{index}", self.mark());
+        let made = self.agents.upsert(&row, || AgentRow::new(row.as_str(), PROVIDER, &title));
+        made.state = AgentState::Waiting;
+        made.waiting_for = Some("schedule");
+        made.schedule = cron;
+        made.background = true;
+        made.can_stop = true;
+        self.scheduled.push(Scheduled { step: index, row, task });
+    }
+
+    /// agy's `schedule` step `index` ended: its task does not run any more
+    /// (killed, or a task that ran once). `failed`: as ERROR, with why.
+    fn schedule_ended(&mut self, index: u64, failed: Option<Option<String>>) {
+        let Some(row) = self.scheduled.iter().find(|s| s.step == index).map(|s| s.row.clone()) else { return };
+        let Some(r) = self.agents.touch(&row) else { return };
+        // Killed (by the user's Stop, or by agy): stopped; an error of its own: failed.
+        match failed {
+            _ if r.stopping => r.end(AgentState::Stopped, None),
+            Some(error) => r.end(AgentState::Failed, error),
+            None => r.end(AgentState::Done, None),
+        }
+        r.can_stop = false;
+    }
+
+    /// agy killed one of its tasks (`manage_task`, `Action: kill`).
+    fn task_killed(&mut self, params: &Value) {
+        let params = params_of(params);
+        let field = |keys: &[&str]| keys.iter().filter_map(|k| params[*k].as_str()).map(|v| chat_agents::unquoted(v).trim().to_string()).find(|v| !v.is_empty());
+        if !field(&["Action", "action"]).is_some_and(|a| a.eq_ignore_ascii_case("kill") || a.eq_ignore_ascii_case("cancel") || a.eq_ignore_ascii_case("stop")) {
+            return;
+        }
+        let Some(id) = field(&["TaskId", "taskId", "task_id", "Id", "id"]) else { return };
+        let rows: Vec<String> = self.scheduled.iter().filter(|s| same_task(&s.task, &id)).map(|s| s.row.clone()).collect();
+        for row in rows {
+            if let Some(r) = self.agents.touch(&row) {
+                r.end(AgentState::Stopped, None);
+                r.can_stop = false;
+            }
+        }
+    }
+
+    /// A message from task `sender` woke agy (its time came): its row is at
+    /// work until agy is done with it (`schedules_wait`). False when the
+    /// sender is no task of ours.
+    fn schedule_woke(&mut self, sender: &str) -> bool {
+        let Some(row) = self.scheduled.iter().find(|s| same_task(&s.task, sender)).map(|s| s.row.clone()) else { return false };
+        if let Some(r) = self.agents.touch(&row).filter(|r| !r.state.is_final()) {
+            r.back_at_work();
+            r.now = Some(Activity::thinking());
+            r.heard();
+            r.steps += 1;
+        }
+        true
+    }
+
+    /// agy is done with what its tasks woke it for: each waits for its next time.
+    fn schedules_wait(&mut self) {
+        let rows: Vec<String> = self.scheduled.iter().map(|s| s.row.clone()).collect();
+        for row in rows {
+            if self.agents.get(&row).is_some_and(|r| r.state == AgentState::Working) {
+                if let Some(r) = self.agents.touch(&row) {
+                    r.state = AgentState::Waiting;
+                    r.waiting_for = Some("schedule");
+                    r.now = None;
+                }
+            }
+        }
+    }
+
+    /// What agy does now, for the row of a task that woke it.
+    fn schedule_doing(&mut self, activity: &Activity) {
+        let rows: Vec<String> = self.scheduled.iter().map(|s| s.row.clone()).collect();
+        for row in rows {
+            if self.agents.get(&row).is_some_and(|r| r.state == AgentState::Working) {
+                if let Some(r) = self.agents.touch(&row) {
+                    r.now = Some(activity.clone());
+                    r.heard();
+                }
+            }
+        }
+    }
+
+    /// agy ended a turn (its `result`): none of its tasks on a timer runs any
+    /// more. Stopped when the user asked, else done.
+    fn tasks_over(&mut self) {
+        let rows: Vec<String> = self.scheduled.iter().map(|s| s.row.clone()).collect();
+        for row in rows {
+            if let Some(r) = self.agents.touch(&row).filter(|r| !r.state.is_final()) {
+                let state = if r.stopping { AgentState::Stopped } else { AgentState::Done };
+                r.end(state, None);
+                r.can_stop = false;
+            }
+        }
+    }
+
+    /// The user asked to stop task row `id`: the stream-json message that
+    /// asks agy to kill it, to write on its input. None for no task of ours.
+    fn stop_task(&mut self, id: &str) -> Option<String> {
+        let task = self.scheduled.iter().find(|s| s.row == id)?.task.clone();
+        let row = self.agents.touch(id).filter(|r| !r.state.is_final())?;
+        row.stopping = true;
+        Some(stop_task_event(&task))
     }
 
     /// Whether a subagent `invoke_subagent` started is still at work.
@@ -2184,6 +2342,14 @@ impl Subagents {
     /// still at work was cut off, never done: it failed, and the island
     /// offers Resume (`ended_by`); stopped with the user's Stop.
     fn run_ended(&mut self, state: AgentState) {
+        // Its tasks on a timer end with it: stopped, nothing to resume.
+        let tasks: Vec<String> = self.scheduled.iter().map(|s| s.row.clone()).collect();
+        for row in tasks {
+            if let Some(r) = self.agents.touch(&row).filter(|r| !r.state.is_final()) {
+                r.end(AgentState::Stopped, None);
+                r.can_stop = false;
+            }
+        }
         let (state, error) = match state {
             AgentState::Stopped => (AgentState::Stopped, String::new()),
             _ => (AgentState::Failed, tf("{agent} ended", &[("agent", "Antigravity CLI")])),
@@ -2258,6 +2424,31 @@ fn system_message_reply(v: &Value) -> Option<(String, String)> {
         return None;
     }
     Some((sender.to_string(), content.to_string()))
+}
+
+/// The stream-json user event that asks agy to kill its task `task` (one its
+/// `schedule` started).
+fn stop_task_event(task: &str) -> String {
+    user_event(&format!("Stop your scheduled task \"{task}\" now with manage_task (Action: \"kill\", TaskId: \"{task}\"), then say in one short sentence that it is stopped."))
+}
+
+/// Whether agy's task id `id` (as a tool or a message names it: whole, or
+/// only `task-N`) is task `task` (`<conversation>/task-N`).
+fn same_task(task: &str, id: &str) -> bool {
+    let id = id.trim().trim_matches('"');
+    let tail = |s: &str| s.rsplit('/').next().unwrap_or(s).to_string();
+    match (task.contains('/'), id.contains('/')) {
+        _ if id.is_empty() => false,
+        (true, true) => task == id,
+        _ => tail(task) == tail(id),
+    }
+}
+
+/// Whether a step's tool `name` is agy's tool `tool`, by its own name or
+/// with a prefix (`default_api:schedule`).
+fn is_tool(name: &str, tool: &str) -> bool {
+    let n = name.trim().to_ascii_lowercase();
+    n == tool || n.ends_with(&format!("/{tool}")) || n.ends_with(&format!(":{tool}"))
 }
 
 /// Builds the stream-json user event instructing `agy` to stop a single swarm worker or subagent.
@@ -2508,7 +2699,7 @@ impl Run {
             && !self.shown.trim().is_empty()
             && !self.writing()
             && self.last_main.is_some_and(|at| at.elapsed() >= quiet)
-            && self.subagents.spawns_open()
+            && self.subagents.waits_open()
     }
 
     /// Takes one line; true when the visible text changed.
@@ -2529,6 +2720,10 @@ impl Run {
             .and_then(safe_session);
         match event {
             Some("result") => {
+                // agy ends a turn only once it has no task on a timer left
+                // (it held one 14 min, all its wakes silent, until it killed
+                // it): any it had is over, seen ending or not.
+                self.subagents.tasks_over();
                 // The result's conversation is the one to resume, whatever came before.
                 if let Some(id) = id {
                     self.conversation = Some(id.to_string());
@@ -2610,6 +2805,24 @@ impl Run {
             }
             return false;
         }
+        // A task on a timer (agy's `schedule`): its step runs as long as the
+        // task does, and is no step of the answer still being written.
+        if v["step_type"] == "tool" {
+            let info = &v["tool_info"];
+            let name = info["name"].as_str().filter(|s| !s.is_empty()).or_else(|| v["tool_name"].as_str()).unwrap_or("");
+            if is_tool(name, "schedule") {
+                self.main_step(index, true);
+                if done {
+                    let failed = v["state"] == "ERROR" || error_text(&info["error"]).is_some();
+                    self.subagents.schedule_ended(index, failed.then(|| error_text(&info["error"])));
+                    self.finished_tool(MAIN, index);
+                } else {
+                    self.subagents.schedule_started(index, &info["parameters"]);
+                    self.set_activity(activity_for(name, &info["parameters"]));
+                }
+                return false;
+            }
+        }
         self.main_step(index, done);
         match v["step_type"].as_str() {
             Some("agent_response") => {
@@ -2652,6 +2865,8 @@ impl Run {
                         self.subagents.workflow_step(index, true, failed.then(|| error_text(&info["error"])), info);
                     } else if name == "manage_subagents" && !failed {
                         self.subagents.manage_step(info);
+                    } else if is_tool(name, "manage_task") && !failed {
+                        self.subagents.task_killed(&info["parameters"]);
                     }
                     if is_denial(&info["error"]) {
                         self.denied += 1;
@@ -2694,6 +2909,10 @@ impl Run {
             Some("user_input" | "checkpoint") => false,
             // A subagent's message woke the answer: it coordinates them.
             Some("system_message") => {
+                // Or a task on a timer: its time came.
+                if let Some((sender, _)) = system_message_reply(v) {
+                    self.subagents.schedule_woke(&sender);
+                }
                 self.subagents.system_reply(v);
                 if self.subagents.spawns_open() {
                     self.set_activity(Activity::new("agents", ""));
@@ -2722,6 +2941,10 @@ impl Run {
         match self.pending.iter_mut().find(|(w, i, _)| w == whose && *i == index) {
             Some(entry) => entry.2 = activity.clone(),
             None => self.pending.push((whose.to_string(), index, activity.clone())),
+        }
+        // A task on a timer woke agy: this is its work.
+        if whose == MAIN {
+            self.subagents.schedule_doing(&activity);
         }
         self.set_activity(activity);
     }
@@ -3266,7 +3489,7 @@ fn drive(agy: &mut Agy, state: &mut Run, stop: &Stop, may_linger: bool, sink: &m
                 }
                 if state.result.is_some() && agy.closed_at.is_none() {
                     // Its subagents work on: agy too, its input open for what comes next.
-                    if may_linger && state.subagents.spawns_open() {
+                    if may_linger && state.subagents.waits_open() {
                         return Ended::Result;
                     }
                     // The turn is over: agy may end.
@@ -3562,7 +3785,7 @@ fn linger(
     let mut busy_seen: Option<Instant> = None;
     loop {
         let mut leave = |run: &Run| {
-            let open = run.subagents.spawns_open();
+            let open = run.subagents.waits_open();
             count.store(run.subagents.agents.open(), Ordering::SeqCst);
             if open || !run.idle() {
                 quiet = Instant::now();
@@ -3600,6 +3823,9 @@ fn linger(
                 if ended == Ended::Early {
                     agy.owed += 1;
                 }
+                // What its tasks woke it for is done: they wait for their next time.
+                state.subagents.schedules_wait();
+                tell(&mut state.subagents.agents, false);
                 state = state.next_turn();
             }
             Ended::Left if want.load(Ordering::SeqCst) && agy.stdin.is_some() => {
@@ -6183,6 +6409,118 @@ claude-sonnet-5-5-medium       Claude Sonnet 5.5 (Medium)
         let mut quiet = Run::default();
         quiet.feed(SPAWN_A.as_bytes());
         assert!(!quiet.answered_with_agents(Duration::ZERO));
+    }
+
+    /// The steps of agy 1.5.21's stream when its `schedule` tool starts a
+    /// task on a timer (a chat of 1 Dec 2026): the step stays RUNNING while
+    /// the task runs, the answer comes after it, and agy never ends its turn.
+    const SCHEDULE: &str = r#"{"event":"step_update","step_update":{"conversation_id":"conv-1","step_index":20,"state":"ACTIVE","step_type":"tool","tool_info":{"name":"schedule","parameters":{"CronExpression":"\"*/2 * * * *\"","Prompt":"\"Check both Colab notebooks\""}}}}"#;
+
+    #[test]
+    fn a_task_on_a_timer_ends_the_answer_once_written_and_waits_on_the_agents_card() {
+        let mut run = Run::default();
+        run.feed(SCHEDULE.as_bytes());
+        // It shows while it starts, but is no step still being written.
+        assert!(run.take_activity().is_some());
+        assert!(!run.writing(), "the task runs, the answer does not");
+        let row = run.subagents.scheduled[0].row.clone();
+        assert_eq!(run.subagents.scheduled[0].task, "conv-1/task-20", "agy names it after its conversation and step");
+        let r = run.subagents.agents.get(&row).unwrap();
+        assert_eq!((r.state, r.waiting_for, r.schedule.as_deref()), (AgentState::Waiting, Some("schedule"), Some("*/2 * * * *")));
+        assert_eq!(r.title, "Check both Colab notebooks");
+        assert!(r.background && r.can_stop);
+        assert!(!run.answered_with_agents(Duration::ZERO), "nothing written yet");
+        run.feed(br#"{"event":"step_update","step_update":{"conversation_id":"conv-1","step_index":21,"state":"ACTIVE","step_type":"agent_response","text_delta":"I'll check every 2 minutes."}}"#);
+        assert!(!run.answered_with_agents(Duration::ZERO), "still writing");
+        run.feed(br#"{"event":"step_update","step_update":{"conversation_id":"conv-1","step_index":21,"state":"DONE","step_type":"agent_response","text_delta":""}}"#);
+        // agy waits for its task for ever: the answer is over all the same.
+        assert!(run.answered_with_agents(Duration::ZERO));
+        assert!(run.subagents.waits_open());
+        assert!(!run.subagents.spawns_open(), "no subagent");
+        // Again, the same step: still one row.
+        run.feed(SCHEDULE.as_bytes());
+        assert_eq!(run.subagents.scheduled.len(), 1);
+    }
+
+    #[test]
+    fn a_task_on_a_timer_is_at_work_when_it_wakes_agy_and_waits_again_after() {
+        let mut run = Run::default();
+        run.feed(SCHEDULE.as_bytes());
+        let row = run.subagents.scheduled[0].row.clone();
+        run.feed(br#"{"event":"step_update","step_update":{"conversation_id":"conv-1","step_index":23,"state":"DONE","step_type":"system_message","content":"<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-01T20:33:41Z sender=conv-1/task-20 priority=MESSAGE_PRIORITY_HIGH content=Check both Colab notebooks\n</SYSTEM_MESSAGE>"}}"#);
+        assert_eq!(run.subagents.agents.get(&row).unwrap().state, AgentState::Working);
+        run.feed(br#"{"event":"step_update","step_update":{"conversation_id":"conv-1","step_index":24,"state":"ACTIVE","step_type":"tool","tool_info":{"name":"call_mcp_tool","parameters":{"ServerName":"lumo","ToolName":"screenshot","Arguments":"{}"}}}}"#);
+        assert!(run.subagents.agents.get(&row).unwrap().now.is_some(), "what it does shows on its row");
+        run.subagents.schedules_wait();
+        let r = run.subagents.agents.get(&row).unwrap();
+        assert_eq!((r.state, r.waiting_for), (AgentState::Waiting, Some("schedule")));
+        // A message from anyone else wakes no task.
+        assert!(!run.subagents.schedule_woke("conv-1/task-77"));
+    }
+
+    #[test]
+    fn stop_on_a_task_on_a_timer_asks_agy_to_kill_it_and_its_end_stops_the_row() {
+        let mut run = Run::default();
+        run.feed(SCHEDULE.as_bytes());
+        let row = run.subagents.scheduled[0].row.clone();
+        let line = run.subagents.stop_one(&row).expect("a line for agy");
+        let v: Value = serde_json::from_str(line.trim()).unwrap();
+        assert_eq!(v["event"], "user");
+        let ask = v["message"]["content"].as_str().unwrap();
+        assert!(ask.contains("manage_task") && ask.contains("\"conv-1/task-20\""), "{ask}");
+        assert!(run.subagents.agents.get(&row).unwrap().stopping);
+        // agy kills it: the row is stopped, and agy waits for nothing more.
+        run.feed(br#"{"event":"step_update","step_update":{"conversation_id":"conv-1","step_index":30,"state":"DONE","step_type":"tool","tool_info":{"name":"manage_task","parameters":{"Action":"\"kill\"","TaskId":"\"conv-1/task-20\""}}}}"#);
+        assert_eq!(run.subagents.agents.get(&row).unwrap().state, AgentState::Stopped);
+        assert!(!run.subagents.waits_open());
+        assert!(run.subagents.stop_one(&row).is_none(), "nothing more to stop");
+    }
+
+    #[test]
+    fn a_task_on_a_timer_ends_with_its_step_and_with_agy() {
+        // Its step ends after the user's Stop: stopped.
+        let mut run = Run::default();
+        run.feed(SCHEDULE.as_bytes());
+        let row = run.subagents.scheduled[0].row.clone();
+        run.subagents.stop_one(&row);
+        run.feed(br#"{"event":"step_update","step_update":{"conversation_id":"conv-1","step_index":20,"state":"ERROR","step_type":"tool","tool_info":{"name":"schedule","error":"cancelled"}}}"#);
+        assert_eq!(run.subagents.agents.get(&row).unwrap().state, AgentState::Stopped);
+        // With an error of its own: failed, with why.
+        let mut run = Run::default();
+        run.feed(SCHEDULE.as_bytes());
+        let row = run.subagents.scheduled[0].row.clone();
+        run.feed(br#"{"event":"step_update","step_update":{"conversation_id":"conv-1","step_index":20,"state":"ERROR","step_type":"tool","tool_info":{"name":"schedule","error":"bad cron"}}}"#);
+        let r = run.subagents.agents.get(&row).unwrap();
+        assert_eq!((r.state, r.error.as_deref()), (AgentState::Failed, Some("bad cron")));
+        // agy ends: its timer with it, stopped, with nothing to resume.
+        let mut run = Run::default();
+        run.feed(SCHEDULE.as_bytes());
+        let row = run.subagents.scheduled[0].row.clone();
+        run.subagents.run_ended(AgentState::Done);
+        let r = run.subagents.agents.get(&row).unwrap();
+        assert_eq!((r.state, r.ended_by, r.can_stop), (AgentState::Stopped, None, false));
+    }
+
+    #[test]
+    fn a_result_means_no_task_on_a_timer_runs_any_more() {
+        let mut run = Run::default();
+        run.feed(SCHEDULE.as_bytes());
+        let row = run.subagents.scheduled[0].row.clone();
+        run.feed(br#"{"event":"result","result":{"status":"SUCCESS","response":"Stopped the checks.","conversation_id":"conv-1"}}"#);
+        assert_eq!(run.subagents.agents.get(&row).unwrap().state, AgentState::Done);
+        assert!(!run.subagents.waits_open());
+    }
+
+    #[test]
+    fn a_task_id_is_known_whole_or_by_its_step() {
+        assert!(same_task("conv-1/task-20", "conv-1/task-20"));
+        assert!(same_task("conv-1/task-20", "\"task-20\""));
+        assert!(same_task("task-20", "conv-1/task-20"));
+        assert!(!same_task("conv-1/task-20", "conv-2/task-20"));
+        assert!(!same_task("conv-1/task-20", "conv-1/task-2"));
+        assert!(!same_task("conv-1/task-20", ""));
+        assert!(is_tool("schedule", "schedule") && is_tool("default_api:schedule", "schedule"));
+        assert!(!is_tool("cancel_schedule", "schedule"));
     }
 
     #[test]

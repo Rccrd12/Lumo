@@ -26593,6 +26593,90 @@
    "ru": "Сколько раз один ответ может вызвать инструменты, прежде чем остановиться и ответить. Долгая работа с кодом (прочитать, изменить, запустить тесты, исправить) требует многих.",
    "id": "Berapa kali satu jawaban boleh memanggil alatnya sebelum harus berhenti dan menjawab. Pekerjaan kode yang panjang (membaca, mengedit, menjalankan tes, memperbaiki) butuh banyak.",
    "it": "Quante volte una risposta può usare i suoi strumenti prima di doversi fermare e rispondere. Un lavoro di codice lungo (leggere, modificare, lanciare i test, correggere) ne richiede molti."
+  },
+  "Repeats every minute": {
+   "zh-Hans": "每分钟重复一次",
+   "hi": "हर मिनट दोहराता है",
+   "es": "Se repite cada minuto",
+   "ar": "يتكرر كل دقيقة",
+   "fr": "Se répète chaque minute",
+   "bn": "প্রতি মিনিটে পুনরাবৃত্তি হয়",
+   "pt-BR": "Repete a cada minuto",
+   "ru": "Повторяется каждую минуту",
+   "id": "Berulang setiap menit",
+   "it": "Si ripete ogni minuto"
+  },
+  "Repeats every {count} min": {
+   "zh-Hans": "每 {count} 分钟重复一次",
+   "hi": "हर {count} मिनट में दोहराता है",
+   "es": "Se repite cada {count} min",
+   "ar": "يتكرر كل {count} د",
+   "fr": "Se répète toutes les {count} min",
+   "bn": "প্রতি {count} মিনিটে পুনরাবৃত্তি হয়",
+   "pt-BR": "Repete a cada {count} min",
+   "ru": "Повторяется каждые {count} мин",
+   "id": "Berulang setiap {count} mnt",
+   "it": "Si ripete ogni {count} min"
+  },
+  "Repeats every hour": {
+   "zh-Hans": "每小时重复一次",
+   "hi": "हर घंटे दोहराता है",
+   "es": "Se repite cada hora",
+   "ar": "يتكرر كل ساعة",
+   "fr": "Se répète toutes les heures",
+   "bn": "প্রতি ঘণ্টায় পুনরাবৃত্তি হয়",
+   "pt-BR": "Repete a cada hora",
+   "ru": "Повторяется каждый час",
+   "id": "Berulang setiap jam",
+   "it": "Si ripete ogni ora"
+  },
+  "Repeats every {count} h": {
+   "zh-Hans": "每 {count} 小时重复一次",
+   "hi": "हर {count} घंटे में दोहराता है",
+   "es": "Se repite cada {count} h",
+   "ar": "يتكرر كل {count} س",
+   "fr": "Se répète toutes les {count} h",
+   "bn": "প্রতি {count} ঘণ্টায় পুনরাবৃত্তি হয়",
+   "pt-BR": "Repete a cada {count} h",
+   "ru": "Повторяется каждые {count} ч",
+   "id": "Berulang setiap {count} jam",
+   "it": "Si ripete ogni {count} h"
+  },
+  "Repeats on a timer ({cron})": {
+   "zh-Hans": "按计划重复（{cron}）",
+   "hi": "समय-सारिणी पर दोहराता है ({cron})",
+   "es": "Se repite según un horario ({cron})",
+   "ar": "يتكرر وفق جدول ({cron})",
+   "fr": "Se répète selon un horaire ({cron})",
+   "bn": "সময়সূচি অনুযায়ী পুনরাবৃত্তি হয় ({cron})",
+   "pt-BR": "Repete em um horário ({cron})",
+   "ru": "Повторяется по расписанию ({cron})",
+   "id": "Berulang sesuai jadwal ({cron})",
+   "it": "Si ripete a orari fissi ({cron})"
+  },
+  "Waiting for the next scheduled run": {
+   "zh-Hans": "等待下一次计划运行",
+   "hi": "अगली निर्धारित बारी का इंतज़ार",
+   "es": "Esperando la próxima ejecución programada",
+   "ar": "بانتظار التشغيل المجدول التالي",
+   "fr": "En attente de la prochaine exécution prévue",
+   "bn": "পরবর্তী নির্ধারিত চালানোর অপেক্ষায়",
+   "pt-BR": "Aguardando a próxima execução agendada",
+   "ru": "Ждёт следующего запуска по расписанию",
+   "id": "Menunggu jalankan terjadwal berikutnya",
+   "it": "In attesa del prossimo controllo programmato"
+  },
+  "Scheduled task": {
+   "zh-Hans": "计划任务",
+   "hi": "निर्धारित कार्य",
+   "es": "Tarea programada",
+   "ar": "مهمة مجدولة",
+   "fr": "Tâche planifiée",
+   "bn": "নির্ধারিত কাজ",
+   "pt-BR": "Tarefa agendada",
+   "ru": "Задача по расписанию",
+   "id": "Tugas terjadwal",
+   "it": "Attività programmata"
   }
  }
 }

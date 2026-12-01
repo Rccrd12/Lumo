@@ -10,7 +10,7 @@ import { installFakeDom } from "./fakedom.mjs";
 
 installFakeDom();
 const { applyAgent, batchEntries, newAgentStore, restoreAgents, savedAgents, sealAgents, withAgents } = await import("../src/core/chat-agents.ts");
-const { agentsCard, folded, nested, treeGuides } = await import("../src/views/agents-card.ts");
+const { agentsCard, folded, nested, scheduleText, treeGuides } = await import("../src/views/agents-card.ts");
 
 const T0 = 1_700_000_000_000;
 const S = 1000;
@@ -124,6 +124,34 @@ test("the live line says the rate limit in grey when that is all the agents wait
   el = card(store, "r");
   assert.ok(!el.querySelector(".agents-live").className.includes("queued"));
   assert.equal(el.querySelector(".agents-live-text").textContent, "Waiting for your permission");
+});
+
+test("a task on a timer waits in grey for its next time, says how often it runs, and can be stopped", () => {
+  const store = newAgentStore();
+  const task = (id, cron) => agent(id, { source: "antigravity-cli", state: "waiting", waitingFor: "schedule", schedule: cron });
+  send(store, "s", task("colab", "*/2 * * * *"));
+  send(store, "s", task("each", "* * * * *"));
+  send(store, "s", task("hourly", "0 * * * *"));
+  send(store, "s", task("odd", "30 9 * * 1-5"));
+  const el = card(store, "s");
+  const rows = el.find(".agents-row");
+  assert.ok(rows.every((r) => r.className.split(" ").includes("queued")), "nothing is asked of the user");
+  assert.deepEqual(texts(el, ".agents-line"), [
+    "Repeats every 2 min", "Repeats every minute", "Repeats every hour", "Repeats on a timer (30 9 * * 1-5)",
+  ]);
+  assert.ok(el.querySelector(".agents-live").className.includes("queued"));
+  assert.equal(el.querySelector(".agents-live-text").textContent, "Waiting for the next scheduled run");
+  // None is said to be stuck however long it waits.
+  const later = card(store, "s", { now: T0 + 60 * 60 * S });
+  assert.ok(!later.querySelector(".agents-live").className.includes("stalled"));
+});
+
+test("how often a task on a timer runs, in words", () => {
+  assert.equal(scheduleText("*/15 * * * *"), "Repeats every 15 min");
+  assert.equal(scheduleText("0 */3 * * *"), "Repeats every 3 h");
+  assert.equal(scheduleText("5 * * * *"), "Repeats every hour");
+  assert.equal(scheduleText("*/5 9-17 * * *"), "Repeats on a timer (*/5 9-17 * * *)");
+  assert.equal(scheduleText(undefined), "Repeats on a timer (?)");
 });
 
 test("an opened row lists the commands its agent left running, each since when", () => {

@@ -79,7 +79,7 @@ pub struct AgentRow {
     /// Its task, as the CLI described it ("Transcribe L03–L04"), cut short.
     pub title: String,
     pub state: AgentState,
-    /// With `Waiting`: "permission" (a card waits for the user), "rate_limit", "queue", "paused" or "retry" (its CLI tries an API request again).
+    /// With `Waiting`: "permission" (a card waits for the user), "rate_limit", "queue", "paused", "retry" (its CLI tries an API request again) or "schedule" (a task on a timer waits for its next time).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub waiting_for: Option<&'static str>,
     /// What it is doing now (its last tool call), worded by the island as the typing line is.
@@ -164,6 +164,12 @@ pub struct AgentRow {
     /// all for long, the island says the CLI no longer answers.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub heartbeat: bool,
+    /// A task its CLI runs again and again on a timer (Antigravity CLI's
+    /// `schedule`), not an agent: its cron expression (`*/2 * * * *`), which
+    /// the island says in words. It waits for its next time (`Waiting` for
+    /// "schedule") between two.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schedule: Option<String>,
 }
 
 /// An agent's request tried again after an API error, as its CLI says.
@@ -346,6 +352,7 @@ impl AgentRow {
             retry: None,
             in_call: None,
             heartbeat: false,
+            schedule: None,
         }
     }
 

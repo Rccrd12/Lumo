@@ -322,6 +322,12 @@ test("the closed island's line: how many work and how far, or how many to check"
   assert.deepEqual(islandAgentsLine(more, T0 + 660 * S), { text: "1 agent to check", stalled: true });
   for (const id of ["d", "e", "f"]) send(store, "x", agent(id, { state: "done" }));
   assert.equal(islandAgentsLine([...store.get("x").rows.values()], T0), null);
+  // Only a task on a timer left: it waits for its next time, an hour on, never to check.
+  send(store, "x", agent("t", { state: "waiting", waitingFor: "schedule", schedule: "*/2 * * * *" }));
+  assert.deepEqual(islandAgentsLine([...store.get("x").rows.values()], T0 + 3600 * S), { text: "Waiting for the next scheduled run", stalled: false });
+  // With an agent at work too: that is what it says.
+  send(store, "x", agent("g", { lastSignalAt: T0 + 3600 * S }));
+  assert.deepEqual(islandAgentsLine([...store.get("x").rows.values()], T0 + 3601 * S), { text: "2 agents working", stalled: false });
 });
 
 // ── The card ──────────────────────────────────────────────────────────────────
