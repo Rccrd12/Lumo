@@ -798,7 +798,7 @@ starts and stops it as it does Unsloth Studio, on `127.0.0.1:18000` with
 `--fit-max-tokens`. A change of those settings applies at its next start: one
 Lumo started is started again at the next question, never under an answer.
 The chat reads its real context and offers Inkling's reasoning levels, Off to
-Max. Answers stream in as they are
+Max; on Auto it reasons at Medium. Answers stream in as they are
 written, and the `<think>` blocks of reasoning models stay hidden. Local
 models get the same tools as the API providers, the chat's permission modes
 and `/compact`; the tools not loaded are in a catalog the model loads by name.
