@@ -26,8 +26,9 @@
 // tools, even one they trust, and for each web search or page read; Approve
 // for me asks for a tool they trust only when it looks risky (it reaches the
 // internet, writes or touches the system, or the supervisor said to be
-// careful with it); Run automatically doesn't ask for one that runs in the
-// Windows sandbox; Plan only gives the model none of the user's tools, only
+// careful with it), and in the Windows sandbox only when it reaches the
+// internet; Run automatically doesn't ask for one that runs in the Windows
+// sandbox; Plan only gives the model none of the user's tools, only
 // the island's timer and listening. A tool they didn't trust (Ask every time)
 // always asks.
 //

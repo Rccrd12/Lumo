@@ -91,7 +91,8 @@ export function usesLumoTools(id: string): boolean {
  * Whether the chat's shield is offered with `id`: the CLIs, and the model
  * servers and the providers called by their API, whose tools the modes hold too (local_chat.rs: Ask for approval
  * asks for every call of the user's tools and every web search or page read,
- * Approve for me asks for a trusted tool only when it is risky, Run
+ * Approve for me asks for a trusted tool only when it is risky (in the
+ * Windows sandbox, only when it reaches the internet), Run
  * automatically never asks for a trusted tool that can run in the Windows
  * sandbox and otherwise asks as Approve for me does, Plan only gives none; a
  * tool on Ask every time always asks; see permissionModesFor).
