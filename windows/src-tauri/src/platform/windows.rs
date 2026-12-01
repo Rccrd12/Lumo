@@ -1212,3 +1212,184 @@ pub fn ctrl_alt_types(vk: u16, shift: bool) -> Option<String> {
     None
 }
 
+
+// ── Chat backups (backup.rs) ──────────────────────────────────────────────────
+
+fn wide_path(path: &std::path::Path) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    path.as_os_str().encode_wide().chain(std::iter::once(0)).collect()
+}
+
+/// NTFS compresses the folder: what is written in it from then on is
+/// compressed, and read back as it was. Nothing when it already is, or the
+/// drive can't (FAT, exFAT, a network share that refuses).
+pub fn compress_folder(dir: &std::path::Path) {
+    use std::os::windows::fs::MetadataExt;
+    use ::windows::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        OPEN_EXISTING,
+    };
+    use ::windows::Win32::System::Ioctl::FSCTL_SET_COMPRESSION;
+    use ::windows::Win32::System::IO::DeviceIoControl;
+    const FILE_ATTRIBUTE_COMPRESSED: u32 = 0x800;
+    const COMPRESSION_FORMAT_DEFAULT: u16 = 1;
+    if std::fs::metadata(dir).is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_COMPRESSED != 0) {
+        return;
+    }
+    let wide = wide_path(dir);
+    unsafe {
+        let Ok(handle) = CreateFileW(
+            PCWSTR(wide.as_ptr()),
+            (FILE_GENERIC_READ | FILE_GENERIC_WRITE).0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            None,
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS,
+            None,
+        ) else {
+            return;
+        };
+        let format = COMPRESSION_FORMAT_DEFAULT;
+        let mut returned = 0u32;
+        let _ = DeviceIoControl(
+            handle,
+            FSCTL_SET_COMPRESSION,
+            Some(&format as *const u16 as *const core::ffi::c_void),
+            2,
+            None,
+            0,
+            Some(&mut returned),
+            None,
+        );
+        let _ = CloseHandle(handle);
+    }
+}
+
+/// The file or folder goes to the Recycle Bin, where the user can put it
+/// back; never deleted for good by this. Err when Windows did not move it.
+pub fn to_recycle_bin(path: &std::path::Path) -> Result<(), String> {
+    use ::windows::Win32::UI::Shell::{
+        SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FO_DELETE, SHFILEOPSTRUCTW,
+    };
+    if !path.exists() {
+        return Ok(());
+    }
+    // A full path, ended by two nulls (a list of one); no \\?\ prefix, which it refuses.
+    let full = std::path::absolute(path).map_err(|e| e.to_string())?;
+    let shown = full.to_string_lossy();
+    let plain = shown.strip_prefix(r"\\?\").unwrap_or(&shown);
+    let from: Vec<u16> = plain.encode_utf16().chain([0, 0]).collect();
+    let mut op = SHFILEOPSTRUCTW {
+        hwnd: HWND::default(),
+        wFunc: FO_DELETE,
+        pFrom: PCWSTR(from.as_ptr()),
+        pTo: PCWSTR::null(),
+        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI).0 as u16,
+        ..Default::default()
+    };
+    let code = unsafe { SHFileOperationW(&mut op) };
+    if code != 0 {
+        return Err(format!("error {code:#x}"));
+    }
+    if op.fAnyOperationsAborted.as_bool() || path.exists() {
+        return Err("not moved".into());
+    }
+    Ok(())
+}
+
+/// Watches `dir` and what is in it, at any depth, until it can't: `changed`
+/// hears the first part of each path that changed under it (a file come,
+/// gone, renamed or written), or None when too much changed at once to say.
+/// Blocks in the system between changes (no CPU): run it on a thread of its own.
+pub fn watch_folder(dir: &std::path::Path, mut changed: impl FnMut(Option<String>)) -> Result<(), String> {
+    use ::windows::Win32::Storage::FileSystem::{
+        CreateFileW, ReadDirectoryChangesW, FILE_FLAG_BACKUP_SEMANTICS, FILE_LIST_DIRECTORY, FILE_NOTIFY_CHANGE_DIR_NAME,
+        FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SIZE, FILE_NOTIFY_INFORMATION,
+        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+    };
+    let wide = wide_path(dir);
+    let handle = unsafe {
+        CreateFileW(
+            PCWSTR(wide.as_ptr()),
+            FILE_LIST_DIRECTORY.0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            None,
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS,
+            None,
+        )
+    }
+    .map_err(|e| e.to_string())?;
+    // Aligned on 4 bytes, as the system writes its records.
+    let mut buffer = vec![0u32; 16 * 1024];
+    let result = loop {
+        let mut got = 0u32;
+        let read = unsafe {
+            ReadDirectoryChangesW(
+                handle,
+                buffer.as_mut_ptr().cast(),
+                (buffer.len() * 4) as u32,
+                true,
+                FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE,
+                Some(&mut got),
+                None,
+                None,
+            )
+        };
+        if let Err(e) = read {
+            break Err(e.to_string());
+        }
+        if got == 0 {
+            changed(None);
+            continue;
+        }
+        let base = buffer.as_ptr().cast::<u8>();
+        let mut offset = 0usize;
+        loop {
+            if offset + std::mem::size_of::<FILE_NOTIFY_INFORMATION>() > got as usize {
+                break;
+            }
+            let info = unsafe { &*base.add(offset).cast::<FILE_NOTIFY_INFORMATION>() };
+            let chars = (info.FileNameLength / 2) as usize;
+            let name = unsafe { std::slice::from_raw_parts(info.FileName.as_ptr(), chars) };
+            let name = String::from_utf16_lossy(name);
+            if let Some(first) = name.split('\\').next().filter(|f| !f.is_empty()) {
+                changed(Some(first.to_string()));
+            }
+            if info.NextEntryOffset == 0 {
+                break;
+            }
+            offset += info.NextEntryOffset as usize;
+        }
+    };
+    unsafe {
+        let _ = CloseHandle(handle);
+    }
+    result
+}
+
+/// What the files take on the disk that nothing else takes: compressed as
+/// they are, and none of a file that has another name too (a hard link, the
+/// chat's own file), which costs nothing more.
+pub fn disk_usage(files: &[std::path::PathBuf]) -> u64 {
+    use std::os::windows::io::AsRawHandle;
+    use ::windows::Win32::Storage::FileSystem::{GetCompressedFileSizeW, GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION};
+    let mut total = 0u64;
+    for path in files {
+        if let Ok(file) = std::fs::File::open(path) {
+            let mut info = BY_HANDLE_FILE_INFORMATION::default();
+            if unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut info) }.is_ok() && info.nNumberOfLinks > 1 {
+                continue;
+            }
+        }
+        let wide = wide_path(path);
+        let mut high = 0u32;
+        let low = unsafe { GetCompressedFileSizeW(PCWSTR(wide.as_ptr()), Some(&mut high)) };
+        if low == u32::MAX {
+            total += std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+        } else {
+            total += (u64::from(high) << 32) | u64::from(low);
+        }
+    }
+    total
+}

@@ -226,6 +226,17 @@ pub struct Settings {
     /// The model that names the chats: "light", the provider's lightest
     /// (chat_title.rs), or "chat", the chat's own.
     pub chat_title_model: String,
+    /// Settings → Chat → Chat files: each chat, its conversation and its
+    /// files, is saved as it goes in a folder of its own (backup.rs). On by default.
+    pub chat_backup: bool,
+    /// Where the backups go; empty, `backup` in Lumo's own folder.
+    pub chat_backup_dir: String,
+    /// How many days a deleted chat's backup is kept before it goes to the
+    /// Recycle Bin: 7, 30 or 90, or 0 for always.
+    pub chat_backup_keep_days: u32,
+    /// A deleted chat's folder (and one that left Past chats) goes to the
+    /// Recycle Bin rather than being deleted for good (files.rs). On by default.
+    pub chat_trash_folders: bool,
     /// Whether an image line in the chat's answers (`![alt](https://…)`) is
     /// downloaded and shown at once (web_image.rs, with its checks). Off, the
     /// card shows only the site and a way to open it in the browser, and
@@ -456,6 +467,10 @@ impl Default for Settings {
             local_tool_rounds: 100,
             chat_ai_titles: true,
             chat_title_model: "light".into(),
+            chat_backup: true,
+            chat_backup_dir: String::new(),
+            chat_backup_keep_days: 30,
+            chat_trash_folders: true,
             web_images: false,
             mail_images_always: false,
             ai_mail_access: "manage".into(),
@@ -886,6 +901,10 @@ mod tests {
   "localToolRounds": 200,
   "chatAiTitles": false,
   "chatTitleModel": "chat",
+  "chatBackup": false,
+  "chatBackupDir": "D:\\Backup\\Lumo backup",
+  "chatBackupKeepDays": 90,
+  "chatTrashFolders": false,
   "webImages": true,
   "mailImagesAlways": true,
   "aiMailAccess": "none",
@@ -1520,6 +1539,10 @@ mod tests {
                 "localToolRounds",
                 "chatAiTitles",
                 "chatTitleModel",
+                "chatBackup",
+                "chatBackupDir",
+                "chatBackupKeepDays",
+                "chatTrashFolders",
                 "webImages",
                 "mailImagesAlways",
                 "aiMailAccess",

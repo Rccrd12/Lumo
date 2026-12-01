@@ -23,6 +23,7 @@ mod agy_status_line;
 mod antigravity_cli;
 mod antigravity_plan;
 mod autostart;
+mod backup;
 mod browser;
 mod calendar;
 mod chat;
@@ -1883,6 +1884,11 @@ pub fn run() {
             workspace::workspace_diff,
             workspace::workspace_put_back,
             workspace::workspace_delete,
+            backup::backup_chat,
+            backup::backup_list,
+            backup::backup_restore,
+            backup::backup_reveal,
+            backup::backup_move,
             chat_files::chat_file_reveal,
             chat_files::chat_file_preview,
             chat_files::chat_files_present,
@@ -1958,6 +1964,8 @@ pub fn run() {
             integrations::start(handle.clone());
             listen::start(handle.clone());
             reminders::start(handle.clone());
+            // Each chat's files copied as they come or change (backup.rs).
+            backup::start();
             shortcuts::apply(&handle, &loaded.shortcuts);
             Ok(())
         })
