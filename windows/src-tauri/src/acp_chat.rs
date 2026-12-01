@@ -282,7 +282,7 @@ pub fn turn_session(chat: &str) -> Option<String> {
 /// the chat instead of asking for a name on its own.
 static GIVEN_TITLES: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
 
-fn give_title(chat: &str, title: Option<String>) {
+pub(crate) fn give_title(chat: &str, title: Option<String>) {
     let mut all = GIVEN_TITLES.lock().unwrap_or_else(|e| e.into_inner());
     all.retain(|(c, _)| c != chat);
     if let Some(title) = title {

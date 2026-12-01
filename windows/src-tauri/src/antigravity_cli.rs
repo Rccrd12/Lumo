@@ -40,10 +40,10 @@
 // not): everything runs without asking, and the island lets its cards
 // through (src/island/hooks.ts).
 //
-// Google's terms don't let another app run agy this way with the user's own
-// Google sign-in (HEADLESS_WITH_ACCOUNT below): the island's chat talks to agy
-// over ACP instead (`agy acp`, acp_chat.rs), as an editor does. This file's
-// headless way is kept whole, behind that one switch.
+// Google's terms let another app run agy this way with the user's own
+// Google sign-in since December 1, 2026 (HEADLESS_WITH_ACCOUNT below). Off,
+// the island's chat talks to agy over ACP (`agy acp`, acp_chat.rs), as an
+// editor does.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -66,20 +66,19 @@ pub const PROVIDER: &str = "antigravity-cli";
 // ── Google's terms ────────────────────────────────────────────────────────────
 
 /// Whether Lumo may run agy headless (`--input-format stream-json`, `agy -p`)
-/// with the user's own Google sign-in. Google's terms say no: using
-/// third-party software to access Antigravity is a breach
-/// (antigravity.google/terms), and its FAQ says headless mode is for the
-/// user's own scripts and CI, not to be wrapped inside third-party
-/// applications on consumer plans (antigravity.google/docs/faq). What Google
-/// allows is an ACP client that runs the official `agy acp` for one person
-/// who drives each session (discuss.ai.google.dev/t/198889).
+/// with the user's own Google sign-in. Google's terms allow it since
+/// December 1, 2026: "running the unmodified Antigravity harness through its
+/// supported interfaces", headless mode and being called as a tool or
+/// subagent among them, is permitted (antigravity.google/terms). Still not:
+/// its sign-in used outside agy (Lumo never reads it), agy modified or
+/// bypassed, or it shared between people.
 ///
-/// So it is off: the island's chat talks to agy over ACP (acp_chat.rs), and
-/// what Lumo would start on its own, without the user writing to agy (a
-/// chat's name, the tool review, the voice's helper, the plan's usage), does
-/// not use agy. Everything headless in this file stays whole: should Google
-/// allow it one day, turning this on brings it all back as it was.
-pub const HEADLESS_WITH_ACCOUNT: bool = false;
+/// On: the island's chat runs agy headless, as do the chat's name only in
+/// its first answer (TITLE_NOTE, never asked on its own), the tool review,
+/// the voice's helper and the plan's usage. Off: the chat talks to agy over
+/// ACP (acp_chat.rs) and Lumo starts nothing with agy on its own; that way
+/// stays whole, should Google's terms change again.
+pub const HEADLESS_WITH_ACCOUNT: bool = true;
 
 /// Whether this file's headless way is the one the chat uses (HEADLESS_WITH_ACCOUNT).
 pub fn headless() -> bool {
@@ -280,13 +279,15 @@ fn args_with_cards(
 }
 
 /// The first prompt of a conversation, with Lumo's instructions in front.
-fn with_instructions(text: &str) -> String {
-    format!("<lumo_instructions>\n{INSTRUCTIONS}\n</lumo_instructions>\n\n{text}")
+fn with_instructions(text: &str, title: bool) -> String {
+    let title = if title { TITLE_NOTE } else { "" };
+    format!("<lumo_instructions>\n{INSTRUCTIONS}{title}\n</lumo_instructions>\n\n{text}")
 }
 
 /// The same in the tool workshop, with its instructions after Lumo's.
-fn with_workshop_instructions(text: &str) -> String {
-    format!("<lumo_instructions>\n{INSTRUCTIONS}{}\n</lumo_instructions>\n\n{text}", crate::chat::workshop_note!())
+fn with_workshop_instructions(text: &str, title: bool) -> String {
+    let title = if title { TITLE_NOTE } else { "" };
+    format!("<lumo_instructions>\n{INSTRUCTIONS}{}{title}\n</lumo_instructions>\n\n{text}", crate::chat::workshop_note!())
 }
 
 /// What goes in on stdin: one `user` event of agy's stream-json input.
@@ -4299,10 +4300,12 @@ pub async fn send(
     // they go in front of the question, and the conversation goes on.
     let unseen = chat.cli_unseen(PROVIDER);
     let text = format!("{}{}", claude_code::catch_up(&unseen), claude_code::prompt(context.as_ref(), &carried, &chat.files(), &query));
+    // agy names the chat in its first answer (TITLE_NOTE): Lumo doesn't ask it on its own.
+    let ai_titles = conversation.is_none() && crate::settings::load().chat_ai_titles;
     let text = match conversation {
         Some(_) => text,
-        None if chat.is_workshop() => with_workshop_instructions(&text),
-        None => with_instructions(&text),
+        None if chat.is_workshop() => with_workshop_instructions(&text, ai_titles),
+        None => with_instructions(&text, ai_titles),
     };
     // Computer use: the note in front of the question, whole the first time
     // this conversation hears it, then a short reminder.
@@ -4370,7 +4373,7 @@ pub async fn send(
         // Ask on a row names it by its row: agy knows it by its conversation.
         let input = user_event(&rewrite_ask_ids(&text, seeded.as_ref()));
         let mut on_text = |text: &str| {
-            events.delta(&app2, text);
+            events.delta(&app2, &split_title(text, true).1);
             if let Some(list) = checklist(text).filter(|_| !by_tool.get()) {
                 if list != plan_sent {
                     emit("Checklist", json!({ "text": list }));
@@ -4476,7 +4479,7 @@ pub async fn send(
         }
     }
     if state.stopped {
-        let shown = state.shown.trim().to_string();
+        let shown = split_title(state.shown.trim(), false).1;
         if !shown.is_empty() {
             chat.commit(&turn, json!({ "role": "user", "content": plain }), json!({ "role": "assistant", "content": shown }), &plain, &shown);
         } else if recap.is_some() {
@@ -4505,6 +4508,9 @@ pub async fn send(
         None => unreachable!("run() returns an error without a result"),
     };
     let answer = chat::keep_lumo_lines(answer, &state.said);
+    // The chat's name, off the answer, for the island (acp_chat.rs take_given_title).
+    let (title, answer) = split_title(&answer, false);
+    crate::acp_chat::give_title(chat.id(), title.filter(|_| ai_titles));
     let answer = if answer.trim().is_empty() {
         crate::log::line(format!("antigravity: empty answer; {} denied; stderr: {}", state.denied, state.stderr_tail));
         empty_answer(state.denied, &state.stderr_tail)
@@ -5100,7 +5106,7 @@ mod tests {
 
     #[test]
     fn the_prompt_goes_in_as_one_user_event_with_the_instructions_first() {
-        let line = user_event(&with_instructions("hello \"you\"\nthere"));
+        let line = user_event(&with_instructions("hello \"you\"\nthere", false));
         assert!(line.ends_with('\n') && !line.trim_end().contains('\n'), "one line");
         let v: Value = serde_json::from_str(line.trim_end()).unwrap();
         assert_eq!(v["event"], "user");
@@ -5112,7 +5118,11 @@ mod tests {
         assert!(INSTRUCTIONS.contains("never claim it ran"), "a soft-denied action is said, not hidden");
         // The chat's rich blocks, in the workshop too.
         assert!(content.contains(crate::chat::rich_note!()));
-        assert!(with_workshop_instructions("hi").contains(crate::chat::rich_note!()));
+        assert!(with_workshop_instructions("hi", true).contains(crate::chat::rich_note!()));
+        // The chat's name asked in the first answer only when the island names chats by AI.
+        assert!(with_workshop_instructions("hi", true).contains(TITLE_OPEN));
+        assert!(with_instructions("hi", true).contains(TITLE_OPEN));
+        assert!(!with_instructions("hi", false).contains(TITLE_OPEN));
     }
 
     #[test]

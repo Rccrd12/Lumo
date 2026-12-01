@@ -18,7 +18,7 @@ Approve Claude Code permissions, watch your session work, drop a file, chat with
 <img src="screenshots/home.png" width="760" alt="Lumo's home: a permission waiting with N and Y, two sessions at work, a timer, the music, the next meeting and the newest email as tiles, the services and the field to the chat">
 
 > [!IMPORTANT]
-> **Antigravity CLI now runs over ACP (since 0.24.0).** Google's terms don't let another app use Antigravity with your Google account on its own, and headless mode (`agy -p`) is for your own scripts, not for apps like Lumo. What Google allows is what an editor does: the official `agy acp`, driven by you. So Lumo's chat now talks to Antigravity CLI over ACP: every turn is a message you wrote, agy asks for its commands on Lumo's card, and only Gemini's models are offered. What Lumo used to start with agy on its own (a separate request for the chat's name, a tool's review, `agy -p /usage` for the plan's usage, the voice's helper, agy as another coordinator's thread) no longer uses agy, and the plan's quotas now come from agy's own status line; a project can still be led by agy's own Orchestrator. The old way is kept in the code behind one switch, off, in case Google allows it. [Details](#chat-with-your-google-account-antigravity-cli)
+> **Antigravity CLI is headless again (since 0.24.1).** Since December 1, 2026 Google's terms let apps like Lumo run the official, unmodified Antigravity CLI with your Google account, headless or over ACP. So Lumo runs agy as it did before 0.24.0, with one change kept: agy names the chat in its first answer. The ACP way of 0.24.0 stays in the code behind one switch. [Details](#chat-with-your-google-account-antigravity-cli)
 
 ---
 
@@ -684,10 +684,10 @@ the details and the reset times. All are off by default; turn them on in
   while the background option is on. Lumo makes no network call of
   its own and reads no credential.
 
-  Asking agy headless, the way before 0.24.0, stays off, as it would run agy on
-  its own with your Google account, which Google's terms don't allow
-  ([why](#chat-with-your-google-account-antigravity-cli)). With that switch
-  on, nothing is installed. When the
+  Since 0.24.1 Lumo asks agy headless again, the way before 0.24.0, as
+  Google's terms now allow ([why](#chat-with-your-google-account-antigravity-cli)),
+  and nothing is installed (the relay above is for a build with that switch
+  off). When the
   pill shows (or is clicked, at most once a minute) Lumo runs
   `agy -p /usage --output-format json --log-file NUL`, agy's own `/usage` printed
   once, with agy's own sign-in (20 s at most, never while paused). The pill shows
@@ -1026,15 +1026,24 @@ PowerShell and run `agy` once in a terminal to sign in. Lumo looks for it on
 `PATH`, then in `%LOCALAPPDATA%\agy\bin`, and never reads, stores or forwards
 any Google credential.
 
-**Within Google's terms (since 0.24.0).** Google's terms don't let another
-app use Antigravity with your Google account on its own: using third-party
-software to access Antigravity is a breach of them
-([terms](https://antigravity.google/terms)), and headless mode (`agy -p`) is
-meant for your own scripts and CI, not to be wrapped inside another app on a
-consumer plan ([FAQ](https://antigravity.google/docs/faq)). What Google allows
-is what an editor does: run the official, unmodified `agy acp` (the Agent
-Client Protocol) for one person who drives each session. So that is how Lumo
-talks to agy now, and only that way:
+**Within Google's terms.** Since December 1, 2026 Google's terms allow
+running the unmodified Antigravity harness through its supported interfaces:
+wrapped in an app's own interface (over the Agent Client Protocol), called as
+a tool or subagent, headless mode, and its own customization (MCP servers,
+skills, rules, hooks, plugins) ([terms](https://antigravity.google/terms)).
+They still forbid using Antigravity's sign-in or entitlements outside agy
+(Lumo never reads them), modifying or bypassing agy or using it as a raw model
+proxy for another agent loop, and sharing an entitlement between people. A
+breach costs Antigravity access, with an appeal, not your Google account. So
+since 0.24.1 Lumo runs agy headless again, as before 0.24.0 (*With the switch
+on*, below), with one change kept: agy names the chat in its first answer,
+never asked for a name apart.
+
+**With the switch off (ACP).** From 0.24.0 to 0.24.1 the terms didn't let an
+app use agy with your Google account on its own, only as an editor does: the
+official `agy acp` driven by you. That way is kept whole behind one switch,
+`HEADLESS_WITH_ACCOUNT` in `src-tauri/src/antigravity_cli.rs` (on), and a
+build with the switch off talks to agy like this:
 
 - **The chat is yours to drive.** Every turn is a message you wrote: Lumo runs
   `agy acp` (one server per chat, kept between messages, one ACP session that
@@ -1090,21 +1099,17 @@ talks to agy now, and only that way:
   can't be another coordinator's thread, since then the coordinator, not you,
   would write to it.
 
-**What is off, because Lumo would start agy on its own.** agy is no longer
-asked for a chat's name apart, for a tool's review (another chat model reviews
+**With the switch off, what Lumo would start with agy on its own is off
+too.** agy is not asked for a chat's name apart, for a tool's review (another chat model reviews
 it), as Gemini Live's helper (Claude Code takes its place), or for the plan's
 usage with `agy -p /usage`: the plan's quotas now come from agy's own status
 line ([Plan usage](#plan-usage)), and `/usage`, `/credits` and `/skills` are
 gone from the chat (type them in agy, in a terminal). Antigravity's sessions in a terminal or in its
 editor still show on the island through its hooks, as before.
 
-**Kept behind one switch.** The way Lumo ran agy before (headless, with the
-Google sign-in) is kept whole in the code behind one switch,
-`HEADLESS_WITH_ACCOUNT` in `src-tauri/src/antigravity_cli.rs` (off), to turn
-back on if Google allows it one day; the rest of this section describes that
-way, which a build with the switch on brings back as it was.
-
-**With the switch on (headless).**
+**With the switch on (headless, again since 0.24.1).** As before 0.24.0, but
+for the chat's name, which agy gives in its first answer (Lumo's instructions
+ask for it, and Lumo takes it off the answer), never asked apart.
 Lumo runs the unmodified `agy` in headless mode (prompt on stdin as
 stream-json), in the same folder as Claude Code. Like Claude Code, it reads the files you drop or attach and the folder you
 share, says what it is doing next to the typing dots, stops on **Stop**, and
@@ -1270,7 +1275,7 @@ the chat's Stop stops them all.
 
 ### Projects
 
-For a big job, open **Projects** from the card under the empty chat and make a **New project**: a name and an icon (search, 48 line icons, a colour), what you want to work on (up to 8,000 characters, which every member is told and keeps to), a folder, and a model and an effort for the **Coordinator** and for the **Threads**: any API provider or local model, and the two may differ (a cloud coordinator with local threads, for instance). Claude Code can coordinate too, with its own file, terminal and web tools turned off, and any CLI but Antigravity CLI (Claude Code, Codex, Copilot CLI, Cursor CLI) can be a thread: it works with its own tools and gets the orchestra's through `lumo-hook --mcp`. **Antigravity CLI** leads a project of its own instead, since Google's terms don't let Lumo send it messages: pick its **Orchestrator** as the coordinator (the form offers it alone: no other model of agy's hands plans to an executor) and the project is one agy session you write to, as in the chat. agy plans with its planning model and hands each plan to its execution model itself; Lumo reads the transcript agy keeps of the session (`%USERPROFILE%\.gemini\antigravity-cli\brain`, never written to) while it answers, and shows each plan as a thread with its steps, the files it wrote and its answer. Those threads are to follow only: to change a plan, write to the coordinator. A usage limit waits for your next message. The list of projects says where each stands; the gear beside **Stop all** opens a project's settings in place of its conversation, with **Delete project**. Its **Environment**, optional, holds your GitHub repositories (with GitHub connected in Settings → Pills & integrations): Lumo clones each with your git into the project's folder before the first turn that needs it (the token goes to git only in its environment, for that clone), and the members work in them, on a branch of their own. The model button says the model of the chat on screen and changes it there: a thread's for that thread only, the coordinator's for the project. Each thread's answers reach the coordinator by themselves, and it tells you in a sentence or two when a thread finished, needs you or failed, and otherwise stays quiet. **‹ Chat** on the list, and **‹** beside a project's name, go back to the chats. The model picker has only models: projects are apart from the chats.
+For a big job, open **Projects** from the card under the empty chat and make a **New project**: a name and an icon (search, 48 line icons, a colour), what you want to work on (up to 8,000 characters, which every member is told and keeps to), a folder, and a model and an effort for the **Coordinator** and for the **Threads**: any API provider or local model, and the two may differ (a cloud coordinator with local threads, for instance). Claude Code can coordinate too, with its own file, terminal and web tools turned off, and any CLI (Claude Code, Antigravity CLI, Codex, Copilot CLI, Cursor CLI) can be a thread: it works with its own tools and gets the orchestra's through `lumo-hook --mcp`. In a build with `HEADLESS_WITH_ACCOUNT` off ([why](#chat-with-your-google-account-antigravity-cli)), **Antigravity CLI** can't be a thread and leads a project of its own instead: pick its **Orchestrator** as the coordinator (the form offers it alone: no other model of agy's hands plans to an executor) and the project is one agy session you write to, as in the chat. agy plans with its planning model and hands each plan to its execution model itself; Lumo reads the transcript agy keeps of the session (`%USERPROFILE%\.gemini\antigravity-cli\brain`, never written to) while it answers, and shows each plan as a thread with its steps, the files it wrote and its answer. Those threads are to follow only: to change a plan, write to the coordinator. A usage limit waits for your next message. The list of projects says where each stands; the gear beside **Stop all** opens a project's settings in place of its conversation, with **Delete project**. Its **Environment**, optional, holds your GitHub repositories (with GitHub connected in Settings → Pills & integrations): Lumo clones each with your git into the project's folder before the first turn that needs it (the token goes to git only in its environment, for that clone), and the members work in them, on a branch of their own. The model button says the model of the chat on screen and changes it there: a thread's for that thread only, the coordinator's for the project. Each thread's answers reach the coordinator by themselves, and it tells you in a sentence or two when a thread finished, needs you or failed, and otherwise stays quiet. **‹ Chat** on the list, and **‹** beside a project's name, go back to the chats. The model picker has only models: projects are apart from the chats.
 
 The project's folder: a CLI thread works on the files there directly (Claude Code gets it with `--add-dir`); an API or local model's thread copies the files it needs from it with `workspace_copy` into the folder all threads share and works on the copies, as the chat's AI does, so Lumo itself never writes your files. Without a folder, the project has only its shared one.
 

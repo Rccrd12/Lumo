@@ -2783,9 +2783,9 @@ export function buildPrompt(
   function nameByAi(run: Run) {
     const chatId = run.chatId;
     if (State.settings.chatAiTitles === false || run.forgotten || naming.has(chatId) || chatNamedBy(chatId)) return;
-    // Lumo doesn't ask agy on its own with the user's Google sign-in: it names
-    // the chat in its first answer instead (nameByAnswer).
-    if (run.provider === "antigravity-cli" && !agyHeadless()) return;
+    // Lumo doesn't ask agy on its own: it names the chat in its first answer
+    // instead (nameByAnswer), headless or over ACP.
+    if (run.provider === "antigravity-cli") return;
     const tries = namingTries.get(chatId) ?? 0;
     if (tries >= NAMING_TRIES) return;
     const exchanges = namingExchanges(run.history);
@@ -4776,9 +4776,9 @@ export function buildPrompt(
         void peekExplorer(true);
       }
       remember(run);
-      // agy names the chat in its first answer (over ACP); the others are asked for a name.
+      // agy names the chat in its first answer; the others are asked for a name.
       if (recorded && !reply.stopped) {
-        if (run.provider === "antigravity-cli" && !agyHeadless()) {
+        if (run.provider === "antigravity-cli") {
           void Bridge.chatGivenTitle(run.chatId).then((title) => {
             if (title) nameByAnswer(run, title);
           }, () => {});
