@@ -990,8 +990,11 @@ impl Orchestra {
     /// Led by Antigravity CLI (agy_project.rs): its coordinator is an agy
     /// session that answers only the user, and its threads are the plans agy
     /// hands to its own executor, followed in its transcript, never written to.
+    /// Over ACP any agy coordinator leads; headless only agy's Orchestrator
+    /// does, another of its models coordinating as Claude Code does.
     pub fn agy_led(&self) -> bool {
-        self.coordinator.pick.provider == crate::antigravity_cli::PROVIDER && !crate::antigravity_cli::headless()
+        let pick = &self.coordinator.pick;
+        pick.provider == crate::antigravity_cli::PROVIDER && (!crate::antigravity_cli::headless() || crate::antigravity_cli::is_orchestrator_pick(&pick.model))
     }
 
     /// A led project's threads as agy's transcript says (`agy_project::plans`):
@@ -1527,8 +1530,9 @@ fn run(app: AppHandle, id: String, member: String) -> Pin<Box<dyn Future<Output 
                     // Never a message of Lumo's or of another member: Google's terms (antigravity_cli.rs).
                     Err(crate::i18n::t("Antigravity CLI answers only your messages: write to the coordinator."))
                 }
-            } else if cli && member == COORDINATOR && settings.chat_provider != crate::claude_code::PROVIDER {
-                // Only Claude Code's own tools can be taken away: another CLI would do the work itself.
+            } else if cli && member == COORDINATOR && settings.chat_provider != crate::claude_code::PROVIDER && settings.chat_provider != crate::antigravity_cli::PROVIDER {
+                // Only Claude Code's and agy's own tools can be taken away (agy's by a hook of the
+                // coordinator's folder, antigravity_cli.rs `coordinator_gate`): another CLI would do the work itself.
                 Err(crate::i18n::t("The coordinator can be an API model, a local model or Claude Code: pick one of them for it."))
             } else if settings.chat_provider == crate::antigravity_cli::PROVIDER && !crate::antigravity_cli::headless() {
                 // The coordinator writes to the threads, not the user: Google's terms don't let
@@ -2877,11 +2881,11 @@ mod tests {
         use crate::agy_project::{End, Plan};
         let agy = Pick { provider: crate::antigravity_cli::PROVIDER.into(), model: "gemini-pro-orchestrator-neon".into(), effort: String::new() };
         let mut o = Orchestra::new("o1", agy, Pick::default());
-        // Led by agy only while Lumo may not run it headless: otherwise agy is a thread like the other CLIs.
-        assert_eq!(o.agy_led(), !crate::antigravity_cli::headless());
-        if !o.agy_led() {
-            return;
-        }
+        // agy's Orchestrator leads its project, headless or not; another of agy's models
+        // leads only over ACP, and headless coordinates as Claude Code does.
+        assert!(o.agy_led());
+        let hydrogen = Pick { provider: crate::antigravity_cli::PROVIDER.into(), model: "gemini-4-hydrogen-medium".into(), effort: String::new() };
+        assert_eq!(Orchestra::new("o2", hydrogen, Pick::default()).agy_led(), !crate::antigravity_cli::headless());
         assert_eq!(o.snapshot()["led"], crate::antigravity_cli::PROVIDER);
         let mut plan = Plan {
             plan: "1. Read the leases.".into(),

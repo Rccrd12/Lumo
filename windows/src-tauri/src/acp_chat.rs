@@ -261,12 +261,13 @@ fn safe_effort(effort: &str) -> Option<&'static str> {
     COPILOT_EFFORTS.iter().copied().find(|e| *e == effort.trim())
 }
 
-/// The session each chat's turn runs in, from the moment it is open: a
+/// The session each chat's turn runs in, from the moment it is open (agy's
+/// conversation in headless mode too, antigravity_cli.rs `drive`): a
 /// project led by Antigravity CLI follows its transcript while the turn runs
 /// (orchestra.rs, agy_project.rs), before the chat keeps the id at its end.
 static TURN_SESSIONS: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
 
-fn note_turn_session(chat: &str, session: &str) {
+pub(crate) fn note_turn_session(chat: &str, session: &str) {
     let mut all = TURN_SESSIONS.lock().unwrap_or_else(|e| e.into_inner());
     all.retain(|(c, _)| c != chat);
     if !session.is_empty() {

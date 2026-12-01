@@ -162,6 +162,9 @@ function modelsOf(provider: string): Promise<ModelInfo[]> {
       // Antigravity CLI over ACP leads its project with its Orchestrator alone: its
       // threads are the plans the planner hands its executor, which no other model has.
       if (provider === "antigravity-cli" && !agyHeadless()) return agyProjectModels(models, State.settings.chatModels?.[provider] ?? "");
+      // Headless, its Orchestrator (a project of its own) is one row among its models,
+      // which coordinate as any other (buildModelMenu keeps it to the coordinator).
+      if (provider === "antigravity-cli") return withOrchestrator(models, State.settings.chatModels?.[provider] ?? "");
       return models.filter((m) => !isOrchestratorRow(m.id));
     })();
     // A failure is asked again the next time.
@@ -717,6 +720,8 @@ export function buildModelMenu(o: {
       else if (typeof models === "string") rows.push(h("div", { class: "pj-opt-note", text: models }));
       else {
         for (const m of models) {
+          // agy's Orchestrator leads a project of its own: never a thread.
+          if (role === "thread" && parseOrchestrator(m.id)) continue;
           const label = modelName(p.id, m.id, m.label);
           if (words && !`${label} ${m.id} ${t(p.name)}`.toLowerCase().includes(words)) continue;
           const on = o.get().provider === p.id && o.get().model === m.id;

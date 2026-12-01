@@ -5645,6 +5645,18 @@
    "id": "Antigravity CLI berhenti tanpa jawaban (exit {code}). Sudah masuk? Jalankan `agy` sekali di terminal.",
    "it": "Antigravity CLI si è fermato senza rispondere (codice {code}). Hai effettuato l'accesso? Esegui `agy` una volta in un terminale."
   },
+  "Lumo couldn't prepare the coordinator's folder for Antigravity CLI.": {
+   "zh-Hans": "Lumo 无法为 Antigravity CLI 准备协调者的文件夹。",
+   "hi": "Lumo, Antigravity CLI के लिए समन्वयक का फ़ोल्डर तैयार नहीं कर सका।",
+   "es": "Lumo no pudo preparar la carpeta del coordinador para Antigravity CLI.",
+   "ar": "تعذّر على Lumo تجهيز مجلد المنسّق لـ Antigravity CLI.",
+   "fr": "Lumo n'a pas pu préparer le dossier du coordinateur pour Antigravity CLI.",
+   "bn": "Lumo, Antigravity CLI-এর জন্য সমন্বয়কের ফোল্ডার প্রস্তুত করতে পারেনি।",
+   "pt-BR": "O Lumo não conseguiu preparar a pasta do coordenador para o Antigravity CLI.",
+   "ru": "Lumo не удалось подготовить папку координатора для Antigravity CLI.",
+   "id": "Lumo tidak dapat menyiapkan folder koordinator untuk Antigravity CLI.",
+   "it": "Lumo non è riuscito a preparare la cartella del coordinatore per Antigravity CLI."
+  },
   "Antigravity CLI: {error}": {
    "zh-Hans": "Antigravity CLI：{error}",
    "hi": "Antigravity CLI: {error}",

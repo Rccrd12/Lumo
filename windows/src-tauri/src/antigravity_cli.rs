@@ -3299,7 +3299,14 @@ fn drive(agy: &mut Agy, state: &mut Run, stop: &Stop, may_linger: bool, sink: &m
         }
         match agy.rx.recv_timeout(STOP_POLL) {
             Ok(line) => {
+                let known = state.conversation.is_some();
                 unsent |= state.feed(&line);
+                // A project led by agy follows its plans in this conversation's transcript while the turn runs.
+                if !known {
+                    if let Some(id) = &state.conversation {
+                        crate::acp_chat::note_turn_session(&agy.chat, id);
+                    }
+                }
                 // The result of a turn that ended before it: in a turn of the
                 // user's, none of its own (lingering, it ends what agy wrote by itself).
                 if state.result.is_some() && agy.owed > 0 {
@@ -3842,6 +3849,58 @@ fn list_models(exe: PathBuf) -> Vec<String> {
     parse_models(&text)
 }
 
+// ── agy as a project's coordinator ───────────────────────────────────────────
+//
+// A coordinator plans and hands the work to threads; it never does it itself.
+// Claude Code's own tools are taken away by its flags (orchestra.rs); agy has
+// none for that, so its coordinator runs in a folder of its own whose
+// `.agents/hooks.json` (agy's own customization, read from the workspace)
+// sends each of its tool calls to `lumo-hook --coordinator-gate`, which denies
+// agy's own writing, commands, web and subagents, and leaves reading and
+// Lumo's tools (MCP) as agy's permissions say. agy's Orchestrator leading a
+// project of its own (orchestra.rs `agy_led`) does the work itself: no gate.
+
+/// The hook group Lumo writes in the coordinator's folder.
+const COORDINATOR_GATE_GROUP: &str = "lumo_coordinator";
+
+/// An Orchestrator pick (`orchestrator:<planner>:<executor>`) or one of agy's
+/// Orchestrator rows: a project with it as its coordinator is agy's own.
+pub(crate) fn is_orchestrator_pick(model: &str) -> bool {
+    orchestration(model).is_some() || is_orchestrator_row(model.trim())
+}
+
+/// Whether chat `chat_id` with `model` is a project's coordinator to gate.
+fn coordinator_gated(chat_id: &str, model: &str) -> bool {
+    crate::orchestra::parse_chat(chat_id).is_some_and(|(_, member)| member == crate::orchestra::COORDINATOR) && !is_orchestrator_pick(model)
+}
+
+/// The coordinator's own folder, apart from Lumo's (where agy finds the
+/// user's own customizations) and from the folder its threads share.
+fn coordinator_dir(chat_id: &str) -> PathBuf {
+    crate::platform::local_dir().join("coordinators").join(crate::workspace::safe_id(chat_id))
+}
+
+/// `work/.agents/hooks.json` with the gate, written when it differs: the
+/// folder is Lumo's alone. Whether it is there.
+fn write_coordinator_gate(work: &Path) -> bool {
+    let command = crate::agents::relay_command(crate::agents::Shell::Cmd, "--coordinator-gate");
+    write_gate_file(work, &command)
+}
+
+fn write_gate_file(work: &Path, command: &str) -> bool {
+    let hook = json!({ "type": "command", "command": command, "timeout": 10 });
+    let text = serde_json::to_string_pretty(&json!({ COORDINATOR_GATE_GROUP: { "PreToolUse": [{ "matcher": "*", "hooks": [hook] }] } })).unwrap_or_default();
+    let path = work.join(".agents").join("hooks.json");
+    if std::fs::read_to_string(&path).is_ok_and(|old| old == text) {
+        return true;
+    }
+    let written = std::fs::create_dir_all(work.join(".agents")).is_ok() && std::fs::write(&path, &text).is_ok();
+    if !written {
+        crate::log::line(format!("antigravity: {} not written", path.display()));
+    }
+    written
+}
+
 // ── Orchestrator ──────────────────────────────────────────────────────────────
 
 /// One of agy's Orchestrator rows (`gemini-pro-orchestrator-neon`): one per
@@ -4364,7 +4423,13 @@ pub async fn send(
     let text = format!("{}{}", claude_code::catch_up(&unseen), claude_code::prompt(context.as_ref(), &carried, &chat.files(), &query));
     // agy names the chat in its first answer (TITLE_NOTE): Lumo doesn't ask it on its own.
     let ai_titles = conversation.is_none() && crate::settings::load().chat_ai_titles;
-    let work = claude_code::work_dir();
+    // A project's coordinator (not agy's Orchestrator leading one) works in a
+    // folder of its own, where a hook takes its own tools away.
+    let gated = coordinator_gated(chat.id(), model);
+    let work = if gated { coordinator_dir(chat.id()) } else { claude_code::work_dir() };
+    if gated && !write_coordinator_gate(&work) {
+        return Err(t("Lumo couldn't prepare the coordinator's folder for Antigravity CLI."));
+    }
     // Lumo's instructions, a rule of agy's in Lumo's folder (agy reads it each turn).
     let ruled = write_island_rule(&work);
     let text = match conversation {
@@ -5223,6 +5288,28 @@ mod tests {
         std::fs::write(&path, "my own rule").unwrap();
         assert!(!write_island_rule(&work), "the user's file: the instructions go in the prompt");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "my own rule");
+        let _ = std::fs::remove_dir_all(&work);
+    }
+
+    #[test]
+    fn a_projects_coordinator_runs_in_its_own_folder_whose_hook_takes_its_tools_away() {
+        let chat = crate::orchestra::member_chat("p1", crate::orchestra::COORDINATOR);
+        assert!(coordinator_gated(&chat, "gemini-4-hydrogen-medium"));
+        // agy's Orchestrator leads a project of its own and does the work: no gate; nor for a thread or a chat.
+        assert!(!coordinator_gated(&chat, "orchestrator:gemini-4-neon-high:gemini-4-hydrogen-high"));
+        assert!(!coordinator_gated(&chat, "gemini-pro-orchestrator-neon"));
+        assert!(!coordinator_gated(&crate::orchestra::member_chat("p1", "t1"), "gemini-4-hydrogen-medium"));
+        assert!(!coordinator_gated("chat-1", "gemini-4-hydrogen-medium"));
+        assert_ne!(coordinator_dir(&chat), claude_code::work_dir());
+
+        let work = std::env::temp_dir().join(format!("lumo-gate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&work);
+        assert!(write_gate_file(&work, "C:\\Lumo\\lumo-hook.exe --coordinator-gate"));
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(work.join(".agents").join("hooks.json")).unwrap()).unwrap();
+        let hook = &v[COORDINATOR_GATE_GROUP]["PreToolUse"][0];
+        assert_eq!(hook["matcher"], "*");
+        assert_eq!(hook["hooks"][0]["command"], "C:\\Lumo\\lumo-hook.exe --coordinator-gate");
+        assert!(write_gate_file(&work, "C:\\Lumo\\lumo-hook.exe --coordinator-gate"), "the same file: nothing to write");
         let _ = std::fs::remove_dir_all(&work);
     }
 

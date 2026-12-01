@@ -380,6 +380,11 @@
   color: #80868e;
 }
 
+/* A note that says nothing for the pick on screen (the Orchestrator's, under Thread). */
+.pj-lbl small[hidden] {
+  display: none;
+}
+
 .pj-field {
   flex: 0 0 auto;
   display: flex;
@@ -784,9 +789,17 @@
 .pj-grp {
   padding: 8px 8px 4px;
   font-size: 10.5px;
+  font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: #80868e;
+}
+
+/* Each provider apart from the one above it: a line and some room. */
+.pj-grp ~ .pj-grp {
+  margin-top: 6px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .orc-page .pj-opt,
