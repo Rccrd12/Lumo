@@ -219,8 +219,10 @@ impl Agent {
                 args
             }
             Agent::Cursor => vec!["--approve-mcps".into(), "acp".into()],
-            // Never `--agent`: since agy 1.5.17 a custom agent is said to
-            // cost several times the plan's quota.
+            // No `--agent`: a custom agent's text takes the place of agy's
+            // own system instructions; Lumo's go in as a rule instead
+            // (antigravity_cli.rs ISLAND_RULE). (The extra quota a custom
+            // agent cost after agy 1.5.17 was fixed by Google.)
             Agent::Antigravity => vec!["acp".into()],
         }
     }
