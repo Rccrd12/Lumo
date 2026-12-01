@@ -279,15 +279,72 @@ fn args_with_cards(
 }
 
 /// The first prompt of a conversation, with Lumo's instructions in front.
-fn with_instructions(text: &str, title: bool) -> String {
-    let title = if title { TITLE_NOTE } else { "" };
-    format!("<lumo_instructions>\n{INSTRUCTIONS}{title}\n</lumo_instructions>\n\n{text}")
+fn with_instructions(text: &str, title: bool, ruled: bool) -> String {
+    opening_prompt(text, "", title, ruled)
 }
 
 /// The same in the tool workshop, with its instructions after Lumo's.
-fn with_workshop_instructions(text: &str, title: bool) -> String {
+fn with_workshop_instructions(text: &str, title: bool, ruled: bool) -> String {
+    opening_prompt(text, crate::chat::workshop_note!(), title, ruled)
+}
+
+/// A conversation's first prompt: Lumo's instructions in front of it, or,
+/// once agy has them as a rule of Lumo's folder (`ruled`, ISLAND_RULE), the
+/// mark that turns that rule on; then what goes for this chat only (`extra`,
+/// the chat's name asked with `title`).
+fn opening_prompt(text: &str, extra: &str, title: bool, ruled: bool) -> String {
     let title = if title { TITLE_NOTE } else { "" };
-    format!("<lumo_instructions>\n{INSTRUCTIONS}{}{title}\n</lumo_instructions>\n\n{text}", crate::chat::workshop_note!())
+    let lumo = if ruled { "" } else { INSTRUCTIONS };
+    let notes = format!("{lumo}{extra}{title}");
+    let mark = if ruled { format!("{ISLAND_MARK}\n") } else { String::new() };
+    if notes.trim().is_empty() {
+        return format!("{mark}{text}");
+    }
+    format!("{mark}<lumo_instructions>\n{}\n</lumo_instructions>\n\n{text}", notes.trim_end())
+}
+
+// ── Lumo's instructions as agy's rule ─────────────────────────────────────────
+//
+// agy loads the rules of the folder it starts in (`.agents/rules/*.md`, its
+// own customization: antigravity.google/docs/rules) before each turn, headless
+// too. Lumo's instructions are one there, in Lumo's folder, so the island's
+// chat sends agy only the user's words and a mark: the rule holds only in a
+// conversation whose first message starts with that mark, and agy ignores it
+// in any other started in that folder (a session the user opens there, the
+// voice's helper, a tool's review).
+
+/// What turns the rule on, at the very start of a conversation's first message.
+const ISLAND_MARK: &str = "<lumo_island/>";
+/// The rule's file in `.agents/rules`, and what it starts with: Lumo's own,
+/// rewritten when its text changes; a file of that name without it is the user's.
+const ISLAND_RULE: &str = "lumo-island.md";
+const ISLAND_RULE_HEAD: &str = "---\ntrigger: always_on\ndescription: \"Lumo's island chat: only for a conversation whose first message starts with <lumo_island/>\"\n---\n";
+
+/// The rule's whole text.
+fn island_rule() -> String {
+    format!(
+        "{ISLAND_RULE_HEAD}These rules apply only to a conversation whose first message starts with {ISLAND_MARK} (the chat of the Lumo island). In any other conversation, ignore them completely.\n\n{}\n",
+        INSTRUCTIONS.trim_end()
+    )
+}
+
+/// Lumo's instructions as a rule of agy's in `work`, written when missing or
+/// changed. Whether agy finds them there: never over a file of the user's.
+fn write_island_rule(work: &Path) -> bool {
+    let path = work.join(".agents").join("rules").join(ISLAND_RULE);
+    let rule = island_rule();
+    match std::fs::read_to_string(&path) {
+        Ok(text) if text == rule => return true,
+        Ok(text) if !text.starts_with(ISLAND_RULE_HEAD) => return false,
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return false,
+    }
+    let written = path.parent().is_some_and(|dir| std::fs::create_dir_all(dir).is_ok()) && std::fs::write(&path, &rule).is_ok();
+    if !written {
+        crate::log::line("antigravity: Lumo's rule not written, its instructions go in the prompt");
+    }
+    written
 }
 
 /// What goes in on stdin: one `user` event of agy's stream-json input.
@@ -4302,10 +4359,13 @@ pub async fn send(
     let text = format!("{}{}", claude_code::catch_up(&unseen), claude_code::prompt(context.as_ref(), &carried, &chat.files(), &query));
     // agy names the chat in its first answer (TITLE_NOTE): Lumo doesn't ask it on its own.
     let ai_titles = conversation.is_none() && crate::settings::load().chat_ai_titles;
+    let work = claude_code::work_dir();
+    // Lumo's instructions, a rule of agy's in Lumo's folder (agy reads it each turn).
+    let ruled = write_island_rule(&work);
     let text = match conversation {
         Some(_) => text,
-        None if chat.is_workshop() => with_workshop_instructions(&text, ai_titles),
-        None => with_instructions(&text, ai_titles),
+        None if chat.is_workshop() => with_workshop_instructions(&text, ai_titles, ruled),
+        None => with_instructions(&text, ai_titles, ruled),
     };
     // Computer use: the note in front of the question, whole the first time
     // this conversation hears it, then a short reminder.
@@ -4318,7 +4378,6 @@ pub async fn send(
     };
     // This chat's folder of the inbox, or all of it with "Other chats' files" on.
     let inbox = crate::files::cli_inbox(chat.id(), crate::settings::load().chat_other_files);
-    let work = claude_code::work_dir();
     let picked = model.to_string();
     let _ = tauri::async_runtime::spawn_blocking(move || orchestrator_labels(&picked)).await;
     let args = args(model, mode, conversation.as_deref(), &work.to_string_lossy(), &inbox, &chat.cli_dirs(folder));
@@ -5106,7 +5165,7 @@ mod tests {
 
     #[test]
     fn the_prompt_goes_in_as_one_user_event_with_the_instructions_first() {
-        let line = user_event(&with_instructions("hello \"you\"\nthere", false));
+        let line = user_event(&with_instructions("hello \"you\"\nthere", false, false));
         assert!(line.ends_with('\n') && !line.trim_end().contains('\n'), "one line");
         let v: Value = serde_json::from_str(line.trim_end()).unwrap();
         assert_eq!(v["event"], "user");
@@ -5118,11 +5177,44 @@ mod tests {
         assert!(INSTRUCTIONS.contains("never claim it ran"), "a soft-denied action is said, not hidden");
         // The chat's rich blocks, in the workshop too.
         assert!(content.contains(crate::chat::rich_note!()));
-        assert!(with_workshop_instructions("hi", true).contains(crate::chat::rich_note!()));
+        assert!(with_workshop_instructions("hi", true, false).contains(crate::chat::rich_note!()));
         // The chat's name asked in the first answer only when the island names chats by AI.
-        assert!(with_workshop_instructions("hi", true).contains(TITLE_OPEN));
-        assert!(with_instructions("hi", true).contains(TITLE_OPEN));
-        assert!(!with_instructions("hi", false).contains(TITLE_OPEN));
+        assert!(with_workshop_instructions("hi", true, false).contains(TITLE_OPEN));
+        assert!(with_instructions("hi", true, false).contains(TITLE_OPEN));
+        assert!(!with_instructions("hi", false, false).contains(TITLE_OPEN));
+    }
+
+    #[test]
+    fn with_lumos_rule_in_its_folder_the_first_prompt_carries_only_the_mark_and_what_is_the_chats() {
+        // The rule: agy's own frontmatter, what it holds for, Lumo's instructions whole.
+        let rule = island_rule();
+        assert!(rule.starts_with("---\ntrigger: always_on\n"));
+        assert!(rule.contains(&format!("first message starts with {ISLAND_MARK}")) && rule.contains("ignore them completely"));
+        assert!(rule.contains(INSTRUCTIONS.trim_end()));
+        assert!(rule.len() < 24_000, "agy cuts a rule past 24,000 bytes");
+        // The prompt: the mark first, the chat's name asked, no instructions.
+        let first = with_instructions("Ciao", true, true);
+        assert!(first.starts_with(&format!("{ISLAND_MARK}\n<lumo_instructions>\n")));
+        assert!(first.contains(TITLE_OPEN) && !first.contains("You are Lumo") && first.ends_with("\n\nCiao"));
+        assert_eq!(with_instructions("Ciao", false, true), format!("{ISLAND_MARK}\nCiao"));
+        // The workshop's note goes with its chat.
+        let workshop = with_workshop_instructions("Ciao", false, true);
+        assert!(workshop.starts_with(ISLAND_MARK) && workshop.contains(crate::chat::workshop_note!().trim()) && !workshop.contains("You are Lumo"));
+
+        // Written in `.agents/rules`, once; changed, written again; never over the user's own file.
+        let work = std::env::temp_dir().join(format!("lumo-rule-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&work);
+        let path = work.join(".agents").join("rules").join(ISLAND_RULE);
+        assert!(write_island_rule(&work));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), rule);
+        assert!(write_island_rule(&work), "the same rule: nothing to write");
+        std::fs::write(&path, format!("{ISLAND_RULE_HEAD}an older text")).unwrap();
+        assert!(write_island_rule(&work));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), rule, "Lumo's own, brought up to date");
+        std::fs::write(&path, "my own rule").unwrap();
+        assert!(!write_island_rule(&work), "the user's file: the instructions go in the prompt");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "my own rule");
+        let _ = std::fs::remove_dir_all(&work);
     }
 
     #[test]

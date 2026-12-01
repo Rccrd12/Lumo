@@ -1110,6 +1110,17 @@ editor still show on the island through its hooks, as before.
 **With the switch on (headless, again since 0.24.1).** As before 0.24.0, but
 for the chat's name, which agy gives in its first answer (Lumo's instructions
 ask for it, and Lumo takes it off the answer), never asked apart.
+Lumo's instructions are no longer in the prompt: they are an agy rule, the
+file `.agents/rules/lumo-island.md` that Lumo writes in its work folder
+(`%USERPROFILE%\Lumo`), which agy loads as it loads any rule of a workspace
+(`/context` in agy, started in that folder, lists it). The rule holds only for
+a conversation whose first message starts with `<lumo_island/>`, which Lumo's
+chat puts first: an agy of yours started in that folder ignores it. The first
+message keeps only what is the chat's own (the workshop's note, the request
+for its name). A file of that name that is not Lumo's is never overwritten:
+then the instructions go in the prompt, as before. Lumo's tools reach agy as
+MCP servers (`.agents/mcp_config.json` in the same folder), never as text in
+the prompt.
 Lumo runs the unmodified `agy` in headless mode (prompt on stdin as
 stream-json), in the same folder as Claude Code. Like Claude Code, it reads the files you drop or attach and the folder you
 share, says what it is doing next to the typing dots, stops on **Stop**, and
