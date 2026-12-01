@@ -1633,6 +1633,11 @@ const DRAG_NEAR: f64 = 120.0;
 /// (page pixels; Windows' own threshold is 4 px).
 const DRAG_START: f64 = 6.0;
 const FAR_PERIOD_MS: u64 = 100;
+/// How often the cursor poll asks whether the session is locked: every so
+/// many ticks (about once a second) while it is not…
+const LOCK_EVERY: u32 = 60;
+/// …and every so many ms while it is, the mouse not read meanwhile.
+const LOCKED_PERIOD_MS: u64 = 500;
 
 /// Emits `cursor` (window-logical coordinates) at ~60 Hz while the island is
 /// visible. Parked on a condvar the rest of the time.
@@ -1650,6 +1655,8 @@ pub fn spawn_cursor_poll(app: AppHandle, gate: Arc<PollGate>) {
         // moment the island comes back.
         let mut last_screen: Option<(i32, i32, u32, u32, u64)> = None;
         let (period, screen_every) = (16, 30);
+        // The session locked (platform::screen_locked), as the page was last told.
+        let mut locked = false;
         loop {
             gate.wait_until_active();
             let mut last = (f64::MIN, f64::MIN);
@@ -1693,6 +1700,23 @@ pub fn spawn_cursor_poll(app: AppHandle, gate: Arc<PollGate>) {
                             crate::log::line("display layout changed — repositioning");
                             let _ = app.emit_to(WINDOW_LABEL, "screen-changed", ());
                         }
+                    }
+                }
+
+                // The session locked, looked at about once a second: nobody
+                // sees the island, so the page stops drawing (`screen-locked`)
+                // and the mouse is not read. Locked, it is looked at every
+                // LOCKED_PERIOD_MS, to come back soon after the unlock.
+                if locked || ticks.is_multiple_of(LOCK_EVERY) {
+                    let now = platform::screen_locked();
+                    if now != locked {
+                        locked = now;
+                        crate::log::line(if now { "screen locked: the island rests" } else { "screen unlocked" });
+                        let _ = app.emit_to(WINDOW_LABEL, "screen-locked", now);
+                    }
+                    if locked {
+                        std::thread::sleep(Duration::from_millis(LOCKED_PERIOD_MS));
+                        continue;
                     }
                 }
 

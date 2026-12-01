@@ -115,7 +115,8 @@ where
             if !PAUSED.load(Ordering::Relaxed) && enabled(&app, id) {
                 poll(app.clone()).await;
             }
-            tokio::time::sleep(cadence(every_secs)).await;
+            // Worked out again when the effort changes (plugged in, unplugged).
+            crate::energy::sleep_paced(|| cadence(every_secs), None).await;
         }
     });
 }
@@ -447,11 +448,12 @@ fn spawn_github_loops(app: AppHandle) {
         }
     });
     tauri::async_runtime::spawn(async move {
-        let mut wait = Duration::from_secs(15);
+        let _ = tokio::time::timeout(Duration::from_secs(15), GITHUB.activity_wake.notified()).await;
         loop {
-            let _ = tokio::time::timeout(wait, GITHUB.activity_wake.notified()).await;
             run_github_activity(&app).await;
-            wait = Duration::from_secs(crate::energy::pick(300, 1800, 3600));
+            // Woken by the card, or the wait over (worked out again when the effort changes).
+            let every = || Duration::from_secs(crate::energy::pick(300, 1800, 3600));
+            crate::energy::sleep_paced(every, Some(&GITHUB.activity_wake)).await;
         }
     });
 }

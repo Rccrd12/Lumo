@@ -141,8 +141,8 @@ pub struct BootInfo {
     version: String,
     /// Where the island is drawn in its window (island::shift).
     shift: island::ShiftPayload,
-    /// The computer runs on its battery (energy.rs), for Settings → General → Energy.
-    on_battery: bool,
+    /// The power source (energy.rs), for Settings → General → Energy.
+    power: energy::Power,
 }
 
 #[tauri::command]
@@ -158,7 +158,7 @@ fn boot(app: AppHandle, shared: State<Shared>) -> BootInfo {
         settings,
         version: env!("CARGO_PKG_VERSION").to_string(),
         shift,
-        on_battery: energy::on_battery(),
+        power: energy::power(),
     }
 }
 

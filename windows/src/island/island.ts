@@ -152,6 +152,11 @@ export class Island {
   private mouseMovedAt = 0;
   /** Lumo dozes on the closed island, the mouse away, saving energy. */
   private dozing = false;
+  /**
+   * Saving energy with the mouse away, Lumo held still (dozing, or showing an
+   * agent finished or failed): a mouse moving far away draws nothing.
+   */
+  private restingAway = false;
   /** Lumo's own right-click menu (views/context-menu.ts). */
   private menu!: ContextMenu;
   /** The live activities, the home's tiles (island/activities.ts). */
@@ -2062,9 +2067,9 @@ export class Island {
       }
     }
 
-    // Dozing while saving energy, a mouse moving far away draws nothing: only
+    // Still while saving energy, a mouse moving far away draws nothing: only
     // its coming back near wakes him.
-    const stillAway = this.dozing && State.effort === "saver" && State.mode === "compact" &&
+    const stillAway = this.restingAway && State.effort === "saver" && State.mode === "compact" &&
       distanceTo(x, y, hit) > DOZE_DISTANCE;
     if (!stillAway) this.ensureRunning();
   }
@@ -2202,7 +2207,12 @@ export class Island {
     // Saving energy (Settings → General → Energy), the closed island draws
     // 15 frames a second; it still opens and closes at the display's rate.
     const sparing = State.mode === "compact" && State.effort === "saver" && !settling;
-    if (busy && !sparing) {
+    if (State.screenLocked) {
+      // The session is locked (island.rs): nobody sees the island, so nothing
+      // is drawn until it is unlocked, whatever is still moving.
+      this.running = false;
+      Sound.idle();
+    } else if (busy && !sparing) {
       requestAnimationFrame(this.frame);
     } else if (busy || (State.mode !== "hidden" && this.engine.ambientActive)) {
       // Only Lumo's own motion is left: about 30 frames a second is plenty, and
@@ -2465,16 +2475,27 @@ export class Island {
    * Settings → General → Energy, while saving energy on the closed island:
    * with the mouse away Lumo dozes (eyes shut, grey, still), and with the
    * mouse at rest a moment he stops moving. Never while something waits for
-   * the user (a permission, a question): that one keeps calling.
+   * the user (a permission, a question): that one keeps calling. An agent
+   * finished or failed is not slept through either: he shows it, still, in
+   * its colour, until the mouse comes back.
    */
   private applyEnergy(nowMs: number) {
     const shown = State.shownState;
     const saving = State.effort === "saver" && State.mode === "compact";
     const waiting = shown === "approval" || shown === "question";
+    const tells = shown === "finished" || shown === "error";
     const away = saving && !waiting && distanceTo(State.mouse.x, State.mouse.y, this.hitRect()) > DOZE_DISTANCE;
-    this.dozing = away;
-    this.engine.setState(away ? "sleeping" : shown);
+    this.restingAway = away;
+    this.dozing = away && !tells;
+    this.engine.setState(this.dozing ? "sleeping" : shown);
     this.engine.still = saving && !waiting && (away || nowMs - this.mouseMovedAt > STILL_AFTER_MS);
+  }
+
+  /** The session locked or unlocked (island.rs): nothing is drawn while locked. */
+  onScreenLocked(locked: boolean) {
+    if (State.screenLocked === locked) return;
+    State.screenLocked = locked;
+    State.notify();
   }
 
   /** Applies settings coming from Rust at boot. */
