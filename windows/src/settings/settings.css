@@ -1384,3 +1384,88 @@ html.look-new:has(body.embedded)::-webkit-scrollbar-corner {
 .setting.setting-under {
   padding-left: 18px;
 }
+
+/* ── The search (search.ts, main.ts markPages) ─────────────────────────────
+   The words found, the sections best first, how many settings each section of
+   the list has among them, and where each section found lives. */
+
+::highlight(settings-search) {
+  background-color: rgba(245, 165, 36, 0.32);
+  color: var(--ink);
+}
+
+.searching .content {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 22px 24px 32px;
+  max-width: 720px;
+}
+
+.searching .page {
+  display: contents;
+}
+
+.searching .search-none {
+  order: -10;
+  padding: 0;
+}
+
+.searching .nav-item[data-count]::after {
+  content: attr(data-count);
+  margin-inline-start: 6px;
+  color: var(--dim-2);
+  font-size: 11px;
+}
+
+.searching .nav-item[data-count="0"] {
+  opacity: 0.4;
+}
+
+.searching .nav-item[data-count="0"]::after {
+  content: none;
+}
+
+.search-goto {
+  margin-inline-start: auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--dim);
+  font: 400 11.5px var(--font);
+}
+
+.search-goto:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--ink);
+}
+
+/* The section opened from the search, a moment lit. */
+.search-found {
+  animation: search-found 1.4s ease-out;
+}
+
+@keyframes search-found {
+  from {
+    box-shadow: 0 0 0 2px rgba(245, 165, 36, 0.55);
+  }
+  to {
+    box-shadow: 0 0 0 2px rgba(245, 165, 36, 0);
+  }
+}
+
+/* Inside the island, a page with few settings: they stand under the search,
+   not halfway down with the bar stretched black above them. */
+html.look-new body.embedded #settings-root {
+  align-content: start;
+}
+
+body.embedded .searching .content {
+  padding: 14px 16px 24px;
+  gap: 14px;
+}
+
+html.look-new body.embedded .searching .content {
+  max-width: none;
+  padding-top: 4px;
+}
