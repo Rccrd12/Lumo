@@ -230,6 +230,13 @@ struct Conversation {
     /// go to the model as the summary `.1` instead. The turns stay, so an
     /// edit still finds its place; one before `.0` drops the summary.
     compact: Option<(usize, String)>,
+    /// A local model's tool rounds (its calls and their results, as it was
+    /// sent them) kept by the place of the answer they led to in `native`:
+    /// they go to the model again before that answer, so "continue" picks up
+    /// with what it read and ran, not only their names (local_chat.rs
+    /// `kept_rounds`). Not in `plain`, so `native` and `plain` stay turn for
+    /// turn; gone with another provider, an edit before them, a new chat.
+    rounds: std::collections::BTreeMap<usize, Vec<Value>>,
 }
 
 /// How a summary goes to the model in place of the turns it sums up.
@@ -238,6 +245,22 @@ fn summary_turns(summary: &str) -> [Value; 2] {
         json!({ "role": "user", "content": format!("Summary of our conversation so far, written when it was compacted:\n\n{summary}") }),
         json!({ "role": "assistant", "content": "Understood. I'll continue from this summary." }),
     ]
+}
+
+/// `native` as the model is sent it: the summary, then the turns after it,
+/// each answer after the tool rounds kept for it.
+fn native_history(c: &Conversation) -> Vec<Value> {
+    let (from, mut out) = match &c.compact {
+        Some((upto, summary)) if *upto <= c.native.len() => (*upto, summary_turns(summary).to_vec()),
+        _ => (0, Vec::new()),
+    };
+    for (i, turn) in c.native.iter().enumerate().skip(from) {
+        if let Some(rounds) = c.rounds.get(&i) {
+            out.extend(rounds.iter().cloned());
+        }
+        out.push(turn.clone());
+    }
+    out
 }
 
 /// The history the model is sent: the summary, then the turns after it.
@@ -366,13 +389,14 @@ impl Chat {
         let mut c = self.inner.lock().unwrap();
         if c.owner.as_deref() != Some(provider) {
             c.native = c.plain.clone();
+            c.rounds.clear();
             c.owner = Some(provider.to_string());
         }
         Turn {
             epoch: c.epoch,
             provider: provider.to_string(),
             first: c.plain.is_empty(),
-            history: compacted(&c.native, &c.compact),
+            history: native_history(&c),
             aside: false,
         }
     }
@@ -430,6 +454,7 @@ impl Chat {
             c.compact = None;
         }
         c.native.truncate(keep);
+        c.rounds.retain(|answer, _| *answer < keep);
         if c.native.len() != c.plain.len() {
             c.owner = None; // rebuilt from the plain turns on the next one
         }
@@ -458,8 +483,8 @@ impl Chat {
     /// ring's estimate after a compaction).
     pub fn history_chars(&self) -> usize {
         let c = self.inner.lock().unwrap();
-        let turns = if c.owner.is_some() { &c.native } else { &c.plain };
-        compacted(turns, &c.compact).iter().map(|t| t.to_string().len()).sum()
+        let turns = if c.owner.is_some() { native_history(&c) } else { compacted(&c.plain, &c.compact) };
+        turns.iter().map(|t| t.to_string().len()).sum()
     }
 
     /// The summary of the first `upto` turns goes to the model in their place.
@@ -671,9 +696,19 @@ impl Chat {
     /// provider's format, and their plain text. Only a successful turn is
     /// recorded, so the history always matches what the model saw.
     pub fn commit(&self, turn: &Turn, user: Value, assistant: Value, user_text: &str, answer: &str) {
+        self.commit_with_rounds(turn, user, Vec::new(), assistant, user_text, answer);
+    }
+
+    /// `commit`, with the tool rounds that led to the answer kept for the
+    /// model to see again before it (a local model's, `Conversation::rounds`).
+    pub fn commit_with_rounds(&self, turn: &Turn, user: Value, rounds: Vec<Value>, assistant: Value, user_text: &str, answer: &str) {
         let mut c = self.inner.lock().unwrap();
         if c.epoch != turn.epoch || c.owner.as_deref() != Some(turn.provider.as_str()) {
             return;
+        }
+        if !rounds.is_empty() {
+            let at = c.native.len() + 1;
+            c.rounds.insert(at, rounds);
         }
         c.native.push(user);
         c.native.push(assistant);
@@ -1930,6 +1965,37 @@ mod tests {
         chat.rewind(99); // nothing to cut: no harm
         chat.reset();
         assert!(chat.files().is_empty());
+    }
+
+    #[test]
+    fn a_local_models_tool_rounds_go_again_before_their_answer() {
+        let chat = Chat::default();
+        let call = json!({ "role": "assistant", "content": "", "tool_calls": [{ "id": "c1", "type": "function", "function": { "name": "workspace_read", "arguments": "{}" } }] });
+        let result = json!({ "role": "tool", "tool_call_id": "c1", "name": "workspace_read", "content": "the file" });
+        let t = chat.begin("maya");
+        let (u, r) = qa("read it", "read");
+        chat.commit_with_rounds(&t, u, vec![call.clone(), result.clone()], r, "read it", "read");
+        let t = chat.begin("maya");
+        assert_eq!(t.history.len(), 4, "question, the call, its result, the answer");
+        assert_eq!(t.history[1], call);
+        assert_eq!(t.history[2], result);
+        assert_eq!(t.history[3]["content"], "read");
+        assert_eq!(chat.turns(), 2, "the plain turns don't change");
+        let (u, r) = qa("continue", "done");
+        chat.commit(&t, u, r, "continue", "done");
+        assert_eq!(chat.begin("maya").history.len(), 6);
+        assert!(chat.history_chars() > "the file".len());
+        // A summary of both turns: the rounds go with them.
+        chat.set_compact(4, "Read and done.".into());
+        assert_eq!(chat.begin("maya").history.len(), 2);
+        // An edit of the first question drops them; another provider never sees them.
+        chat.rewind(0);
+        let t = chat.begin("maya");
+        let (u, r) = qa("read it", "read");
+        chat.commit_with_rounds(&t, u, vec![call, result], r, "read it", "read");
+        assert_eq!(chat.begin("maya").history.len(), 4);
+        assert_eq!(chat.begin("ollama").history.len(), 2);
+        assert_eq!(chat.begin("maya").history.len(), 2, "back to the first: rebuilt from the plain turns");
     }
 
     #[test]
