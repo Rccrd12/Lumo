@@ -67,6 +67,12 @@ const LOOSE_CALLOUT_END = /^\s*(?:[-*+•]\s|\d+[.)]\s|#|>|\||```|~~~)/;
 /** `> [!TIP]`, `>[!warning] A title`: the alert's kind and title. */
 const CALLOUT = new RegExp(`^>\\s*\\[!(${CALLOUT_TYPES.join("|")})\\][ \\t]*(.*)$`, "i");
 /**
+ * `> [!lumo-checklist] A title`: a rich block's name written as an alert's,
+ * as a model mixing the two may write it. With quote lines under it, they are
+ * the block; alone, it is a stray mark and is not shown.
+ */
+const RICH_MARK = new RegExp(`^(>\\s*)?(?:\\*\\*)?\\[!lumo-(${RICH_KINDS.join("|")})\\](?:\\*\\*)?[ \\t]*(.*)$`, "i");
+/**
  * ```lumo-steps A title: one of the rich cards' fences. Four backticks or
  * more (````lumo-steps) let the block hold ``` code blocks of its own.
  */
@@ -339,6 +345,20 @@ export function parseMarkdown(input: string, partial = false): Block[] {
     }
 
     const stripped = line.trim();
+    const mark = RICH_MARK.exec(stripped);
+    if (mark && (mark[1] || !mark[3].trim())) {
+      const body: string[] = [];
+      if (mark[1]) for (i++; i < lines.length && lines[i].trim().startsWith(">"); i++) body.push(lines[i].trim().replace(/^> ?/, ""));
+      else i++;
+      const title = mark[3].trim();
+      if (body.some((l) => l.trim())) {
+        while (!body[body.length - 1].trim()) body.pop();
+        blocks.push({ kind: "rich", type: mark[2].toLowerCase(), title, body: body.join("\n"), open: partial && i >= lines.length });
+      } else if (title) {
+        blocks.push({ kind: "paragraph", text: title });
+      }
+      continue;
+    }
     const alert = CALLOUT.exec(stripped);
     if (alert) {
       const body: string[] = [];
