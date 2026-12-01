@@ -1216,6 +1216,32 @@ pub fn covers_display(window: (i32, i32, i32, i32), display: (i32, i32, i32, i32
         && window.3 >= display.3
 }
 
+/// One always-on-top window, as `capture_floor` sees it: its program, whether
+/// it is on screen (visible, not cloaked), whether it covers a whole display.
+pub struct TopWindow {
+    pub hwnd: isize,
+    pub pid: u32,
+    pub on_screen: bool,
+    pub whole_display: bool,
+}
+
+/// The window the island goes right under while a capture is open: the lowest
+/// of the capture's windows in the always-on-top windows (`band`, front to
+/// back), from `overlay` (the capture's window Lumo found) down. Its windows
+/// are those on screen of the same program, every one for Windows' own tool
+/// (`any_window`), the whole-display ones of another. The Snipping Tool shows
+/// one overlay per display and only one of them is in front: the island goes
+/// under all of them, not only under the one in front, else on any other
+/// display it stays above that display's overlay.
+pub fn capture_floor(band: &[TopWindow], overlay: isize, any_window: bool) -> isize {
+    let Some(at) = band.iter().position(|w| w.hwnd == overlay) else { return overlay };
+    let pid = band[at].pid;
+    band[at + 1..]
+        .iter()
+        .rfind(|w| w.pid == pid && w.on_screen && (any_window || w.whole_display))
+        .map_or(overlay, |w| w.hwnd)
+}
+
 /// A screen capture came to the front (platform::capturing): the island goes
 /// right under its overlay, even if it climbed above it a moment before (the
 /// tool brought a window of its own to the front first, or the event of the
@@ -1247,6 +1273,46 @@ mod placement_tests {
         for exe in ["vlc", "Discord", "explorer", "ShareXHelper", "PowerToys", "Snipaste2", ""] {
             assert!(!is_capture_tool(exe), "{exe}");
         }
+    }
+
+    /// The always-on-top windows measured on a PC with two displays, front to
+    /// back, 400 ms after Print Screen, with the island added where it was
+    /// put under the overlay in front: the taskbar's helpers, the Snipping
+    /// Tool's overlay of the main display (in front), the island, the
+    /// overlay of the other display (where the island is), the tool's root
+    /// window over both (cloaked, never on screen).
+    fn two_displays() -> Vec<TopWindow> {
+        let w = |hwnd, pid, on_screen, whole_display| TopWindow { hwnd, pid, on_screen, whole_display };
+        vec![
+            w(1312754, 4, false, false),
+            w(1640572, 4, false, false),
+            w(8456192, 77, true, true),
+            w(555, 9, true, false),
+            w(1707640, 77, true, true),
+            w(2101002, 77, false, true),
+        ]
+    }
+
+    #[test]
+    fn the_island_goes_under_every_display_overlay_not_only_the_one_in_front() {
+        assert_eq!(capture_floor(&two_displays(), 8456192, true), 1707640);
+        // Found from below too (the cursor poll finds the one above the island).
+        assert_eq!(capture_floor(&two_displays(), 1707640, true), 1707640);
+    }
+
+    #[test]
+    fn under_a_capture_s_toolbar_the_island_goes_under_its_overlay() {
+        let w = |hwnd, pid, on_screen, whole_display| TopWindow { hwnd, pid, on_screen, whole_display };
+        // ShareX: toolbar in front, its overlay under it, an image it pinned
+        // elsewhere (no capture), another program's window, the island.
+        let band = vec![w(1, 5, true, false), w(2, 5, true, true), w(3, 5, true, false), w(4, 6, true, true), w(9, 7, true, false)];
+        assert_eq!(capture_floor(&band, 1, false), 2);
+        // Windows' own tool: its every window on top is the capture's.
+        assert_eq!(capture_floor(&band, 1, true), 3);
+        // A window Lumo no longer finds among them: right under it, as before.
+        assert_eq!(capture_floor(&band, 42, true), 42);
+        // Only one window: under it.
+        assert_eq!(capture_floor(&band[..1], 1, true), 1);
     }
 
     #[test]
@@ -1699,7 +1765,14 @@ pub fn spawn_cursor_poll(app: AppHandle, gate: Arc<PollGate>) {
                 // A screen capture is open over the island (platform::capturing):
                 // the mouse is the capture's, so the island neither opens under
                 // it nor hears its clicks.
-                if platform::capturing() {
+                if let Some(overlay) = platform::capture_window() {
+                    // Under every window of the capture, not only the one
+                    // in front: with two displays the Snipping Tool shows an
+                    // overlay on each, and the island under the one in front
+                    // was still above the overlay of its own display.
+                    if let Some(floor) = platform::under_capture(overlay) {
+                        stay_under(&app, floor);
+                    }
                     // The button is still followed: a capture that ends with
                     // it held (a window picked with a press) is no new press
                     // outside the island, which could close it.

@@ -18,7 +18,7 @@ import { after, before } from "node:test";
 import { Lumo } from "./lib/app.mjs";
 import { FakeCapture } from "./lib/capture.mjs";
 import { sleep } from "./lib/driver.mjs";
-import { flow, step } from "./lib/flow.mjs";
+import { flow, keepShot, step } from "./lib/flow.mjs";
 
 const G = "Screen capture";
 const app = new Lumo("screen-capture");
@@ -101,6 +101,31 @@ async function underTheCapture(overlay) {
   assert.equal(await d.js("return window.__e2eMove"), null, "the island's page heard no move of the mouse");
   assert.ok((await app.islandHeight()) < 60, "the island stayed closed");
 }
+
+flow(G, "One overlay per display: the island goes under all of them, not only under the one in front", app, async () => {
+  step("the tool in front, then an overlay on each display, the first one in front");
+  await frontTool();
+  const overlays = await tool.twoDisplays();
+  step(`overlays ${overlays.hwnd} (in front: ${overlays.seen}) and ${overlays.second}`);
+  try {
+    assert.ok(overlays.front, "the first overlay came to the front");
+    await sleep(800);
+    keepShot("capture-two-displays");
+    const first = await lumoAround(overlays.hwnd);
+    assert.equal(first.above, 0, "no window of Lumo's above the overlay in front");
+    const second = await lumoAround(overlays.second);
+    assert.equal(second.above, 0, "no window of Lumo's above the other display's overlay");
+    assert.ok(second.under > 0, "the island is still on screen, under both");
+  } finally {
+    step(`the capture ends: ${await tool.end()}`);
+  }
+  await sleep(800);
+  await app.away();
+  await sleep(500);
+  step("the island opens as before");
+  await app.open();
+  await app.closed();
+});
 
 flow(G, "An image the tool pinned to the screen is no capture: the island opens under the mouse while it is in front", app, async () => {
   await frontTool();

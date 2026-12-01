@@ -38,8 +38,8 @@ use ::windows::Win32::UI::WindowsAndMessaging::{
 };
 // The drag's own (thread_under, may_carry_file): apart, so the list above stays as other changes edit it.
 use ::windows::Win32::UI::WindowsAndMessaging::{GetGUIThreadInfo, WindowFromPoint, GUITHREADINFO, GUI_INMOVESIZE};
-// The windows above the island (overlay_above_island).
-use ::windows::Win32::UI::WindowsAndMessaging::GW_HWNDPREV;
+// The windows above the island (overlay_above_island), and every one on top (topmost_band).
+use ::windows::Win32::UI::WindowsAndMessaging::{GetTopWindow, GW_HWNDNEXT, GW_HWNDPREV};
 
 use super::LocalTime;
 use crate::session_window::{self, Proc};
@@ -781,9 +781,10 @@ unsafe extern "system" fn foreground_changed(_: HWINEVENTHOOK, _: u32, hwnd: HWN
         }
         // Not climbing is not enough: an island that climbed a moment before
         // (the tool's own window came first, or that event came late) goes
-        // under it now.
+        // under it now, and under the tool's other windows on top as well
+        // (`capture_floor`: the overlay of each display, not only this one's).
         if let Some(app) = FOREGROUND_APP.get() {
-            crate::island::stay_under(app, hwnd.0 as isize);
+            crate::island::stay_under(app, capture_floor(hwnd.0 as isize));
         }
         return;
     }
@@ -884,15 +885,91 @@ fn covers_with_another(pid: u32) -> bool {
 /// front (Lumo's own Settings did) never leaves it set; and an overlay the
 /// tool only hid is no capture either.
 pub fn capturing() -> bool {
+    capture_window().is_some()
+}
+
+/// The capture's window `capturing` found: the overlay in front, or the one
+/// above the island.
+pub fn capture_window() -> Option<isize> {
     let overlay = CAPTURE_WINDOW.load(Ordering::Relaxed);
     if overlay != 0
         && unsafe { GetForegroundWindow() }.0 as isize == overlay
         && unsafe { IsWindowVisible(HWND(overlay as *mut _)) }.as_bool()
     {
-        return true;
+        return Some(overlay);
     }
-    overlay_above_island().is_some()
+    overlay_above_island()
 }
+
+/// The always-on-top windows, front to back (they all come before the
+/// others in the windows' order): a few dozen at most, most of them hidden.
+/// Whether one covers a whole display is asked of process `pid`'s alone.
+fn topmost_band(pid_of_capture: u32) -> Vec<crate::island::TopWindow> {
+    let mut band = Vec::new();
+    let mut next = unsafe { GetTopWindow(None) };
+    while let Ok(hwnd) = next {
+        if hwnd.0.is_null() || band.len() >= 256 || !unsafe { is_topmost(hwnd) } {
+            break;
+        }
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+        let on_screen = unsafe { IsWindowVisible(hwnd).as_bool() && !is_cloaked(hwnd) };
+        band.push(crate::island::TopWindow {
+            hwnd: hwnd.0 as isize,
+            pid,
+            on_screen,
+            whole_display: on_screen && pid == pid_of_capture && unsafe { covers_a_display(hwnd) },
+        });
+        next = unsafe { GetWindow(hwnd, GW_HWNDNEXT) };
+    }
+    band
+}
+
+/// The window the island goes right under while `overlay`'s capture is open:
+/// the lowest of the capture's windows on top (`island::capture_floor`).
+fn capture_floor(overlay: isize) -> isize {
+    let pid = pid_of(overlay);
+    floor_in(&topmost_band(pid), overlay, pid)
+}
+
+fn floor_in(band: &[crate::island::TopWindow], overlay: isize, pid: u32) -> isize {
+    if pid == 0 {
+        return overlay;
+    }
+    let any = crate::island::capture_is_any_window(&exe_name_cached(pid));
+    crate::island::capture_floor(band, overlay, any)
+}
+
+fn pid_of(hwnd: isize) -> u32 {
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(HWND(hwnd as *mut _), Some(&mut pid)) };
+    pid
+}
+
+/// While `overlay`'s capture is open: the window the island must go right
+/// under, when it is above one of the capture's windows (a display's overlay
+/// that is not in front, a toolbar's overlay), or None when it is under all of
+/// them already. Asked by the cursor poll during a capture, so an island put
+/// in between by an event, or left there by a late one, never stays there.
+pub fn under_capture(overlay: isize) -> Option<isize> {
+    let island = island_hwnd()?.0 as isize;
+    let pid = pid_of(overlay);
+    let band = topmost_band(pid);
+    let floor = floor_in(&band, overlay, pid);
+    let at = |hwnd: isize| band.iter().position(|w| w.hwnd == hwnd);
+    match (at(island), at(floor)) {
+        (Some(i), Some(f)) if i < f => {
+            if UNDER_LOGGED.swap(floor, Ordering::Relaxed) != floor {
+                crate::log::line("screen capture: the island was above one of its windows, it goes under them all");
+            }
+            Some(floor)
+        }
+        _ => None,
+    }
+}
+
+/// The last window `under_capture` put the island under, written in the log once.
+static UNDER_LOGGED: AtomicIsize = AtomicIsize::new(0);
 
 /// The island's own window, from the app the foreground watch was given.
 fn island_hwnd() -> Option<HWND> {
