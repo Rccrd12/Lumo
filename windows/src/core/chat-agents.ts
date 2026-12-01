@@ -55,6 +55,13 @@ export const CLI_TOOL_STALL_S = 300;
  */
 const CLI_QUIET_WRITERS = new Set(["antigravity-cli"]);
 
+/**
+ * What a local model's agent does between two steps (local_chat.rs
+ * agent_doing): reads the prompt, reasons, writes a call. Its row says it
+ * now, but it is none of its steps.
+ */
+const PASSING = new Set(["prompt", "reasoning", "calling"]);
+
 /** The steps kept per agent, newest first, for its open row. */
 export const MAX_AGENT_STEPS = 5;
 /** The agents kept with a saved answer. */
@@ -213,7 +220,7 @@ export function applyAgent(store: AgentStore, ev: ChatAgentEvent, anchor: number
   entry.row = agent;
   // News of it is a word of its CLI's.
   entry.cliAt = Math.max(entry.cliAt ?? 0, c.cliAt ?? 0, agent.lastSignalAt || 0) || undefined;
-  if (agent.now && !sameActivity(entry.steps[0]?.now, agent.now)) {
+  if (agent.now && !PASSING.has(agent.now.kind) && !sameActivity(entry.steps[0]?.now, agent.now)) {
     entry.steps = [{ now: agent.now, at: agent.lastSignalAt || Date.now() }, ...entry.steps].slice(0, MAX_AGENT_STEPS);
   }
   c.lastSignalAt = Math.max(c.lastSignalAt, agent.lastSignalAt || 0);

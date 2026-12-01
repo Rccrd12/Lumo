@@ -638,7 +638,7 @@ async fn agent_turn(app: &AppHandle, chat_id: &str, l: &Launch<'_>, task: crate:
         before: None,
     };
     let names: Vec<String> = l.tools.iter().map(|(id, _, _)| id.clone()).collect();
-    let mut hooks = AgentHooks { app, chat_id, server: l.server.id, names, asking: l.asking, sandbox_high: l.sandbox_high, sink, pictures: Pictures::default(), sees: l.sees };
+    let mut hooks = AgentHooks { app, chat_id, server: l.server.id, names, asking: l.asking, sandbox_high: l.sandbox_high, sink, pictures: Pictures::default(), sees: l.sees, settled: 0 };
     let outcome = lumo_local::run(l.to, &mut body, &rules, &mut hooks).await.map_err(|f| failure(l.server, l.model, l.base, f))?;
     let answer = without_note(&outcome.answer());
     if answer.trim().is_empty() {
@@ -660,6 +660,9 @@ struct AgentHooks<'a> {
     pictures: Pictures,
     /// The model sees pictures, as far as its server says.
     sees: bool,
+    /// The most tokens a request of its took, as the server said at its end:
+    /// the row's count, which a live one (`filling`) only goes above.
+    settled: u64,
 }
 
 /// The screenshots a round's browser calls took (PNG, base64), kept for
@@ -693,6 +696,19 @@ fn no_pictures_note(tool: &str) -> &'static str {
 
 const NO_PICTURE_READ: &str = "(This model doesn't see pictures: the picture can't be shown to you. Don't guess what it shows: tell the user, or start a thread whose model sees pictures to look at it.)";
 
+/// What an agent's row says its model does between two steps: reads the
+/// prompt, reasons, writes a call. The island keeps these kinds out of its
+/// steps (src/core/chat-agents.ts PASSING). None for the rest (a retry…),
+/// which leaves the row as it was.
+fn agent_doing(doing: Doing) -> Option<Activity> {
+    match doing {
+        Doing::Prompt | Doing::Reading { .. } => Some(Activity::new("prompt", "")),
+        Doing::Thinking | Doing::Reasoning => Some(Activity::new("reasoning", "")),
+        Doing::Calling(name) => Some(Activity::new("calling", crate::claude_code::pretty_tool(&name))),
+        _ => None,
+    }
+}
+
 /// What the island says a tool is doing, for the tools every chat has.
 fn tool_activity(name: &str, input: &Value) -> Activity {
     if crate::web_search::NAMES.contains(&name) {
@@ -717,12 +733,23 @@ impl lumo_local::Hooks for AgentHooks<'_> {
         self.sink.chunk();
     }
 
-    fn doing(&mut self, _doing: Doing) {
-        self.sink.chunk();
+    fn doing(&mut self, doing: Doing) {
+        // Between its steps its row says what the model does, not the step
+        // before (a long reasoning showed a command long over).
+        match agent_doing(doing) {
+            Some(now) => self.sink.doing(now),
+            None => self.sink.chunk(),
+        }
     }
 
     fn used(&mut self, tokens: u64) {
-        self.sink.tokens(tokens);
+        self.settled = self.settled.max(tokens);
+        self.sink.settled(self.settled);
+    }
+
+    fn filling(&mut self, now: lumo_local::Filling) {
+        // Its tokens rise as the model reads and writes, not only at a request's end.
+        self.sink.filling(self.settled.max(now.used));
     }
 
     fn without_tools(&mut self) -> String {
