@@ -1793,19 +1793,6 @@ impl Subagents {
         }
     }
 
-    /// agy ended a turn (its `result`): none of its tasks on a timer runs any
-    /// more. Stopped when the user asked, else done.
-    fn tasks_over(&mut self) {
-        let rows: Vec<String> = self.scheduled.iter().map(|s| s.row.clone()).collect();
-        for row in rows {
-            if let Some(r) = self.agents.touch(&row).filter(|r| !r.state.is_final()) {
-                let state = if r.stopping { AgentState::Stopped } else { AgentState::Done };
-                r.end(state, None);
-                r.can_stop = false;
-            }
-        }
-    }
-
     /// The user asked to stop task row `id`: the stream-json message that
     /// asks agy to kill it, to write on its input. None for no task of ours.
     fn stop_task(&mut self, id: &str) -> Option<String> {
@@ -2720,10 +2707,6 @@ impl Run {
             .and_then(safe_session);
         match event {
             Some("result") => {
-                // agy ends a turn only once it has no task on a timer left
-                // (it held one 14 min, all its wakes silent, until it killed
-                // it): any it had is over, seen ending or not.
-                self.subagents.tasks_over();
                 // The result's conversation is the one to resume, whatever came before.
                 if let Some(id) = id {
                     self.conversation = Some(id.to_string());
@@ -6502,13 +6485,24 @@ claude-sonnet-5-5-medium       Claude Sonnet 5.5 (Medium)
     }
 
     #[test]
-    fn a_result_means_no_task_on_a_timer_runs_any_more() {
+    fn a_result_while_a_task_on_a_timer_runs_keeps_its_row_open() {
+        // agy 1.5's own lines: the turn's result comes right after the task
+        // starts, and the task runs on (its wakes wait for agy's next input).
+        let lines = [
+            r#"{"event":"step_update","step_update":{"conversation_id":"0d36","step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"schedule","tool_info":{"name":"schedule","parameters":{"CronExpression":"*/1 * * * *","Prompt":"Reply with only the word tick."}}}}"#,
+            r#"{"event":"step_update","step_update":{"conversation_id":"0d36","step_index":3,"state":"DONE","step_type":"agent_response","text_delta":"The recurring task is scheduled."}}"#,
+            r#"{"event":"result","result":{"conversation_id":"0d36","status":"SUCCESS","response":"The recurring task is scheduled.","num_turns":1}}"#,
+        ];
         let mut run = Run::default();
-        run.feed(SCHEDULE.as_bytes());
-        let row = run.subagents.scheduled[0].row.clone();
-        run.feed(br#"{"event":"result","result":{"status":"SUCCESS","response":"Stopped the checks.","conversation_id":"conv-1"}}"#);
-        assert_eq!(run.subagents.agents.get(&row).unwrap().state, AgentState::Done);
-        assert!(!run.subagents.waits_open());
+        for line in lines {
+            run.feed(line.as_bytes());
+        }
+        let s = &run.subagents.scheduled[0];
+        assert_eq!(s.task, "0d36/task-2");
+        let r = run.subagents.agents.get(&s.row).unwrap();
+        assert_eq!((r.state, r.schedule.as_deref()), (AgentState::Waiting, Some("*/1 * * * *")));
+        assert_eq!(r.title, "Reply with only the word tick.");
+        assert!(run.subagents.waits_open(), "agy stays, or its task dies with it");
     }
 
     #[test]
