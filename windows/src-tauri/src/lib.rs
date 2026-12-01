@@ -1714,6 +1714,7 @@ pub fn run() {
             orchestra::orchestra_answer,
             orchestra::orchestra_stop,
             orchestra::orchestra_update,
+            orchestra::orchestra_rename,
             orchestra::orchestra_set_pick,
             orchestra::orchestra_keep_answer,
             orchestra::orchestra_keep_context,

@@ -404,6 +404,8 @@ export interface Settings {
   orchestraCoordinator: OrchestraPick;
   /** The threads of the last project made: one provider, model and effort for all of them ("" = the chat's own). */
   orchestraThread: OrchestraPick;
+  /** The projects in the order dragged to in their list, by id; one not in it (new since) comes first. */
+  orchestraOrder: string[];
   /** What the chat's CLIs may do without asking (core/providers.ts PERMISSION_MODES). */
   chatPermissionMode: string;
   /** Antigravity CLI's own mode, apart from the others' (its Auto lets every command run); "" until picked (core/providers.ts storedPermissionMode). */
@@ -588,6 +590,7 @@ export const DEFAULT_SETTINGS: Settings = {
   orchestraMode: false,
   orchestraCoordinator: { provider: "", model: "", effort: "" },
   orchestraThread: { provider: "", model: "", effort: "" },
+  orchestraOrder: [],
   chatPermissionMode: "default",
   chatPermissionModeAgy: "",
   localSandbox: "high",

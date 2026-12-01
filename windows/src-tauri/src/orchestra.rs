@@ -2602,6 +2602,17 @@ pub fn orchestra_update(app: AppHandle, id: String, project: Project) -> Result<
     with(Some(&app), &id, |o| o.apply(project).map(|_| o.snapshot())).ok_or_else(not_found)?
 }
 
+/// A project renamed from the list's menu: its name only, when it last
+/// changed left as it was (the list says when it last worked).
+#[tauri::command]
+pub fn orchestra_rename(app: AppHandle, id: String, title: String) -> Result<(), String> {
+    let title = clip(title.trim(), TITLE_MAX);
+    if title.is_empty() {
+        return Err(crate::i18n::t("A project needs a name."));
+    }
+    with(Some(&app), &id, |o| o.title = title).ok_or_else(not_found)
+}
+
 /// One member's model and effort, picked in its chat.
 #[tauri::command]
 pub fn orchestra_set_pick(app: AppHandle, id: String, member: String, pick: Pick) -> Result<Value, String> {

@@ -13435,6 +13435,30 @@
    "id": "Hapus proyek",
    "it": "Elimina progetto"
   },
+  "Rename": {
+   "zh-Hans": "重命名",
+   "hi": "नाम बदलें",
+   "es": "Cambiar nombre",
+   "ar": "إعادة التسمية",
+   "fr": "Renommer",
+   "bn": "নাম বদলান",
+   "pt-BR": "Renomear",
+   "ru": "Переименовать",
+   "id": "Ganti nama",
+   "it": "Rinomina"
+  },
+  "Project actions": {
+   "zh-Hans": "项目操作",
+   "hi": "प्रोजेक्ट की कार्रवाइयाँ",
+   "es": "Acciones del proyecto",
+   "ar": "إجراءات المشروع",
+   "fr": "Actions du projet",
+   "bn": "প্রজেক্টের কাজ",
+   "pt-BR": "Ações do projeto",
+   "ru": "Действия с проектом",
+   "id": "Tindakan proyek",
+   "it": "Azioni del progetto"
+  },
   "Click again to delete it": {
    "zh-Hans": "再点一次即删除",
    "hi": "हटाने के लिए फिर क्लिक करें",

@@ -294,6 +294,125 @@
   white-space: nowrap;
 }
 
+/* A card's …, where its date was while the pointer is on it, and its menu. */
+.pj-panel {
+  position: relative;
+}
+
+.orc-page .pj-card {
+  position: relative;
+}
+
+.pj-side {
+  position: relative;
+}
+
+.pj-when {
+  transition: opacity 0.14s;
+}
+
+.orc-page .pj-card-more {
+  position: absolute;
+  top: -5px;
+  right: -6px;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  color: #c8cdd4;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.14s, background 0.12s;
+}
+
+.orc-page .pj-card-more:hover,
+.pj-card.menu-open .pj-card-more {
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+}
+
+.pj-card:hover .pj-card-more,
+.pj-card:focus-within .pj-card-more,
+.pj-card.menu-open .pj-card-more {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.pj-card:hover .pj-when,
+.pj-card:focus-within .pj-when,
+.pj-card.menu-open .pj-when {
+  opacity: 0;
+}
+
+.pj-panel.sorting .pj-card-more,
+.pj-panel.sorting .pj-when {
+  transition: none;
+}
+
+.pj-card-menu {
+  top: calc(100% - 8px);
+  right: 8px;
+  width: 210px;
+  padding: 5px;
+  animation: pj-menu-in 0.14s ease-out;
+}
+
+.pj-card-menu.up {
+  top: auto;
+  bottom: calc(100% - 8px);
+}
+
+@keyframes pj-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+}
+
+.orc-page .pj-rename {
+  width: 100%;
+  margin: -2px -6px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.07);
+  box-shadow: inset 0 0 0 1px rgba(96, 165, 250, 0.75);
+  font: 600 13px var(--font);
+  color: #f1f2f4;
+}
+
+/* Held down and dragged: the card over the others, which make room for it. */
+.pj-panel.sorting .pj-card {
+  transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1), background 0.12s;
+}
+
+.orc-page .pj-panel.sorting .pj-card.dragging {
+  z-index: 3;
+  background: #1d1e22;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  transition: background 0.12s, box-shadow 0.12s;
+}
+
+.orc-page .pj-panel .pj-card.dragging.landing {
+  transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.2s;
+}
+
+.orc-page .pj-panel .pj-card.still {
+  transition: none;
+}
+
+/* Deleted: it fades and the others close up. */
+.orc-page .pj-card.leaving {
+  height: 0 !important;
+  margin-top: -8px;
+  padding-top: 0;
+  padding-bottom: 0;
+  opacity: 0;
+  overflow: hidden;
+  transition: height 0.22s ease, margin 0.22s ease, padding 0.22s ease, opacity 0.16s ease;
+}
+
 .pj-none {
   padding: 18px 6px;
   font: 400 12px var(--font);

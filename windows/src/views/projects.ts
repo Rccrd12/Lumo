@@ -90,8 +90,41 @@ export function modelsLine(coordinator: OrchestraPick, thread: OrchestraPick): s
   return c && x ? `${c} → ${x}` : c || x;
 }
 
-/** The projects, newest first, under "Projects", the way back to the chat and New project. */
-export function buildProjectList(list: readonly OrchestraSummary[] | null, on: { open(id: string): void; create(): void; back(): void }): HTMLElement {
+/**
+ * The projects in the order the user dragged them to (`order`, by id); those
+ * not in it, new since, first, the newest on top.
+ */
+export function orderProjects<T extends { id: string; updated: number }>(list: readonly T[], order: readonly string[]): T[] {
+  const at = new Map(order.map((id, i) => [id, i]));
+  const fresh = list.filter((p) => !at.has(p.id)).sort((a, b) => b.updated - a.updated);
+  const placed = list.filter((p) => at.has(p.id)).sort((a, b) => at.get(a.id)! - at.get(b.id)!);
+  return [...fresh, ...placed];
+}
+
+/** What the list of projects does with what the user picks. */
+export interface ProjectListActions {
+  open(id: string): void;
+  create(): void;
+  back(): void;
+  /** The project's settings, in its place. */
+  settings(id: string): void;
+  /** Its new name: an error to show, or null. */
+  rename(id: string, title: string): Promise<string | null>;
+  remove(id: string): void;
+  /** The projects in the order the user dragged them to. */
+  reorder(ids: string[]): void;
+}
+
+/** Pixels the pointer moves, held down on a card, before the card follows it. */
+const DRAG_FROM = 5;
+
+/**
+ * The projects under "Projects", the way back to the chat and New project, in
+ * the order the user dragged them to (`orderProjects`). A card's … (or a right
+ * click) opens its menu: Open, Rename, Project settings, Delete project; held
+ * down and dragged, a card takes another place, the others making room.
+ */
+export function buildProjectList(list: readonly OrchestraSummary[] | null, on: ProjectListActions): HTMLElement {
   const fresh = h("button", { class: "pj-new" }, svg(ICONS.plus, 9), h("span", { text: t(S.newProject) }));
   fresh.addEventListener("click", () => on.create());
   // The way back to the chat, first in the row.
@@ -104,9 +137,180 @@ export function buildProjectList(list: readonly OrchestraSummary[] | null, on: {
     return page;
   }
   if (list.length === 0) page.append(h("div", { class: "pj-none", text: t(S.noProjects) }));
-  for (const p of [...list].sort((a, b) => b.updated - a.updated)) {
+  const cards: HTMLElement[] = [];
+  let menu: { card: HTMLElement; el: HTMLElement; armed: ReturnType<typeof setTimeout> | null } | null = null;
+  const closeMenu = () => {
+    if (!menu) return;
+    if (menu.armed) clearTimeout(menu.armed);
+    menu.card.classList.remove("menu-open");
+    menu.el.remove();
+    menu = null;
+  };
+  // A click anywhere else closes the menu.
+  page.addEventListener("pointerdown", (e) => {
+    if (menu && !menu.el.contains(e.target as Node) && !(e.target as Element).closest?.(".pj-card-more")) closeMenu();
+  });
+
+  /** The card's name turned into a field: Enter or a click away keeps it, Escape leaves it. */
+  const rename = (p: OrchestraSummary, card: HTMLElement) => {
+    const name = card.querySelector<HTMLElement>(".pj-name");
+    if (!name) return;
+    const field = h("input", { class: "pj-rename", value: p.title, maxlength: 80, "aria-label": t(S.rename) }) as HTMLInputElement;
+    let done = false;
+    const finish = async (keep: boolean) => {
+      if (done) return;
+      done = true;
+      const title = field.value.trim();
+      if (keep && title && title !== p.title) {
+        const err = await on.rename(p.id, title);
+        if (!err) {
+          p = { ...p, title };
+          name.textContent = title;
+        }
+      }
+      field.replaceWith(name);
+      card.classList.remove("renaming");
+    };
+    field.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.key === "Enter") void finish(true);
+      if (e.key === "Escape") void finish(false);
+    });
+    field.addEventListener("blur", () => void finish(true));
+    for (const type of ["click", "pointerdown"]) field.addEventListener(type, (e) => e.stopPropagation());
+    card.classList.add("renaming");
+    name.replaceWith(field);
+    field.focus();
+    field.select();
+  };
+
+  const openMenu = (p: OrchestraSummary, card: HTMLElement) => {
+    closeMenu();
+    const el = h("div", { class: "pj-pop pj-card-menu", role: "menu" });
+    el.addEventListener("click", (e) => e.stopPropagation());
+    el.addEventListener("pointerdown", (e) => e.stopPropagation());
+    const row = (icon: string, text: string, act: () => void, cls = "") => {
+      const b = h("button", { class: `orc-actions-row${cls}`, role: "menuitem" }, svg(icon, 11, { stroke: 1.8 }), h("span", { text }));
+      b.addEventListener("click", act);
+      return b;
+    };
+    const del = row(ICONS.trash, t(S.deleteProject), () => {
+      if (!menu) return;
+      if (menu.armed) {
+        closeMenu();
+        // The card leaves its place, the others close up.
+        card.style.height = `${card.offsetHeight}px`;
+        void card.offsetHeight;
+        card.classList.add("leaving");
+        setTimeout(() => on.remove(p.id), 240);
+        return;
+      }
+      del.classList.add("armed");
+      del.querySelector("span")!.textContent = t(S.deleteSure);
+      menu.armed = setTimeout(() => {
+        if (!menu) return;
+        menu.armed = null;
+        del.classList.remove("armed");
+        del.querySelector("span")!.textContent = t(S.deleteProject);
+      }, 4000);
+    }, " danger");
+    el.append(
+      row(ICONS.arrowUpRight, t(S.openProject), () => { closeMenu(); on.open(p.id); }),
+      row(ICONS.pencil, t(S.rename), () => { closeMenu(); rename(p, card); }),
+      row(GEAR_LINE, t(S.projectSettings), () => { closeMenu(); on.settings(p.id); }),
+      h("div", { class: "orc-actions-sep" }),
+      del,
+    );
+    card.classList.add("menu-open");
+    card.append(el);
+    // Under the card, or over it near the bottom of the list.
+    const room = page.getBoundingClientRect().bottom - card.getBoundingClientRect().bottom;
+    if (room < el.offsetHeight + 8) el.classList.add("up");
+    menu = { card, el, armed: null };
+    Sound.play("pop");
+  };
+
+  /** Held down and dragged: the card follows the pointer, the others make room, and it lands in its place. */
+  const drag = (card: HTMLElement, down: PointerEvent) => {
+    const startY = down.clientY;
+    const startScroll = page.scrollTop;
+    let moving = false;
+    let from = cards.indexOf(card);
+    let to = from;
+    // Where each card is, from the top of the list's content, as the drag starts.
+    let tops: number[] = [];
+    let step = 0;
+    const move = (e: PointerEvent) => {
+      let dy = e.clientY - startY + (page.scrollTop - startScroll);
+      if (!moving) {
+        if (Math.abs(dy) < DRAG_FROM || cards.length < 2) return;
+        moving = true;
+        closeMenu();
+        from = cards.indexOf(card);
+        tops = cards.map((c) => c.offsetTop);
+        step = card.offsetHeight + 8;
+        card.setPointerCapture(down.pointerId);
+        card.classList.add("dragging");
+        page.classList.add("sorting");
+      }
+      // Near an edge of the list, it scrolls.
+      const box = page.getBoundingClientRect();
+      if (e.clientY < box.top + 28) page.scrollTop -= 8;
+      else if (e.clientY > box.bottom - 28) page.scrollTop += 8;
+      // Never past the first card or the last.
+      const last = cards.length - 1;
+      dy = Math.max(tops[0] - tops[from], Math.min(dy, tops[last] + cards[last].offsetHeight - card.offsetHeight - tops[from]));
+      card.style.transform = `translateY(${dy}px) scale(1.015)`;
+      // Its middle among the others' middles: its place.
+      const mid = tops[from] + dy + card.offsetHeight / 2;
+      to = cards.filter((c, i) => i !== from && mid > tops[i] + c.offsetHeight / 2).length;
+      cards.forEach((c, i) => {
+        if (c === card) return;
+        const shift = from < to && i > from && i <= to ? -step : from > to && i >= to && i < from ? step : 0;
+        c.style.transform = shift ? `translateY(${shift}px)` : "";
+      });
+    };
+    const up = () => {
+      card.removeEventListener("pointermove", move);
+      card.removeEventListener("pointerup", up);
+      card.removeEventListener("pointercancel", up);
+      if (!moving) return;
+      // A click does not follow a drag.
+      card.addEventListener("click", (e) => e.stopImmediatePropagation(), { capture: true, once: true });
+      // It lands where it goes: the room the others made for it.
+      const land = to === from ? 0 : to > from ? tops[to] + cards[to].offsetHeight - card.offsetHeight - tops[from] : tops[to] - tops[from];
+      card.classList.add("landing");
+      card.style.transform = `translateY(${land}px)`;
+      const settle = () => {
+        page.classList.remove("sorting");
+        for (const c of cards) {
+          c.classList.add("still");
+          c.style.transform = "";
+        }
+        card.classList.remove("dragging", "landing");
+        if (to !== from) {
+          cards.splice(from, 1);
+          cards.splice(to, 0, card);
+          const after = cards[to + 1] ?? null;
+          page.insertBefore(card, after);
+          on.reorder(cards.map((c) => c.dataset.project ?? ""));
+          Sound.play("blip");
+        }
+        void page.offsetHeight;
+        for (const c of cards) c.classList.remove("still");
+      };
+      setTimeout(settle, 200);
+    };
+    card.addEventListener("pointermove", move);
+    card.addEventListener("pointerup", up);
+    card.addEventListener("pointercancel", up);
+  };
+
+  for (const p of orderProjects(list, State.settings.orchestraOrder ?? [])) {
     const state = stateOf(p);
-    const card = h("button", { class: "pj-card", "data-project": p.id },
+    const more = h("button", { class: "pj-card-more", title: t(S.projectActions), "aria-label": t(S.projectActions), "aria-haspopup": "menu" },
+      svg(ICONS.ellipsis, 13, { stroke: 1.8 }));
+    const card = h("div", { class: "pj-card", role: "button", tabindex: 0, "data-project": p.id },
       projectMark(p.icon, p.color),
       h("span", { class: "pj-main" },
         h("span", { class: "pj-name", text: p.title || t(S.untitled) }),
@@ -114,8 +318,32 @@ export function buildProjectList(list: readonly OrchestraSummary[] | null, on: {
         h("span", { class: "pj-meta" },
           h("span", { class: "pj-state", style: `color:${state.color};background:${state.color}1f` }, h("i", { class: "pj-dot", style: `background:${state.color}` }), h("span", { text: state.text })),
           h("span", { class: "pj-models", text: modelsLine(p.coordinator, p.thread) }))),
-      h("span", { class: "pj-side", text: sentAgo(p.updated) }));
-    card.addEventListener("click", () => on.open(p.id));
+      h("span", { class: "pj-side" }, h("span", { class: "pj-when", text: sentAgo(p.updated) }), more));
+    more.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (menu?.card === card) closeMenu();
+      else openMenu(p, card);
+    });
+    more.addEventListener("pointerdown", (e) => e.stopPropagation());
+    card.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      openMenu(p, card);
+    });
+    card.addEventListener("click", () => {
+      if (card.classList.contains("renaming")) return;
+      on.open(p.id);
+    });
+    card.addEventListener("keydown", (e) => {
+      if (e.target === card && (e.key === "Enter" || e.key === " ")) {
+        e.preventDefault();
+        on.open(p.id);
+      }
+    });
+    card.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || card.classList.contains("renaming")) return;
+      drag(card, e);
+    });
+    cards.push(card);
     page.append(card);
   }
   return page;

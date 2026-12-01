@@ -112,3 +112,14 @@ test("the project form offers agy's Orchestrator as one row for the coordinator,
   // No Orchestrator row from agy: none.
   assert.ok(!withOrchestrator(models.slice(2), "").some((m) => m.id.startsWith("orchestrator:")));
 });
+
+test("the projects keep the order the user dragged them to, new ones on top, and name their models as the menus do", async () => {
+  const { orderProjects, modelsLine } = await import("../src/views/projects.ts");
+  const p = (id, updated) => ({ id, updated });
+  const list = [p("a", 1), p("b", 5), p("c", 3), p("new", 9), p("newer", 10)];
+  assert.deepEqual(orderProjects(list, ["c", "a", "b", "gone"]).map((x) => x.id), ["newer", "new", "c", "a", "b"]);
+  assert.deepEqual(orderProjects(list, []).map((x) => x.id), ["newer", "new", "b", "c", "a"]);
+  const pick = (provider, model) => ({ provider, model, effort: "" });
+  assert.equal(modelsLine(pick("antigravity-cli", "orchestrator:gemini-4-neon-medium:gemini-4-hydrogen-high"), pick("claude-code", "claude-haiku-5-5")), "Orchestrator (Neon → Hydrogen) → Haiku 5.5");
+  assert.equal(modelsLine(pick("claude-code", "claude-opus-5-5"), pick("lmstudio", "google/gemma-4-26b")), "Opus 5.5 → gemma-4-26b");
+});
