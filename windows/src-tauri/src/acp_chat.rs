@@ -908,8 +908,11 @@ impl Run {
                 }
                 self.text(content["text"].as_str().unwrap_or(""))
             }
+            // Thinking, before any text or back to it after some (agy between
+            // two sentences): said, so the dots come back under the words
+            // and the island shows the last of them whole.
             "agent_thought_chunk" => {
-                if self.pending.is_empty() && self.visible().is_empty() {
+                if self.pending.is_empty() {
                     self.set_activity(Activity::thinking());
                 }
                 false
@@ -2103,6 +2106,29 @@ mod tests {
         // A picture or anything but text is not the answer.
         assert!(!feed(&mut run, json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "image", "data": "x" } })));
         assert!(!feed(&mut run, json!({ "sessionUpdate": "available_commands_update", "availableCommands": [] })));
+    }
+
+    #[test]
+    fn thinking_after_some_words_is_said_each_time() {
+        // agy (Gemini 4 Hydrogen): "Shard 057, Shard 058 e Shard 059." then it
+        // thought, and the island kept the last words covered with no dots.
+        let mut run = Run::default();
+        let thought = json!({ "sessionUpdate": "agent_thought_chunk", "content": { "type": "text", "text": "hmm" } });
+        feed(&mut run, thought.clone());
+        assert_eq!(run.take_activity(), Some(Activity::thinking()));
+        assert!(feed(&mut run, json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Shard 057, Shard 058 e Shard 059." } })));
+        feed(&mut run, thought.clone());
+        assert_eq!(run.take_activity(), Some(Activity::thinking()), "back to thinking after the words");
+        feed(&mut run, thought.clone());
+        assert_eq!(run.take_activity(), None, "said once");
+        assert!(feed(&mut run, json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": " Fatto." } })));
+        feed(&mut run, thought.clone());
+        assert_eq!(run.take_activity(), Some(Activity::thinking()), "and again after the next words");
+        // A tool still running says what it does: the thoughts don't cover it.
+        feed(&mut run, json!({ "sessionUpdate": "tool_call", "toolCallId": "c1", "title": "List files", "kind": "search", "status": "in_progress" }));
+        assert_eq!(run.take_activity(), Some(Activity::new("search", "")));
+        feed(&mut run, thought);
+        assert_eq!(run.take_activity(), None);
     }
 
     #[test]

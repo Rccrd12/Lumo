@@ -21,6 +21,8 @@
 // last word may still grow. When the answer pauses (Claude Code went back to
 // its tools after some text), its end is whole for now and is a cut too
 // (pause), so the last word shows while the tools run, not only at the end.
+// The same once no text came for QUIET seconds, whatever the answer does
+// meanwhile (it thinks, it waits on an agent) and whether or not it said so.
 
 import { blankFences, closingDollar, scan } from "./scan";
 
@@ -38,6 +40,9 @@ const EDGE_LAG = 0.35;
 /** How many letters a formula counts for, as the edge sweeps across it. */
 const DISPLAY_WEIGHT = 34;
 const INLINE_WEIGHT = 8;
+
+/** No new text for this long (ms): the answer paused, its last word shows (Ink.pause). */
+export const QUIET = 1200;
 
 const MARKER = /^\s*(?:[-*+]|\d+[.)]|#{1,6}|>+)$/;
 
@@ -311,6 +316,8 @@ export class Ink {
   private last = 0;
   /** The edge starts after what is drawn next (skip). */
   private skipping = false;
+  /** Pauses the answer once no text came for QUIET. */
+  private quiet: ReturnType<typeof setTimeout> | undefined;
 
   private draw: Draw;
 
@@ -326,6 +333,8 @@ export class Ink {
     this.pauses = this.pauses.filter((p) => p <= text.length);
     this.cuts = withPauses(cutPoints(text, complete), this.pauses, text.length);
     if (this.paced > text.length) this.paced = text.length;
+    clearTimeout(this.quiet);
+    if (!complete) this.quiet = setTimeout(() => this.pause(), QUIET);
     this.wake();
   }
 
@@ -371,6 +380,7 @@ export class Ink {
 
   /** Stops where it is (the chat left the screen). */
   stop() {
+    clearTimeout(this.quiet);
     if (this.frame) cancelAnimationFrame(this.frame);
     this.frame = 0;
     this.into = null;
