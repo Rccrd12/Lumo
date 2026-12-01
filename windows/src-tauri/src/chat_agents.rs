@@ -303,6 +303,7 @@ const MAX_TALK: usize = 1500;
 
 /// `text` for the "Talking to …" box: its lines kept, cut short.
 pub fn talk_text(text: &str) -> String {
+    let text = unquoted(text);
     let text = text.trim();
     if text.chars().count() <= MAX_TALK {
         return text.to_string();
@@ -405,13 +406,38 @@ impl AgentRow {
     }
 }
 
+/// `text` itself when an agent wrote it as a JSON string, quotes, `\n` and
+/// doubled backslashes and all (`"Done:\n1. C:\\a.rs"`): some models pass a
+/// message's text to a tool already encoded, and the CLI encodes it once more.
+/// A JSON string cut before its closing quote is read too, when it carries an
+/// escape. Any other text is kept as it is.
+pub fn unquoted(text: &str) -> std::borrow::Cow<'_, str> {
+    let t = text.trim();
+    if t.len() < 2 || !t.starts_with('"') {
+        return text.into();
+    }
+    if let Ok(Value::String(s)) = serde_json::from_str::<Value>(t) {
+        return s.into();
+    }
+    // Cut short (an ellipsis, or nothing): close it and read it again.
+    let cut = t.trim_end_matches('…');
+    if cut.contains('\\') {
+        // A cut that ends inside an escape (`…C:\`) drops it.
+        let open = if (cut.len() - cut.trim_end_matches('\\').len()) % 2 == 1 { &cut[..cut.len() - 1] } else { cut };
+        if let Ok(Value::String(s)) = serde_json::from_str::<Value>(&format!("{open}\"")) {
+            return if cut.len() < t.len() { format!("{s}…").into() } else { s.into() };
+        }
+    }
+    text.into()
+}
+
 /// The longest a summary goes to the island: an agent's last message can be
 /// pages long, and the card shows a line or two of it.
 const MAX_SUMMARY: usize = 240;
 
 /// `text` as an agent's summary: on one line, cut short.
 pub fn summary_of(text: &str) -> String {
-    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let line = unquoted(text).split_whitespace().collect::<Vec<_>>().join(" ");
     if line.chars().count() <= MAX_SUMMARY {
         return line;
     }
@@ -877,6 +903,25 @@ mod tests {
         assert_eq!(v["background"], true);
         assert!(v.get("startedAt").is_some() && v.get("lastSignalAt").is_some());
         assert!(v.get("waitingFor").is_none() && v.get("endedAt").is_none());
+    }
+
+    #[test]
+    fn an_answer_written_as_a_json_string_reads_as_its_text() {
+        // Whole: quotes, \n and doubled backslashes gone.
+        let raw = r#""Ecco i file in `C:\\Users\\me\\src`:\n1. `a.rs` — chat.\n2. `b.rs` — hook.""#;
+        assert_eq!(unquoted(raw), "Ecco i file in `C:\\Users\\me\\src`:\n1. `a.rs` — chat.\n2. `b.rs` — hook.");
+        assert_eq!(talk_text(&format!("  {raw}\n")), "Ecco i file in `C:\\Users\\me\\src`:\n1. `a.rs` — chat.\n2. `b.rs` — hook.");
+        assert_eq!(summary_of(raw), "Ecco i file in `C:\\Users\\me\\src`: 1. `a.rs` — chat. 2. `b.rs` — hook.");
+        // Cut before its closing quote, even inside an escape.
+        assert_eq!(unquoted(r#""Done:\n1. C:\\a.rs…"#), "Done:\n1. C:\\a.rs…");
+        assert_eq!(unquoted(r#""Done:\n1. C:\"#), "Done:\n1. C:");
+        // Anything else stays as it is.
+        for text in ["Done.", r#""Quoted" he said."#, r#""Hello"#, r#"Path C:\\a and "x""#, "\"", ""] {
+            assert_eq!(unquoted(text), text);
+        }
+        let mut talk = AgentTalk::new("c", "Cosa stai facendo?");
+        talk.answer(r#""Line 1\nLine 2""#);
+        assert_eq!(talk.reply.as_deref(), Some("Line 1\nLine 2"));
     }
 
     #[test]
