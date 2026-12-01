@@ -894,6 +894,52 @@
   color: #f1f2f4;
 }
 
+/* Antigravity CLI's Orchestrator: the Planner and the Executor, each its
+   ‹ model › and the segment of its own effort under it. */
+.pj-orch-l {
+  align-items: center;
+}
+
+.pj-seg + .pj-orch-l {
+  margin-top: 10px;
+}
+
+.pj-orch-pick {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.pj-effort-l .pj-orch-pick b {
+  min-width: 70px;
+  margin-left: 0;
+  text-align: center;
+}
+
+.orc-page .pj-orch-step,
+.orc-model-pop .pj-orch-step {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: 11px;
+  line-height: 1;
+  text-align: center;
+  color: #c8cdd4;
+}
+
+.orc-page .pj-orch-step:hover:not(:disabled),
+.orc-model-pop .pj-orch-step:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.orc-page .pj-orch-step:disabled,
+.orc-model-pop .pj-orch-step:disabled {
+  opacity: 0.35;
+}
+
 /* ── A project open: the gear beside Stop all, the rail's menu ─────────────── */
 
 .pj-gear {

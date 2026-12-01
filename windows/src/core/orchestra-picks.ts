@@ -1,15 +1,15 @@
 // Who plays a project's two roles: any provider for the threads, the CLIs too
 // (they get the orchestra's tools from lumo-hook); for the coordinator an API
 // provider, a local model or Claude Code, the one CLI whose own tools Lumo can
-// take away (orchestra.rs claude_code_args), or Antigravity CLI leading a
-// project of its own (agyLed). Settings.orchestraCoordinator and
+// take away (orchestra.rs claude_code_args), or Antigravity CLI (whose own
+// tools a hook of its folder takes away; over ACP, leading a project of its
+// own: agyLed). Settings.orchestraCoordinator and
 // orchestraThread keep the last project's, for the next one. Pure helpers for
 // the project's form (views/projects.ts) and the project view (views/orchestra.ts).
 
 import { isCliProvider, modelFor, providerDef, visibleProviders, type ProviderDef } from "./providers";
 import { prettyModel } from "./model-names";
 import { agyHeadless } from "./terms";
-import { isOrchestratorRow, parseOrchestrator } from "./orchestrator";
 import type { OrchestraPick, Settings } from "./state";
 
 export type OrchestraRole = "coordinator" | "thread";
@@ -35,12 +35,11 @@ export function orchestraAllowed(id: string, role: OrchestraRole = "coordinator"
 /**
  * A project led by Antigravity CLI (orchestra.rs agy_led): one agy session the
  * user writes to; its threads are the plans it hands to its own executor,
- * followed and never written to. Any agy coordinator over ACP; headless, only
- * its Orchestrator (another of its models coordinates as Claude Code does).
+ * followed and never written to. Over ACP only: headless, agy coordinates as
+ * Claude Code does, its Orchestrator as any other of its models.
  */
 export function agyLed(coordinator: OrchestraPick | undefined): boolean {
-  if (coordinator?.provider !== "antigravity-cli") return false;
-  return !agyHeadless() || parseOrchestrator(coordinator.model) != null || isOrchestratorRow(coordinator.model);
+  return coordinator?.provider === "antigravity-cli" && !agyHeadless();
 }
 
 /** The providers the form offers for `role`: those set up that may take it. */

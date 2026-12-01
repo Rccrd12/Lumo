@@ -990,11 +990,10 @@ impl Orchestra {
     /// Led by Antigravity CLI (agy_project.rs): its coordinator is an agy
     /// session that answers only the user, and its threads are the plans agy
     /// hands to its own executor, followed in its transcript, never written to.
-    /// Over ACP any agy coordinator leads; headless only agy's Orchestrator
-    /// does, another of its models coordinating as Claude Code does.
+    /// Over ACP only: headless, agy coordinates as Claude Code does, its
+    /// Orchestrator as any other of its models.
     pub fn agy_led(&self) -> bool {
-        let pick = &self.coordinator.pick;
-        pick.provider == crate::antigravity_cli::PROVIDER && (!crate::antigravity_cli::headless() || crate::antigravity_cli::is_orchestrator_pick(&pick.model))
+        self.coordinator.pick.provider == crate::antigravity_cli::PROVIDER && !crate::antigravity_cli::headless()
     }
 
     /// A led project's threads as agy's transcript says (`agy_project::plans`):
@@ -2881,12 +2880,11 @@ mod tests {
         use crate::agy_project::{End, Plan};
         let agy = Pick { provider: crate::antigravity_cli::PROVIDER.into(), model: "gemini-pro-orchestrator-neon".into(), effort: String::new() };
         let mut o = Orchestra::new("o1", agy, Pick::default());
-        // agy's Orchestrator leads its project, headless or not; another of agy's models
-        // leads only over ACP, and headless coordinates as Claude Code does.
-        assert!(o.agy_led());
+        // agy leads only over ACP: headless, its Orchestrator as any of its models coordinates as Claude Code does.
+        assert_eq!(o.agy_led(), !crate::antigravity_cli::headless());
         let hydrogen = Pick { provider: crate::antigravity_cli::PROVIDER.into(), model: "gemini-4-hydrogen-medium".into(), effort: String::new() };
         assert_eq!(Orchestra::new("o2", hydrogen, Pick::default()).agy_led(), !crate::antigravity_cli::headless());
-        assert_eq!(o.snapshot()["led"], crate::antigravity_cli::PROVIDER);
+        assert_eq!(o.snapshot()["led"], if o.agy_led() { crate::antigravity_cli::PROVIDER } else { "" });
         let mut plan = Plan {
             plan: "1. Read the leases.".into(),
             model: "gemini-4-hydrogen-medium".into(),

@@ -14,8 +14,8 @@ import { GOAL_MAX, Orchestra, type OrchestraMemoryNote, type OrchestraSummary, t
 import { ORCHESTRA_ACCENT, agyLed, orchestraProviders, shortModel, type OrchestraRole } from "../core/orchestra-picks";
 import { apiCaps, effortsFor, isCliProvider, providerDef } from "../core/providers";
 import { cliModelName } from "../core/model-names";
-import { defaultOrchestrator, isOrchestratorRow, offersOrchestrator, orchestratorListed, orchestratorModel, orchestratorName, parseOrchestrator } from "../core/orchestrator";
-import { groupByEffort } from "../core/effort-groups";
+import { defaultOrchestrator, isOrchestratorRow, offersOrchestrator, orchestratorListed, orchestratorModel, orchestratorName, orchestratorRoles, parseOrchestrator, roleName, stepRole, withRoleLevel, type Orchestration } from "../core/orchestrator";
+import { groupByEffort, groupOf, levelOf, variantFor, type ModelGroup } from "../core/effort-groups";
 import { agyHeadless } from "../core/terms";
 import { Sound } from "../core/sound";
 import { State, type OrchestraPick } from "../core/state";
@@ -78,8 +78,15 @@ export function stateOf(p: OrchestraSummary): { text: string; color: string } {
 
 /** Who plays the two roles, short: "Opus 5.5 → gemma-4-26b". */
 export function modelsLine(coordinator: OrchestraPick, thread: OrchestraPick): string {
-  const c = shortModel(coordinator.provider, coordinator.model);
-  const x = shortModel(thread.provider, thread.model);
+  // As the menus name them (a CLI's models), not by their ids; agy's Orchestrator
+  // with its two models in brackets, apart from the arrow between the roles.
+  const name = (p: OrchestraPick) => {
+    if (!p.model) return "";
+    const o = parseOrchestrator(p.model);
+    return o ? `Orchestrator (${roleName(o.planner)} → ${roleName(o.executor)})` : modelName(p.provider, p.model);
+  };
+  const c = name(coordinator);
+  const x = name(thread);
   return c && x ? `${c} → ${x}` : c || x;
 }
 
@@ -145,6 +152,13 @@ function reposOf(): Promise<RepoName[]> {
   return reposListed;
 }
 
+const AGY = "antigravity-cli";
+
+/** agy's models grouped by effort (core/effort-groups.ts), its Orchestrator row left out. */
+function agyGroups(models: readonly ModelInfo[]): ModelGroup[] {
+  return groupByEffort(models.map((m) => m.id).filter((id) => !parseOrchestrator(id)));
+}
+
 /** The models each provider lists, asked once while the island is open. */
 const listed = new Map<string, Promise<ModelInfo[]>>();
 /** The efforts each model takes, by "provider|model". */
@@ -162,8 +176,7 @@ function modelsOf(provider: string): Promise<ModelInfo[]> {
       // Antigravity CLI over ACP leads its project with its Orchestrator alone: its
       // threads are the plans the planner hands its executor, which no other model has.
       if (provider === "antigravity-cli" && !agyHeadless()) return agyProjectModels(models, State.settings.chatModels?.[provider] ?? "");
-      // Headless, its Orchestrator (a project of its own) is one row among its models,
-      // which coordinate as any other (buildModelMenu keeps it to the coordinator).
+      // Headless, its Orchestrator is one row among its models, a model as any other.
       if (provider === "antigravity-cli") return withOrchestrator(models, State.settings.chatModels?.[provider] ?? "");
       return models.filter((m) => !isOrchestratorRow(m.id));
     })();
@@ -719,19 +732,32 @@ export function buildModelMenu(o: {
       if (models == null) rows.push(h("div", { class: "pj-opt-note", text: t(STRINGS.loading) }));
       else if (typeof models === "string") rows.push(h("div", { class: "pj-opt-note", text: models }));
       else {
+        // Antigravity CLI: a model's variants by effort on one row, the effort under the
+        // list picks the variant (as in the chat's picker); its Orchestrator one row too.
+        const groups = p.id === AGY ? agyGroups(models) : null;
+        const placed = new Set<ModelGroup>();
         for (const m of models) {
-          // agy's Orchestrator leads a project of its own: never a thread.
-          if (role === "thread" && parseOrchestrator(m.id)) continue;
-          const label = modelName(p.id, m.id, m.label);
+          const now = o.get();
+          const mine = now.provider === p.id;
+          const g = groups && !parseOrchestrator(m.id) ? groupOf(groups, m.id) : undefined;
+          if (g && placed.has(g)) continue;
+          if (g) placed.add(g);
+          const grouped = g != null && g.levels.length > 0;
+          const label = grouped ? cliModelName(p.id, g.name) : modelName(p.id, m.id, m.label);
           if (words && !`${label} ${m.id} ${t(p.name)}`.toLowerCase().includes(words)) continue;
-          const on = o.get().provider === p.id && o.get().model === m.id;
+          const on = mine && (grouped ? [...g.ids.values()].includes(now.model) : parseOrchestrator(m.id) ? parseOrchestrator(now.model) != null : now.model === m.id);
           const b = h("button", { class: on ? "pj-opt on" : "pj-opt", title: m.id, "data-model": m.id },
             h("i", { class: "pj-pdot", style: `background:${p.accent}` }),
             h("span", { class: "pj-opt-name", text: label }),
             on ? svg(ICONS.check, 10, { stroke: 2.4 }) : null);
           b.addEventListener("click", () => {
-            const now = o.get();
-            o.set({ provider: p.id, model: m.id, effort: now.provider === p.id && now.model === m.id ? now.effort : "" });
+            const at = o.get();
+            const same = at.provider === p.id;
+            // A group: its variant at the level in use; the Orchestrator: the one in use, if it is.
+            const model = grouped && groups ? ([...g.ids.values()].includes(at.model) && same ? at.model : variantFor(g, same ? levelOf(groups, at.model) : ""))
+              : parseOrchestrator(m.id) && same && parseOrchestrator(at.model) ? at.model
+              : m.id;
+            o.set({ provider: p.id, model, effort: p.id === AGY ? "" : same && at.model === model ? at.effort : "" });
             Sound.play("blip");
             drawList();
             void drawEffort();
@@ -748,8 +774,83 @@ export function buildModelMenu(o: {
   };
   let drawn = 0;
   let shown = false;
+  /** The effort segment of `levels`, `current` on; a click on one gives `set` it. */
+  const seg = (levels: string[], current: string, set: (e: string) => void): HTMLElement => {
+    const row = h("div", { class: "pj-seg" });
+    for (const e of levels) {
+      const b = h("button", { class: current === e ? "on" : "", "data-effort": e, text: effortLabel(e) });
+      b.addEventListener("click", () => {
+        set(e);
+        Sound.play("pop");
+        void drawEffort();
+      });
+      row.append(b);
+    }
+    return row;
+  };
+  /**
+   * Antigravity CLI: the effort of the model picked is one of its variants;
+   * with its Orchestrator, a Planner and an Executor, each with ‹ › through
+   * the models agy lets take that role and its own effort. False when the
+   * pick is not agy's.
+   */
+  const drawAgyEffort = (): boolean => {
+    const pick = o.get();
+    const models = got.get(AGY);
+    if (pick.provider !== AGY || !Array.isArray(models)) return false;
+    const groups = agyGroups(models);
+    clear(effort);
+    const orch = parseOrchestrator(pick.model);
+    if (orch) {
+      const roles = orchestratorRoles(groups);
+      const save = (next: Orchestration) => o.set({ ...o.get(), model: orchestratorModel(next), effort: "" });
+      for (const [role, label, count] of [["planner", STRINGS.planner, roles.planners.length], ["executor", STRINGS.executor, roles.executors.length]] as const) {
+        const arrow = (step: number, text: string, hint: string) => {
+          const b = h("button", { class: "pj-orch-step", title: t(hint), "aria-label": t(hint), text, disabled: count < 2 });
+          b.addEventListener("click", () => {
+            const now = parseOrchestrator(o.get().model) ?? orch;
+            save(stepRole(groups, now, role, step));
+            Sound.play("blip");
+            drawList();
+            void drawEffort();
+          });
+          return b;
+        };
+        const g = groupOf(groups, orch[role]);
+        effort.append(
+          h("div", { class: "pj-effort-l pj-orch-l" },
+            h("span", { text: t(label) }),
+            h("span", { class: "pj-orch-pick" }, arrow(-1, "‹", STRINGS.previousModel), h("b", { text: roleName(orch[role]), title: orch[role] }), arrow(1, "›", STRINGS.nextModel))),
+        );
+        if (g && g.levels.length > 1) {
+          effort.append(seg(g.levels, levelOf(groups, orch[role]), (e) => {
+            const now = parseOrchestrator(o.get().model) ?? orch;
+            save(withRoleLevel(groups, now, role, e));
+          }));
+        }
+      }
+      effort.hidden = false;
+      o.placed();
+      return true;
+    }
+    const g = groupOf(groups, pick.model);
+    effort.hidden = !g || g.levels.length === 0;
+    if (g && !effort.hidden) {
+      const level = levelOf(groups, pick.model);
+      effort.append(
+        h("div", { class: "pj-effort-l" }, h("span", { text: t(S.effort) }), h("b", { text: effortLabel(level) })),
+        seg(g.levels, level, (e) => {
+          if (g.ids.has(e)) o.set({ ...o.get(), model: g.ids.get(e)!, effort: "" });
+          drawList();
+        }),
+      );
+      o.placed();
+    }
+    return true;
+  };
   const drawEffort = async () => {
     const ticket = ++drawn;
+    if (drawAgyEffort()) return;
     const pick = o.get();
     const levels = await levelsOf(pick);
     if (ticket !== drawn) return;
@@ -782,6 +883,8 @@ export function buildModelMenu(o: {
       // Still open: the provider's models join the list, the model picked in sight.
       if (!o.open(menu)) return;
       drawList();
+      // agy's efforts are its models' variants: known once its list is.
+      if (p.id === AGY && o.get().provider === AGY) void drawEffort();
       if (!shown) {
         const on = list.querySelector<HTMLElement>(".pj-opt.on");
         if (on) {

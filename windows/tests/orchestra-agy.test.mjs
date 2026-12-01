@@ -57,14 +57,14 @@ beforeEach(() => {
 const $ = (cls) => view.el.querySelector(cls);
 const item = (id) => view.el.find(".orc-item").find((e) => e.dataset?.member === id || e.getAttribute("data-member") === id);
 
-test("agy is a thread only while Lumo may run it on its own; then its Orchestrator leads a project of its own, its other models coordinate as any", () => {
+test("agy is a thread only while Lumo may run it on its own; then it coordinates as any, its Orchestrator a model as the others", () => {
   assert.ok(!orchestraAllowed("antigravity-cli", "thread"));
   assert.ok(orchestraAllowed("antigravity-cli", "coordinator"));
   assert.ok(agyLed(AGY) && !agyLed({ provider: "claude-code", model: "", effort: "" }));
   setAgyHeadless(true);
   assert.ok(orchestraAllowed("antigravity-cli", "thread") && orchestraAllowed("antigravity-cli", "coordinator"));
-  assert.ok(agyLed({ provider: "antigravity-cli", model: "orchestrator:gemini-4-neon-high:gemini-4-hydrogen-high", effort: "" }));
-  assert.ok(agyLed({ provider: "antigravity-cli", model: "gemini-pro-orchestrator-neon", effort: "" }));
+  assert.ok(!agyLed({ provider: "antigravity-cli", model: "orchestrator:gemini-4-neon-high:gemini-4-hydrogen-high", effort: "" }));
+  assert.ok(!agyLed({ provider: "antigravity-cli", model: "gemini-pro-orchestrator-neon", effort: "" }));
   assert.ok(!agyLed({ provider: "antigravity-cli", model: "gemini-4-hydrogen-medium", effort: "" }));
   assert.ok(!orchestraAllowed("codex", "coordinator") && orchestraAllowed("claude-code", "coordinator"));
   setAgyHeadless(false);
