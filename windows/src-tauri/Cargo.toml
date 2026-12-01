@@ -87,6 +87,10 @@ windows = { version = "0.62", features = [
   "Win32_Storage_Xps",
   # "Tell the AI what's open" (desk.rs): where the Recent folder's shortcuts point.
   "Win32_Storage_FileSystem",
+  # Chat backups (backup.rs): their folder compressed by NTFS, the chats'
+  # folders watched (ReadDirectoryChangesW).
+  "Win32_System_IO",
+  "Win32_System_Ioctl",
   # "Open terminal": the relay's process tree leads to the session's window.
   "Win32_System_Com",
   "Win32_System_Com_StructuredStorage",

@@ -23,6 +23,7 @@ mod agy_status_line;
 mod antigravity_cli;
 mod antigravity_plan;
 mod autostart;
+mod backup;
 mod browser;
 mod calendar;
 mod chat;
@@ -923,8 +924,10 @@ async fn chat_models(app: AppHandle, shared: State<'_, Shared>, provider: String
     }
     // Lumo's own Maya: its one model, named without starting it. A look at the
     // picker (a chat restored when Lumo opens) started an engine that holds
-    // ~23 GB of RAM and the card's memory; the first message starts it (chat.rs).
-    if provider == "maya" && settings.maya_auto_start && !settings.maya_url.trim().is_empty() {
+    // ~23 GB of RAM and the card's memory; the first message starts it (chat.rs),
+    // or Start Maya under its model (maya_start). Off with "Start and stop it by itself"
+    // off too: the model is there, and Start Maya under it.
+    if provider == "maya" && !settings.maya_url.trim().is_empty() {
         return Ok(vec![ModelInfo { id: maya::MODEL.into(), label: maya::MODEL.into(), ..Default::default() }]);
     }
     chat::models(&settings, &provider).await
@@ -1881,6 +1884,11 @@ pub fn run() {
             workspace::workspace_diff,
             workspace::workspace_put_back,
             workspace::workspace_delete,
+            backup::backup_chat,
+            backup::backup_list,
+            backup::backup_restore,
+            backup::backup_reveal,
+            backup::backup_move,
             chat_files::chat_file_reveal,
             chat_files::chat_file_preview,
             chat_files::chat_files_present,
@@ -1956,6 +1964,8 @@ pub fn run() {
             integrations::start(handle.clone());
             listen::start(handle.clone());
             reminders::start(handle.clone());
+            // Each chat's files copied as they come or change (backup.rs).
+            backup::start();
             shortcuts::apply(&handle, &loaded.shortcuts);
             Ok(())
         })

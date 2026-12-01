@@ -439,10 +439,20 @@ export interface Settings {
   chatAutoCompact: boolean;
   /** A local model's answer shows the tokens it made and how many a second, on a line under it (settings.rs). */
   chatTokenSpeed: boolean;
+  /** The rounds of tools one answer of a local model may take: 25, 50, 100, 200 or 500 (local_chat.rs tool_rounds). */
+  localToolRounds: number;
   /** Once its first answer is in, the chat's own provider names the chat (chat_title.rs). Off: the start of the first question. */
   chatAiTitles: boolean;
   /** The model that names the chats: "light", the provider's lightest, or "chat", the chat's own. */
   chatTitleModel: "light" | "chat";
+  /** Settings → Chat → Chat files: each chat, its conversation and its files, saved as it goes (backup.rs). On by default. */
+  chatBackup: boolean;
+  /** Where the backups go; empty, `backup` in Lumo's own folder. */
+  chatBackupDir: string;
+  /** Days a deleted chat's backup is kept before it goes to the Recycle Bin: 7, 30 or 90, or 0 for always. */
+  chatBackupKeepDays: number;
+  /** A deleted chat's folder goes to the Recycle Bin rather than being deleted for good (files.rs). On by default. */
+  chatTrashFolders: boolean;
   /**
    * Whether an image line in the chat's answers is downloaded and shown at once
    * (views/rich/image.ts, web_image.rs). Off: the card shows only its site and a
@@ -604,8 +614,13 @@ export const DEFAULT_SETTINGS: Settings = {
   localTerminalTimeout: 120,
   chatAutoCompact: true,
   chatTokenSpeed: true,
+  localToolRounds: 100,
   chatAiTitles: true,
   chatTitleModel: "light",
+  chatBackup: true,
+  chatBackupDir: "",
+  chatBackupKeepDays: 30,
+  chatTrashFolders: true,
   webImages: false,
   mailImagesAlways: false,
   aiMailAccess: "manage",

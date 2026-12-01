@@ -14,10 +14,11 @@
 // Only with Sandbox High: on Low, or where Windows won't make the sandbox,
 // the model isn't offered it at all. Never on Plan only.
 //
-// Cards: Ask for approval and Approve for me ask for every command, Run
-// automatically for none but those that want the internet. "Allow for this
-// chat" lets the chat's next commands run without a card, until Lumo quits;
-// a command that wants the internet always asks.
+// Cards: Ask for approval asks for every command; Approve for me and Run
+// automatically for none but those that want the internet, since a command
+// always runs in the sandbox and reaches nothing past the chat's folder
+// otherwise. "Allow for this chat" lets the chat's next commands run without
+// a card, until Lumo quits; a command that wants the internet always asks.
 //
 // What a command changed in the folder joins the chat's files and the copies
 // under the answer (`chat-file`); the command and the end of what it printed
@@ -138,10 +139,11 @@ pub fn forget(chat: &str) {
 }
 
 /// Whether a command needs a card, `asking` as the chat's shield says:
-/// always on Ask for approval and Approve for me (a command can do anything
-/// in its folder), never on Run automatically, since it runs in the sandbox,
-/// but for one that wants the internet, which always asks. "Allow for this
-/// chat" stands for the chat's commands without the internet.
+/// always on Ask for approval; never on Approve for me and Run automatically,
+/// since it runs in the sandbox (the chat's folder only, no internet, a time
+/// and memory limit) and so isn't risky, but for one that wants the internet,
+/// which always asks. "Allow for this chat" stands for the chat's commands
+/// without the internet.
 pub fn needs_card(asking: Asking, internet: bool, chat_allowed: bool) -> bool {
     if internet {
         return true;
@@ -149,7 +151,7 @@ pub fn needs_card(asking: Asking, internet: bool, chat_allowed: bool) -> bool {
     if chat_allowed {
         return false;
     }
-    asking != Asking::Sandboxed
+    asking == Asking::Always
 }
 
 /// A command as given: one line, not empty, not too long. Err: what the model is told.
@@ -545,15 +547,16 @@ mod tests {
 
     #[test]
     fn cards_as_the_shield_says() {
-        // Ask for approval and Approve for me: every command.
+        // Ask for approval: every command.
         assert!(needs_card(Asking::Always, false, false));
-        assert!(needs_card(Asking::Risky, false, false));
-        // Run automatically: none, it runs in the sandbox.
+        // Approve for me and Run automatically: none, it runs in the sandbox.
+        assert!(!needs_card(Asking::Risky, false, false));
         assert!(!needs_card(Asking::Sandboxed, false, false));
         // Allowed for the chat: no card.
         assert!(!needs_card(Asking::Always, false, true));
         // The internet always asks, whatever was allowed.
         assert!(needs_card(Asking::Sandboxed, true, false));
+        assert!(needs_card(Asking::Risky, true, false));
         assert!(needs_card(Asking::Always, true, true));
     }
 

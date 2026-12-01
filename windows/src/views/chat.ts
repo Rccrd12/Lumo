@@ -88,7 +88,8 @@ import { activeModel, chatEffortOf, effortFor, hasPermissions, isApiProvider, is
 import { Sound } from "../core/sound";
 import { State, planAskInChat, type ActiveChatRun, type ChatMessage, type Settings } from "../core/state";
 import { chatModelOf, chatName, chatNamedBy, chatPermissionsOf, chatTitle, cleanRecap, compactOf, deleteChat, joinOwnAnswer, loadChats, NAME_CHARS, nameChat, namingExchanges, newChatId, permissionsFor, saveChat, searchChats, setChatPermissions, setChatModel, setCompact, type ChatHit, type SavedChat } from "../core/chats";
-import { cleanSpeed, cliOf, moveSentPaths, onChatsLeft, setChatCli } from "../core/chats";
+import { cleanSpeed, cliOf, moveSentPaths, onChatsLeft, onChatsStored, setChatCli } from "../core/chats";
+import { chatBackups } from "../core/chat-backup";
 import { agentAsk, applyAgent, applyBrowserTabs, applyComputerTurns, applySignal, browserChats, browserOf, batchEntries, countAgents, durationText, forgetChat, isFinal, islandAgentsLine, looksOf, newAgentStore, noteSignal, openCount, permissionMatch, restoreAgents, rewindAgents, sealAgents, setIslandAgents, stallOf, talkWaits, waitingTalk, withAgents, type ComputerTurns, type AgentBatch, type ChatAgents, type PendingCard, type TalkEntry } from "../core/chat-agents";
 import { agentsCard, agentsCardKey, fillAgentsCard, fillTalkBox, mainBrowser, stopLater, talkBox, type AgentsCardHost } from "./agents-card";
 import { browserTabsChanged, openBrowserView, setBrowserViewHost } from "./browser-watch";
@@ -217,6 +218,9 @@ interface ChatDraft {
 /** Each chat's draft, by chat id, while another chat is on screen. Lost when Lumo closes, as the field is. */
 const drafts = new Map<string, ChatDraft>();
 
+/** The chats' conversations already go to their backups (once, whatever builds the chat again). */
+let backingUp = false;
+
 /** The copies waiting in the field, not sent yet, and in the drafts of the other chats: never deleted from under them. */
 function fieldCopies(): string[] {
   const parked = [...drafts.values()].flatMap((d) => [d.droppedFile?.path ?? "", ...d.moreFiles.map((f) => f.path)]);
@@ -242,10 +246,18 @@ export function buildPrompt(
   onChatsLeft((ids) => {
     for (const id of ids) {
       const copies = chatCopies(id);
-      void Bridge.workspaceDelete(id);
+      void Bridge.workspaceDelete(id, "left");
       if (copies.length > 0) void Bridge.inboxRelease(copies, [...keptCopies(), ...fieldCopies()]);
     }
   });
+  // Each chat's conversation goes to its backup as it changes, and the
+  // history's once when Lumo starts (Settings → Chat → Chat files, backup.rs).
+  if (!backingUp) {
+    backingUp = true;
+    const backUp = chatBackups();
+    onChatsStored(backUp);
+    setTimeout(() => backUp(loadChats()), 5000);
+  }
   /** Settings on its Agents page, where a chat's CLI is set up (views/chat-fix.ts). */
   const openAgents = () => {
     try {

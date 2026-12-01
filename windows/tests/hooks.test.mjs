@@ -1162,6 +1162,19 @@ test("a shell command of the chat's Antigravity CLI run is a card over the chat,
   assert.equal(State.pendingApproval, null);
 });
 
+test("a question agy asks over ACP stays until the click, not the relay's 8 s nor 108 s", () => {
+  // As pipe.rs sends it: lumo_acp and the hour Lumo waits (ACP_CARD_TIMEOUT).
+  hook({
+    hook_event_name: "PermissionRequest", request_id: "p1", lumo_island: true, lumo_agent: "antigravity", lumo_acp: true,
+    tool_name: "run_command", tool_input: { command: "python check.py" }, lumo_card_secs: 3600,
+  });
+  assert.equal(State.pendingApproval?.fromChat, true);
+  seconds(600);
+  assert.ok(State.pendingApproval, "still there after 10 minutes");
+  seconds(2999);
+  assert.equal(State.pendingApproval, null, "gone just before Lumo stops waiting");
+});
+
 test("a request of the chat's own Cursor CLI is a card over the chat; Cursor's own sessions still ask in Cursor", () => {
   hook({
     hook_event_name: "PermissionRequest", request_id: "k1", session_id: "s1", cwd: "C:\\Users\\me\\Lumo",

@@ -148,7 +148,7 @@ test("Ask on a row its CLI can pass a message to; a row whose message waits says
   // No sign of life: Ask first, then Wait and Stop.
   assert.deepEqual(rows[1].querySelector(".agents-side").find(".agents-btn").map((b) => b.textContent), ["Ask", "Wait", "Stop"]);
   rows[1].querySelector(".agents-btn.ask").fire("click");
-  assert.deepEqual(log.asked, [{ agentId: "b", title: "Transcribe b", line: "No sign for 11 min, no command running", look: "stalled" }]);
+  assert.deepEqual(log.asked, [{ agentId: "b", title: "Transcribe b", line: "No sign for 11 min 01 s, no command running", look: "stalled" }]);
   // At work: Ask is in the opened row, before Stop.
   rows[0].querySelector(".agents-row-head").fire("click");
   assert.deepEqual(el.querySelector(".agents-detail").find(".agents-btn").map((b) => b.textContent), ["Ask", "Stop this agent", "Close"]);

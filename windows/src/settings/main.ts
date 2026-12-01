@@ -18,7 +18,7 @@ import { installTextMenu } from "../views/context-menu";
 import { FRAME_CLOSE, FRAME_READY, FRAME_SHOWN } from "../views/settings-frame";
 import { VOICE_SETTINGS } from "../live/strings";
 import { N_, isRtl, onLanguageChange, resolveLanguage, setLanguage, systemLanguages, t } from "../i18n/i18n";
-import { CLOUD, chatNamesSection, chatProvidersSection, chatUsageSection } from "./sections/chat";
+import { CLOUD, chatBackupsSection, chatFilesSection, chatNamesSection, chatProvidersSection, chatUsageSection } from "./sections/chat";
 import { COPILOT_MISSING, CURSOR_MISSING, apiSection, backgroundSection, chatAgentsSection, cliSection, planSection } from "./sections/claude";
 import { antigravityCard, claudeCard } from "./sections/agent-cards";
 import { energyRedraw, generalSection } from "./sections/general";
@@ -273,7 +273,7 @@ export async function render() {
   const pages: Record<PageId, HTMLElement[]> = {
     general: [generalSection()],
     island: [islandSection()],
-    chat: [apiSection(hasKey), cliSection("antigravity-cli", N_("Uses your Google account. No key needed.")), cliSection("codex", N_("Uses your ChatGPT account. No key needed.")), cliSection("copilot-cli", N_("Uses your GitHub Copilot plan. No key needed."), COPILOT_MISSING), cliSection("cursor-cli", N_("Uses your Cursor plan. No key needed."), CURSOR_MISSING), chatProvidersSection(chatKeys, keyChanged), localSection(serverKeys), chatNamesSection(), chatUsageSection()],
+    chat: [apiSection(hasKey), cliSection("antigravity-cli", N_("Uses your Google account. No key needed.")), cliSection("codex", N_("Uses your ChatGPT account. No key needed.")), cliSection("copilot-cli", N_("Uses your GitHub Copilot plan. No key needed."), COPILOT_MISSING), cliSection("cursor-cli", N_("Uses your Cursor plan. No key needed."), CURSOR_MISSING), chatProvidersSection(chatKeys, keyChanged), localSection(serverKeys), chatNamesSection(), chatUsageSection(), chatFilesSection(), chatBackupsSection()],
     voice: [voiceSection(chatKeys, keyChanged, shortcutReport)],
     agents: [claudeCard(status), antigravityCard(agents?.find((a) => a.id === "antigravity") ?? null, connected), chatAgentsSection(), agentsSection(agents), backgroundSection(), planSection(connected)],
     pills: [activePillsSection(connected), integrationsSection(present, keyChanged)],
@@ -365,6 +365,7 @@ function showSearch() {
     applySearch(content, "");
     noMatch.hidden = true;
     showPage(currentPage, false);
+    markPages(content);
     return;
   }
   for (const el of root.querySelectorAll<HTMLElement>("[data-page]")) {
@@ -377,6 +378,56 @@ function showSearch() {
   const found = applySearch(content, searchQuery);
   noMatch.textContent = t(SEARCH_STRINGS.none, { query: searchQuery.trim() });
   noMatch.hidden = found;
+  markPages(content);
+}
+
+/** Shown on screen: not hidden by the search, by its section or by a parent. */
+const onScreen = (el: Element) => el.getClientRects().length > 0;
+
+/**
+ * Searching, each section of the list says how many settings it has among
+ * those found (none: dimmed), and each section found says where it lives, a
+ * click there opening it in its page.
+ */
+function markPages(content: HTMLElement) {
+  for (const old of content.querySelectorAll(".search-goto")) old.remove();
+  const searching = searchQuery.trim() !== "";
+  for (const button of root.querySelectorAll<HTMLElement>(".nav-item")) {
+    const page = content.querySelector<HTMLElement>(`.page[data-page="${button.dataset.page}"]`);
+    if (!searching || !page) {
+      delete button.dataset.count;
+      continue;
+    }
+    const rows = Array.from(page.querySelectorAll(".setting, .shortcut, .pill-row, .integration")).filter(onScreen);
+    button.dataset.count = String(rows.length);
+  }
+  if (!searching) return;
+  for (const page of content.querySelectorAll<HTMLElement>(".page")) {
+    const def = PAGES.find((p) => p.id === page.dataset.page);
+    if (!def) continue;
+    for (const section of page.querySelectorAll<HTMLElement>("section")) {
+      const head = section.querySelector(":scope > h2");
+      if (!head || !onScreen(section)) continue;
+      head.append(h("button", {
+        class: "search-goto",
+        text: `${t(def.label)} ›`,
+        onclick: () => openFound(def.id, section),
+      }));
+    }
+  }
+}
+
+/** A section picked among those found: the search is done, and it shows in its page. */
+function openFound(page: PageId, section: HTMLElement) {
+  searchQuery = "";
+  const field = root.querySelector<HTMLInputElement>(".settings-search");
+  if (field) field.value = "";
+  showPage(page);
+  showSearch();
+  section.scrollIntoView({ block: "start" });
+  section.classList.remove("search-found");
+  void section.offsetWidth;
+  section.classList.add("search-found");
 }
 
 void main();

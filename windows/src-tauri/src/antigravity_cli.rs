@@ -5596,6 +5596,31 @@ claude-sonnet-5-5-medium       Claude Sonnet 5.5 (Medium)
     }
 
     #[test]
+    fn a_report_a_model_encoded_as_a_json_string_reads_as_its_text() {
+        // The model passed send_message a Message already JSON-encoded, and agy
+        // wrote it as JSON text once more: a "Talking to …" box showed it raw.
+        let mut row = AgentRow::new("r", PROVIDER, "Lettore B");
+        row.talk = Some(AgentTalk::new("c", "Cosa stai facendo?"));
+        let (mut reading, mut files) = (Reading::default(), Vec::new());
+        let message = serde_json::to_string(&serde_json::to_string("Ecco i file in `C:\\src`:\n1. `a.rs` — chat.").unwrap()).unwrap();
+        let line = json!({"step_index": 3, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+            "tool_calls": [{"name": "send_message", "args": {"Message": message, "Recipient": "\"main-1\""}}]});
+        transcript_line(&mut row, &mut reading, &mut files, &line, &|_: &str| true);
+        let reply = row.talk.as_ref().and_then(|t| t.reply.as_deref());
+        assert_eq!(reply, Some("Ecco i file in `C:\\src`:\n1. `a.rs` — chat."));
+        assert_eq!(row.summary.as_deref(), Some("Ecco i file in `C:\\src`: 1. `a.rs` — chat."));
+
+        // The same reply as the main stream's system message carries it.
+        let mut run = Run::default();
+        run.subagents.agents.upsert("sub-b", || AgentRow::new("sub-b", PROVIDER, "Lettore B"));
+        run.subagents.agents.touch("sub-b").unwrap().talk = Some(AgentTalk::new("c", "Cosa stai facendo?"));
+        let quoted = serde_json::to_string("Ecco:\n1. `C:\\a.rs`").unwrap();
+        run.subagents.system_reply(&json!({"content": format!("[Message] sender=sub-b content={quoted}")}));
+        let reply = run.subagents.agents.get("sub-b").and_then(|r| r.talk.as_ref()).and_then(|t| t.reply.clone());
+        assert_eq!(reply.as_deref(), Some("Ecco:\n1. `C:\\a.rs`"));
+    }
+
+    #[test]
     fn a_subagents_transcript_gives_its_steps_its_files_and_its_report() {
         let mut row = AgentRow::new("r", PROVIDER, "Writer A");
         let (mut reading, mut files) = (Reading::default(), Vec::new());

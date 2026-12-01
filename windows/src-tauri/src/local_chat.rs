@@ -26,8 +26,9 @@
 // tools, even one they trust, and for each web search or page read; Approve
 // for me asks for a tool they trust only when it looks risky (it reaches the
 // internet, writes or touches the system, or the supervisor said to be
-// careful with it); Run automatically doesn't ask for one that runs in the
-// Windows sandbox; Plan only gives the model none of the user's tools, only
+// careful with it), and in the Windows sandbox only when it reaches the
+// internet; Run automatically doesn't ask for one that runs in the Windows
+// sandbox; Plan only gives the model none of the user's tools, only
 // the island's timer and listening. A tool they didn't trust (Ask every time)
 // always asks.
 //
@@ -72,8 +73,18 @@ pub fn key_entry(id: &str) -> Option<&'static str> {
 const NO_MAIL_TOOLS: &str = "\n\nYou can't read the user's email: this model takes no tools, and Lumo's email tools are how the AI reads it. If they ask about their email, say so plainly and suggest a model that uses tools; never say there is no email.";
 
 const MAX_TOKENS: u32 = 4096;
-/// Rounds of tools one answer may take before it must answer.
-const MAX_TOOL_ROUNDS: usize = 25;
+/// Rounds of tools one answer may take before it must answer: Settings →
+/// Local models (`localToolRounds`), one of these. A local model costs
+/// nothing a round, and a coding job (read, edit, run the tests, fix, again)
+/// took 25 in a few minutes and stopped mid-work, so its default is well
+/// above the API providers' (claude.rs, openai_compat.rs: 25).
+pub const TOOL_ROUNDS: [u64; 5] = [25, 50, 100, 200, 500];
+const DEFAULT_TOOL_ROUNDS: u64 = 100;
+
+/// The rounds the setting gives (anything not offered reads as the default).
+pub fn tool_rounds(setting: u64) -> usize {
+    (if TOOL_ROUNDS.contains(&setting) { setting } else { DEFAULT_TOOL_ROUNDS }) as usize
+}
 /// A dropped file's text, sent inline up to this many characters when the
 /// model's context isn't known; the rest is cut.
 const MAX_INLINE_CHARS: usize = 24_000;
@@ -908,6 +919,37 @@ impl<P: Fn(&[String], bool) -> String + Sync> lumo_local::Hooks for Island<'_, P
     }
 }
 
+/// A context from which an answer's tool rounds stay in the conversation
+/// (`kept_rounds`): a model with a smaller one gets their names only
+/// (`ran_note`), as its context would fill with them.
+const KEEP_ROUNDS_FROM: u64 = 32_768;
+/// The most of one tool result kept for the turns after (a long file read):
+/// the rest is cut, with a line that says how to get it again.
+const KEPT_RESULT_CHARS: usize = 12_000;
+
+/// The tool rounds of an answer, to go to the model again with the next
+/// questions: its calls and their results as it was sent them, from the
+/// messages after the question (`from`). Only those: Lumo's own notes to it
+/// (a correction, the plan's reminder), and the pictures a tool took, stay
+/// in their turn. A long result is cut to `KEPT_RESULT_CHARS`.
+fn kept_rounds(messages: &[Value], from: usize) -> Vec<Value> {
+    let mut out = Vec::new();
+    for m in messages.iter().skip(from) {
+        let call = m["role"] == "assistant" && m["tool_calls"].as_array().is_some_and(|c| !c.is_empty());
+        if call {
+            out.push(m.clone());
+        } else if m["role"] == "tool" {
+            let mut m = m.clone();
+            if let Some(text) = m["content"].as_str().filter(|t| t.chars().count() > KEPT_RESULT_CHARS) {
+                let head: String = text.chars().take(KEPT_RESULT_CHARS).collect();
+                m["content"] = json!(format!("{head}\n\n(Lumo: the rest of this result was left out of the conversation. Run the tool again if you need it.)"));
+            }
+            out.push(m);
+        }
+    }
+    out
+}
+
 /// What stays in the conversation of the tools an answer called: their
 /// results don't (they would fill a small context), so without it the model
 /// takes its earlier searches for never made, and agrees when told so. It
@@ -998,6 +1040,10 @@ pub async fn send(
     let _mail = (!mail.is_empty()).then(crate::mail::agent_turn);
     // Lumo's own web search, when the user turned it on (web_search.rs).
     let web = caps.tools != Some(false) && tauri::async_runtime::spawn_blocking(crate::web_search::enabled).await.unwrap_or(false);
+    // How many rounds of tools it may take (Settings → Local models).
+    let max_rounds = tauri::async_runtime::spawn_blocking(|| tool_rounds(crate::settings::load().local_tool_rounds))
+        .await
+        .unwrap_or(DEFAULT_TOOL_ROUNDS as usize);
     // The agents' browser, when the user let them browse (browser.rs).
     let browser = caps.tools != Some(false) && tauri::async_runtime::spawn_blocking(crate::browser::enabled).await.unwrap_or(false);
     // Every tool the chat could have; a local model starts with the core ones
@@ -1083,6 +1129,8 @@ pub async fn send(
     // was said before each round of tools stays above the round after it.
     let mut shown = String::new();
     let mut ran: Vec<String> = Vec::new();
+    // The model's context, once known: a big one keeps the tool rounds (`kept_rounds`).
+    let mut context_known: u64 = 0;
     let events = chat.events();
     let answer = async {
         // A model not in memory is loaded first, so the island can say so
@@ -1125,6 +1173,7 @@ pub async fn send(
         // A PDF's pages go as pictures as far as the context leaves room for
         // them, past the instructions, the tools, the conversation and the answer.
         let context_size = if caps.loaded_context > 0 { caps.loaded_context } else { caps.max_context };
+        context_known = context_size;
         let taken_chars = system.len() + turn.history.iter().map(chars_of).sum::<usize>() + query.len() + if tools.is_empty() { 0 } else { crate::openai_compat::function_tools(&tools).to_string().len() };
         let taken = (taken_chars / 3) as u64 + u64::from(MAX_TOKENS);
         let pages = crate::openai_compat::pages_that_fit(context_size, taken);
@@ -1171,7 +1220,7 @@ pub async fn send(
             query: &query,
             workspace,
             changes: &[crate::workspace::WRITE, crate::workspace::EDIT, crate::workspace::DELETE, crate::terminal::RUN],
-            max_rounds: MAX_TOOL_ROUNDS,
+            max_rounds,
             pause: Duration::from_secs(1),
             text_only: (text_only != user).then_some(text_only),
             plan: open_plan.clone(),
@@ -1204,10 +1253,18 @@ pub async fn send(
         Some(sent) if !sent.is_null() => sent.clone(),
         _ => user,
     };
+    // What it read and ran stays for the next questions, in a big context;
+    // else their names only.
+    let rounds = if context_known >= KEEP_ROUNDS_FROM {
+        body["messages"].as_array().map(|m| kept_rounds(m, 2 + turn.history.len())).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let note = if rounds.is_empty() { ran_note(&ran) } else { None };
     let Some(outcome) = streamed else {
         // The connection is closed. What was written stays in the conversation.
         if !shown.is_empty() {
-            chat.commit(&turn, asked_with(user, ran_note(&ran)), json!({ "role": "assistant", "content": shown }), &plain, &shown);
+            chat.commit_with_rounds(&turn, asked_with(user, note), rounds, json!({ "role": "assistant", "content": shown }), &plain, &shown);
         }
         return Ok(ChatReply::stopped(shown, None));
     };
@@ -1219,8 +1276,8 @@ pub async fn send(
         // says so under it, so "continue" goes on from there instead of
         // starting over. Files the tools changed are changed either way.
         Err(e) if !ran.is_empty() || !shown.trim().is_empty() => {
-            let user = asked_with(user, ran_note(&ran).into_iter().chain([interrupted_note(&e)]));
-            chat.commit(&turn, user, json!({ "role": "assistant", "content": shown }), &plain, &shown);
+            let user = asked_with(user, note.into_iter().chain([interrupted_note(&e)]));
+            chat.commit_with_rounds(&turn, user, rounds, json!({ "role": "assistant", "content": shown }), &plain, &shown);
             let mut reply = ChatReply::answer(shown, None);
             reply.warning = Some(crate::chat::ChatWarning { kind: "interrupted".into(), message: e });
             return Ok(reply);
@@ -1258,14 +1315,14 @@ pub async fn send(
     }
     // Still at its tools after all its rounds: its last calls never ran, and
     // the chat says so under what it wrote, as an API model's does.
-    let capped = (outcome.end == End::Rounds).then_some(MAX_TOOL_ROUNDS);
+    let capped = (outcome.end == End::Rounds).then_some(max_rounds);
     if let Some(rounds) = capped {
         answer = [answer.trim(), &crate::claude::capped_note(rounds)].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join("\n\n");
     }
     if answer.is_empty() {
         return Err(t("No response text."));
     }
-    chat.commit(&turn, asked_with(user, ran_note(&ran)), json!({ "role": "assistant", "content": answer }), &plain, &answer);
+    chat.commit_with_rounds(&turn, asked_with(user, note), rounds, json!({ "role": "assistant", "content": answer }), &plain, &answer);
     Ok(ChatReply { capped, ..ChatReply::answer(answer, None) })
 }
 
@@ -1345,6 +1402,37 @@ pub async fn complete(server: &Server, model: &str, system: &str, prompt: &str, 
 mod tests {
     use super::*;
     use crate::net::tests::serve_once;
+
+    #[test]
+    fn an_answers_calls_and_results_are_kept_without_lumos_notes() {
+        let call = json!({ "role": "assistant", "content": "Reading.", "tool_calls": [{ "id": "c1", "type": "function", "function": { "name": "workspace_read", "arguments": "{}" } }] });
+        let long = "x".repeat(KEPT_RESULT_CHARS + 50);
+        let messages = vec![
+            json!({ "role": "system", "content": "s" }),
+            json!({ "role": "user", "content": "before" }),
+            json!({ "role": "assistant", "content": "earlier" }),
+            json!({ "role": "user", "content": "read it" }),
+            call.clone(),
+            json!({ "role": "tool", "tool_call_id": "c1", "name": "workspace_read", "content": long }),
+            json!({ "role": "user", "content": [{ "type": "image_url", "image_url": { "url": "data:," } }] }),
+            json!({ "role": "assistant", "content": "It's done." }),
+            json!({ "role": "user", "content": "(Lumo: you said it was done, but you called no tool.)" }),
+        ];
+        let kept = kept_rounds(&messages, 4);
+        assert_eq!(kept.len(), 2, "{kept:?}");
+        assert_eq!(kept[0], call);
+        let text = kept[1]["content"].as_str().unwrap();
+        assert!(text.starts_with(&"x".repeat(KEPT_RESULT_CHARS)) && text.ends_with("Run the tool again if you need it.)"), "{text}");
+        assert!(kept_rounds(&messages[..4], 4).is_empty(), "no tools: nothing");
+    }
+
+    #[test]
+    fn the_rounds_of_tools_are_the_ones_offered() {
+        assert_eq!(tool_rounds(25), 25);
+        assert_eq!(tool_rounds(500), 500);
+        assert_eq!(tool_rounds(0), 100, "unset or 0: the default");
+        assert_eq!(tool_rounds(7), 100, "a value Settings doesn't offer: the default");
+    }
 
     #[test]
     fn the_conversation_keeps_which_tools_an_answer_called() {

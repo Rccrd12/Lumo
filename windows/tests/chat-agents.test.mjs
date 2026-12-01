@@ -310,7 +310,7 @@ test("a deleted chat never comes back from its CLI's late news", () => {
 
 test("the closed island's line: how many work and how far, or how many to check", () => {
   assert.deepEqual([durationText(45 * S), durationText(14 * 60 * S), durationText(80 * 60 * S), durationText(120 * 60 * S)],
-    ["45 s", "14 min", "1 h 20 min", "2 h"]);
+    ["45 s", "14 min 00 s", "1 h 20 min 00 s", "2 h 00 min 00 s"]);
   const store = newAgentStore();
   for (const id of ["a", "b", "c"]) send(store, "x", agent(id, { state: "done" }));
   for (const id of ["d", "e"]) send(store, "x", agent(id, { lastSignalAt: T0 + 400 * S }));
@@ -362,11 +362,11 @@ test("the card: how many are done, a segment each, a row each with what it does"
   assert.deepEqual(el.querySelector(".agents-segs").children.map((i) => i.className), ["done", "working", "stalled", "waiting"]);
   assert.deepEqual(texts(el, ".agents-name"), ["Transcribe L15", "Transcribe L03", "Transcribe L05", "Transcribe L10"]);
   assert.deepEqual(texts(el, ".agents-line"), [
-    "Done: 21 pages, L15.tex", "read pag-037.png", "No sign for 14 min, no command running", "Waiting for your permission",
+    "Done: 21 pages, L15.tex", "read pag-037.png", "No sign for 14 min 00 s, no command running", "Waiting for your permission",
   ]);
   const rows = el.find(".agents-row");
-  assert.equal(rows[0].querySelector(".agents-time").textContent, "done in 6 min");
-  assert.equal(rows[1].querySelector(".agents-time").textContent, "14 min · 2 s ago");
+  assert.equal(rows[0].querySelector(".agents-time").textContent, "done in 6 min 00 s");
+  assert.equal(rows[1].querySelector(".agents-time").textContent, "14 min 00 s · 2 s ago");
   // No sign: Wait and Stop; waiting: See request.
   assert.deepEqual(texts(rows[2], ".agents-btn"), ["Wait", "Stop"]);
   mock.timers.enable({ apis: ["setTimeout", "Date"], now });
@@ -407,12 +407,12 @@ test("as each second goes only the card's words change: its buttons stay under t
   const el = agentsCard(input, h);
   const wait = el.find(".agents-row")[0].querySelector(".agents-btn.wait");
   const line = el.find(".agents-line")[0];
-  assert.equal(line.textContent, "No sign for 11 min, no command running");
+  assert.equal(line.textContent, "No sign for 11 min 00 s, no command running");
   fillAgentsCard(el, { ...input, now: T0 + 720 * S }, h);
   assert.equal(el.find(".agents-row")[0].querySelector(".agents-btn.wait"), wait, "the same button");
   assert.equal(el.find(".agents-line")[0], line);
-  assert.equal(line.textContent, "No sign for 12 min, no command running");
-  assert.equal(line.getAttribute("title"), "No sign for 12 min, no command running");
+  assert.equal(line.textContent, "No sign for 12 min 00 s, no command running");
+  assert.equal(line.getAttribute("title"), "No sign for 12 min 00 s, no command running");
   // Something else than words changed (an agent done): drawn anew.
   send(store, "card5", agent("a", { state: "done", endedAt: T0 + 721 * S }));
   fillAgentsCard(el, { ...input, now: T0 + 721 * S }, h);
@@ -447,7 +447,7 @@ test("a row opens on its summary, its last steps and its numbers, with Stop this
   el.querySelector(".agents-row-head").fire("click");
   assert.equal(el.querySelector(".agents-summary").textContent, "L03 done, on L04");
   assert.deepEqual(texts(el, ".agents-step-what"), ["edit L04.tex", "read pag-036.png"]);
-  assert.match(el.querySelector(".agents-numbers").textContent, /^87 steps · 212K tokens · 1 min$/);
+  assert.match(el.querySelector(".agents-numbers").textContent, /^87 steps · 212K tokens · 1 min 02 s$/);
   assert.ok(log.changed > 0, "the chat hears the card grew");
   mock.timers.enable({ apis: ["setTimeout"] });
   try {
@@ -475,7 +475,7 @@ test("all over, the card folds into one line that opens again", () => {
   const el = agentsCard({ chatId: "card3", chat: c, batch: c.batches[0], now: T0 + 32 * 60 * S }, h);
   const folded = el.querySelector(".agents-folded");
   assert.equal(folded.querySelector(".agents-title").textContent, "2 agents finished");
-  assert.equal(folded.querySelector(".agents-status").textContent, "in 31 min");
+  assert.equal(folded.querySelector(".agents-status").textContent, "in 31 min 00 s");
   assert.equal(el.querySelector(".agents-live"), null, "no dots once all are over");
   el.querySelector(".agents-folded").fire("click");
   assert.equal(el.find(".agents-row").length, 2, "opened again");

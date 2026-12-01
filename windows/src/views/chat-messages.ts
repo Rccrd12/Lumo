@@ -19,7 +19,8 @@ import { ageLabel } from "../core/plan";
 import { SCREEN_STRINGS } from "../core/screen";
 import { COMPUTER_TEXT } from "../core/computer";
 import { currentStep } from "../core/computer-use";
-import { computerRecapBox, recapDuration } from "./computer-recap";
+import { computerRecapBox } from "./computer-recap";
+import { durationText } from "../core/duration";
 import { commandEnd, type RanCommand } from "../core/terminal";
 import { N_, dayMonth, language, t, tl } from "../i18n/i18n";
 import { type CopyDiff, type CopyView, type Pair, type Segment, copyView, counts, pairs, wordMarks } from "../core/copy-diff";
@@ -253,7 +254,6 @@ export function bubble(message: ChatMessage, opts: BubbleOptions = {}): HTMLElem
 export const SPEED_TEXT = {
   rate: N_("{rate} tok/sec"),
   tokens: N_("{tokens} tokens"),
-  seconds: N_("{seconds} s"),
   reasoning: N_("Reasoning"),
   answer: N_("Answer"),
   speed: N_("Speed"),
@@ -278,9 +278,9 @@ function rateText(speed: TokenSpeed): string | null {
   return t(SPEED_TEXT.rate, { rate: localNumber(perSec, perSec < 10 ? 1 : 0) });
 }
 
-/** "1,2 s". */
+/** "1,2 s", "4 min 39 s": a tenth under a minute. */
 function secondsText(secs: number): string {
-  return t(SPEED_TEXT.seconds, { seconds: localNumber(secs, secs < 100 ? 1 : 0) });
+  return durationText(secs * 1000, { tenthsUnder: 60 });
 }
 
 /**
@@ -676,9 +676,7 @@ const COMMAND_TEXT = {
 
 /** A command's time on its line: tenths of a second under 10 s. */
 function commandTime(ms: number): string {
-  if (ms >= 10_000) return recapDuration(ms);
-  const seconds = new Intl.NumberFormat(language(), { maximumFractionDigits: 1 }).format(Math.max(0, ms) / 1000);
-  return t("{seconds} s", { seconds });
+  return durationText(ms, { tenthsUnder: 10 });
 }
 
 /** The commands whose output was folded away by a click: they stay so while the chat is drawn again. */
@@ -695,7 +693,7 @@ function commandsBox(commands: RanCommand[]): HTMLElement {
     const end = commandEnd(c);
     const state = end === "ok" ? `✓ ${commandTime(c.ms)}`
       : end === "denied" ? `✕ ${t(COMMAND_TEXT.denied)}`
-        : end === "stopped" ? t(COMMAND_TEXT.stopped, { time: recapDuration(c.ms) })
+        : end === "stopped" ? t(COMMAND_TEXT.stopped, { time: durationText(c.ms) })
           : `✕ ${c.code != null ? t(COMMAND_TEXT.failed, { code: c.code }) : t(COMMAND_TEXT.failedNoCode)}`;
     const output = c.output.trim();
     const out = output ? h("pre", { class: "reply-command-out", text: output, title: t(COMMAND_TEXT.output) }) : null;
@@ -884,7 +882,6 @@ export const ACTIVITY_STRINGS = {
   correctWritten: N_("It wrote the tool instead of using it: asking again…"),
   correctDone: N_("It said it was done without doing it: asking again…"),
   correctStopped: N_("It stopped halfway: asking again…"),
-  seconds: N_("{seconds} s"),
 };
 
 const ISLAND_ACTIVITY_STRINGS = {
@@ -1054,7 +1051,7 @@ export function activityLabel(activity: ChatActivity | null): string {
 }
 
 /**
- * The label with the seconds it has lasted, for what is timed (thinking,
+ * The label with the time it has lasted ("14 s", "4 min 34 s"), for what is timed (thinking,
  * reading the prompt, trying again), from 2 s on, the same for every provider.
  * A prompt whose server says how far it has read it: its percentage, and
  * unless `brief` (the closed island) its tokens and how fast.
@@ -1062,7 +1059,7 @@ export function activityLabel(activity: ChatActivity | null): string {
 export function timedLabel(label: string, _provider: string, activity: ChatActivity | null, since: number, now = Date.now(), brief = false): string {
   const seconds = Math.floor((now - since) / 1000);
   if (!activity || !TIMED.has(activity.kind)) return label;
-  const time = seconds >= 2 ? t(ACTIVITY_STRINGS.seconds, { seconds }) : null;
+  const time = seconds >= 2 ? durationText(now - since) : null;
   const read = activity.kind === "prompt" ? promptRead(activity.detail) : null;
   if (!read) return time ? `${label} ${time}` : label;
   // How far the server has read it: "Processing the prompt… 41% · 15 s · 3,618 of 8,772 tokens · 241 tok/sec".

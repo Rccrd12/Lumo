@@ -92,6 +92,26 @@ test("a $$ the chat reads as text never holds the rest of the answer", () => {
   assert.equal(drawn("```\n$$\n```\nE poi "), "```\n$$\n```\nE poi");
 });
 
+test("an answer quiet for a moment shows its last word, whatever it does meanwhile", async (t) => {
+  // agy wrote this, then thought with nothing said: "059." stayed covered.
+  const { Ink, QUIET } = await import("../src/views/ink.ts");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const ink = new Ink(() => {});
+  const text = "Attualmente in esecuzione parallela: **Shard 057**, **Shard 058** e **Shard 059**.";
+  const shown = () => text.slice(0, lastCut(ink.cuts, text.length));
+  ink.update(text.slice(0, 40));
+  t.mock.timers.tick(QUIET / 2);
+  ink.update(text);
+  t.mock.timers.tick(QUIET - 1);
+  assert.equal(shown(), "Attualmente in esecuzione parallela: **Shard 057**, **Shard 058** e", "still being written");
+  t.mock.timers.tick(1);
+  assert.equal(shown(), text, "quiet: whole for now");
+  // A complete answer has no wait, and a stopped one none left.
+  ink.update(text + " Poi", true);
+  ink.stop();
+  t.mock.timers.tick(QUIET);
+});
+
 test("an answer that pauses for its tools shows its last word, and keeps it shown", async () => {
   const { withPauses } = await import("../src/views/ink.ts");
   // Claude Code wrote this, then went to run a command: "attiva." is whole.
