@@ -108,3 +108,51 @@ test("an integration shows or hides whole, its key fields with its name", () => 
   applySearch(content, "token");
   assert.deepEqual(missed(), [true, false], "a field's label finds its integration");
 });
+
+test("a word is found where a word starts, never in the middle of another", () => {
+  assert.ok(!matches("Prompt di sistema", "tema"), "«tema» is not «sistema»");
+  assert.ok(!matches("Claude Code", "codex"), "«codex» is not «code»");
+  assert.ok(matches("Claude Code", "cod"), "what is being typed finds the words it starts");
+  assert.ok(matches("Avvia all'accensione", "accensione"), "after an apostrophe a word starts");
+  assert.ok(matches("Shortcuts", "shortcut") && matches("Shortcut", "shortcuts"));
+  assert.ok(matches("快捷键设置", "快捷键"), "without spaces between words, anywhere");
+});
+
+test("a setting is also found by its own words, and the changelog never", () => {
+  const changelog = h("section", { "data-no-search": "" }, ...sectionHead("Changelog"), h("p", { text: "The volume of the sounds" }));
+  const content = h("main", { class: "content" },
+    h("div", { class: "page" }, h("section", {}, ...sectionHead("General"), setting("Sound", null), setting("Language", null))),
+    h("div", { class: "page" }, changelog));
+  assert.equal(applySearch(content, "volume"), true);
+  assert.deepEqual(shown(content), ["Sound"], "«volume» finds Sound");
+  assert.ok(changelog.classList.contains("search-miss"), "the changelog is history, not settings");
+  assert.equal(applySearch(content, "changelog"), false);
+});
+
+test("a section whose sentence matches shows whole, and the best sections come first", () => {
+  const live = h("section", {}, ...sectionHead("Gemini Live", "Talk with Gemini, with the microphone by the chat."), setting("Model", null), setting("Voice", null));
+  const island = h("section", {}, ...sectionHead("Island"), setting("Island size", null));
+  const general = h("section", {}, ...sectionHead("General"), setting("Keep the island open", null), setting("Weekly recap", "Counts from the island"));
+  const content = h("main", { class: "content" }, h("div", { class: "page" }, general), h("div", { class: "page" }, island), h("div", { class: "page" }, live));
+
+  applySearch(content, "microphone");
+  assert.deepEqual(shown(live), ["Model", "Voice"], "the whole section, not its heading alone");
+
+  applySearch(content, "island");
+  const order = (s) => Number(s.style.order ?? 0);
+  assert.ok(order(island) < order(general), "a section named so before one with a setting named so");
+  applySearch(content, "recap counts");
+  assert.deepEqual(shown(general), ["Weekly recap"]);
+  applySearch(content, "");
+  assert.ok(!general.style.order, "an empty query puts every section back in its place");
+});
+
+test("a group of pills with none found goes with its heading", () => {
+  const pillRow = (name) => h("div", { class: "pill-row" }, h("span", { text: name }));
+  const agents = h("div", { class: "pill-group" }, h("h3", { text: "Agents" }), pillRow("Codex"));
+  const chat = h("div", { class: "pill-group" }, h("h3", { text: "AI for the chat" }), pillRow("OpenAI"));
+  const content = h("main", { class: "content" }, h("div", { class: "page" }, h("section", {}, ...sectionHead("Active pills"), h("div", {}, agents, chat))));
+  applySearch(content, "codex");
+  assert.ok(!agents.classList.contains("search-miss"));
+  assert.ok(chat.classList.contains("search-miss"), "no «AI for the chat» heading left alone");
+});

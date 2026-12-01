@@ -365,6 +365,7 @@ function showSearch() {
     applySearch(content, "");
     noMatch.hidden = true;
     showPage(currentPage, false);
+    markPages(content);
     return;
   }
   for (const el of root.querySelectorAll<HTMLElement>("[data-page]")) {

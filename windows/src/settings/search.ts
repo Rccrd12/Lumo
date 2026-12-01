@@ -37,17 +37,74 @@ const HIGHLIGHT = "settings-search";
  * may type for it that its name and description never say.
  */
 const WORDS: Record<string, string> = {
-  Sound: "volume audio muto mute suoni",
-  Language: "lingua traduzione translation",
-  "Launch at startup": "avvio automatico startup boot windows",
-  "Power saving": "batteria battery energia",
-  "Mute or unmute Lumo": "volume muto",
-  Voice: "microfono microphone parlare",
-  "Hide promotional emails": "spam newsletter",
-  "Images from the web": "privacy tracking",
-  "Check when Lumo opens": "update aggiornare versione",
-  "Beta versions": "update aggiornamenti anteprima",
-  "Say what's going on": "notifiche notifications avvisi",
+  // General
+  Sound: "volume audio muto mute suonerie effetti",
+  Language: "idioma traduzione translation locale",
+  [N_("Launch at startup")]: "avvio automatico accensione windows startup autostart boot",
+  [N_("Energy saving")]: "batteria battery risparmio energia cpu prestazioni performance",
+  [N_("On mains power")]: "batteria battery corrente presa caricatore charger",
+  [N_("Weekly recap")]: "statistiche stats cronologia history riepilogo resoconto",
+  [N_("Right-click menu")]: "menu contestuale context",
+  [N_("Quit Lumo")]: "esci chiudi close exit",
+  Wardrobe: "vestiti outfit costume personaggio character aspetto",
+  // Island
+  [N_("Close the open island")]: "chiusura automatica auto",
+  [N_("Open on hover")]: "mouse passaggio hover sopra",
+  [N_("Hide when unused")]: "nascondi auto hide bordo",
+  [N_("Say what's going on")]: "notifiche notifications avvisi alerts stato status",
+  [N_("Show the music playing")]: "spotify musica brani canzoni media player",
+  [N_("Allow simple requests from the closed island")]: "approva consenti permessi permissions",
+  [N_("Live Activities")]: "attivita attività eventi",
+  [N_("Lumo moves")]: "animazioni animations movimento personaggio character",
+  [N_("Island lives on")]: "schermo monitor display",
+  [N_("Island size")]: "grandezza dimensioni size scala scale zoom",
+  [N_("Closed island width")]: "larghezza width stretta",
+  [N_("Distance from the edge")]: "margine margin posizione bordo",
+  [N_("Icon size")]: "icone grandezza",
+  [N_("Put the island back in the centre")]: "centra centro reset posizione",
+  // Chat
+  [N_("API key")]: "token chiave password credenziali credentials",
+  Model: "modelli llm ai ia",
+  [N_("Show in the chat")]: "nascondi hide provider",
+  [N_("OpenAI-compatible")]: "server custom personalizzato endpoint url",
+  [N_("Compact by itself when the context is full")]: "contesto riassumi compatta summary",
+  [N_("Show tokens per second")]: "velocita speed token statistiche",
+  [N_("The AI names the chats")]: "titoli titles nomi",
+  [N_("Show remaining usage in the chat")]: "limiti limits quota consumo",
+  // Voice
+  Voice: "microfono microphone parlare speak audio",
+  Thinking: "ragionamento reasoning effort",
+  [N_("Gemini can look at the screen")]: "screenshot schermata schermo",
+  Helper: "assistente agente agent",
+  // Agents
+  [N_("Sign-in")]: "login accedi account",
+  [N_("Terminal sessions in the island")]: "hook hooks sessioni",
+  [N_("Plan usage")]: "limiti limits quota consumo abbonamento subscription",
+  [N_("Status line relay")]: "statusline status line",
+  [N_("Progress summaries")]: "avanzamento progresso progress",
+  [N_("Show them")]: "background sfondo",
+  // Pills & integrations
+  [N_("Main tool")]: "editor ide vscode principale",
+  Emails: "posta mail gmail inbox",
+  [N_("Hide promotional emails")]: "spam newsletter promozioni pubblicita",
+  // Shortcuts
+  [N_("Mute or unmute Lumo")]: "volume muto mute audio silenzio",
+  // Security
+  [N_("Default permissions")]: "permessi autorizzazioni consenti approva approvals",
+  [N_("Let Claude use the computer")]: "computer use mouse tastiera controllo",
+  [N_("Let agents browse the web")]: "browser internet navigare siti",
+  [N_("Let local models use a terminal")]: "shell comandi powershell cmd sandbox",
+  [N_("Internet in commands")]: "rete network online",
+  [N_("Longest a command may take")]: "timeout durata tempo",
+  [N_("Search the web for the AI")]: "ricerca google internet search",
+  [N_("Images from the web")]: "privacy tracking immagini foto",
+  [N_("Email images always")]: "privacy tracking immagini foto",
+  [N_("Other chats' files")]: "allegati attachments privacy",
+  [N_("Open windows")]: "finestre contesto privacy",
+  [N_("Browser tabs")]: "schede tabs contesto privacy",
+  // Updates
+  [N_("Check when Lumo opens")]: "update aggiornare versione nuova",
+  [N_("Beta versions")]: "update aggiornamenti anteprima preview sperimentale",
 };
 
 /** Lower case, without accents or extra spaces: "Lingua", "lingua " and "língua" read alike. */
@@ -175,7 +232,7 @@ const SCORE = { heading: 3, name: 2, description: 1 } as const;
 export function applySearch(content: Element, query: string): boolean {
   const all = descendants(content);
   for (const el of all) el.classList.remove(MISS);
-  for (const el of all) if (el.tagName === "SECTION") (el as HTMLElement).style?.removeProperty?.("order");
+  for (const el of all) if (el.tagName === "SECTION") (el as HTMLElement).style?.setProperty?.("order", "");
   const marks: Mark[] = [];
   if (!normalize(query)) {
     highlight([], query);

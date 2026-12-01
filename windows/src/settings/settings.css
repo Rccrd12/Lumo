@@ -1440,7 +1440,11 @@ html.look-new:has(body.embedded)::-webkit-scrollbar-corner {
   color: var(--ink);
 }
 
-/* The section opened from the search, a moment lit. */
+/* The section opened from the search, a moment lit, clear of the bar above it inside the island. */
+html.look-new body.embedded section {
+  scroll-margin-top: 112px;
+}
+
 .search-found {
   animation: search-found 1.4s ease-out;
 }
