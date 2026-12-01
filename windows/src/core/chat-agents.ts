@@ -16,7 +16,7 @@ import type { AgentWebTab, AgentWebTabs, ChatActivity, ChatAgent, ChatAgentEvent
 import type { AskQuote, SavedAgent, SavedTalk, SavedTurn } from "./chats";
 import type { AgentsPeek } from "./compact";
 import { isApiProvider, isCliProvider, usesLumoTools } from "./providers";
-import { N_, t, tn } from "../i18n/i18n";
+import { N_, tn } from "../i18n/i18n";
 
 // ── Thresholds ────────────────────────────────────────────────────────────────
 
@@ -769,10 +769,6 @@ export function setIslandAgents(peek: AgentsPeek | null) {
 // ── Words ─────────────────────────────────────────────────────────────────────
 
 export const AGENT_TEXT = {
-  seconds: N_("{seconds} s"),
-  minutes: N_("{minutes} min"),
-  hours: N_("{hours} h"),
-  hoursMinutes: N_("{hours} h {minutes} min"),
   /** The closed island and the home: a chat whose agents work after its answer. */
   islandWorking: N_("{count} agents working"),
   islandStalled: N_("{count} agents with no signal for {time}"),
@@ -780,16 +776,8 @@ export const AGENT_TEXT = {
   islandToCheck: N_("{count} agents to check"),
 };
 
-/** A length of time in a few words: "45 s", "14 min", "1 h 20 min". */
-export function durationText(ms: number): string {
-  const seconds = Math.max(0, Math.floor(ms / 1000));
-  if (seconds < 60) return t(AGENT_TEXT.seconds, { seconds });
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return t(AGENT_TEXT.minutes, { minutes });
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
-  return rest ? t(AGENT_TEXT.hoursMinutes, { hours, minutes: rest }) : t(AGENT_TEXT.hours, { hours });
-}
+/** A length of time, as every timer says it (core/duration.ts): "45 s", "14 min 07 s", "1 h 20 min 05 s". */
+export { durationText } from "./duration";
 
 /**
  * What the closed island and the home say of a chat whose agents work with

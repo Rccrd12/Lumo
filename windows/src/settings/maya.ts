@@ -5,6 +5,7 @@
 
 import { Bridge, MAYA_EVENT, onEvent, type MayaInstall, type MayaServer } from "../core/bridge";
 import { providerDef } from "../core/providers";
+import { durationText } from "../core/duration";
 import { N_, t } from "../i18n/i18n";
 import { h, clear } from "../views/dom";
 import { accentDot, errorText, setting, statusDot, wideSetting } from "./parts";
@@ -43,7 +44,6 @@ const STRINGS = {
   off: N_("Off: it starts when you use it in the chat."),
   offPlain: N_("Off."),
   starting: N_("Starting Maya…"),
-  seconds: N_("{seconds} s"),
   loaded: N_("{model} · context {size}"),
   ownedAfter: N_("Started by Lumo: it stops after {minutes} minutes with no question."),
   ownedExit: N_("Started by Lumo: it stops when Lumo quits."),
@@ -216,7 +216,7 @@ export function mayaBlock(redrawAll: () => void): HTMLElement {
       h("div", { class: "row" },
         h("span", { class: "hint", text: t(STRINGS.starting) }),
         h("span", { class: "spacer" }),
-        h("span", { class: "hint", text: s.seconds >= 2 ? t(STRINGS.seconds, { seconds: s.seconds }) : "" }),
+        h("span", { class: "hint", text: s.seconds >= 2 ? durationText(s.seconds * 1000) : "" }),
       ),
       h("div", { class: "progress busy" }, h("i", {})),
     );

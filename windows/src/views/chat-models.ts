@@ -8,6 +8,7 @@ import { activeModel, apiCaps, capsContext, capsWords, effortFor, effortsFor, is
 import { groupByEffort, groupOf, levelOf, splitEffort, variantFor } from "../core/effort-groups";
 import { cliModelName } from "../core/model-names";
 import { isOrchestratorRow, offersOrchestrator, orchestratorListed, orchestratorModel, orchestratorRoles, parseOrchestrator, defaultOrchestrator, roleName, stepRole, withRoleLevel, type Orchestration } from "../core/orchestrator";
+import { durationText } from "../core/duration";
 import { Sound } from "../core/sound";
 import { State } from "../core/state";
 import { t, tl } from "../i18n/i18n";
@@ -570,7 +571,7 @@ export function buildPicker(onChange: () => void, openSettings: () => void, onPi
     const starting = p.id === "unsloth" || p.id === "maya"
       ? await onEvent<UnslothStudio>(p.id === "maya" ? MAYA_EVENT : UNSLOTH_STUDIO_EVENT, (s) => {
           if (ticket !== request || s.state !== "starting") return;
-          const seconds = s.seconds >= 2 ? ` ${t(ACTIVITY_STRINGS.seconds, { seconds: s.seconds })}` : "";
+          const seconds = s.seconds >= 2 ? ` ${durationText(s.seconds * 1000)}` : "";
           status(`${t(p.id === "maya" ? ACTIVITY_STRINGS.startingMaya : ACTIVITY_STRINGS.starting)}${seconds}`);
         })
       : null;

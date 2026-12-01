@@ -1387,21 +1387,21 @@ test("a CLI that thinks without a word: the seconds move on the closed island fr
     assert.equal(island(), "Thinks… 5 s", "no chat-activity came, the seconds still go on");
     assert.equal(label(), "Thinking… 5 s");
     t.mock.timers.tick(115_000);
-    assert.equal(island(), "Thinks… 120 s");
+    assert.equal(island(), "Thinks… 2 min 00 s");
     t.mock.timers.tick(30_000);
-    assert.equal(island(), "Thinks… 150 s", "past 120 s too");
+    assert.equal(island(), "Thinks… 2 min 30 s", "past 120 s too");
 
     // Hidden: nothing ticks (0 % CPU); shown again, the seconds are where they are at once.
     State.mode = "hidden";
     State.notify();
     t.mock.timers.tick(10_000);
-    assert.equal(island(), "Thinks… 150 s", "nothing redrawn while hidden");
+    assert.equal(island(), "Thinks… 2 min 30 s", "nothing redrawn while hidden");
     State.mode = "compact";
     State.notify();
     await Promise.resolve();
-    assert.equal(island(), "Thinks… 160 s");
+    assert.equal(island(), "Thinks… 2 min 40 s");
     t.mock.timers.tick(1000);
-    assert.equal(island(), "Thinks… 161 s");
+    assert.equal(island(), "Thinks… 2 min 41 s");
   } finally {
     t.mock.timers.reset();
     pending[0]({ text: "Done.", turns: 2 });
