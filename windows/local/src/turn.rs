@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use crate::guard::{
     announces, asks_change, call_input, claims_change, claims_done, has_pictures, keep_last_pictures, pictures_in, pictures_message, without_images, without_pictures, written_call, KEEP_PICTURES, MAX_PICTURES, NO_PICTURES,
 };
-use crate::native::calls_in_text;
+use crate::native::{calls_in_text, without_cut_call};
 use crate::plan::{self, Plan};
 use crate::sse::progressive_filter;
 use crate::transport::{ask_whole, stream, Endpoint, Failure, Made, Seen};
@@ -251,6 +251,47 @@ fn keep(said: &mut Vec<String>, text: &str) {
     }
 }
 
+/// A server saying the prompt no longer fits its context (Maya: "maximum
+/// context length is … leaves no room to answer"; llama.cpp: "exceeds the
+/// available context size"; LM Studio, Ollama: "context length", "context
+/// window").
+pub fn context_full(message: &str) -> bool {
+    let m = message.to_lowercase();
+    ["context length", "context size", "context window", "leaves no room", "exceeds the available context", "too many tokens"]
+        .iter()
+        .any(|w| m.contains(w))
+}
+
+/// What a tool's result says once it was taken out to free the context.
+pub const FREED: &str = "(Lumo: this tool result was removed to free room in the context. Run the tool again if you still need it.)";
+
+/// The context is full: the results of this turn's tools, but the last
+/// `keep`, lose their text (FREED says so), the longest first, until about
+/// a third of what they held is gone. Whether any did.
+fn free_tool_results(body: &mut Value, keep: usize) -> bool {
+    let Some(messages) = body["messages"].as_array_mut() else { return false };
+    let tools: Vec<usize> = messages.iter().enumerate().filter(|(_, m)| m["role"] == "tool").map(|(i, _)| i).collect();
+    let mut old: Vec<(usize, usize)> = tools[..tools.len().saturating_sub(keep)]
+        .iter()
+        .map(|&i| (i, messages[i]["content"].as_str().map_or(0, str::len)))
+        .filter(|&(_, len)| len > FREED.len() * 2)
+        .collect();
+    if old.is_empty() {
+        return false;
+    }
+    let held: usize = tools.iter().map(|&i| messages[i]["content"].as_str().map_or(0, str::len)).sum();
+    old.sort_by_key(|a| std::cmp::Reverse(a.1));
+    let mut freed = 0;
+    for (i, len) in old {
+        messages[i]["content"] = json!(FREED);
+        freed += len;
+        if freed * 3 >= held {
+            break;
+        }
+    }
+    true
+}
+
 fn push(body: &mut Value, messages: impl IntoIterator<Item = Value>) {
     if let Some(m) = body["messages"].as_array_mut() {
         m.extend(messages);
@@ -456,6 +497,14 @@ pub async fn run<H: Hooks>(to: &Endpoint, body: &mut Value, rules: &Rules<'_>, h
                 fixes.push("without pictures");
                 continue;
             }
+            // The context filled up with this turn's tool results: the older
+            // ones lose their text and the same request goes again, as long
+            // as there are some to take out (the last two stay whole).
+            Err(Failure::Status(400 | 413 | 422, ref m)) if context_full(m) && free_tool_results(body, 2) => {
+                fixes.push("older tool results taken out");
+                next = Some(Doing::Thinking);
+                continue;
+            }
             // A refusal may be the server failing to read what the model
             // wrote (a tool call it couldn't parse): the same request once more.
             Err(Failure::Status(400 | 422, _)) if !asked_again => {
@@ -618,7 +667,9 @@ pub async fn run<H: Hooks>(to: &Endpoint, body: &mut Value, rules: &Rules<'_>, h
             } else {
                 End::Answer
             };
-            return Ok(Outcome { said, text: answer.text, end, used, rounds, whole, fixes, notes });
+            // Cut while it wrote a call as text: the half call never shows.
+            let text = if end == End::Cut { without_cut_call(&answer.text, &names) } else { answer.text };
+            return Ok(Outcome { said, text, end, used, rounds, whole, fixes, notes });
         }
         rounds += 1;
         if !answer.text.is_empty() && plan.checking.is_none() {
@@ -828,4 +879,42 @@ fn offer<H: Hooks>(body: &mut Value, names: &mut Vec<String>, hooks: &mut H) -> 
     body["messages"][0]["content"] = json!(loaded.system);
     *names = loaded.names;
     names.iter().any(|n| n == plan::TOOL)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_full_context_is_told_apart() {
+        assert!(context_full("maximum context length is 131072 tokens; prompt (131299 tokens) leaves no room to answer in the context"));
+        assert!(context_full("the request exceeds the available context size, try increasing it"));
+        assert!(!context_full("Failed to parse tool call"));
+        assert!(!context_full("model not found"));
+    }
+
+    #[test]
+    fn a_full_context_takes_the_older_tool_results_out_the_longest_first() {
+        let long = |n: usize| "x".repeat(n);
+        let mut body = json!({ "messages": [
+            { "role": "system", "content": "s" },
+            { "role": "user", "content": "q" },
+            { "role": "tool", "content": long(9_000) },
+            { "role": "tool", "content": long(30_000) },
+            { "role": "tool", "content": long(5_000) },
+            { "role": "tool", "content": long(4_000) },
+            { "role": "tool", "content": long(4_000) },
+        ] });
+        // The last two stay; of the others the longest goes first, until a third of all is out.
+        assert!(free_tool_results(&mut body, 2));
+        let content = |b: &Value, i: usize| b["messages"][i]["content"].as_str().unwrap().len();
+        assert_eq!(body["messages"][3]["content"], FREED);
+        assert_eq!((content(&body, 2), content(&body, 4), content(&body, 5), content(&body, 6)), (9_000, 5_000, 4_000, 4_000));
+        // Again: the next longest, and so on until none is left to take out.
+        assert!(free_tool_results(&mut body, 2));
+        assert_eq!(body["messages"][2]["content"], FREED);
+        assert!(free_tool_results(&mut body, 2));
+        assert!(!free_tool_results(&mut body, 2));
+        assert_eq!((content(&body, 5), content(&body, 6)), (4_000, 4_000));
+    }
 }
