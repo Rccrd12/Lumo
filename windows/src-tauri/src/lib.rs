@@ -23,6 +23,7 @@ mod agy_status_line;
 mod antigravity_cli;
 mod antigravity_plan;
 mod autostart;
+mod backup;
 mod browser;
 mod calendar;
 mod chat;
@@ -141,8 +142,8 @@ pub struct BootInfo {
     version: String,
     /// Where the island is drawn in its window (island::shift).
     shift: island::ShiftPayload,
-    /// The computer runs on its battery (energy.rs), for Settings → General → Energy.
-    on_battery: bool,
+    /// The power source (energy.rs), for Settings → General → Energy.
+    power: energy::Power,
 }
 
 #[tauri::command]
@@ -158,7 +159,7 @@ fn boot(app: AppHandle, shared: State<Shared>) -> BootInfo {
         settings,
         version: env!("CARGO_PKG_VERSION").to_string(),
         shift,
-        on_battery: energy::on_battery(),
+        power: energy::power(),
     }
 }
 
@@ -301,20 +302,23 @@ fn placement(shared: &Shared) -> (String, island::Placement) {
 /// Saves what `change` does to the settings, places the island for them and
 /// tells both windows.
 pub(crate) fn update_island(app: &AppHandle, change: impl FnOnce(&mut Settings)) {
-    let shared = app.state::<Shared>();
-    let settings = {
-        let mut s = shared.settings.lock().unwrap();
-        change(&mut s);
-        // Saved under the lock, as save_settings does: the saves reach the
-        // disk in the order the changes were made.
-        if let Err(err) = settings::save(&s) {
-            log::line(format!("could not save settings: {err}"));
-        }
-        s.clone()
-    };
-    let collapsed = shared.gate.collapsed.load(Ordering::Relaxed);
+    let settings = save_island(app, change);
+    let collapsed = app.state::<Shared>().gate.collapsed.load(Ordering::Relaxed);
     island::apply_geometry(app, &settings.screen, island::Placement::of(&settings), collapsed);
     let _ = app.emit("settings-changed", settings);
+}
+
+/// Changes and saves the island's settings, leaving the window as it is.
+fn save_island(app: &AppHandle, change: impl FnOnce(&mut Settings)) -> Settings {
+    let shared = app.state::<Shared>();
+    let mut s = shared.settings.lock().unwrap();
+    change(&mut s);
+    // Saved under the lock, as save_settings does: the saves reach the
+    // disk in the order the changes were made.
+    if let Err(err) = settings::save(&s) {
+        log::line(format!("could not save settings: {err}"));
+    }
+    s.clone()
 }
 
 /// A drag from the island's top (or Alt + drag): it follows the mouse until
@@ -370,7 +374,10 @@ fn island_resize(app: AppHandle, fx: f64, fy: f64, height: f64, min_width: Optio
             return;
         }
         let size = (island::clamp_width_to(p.width, min), island::clamp_height(p.height));
-        update_island(&app, |s| keep_size(s, slot, size));
+        // The window keeps the room the drag gave it (island::resize): fitted
+        // to the new size now, it would move under the island.
+        let settings = save_island(&app, |s| keep_size(s, slot, size));
+        let _ = app.emit("settings-changed", settings);
     });
 }
 
@@ -393,11 +400,19 @@ fn keep_size(s: &mut Settings, slot: Option<&str>, (width, height): (f64, f64)) 
 #[tauri::command]
 fn island_reset_size(app: AppHandle, width: bool, height: bool, view: Option<String>) {
     let slot = island::size_slot(view.as_deref());
-    update_island(&app, |s| {
+    let settings = save_island(&app, |s| {
         let (w, h) = island::size_of(s, slot);
         let size = (if width { island::DEFAULT_WIDTH } else { w }, if height { 0.0 } else { h });
         keep_size(s, slot, size);
     });
+    // As after a drag (island_resize), the window is not fitted under the
+    // island while it shows: only when it lacks the room.
+    let collapsed = app.state::<Shared>().gate.collapsed.load(Ordering::Relaxed);
+    let placement = island::Placement::of(&settings);
+    if collapsed || !island::window_holds(&app, &settings.screen, placement) {
+        island::apply_geometry(&app, &settings.screen, placement, collapsed);
+    }
+    let _ = app.emit("settings-changed", settings);
 }
 
 /// Puts the island back at the top centre of its display.
@@ -923,8 +938,10 @@ async fn chat_models(app: AppHandle, shared: State<'_, Shared>, provider: String
     }
     // Lumo's own Maya: its one model, named without starting it. A look at the
     // picker (a chat restored when Lumo opens) started an engine that holds
-    // ~23 GB of RAM and the card's memory; the first message starts it (chat.rs).
-    if provider == "maya" && settings.maya_auto_start && !settings.maya_url.trim().is_empty() {
+    // ~23 GB of RAM and the card's memory; the first message starts it (chat.rs),
+    // or Start Maya under its model (maya_start). Off with "Start and stop it by itself"
+    // off too: the model is there, and Start Maya under it.
+    if provider == "maya" && !settings.maya_url.trim().is_empty() {
         return Ok(vec![ModelInfo { id: maya::MODEL.into(), label: maya::MODEL.into(), ..Default::default() }]);
     }
     chat::models(&settings, &provider).await
@@ -1890,6 +1907,11 @@ pub fn run() {
             workspace::workspace_diff,
             workspace::workspace_put_back,
             workspace::workspace_delete,
+            backup::backup_chat,
+            backup::backup_list,
+            backup::backup_restore,
+            backup::backup_reveal,
+            backup::backup_move,
             chat_files::chat_file_reveal,
             chat_files::chat_file_preview,
             chat_files::chat_files_present,
@@ -1965,6 +1987,8 @@ pub fn run() {
             integrations::start(handle.clone());
             listen::start(handle.clone());
             reminders::start(handle.clone());
+            // Each chat's files copied as they come or change (backup.rs).
+            backup::start();
             shortcuts::apply(&handle, &loaded.shortcuts);
             Ok(())
         })

@@ -193,6 +193,30 @@
    "id": "Menjalankan Maya…",
    "it": "Avvio di Maya…"
   },
+  "Start Maya": {
+   "zh-Hans": "启动 Maya",
+   "hi": "Maya शुरू करें",
+   "es": "Iniciar Maya",
+   "ar": "تشغيل Maya",
+   "fr": "Démarrer Maya",
+   "bn": "Maya চালু করুন",
+   "pt-BR": "Iniciar o Maya",
+   "ru": "Запустить Maya",
+   "id": "Jalankan Maya",
+   "it": "Avvia Maya"
+  },
+  "Stop Maya": {
+   "zh-Hans": "停止 Maya",
+   "hi": "Maya बंद करें",
+   "es": "Detener Maya",
+   "ar": "إيقاف Maya",
+   "fr": "Arrêter Maya",
+   "bn": "Maya বন্ধ করুন",
+   "pt-BR": "Parar o Maya",
+   "ru": "Остановить Maya",
+   "id": "Hentikan Maya",
+   "it": "Spegni Maya"
+  },
   "{model} · context {size}": {
    "zh-Hans": "{model} · 上下文 {size}",
    "hi": "{model} · संदर्भ {size}",
@@ -8569,6 +8593,18 @@
    "id": "Sedang memakai baterai: menghemat energi.",
    "it": "Ora a batteria: risparmio energetico attivo."
   },
+  "Windows energy saver is on: saving energy.": {
+   "zh-Hans": "Windows 节能模式已开启：正在节能。",
+   "hi": "Windows का ऊर्जा बचतकर्ता चालू है: ऊर्जा बचा रहा है।",
+   "es": "El ahorro de energía de Windows está activado: ahorrando energía.",
+   "ar": "موفّر الطاقة في Windows قيد التشغيل: يتم توفير الطاقة.",
+   "fr": "L'économiseur d'énergie de Windows est activé : économie d'énergie.",
+   "bn": "Windows-এর এনার্জি সেভার চালু: শক্তি সাশ্রয় হচ্ছে।",
+   "pt-BR": "A economia de energia do Windows está ativada: economizando energia.",
+   "ru": "Экономия энергии Windows включена: экономия энергии.",
+   "id": "Penghemat energi Windows aktif: menghemat energi.",
+   "it": "Risparmio energia di Windows attivo: Lumo risparmia energia."
+  },
   "Plugged in now: near real time.": {
    "zh-Hans": "已接通电源：接近实时。",
    "hi": "अभी प्लग इन: लगभग रीयल टाइम।",
@@ -8593,17 +8629,17 @@
    "id": "Sedang dicolokkan: seperti biasa.",
    "it": "Ora collegato alla corrente: come al solito."
   },
-  "How often Lumo checks the inbox, the calendar and the services, and how much he moves on the closed island. Automatic saves energy on battery.": {
-   "zh-Hans": "Lumo 查看收件箱、日历和各项服务的频率，以及他在关闭的岛屿上活动的多少。“自动”在使用电池时节能。",
-   "hi": "Lumo कितनी बार इनबॉक्स, कैलेंडर और सेवाएँ देखता है, और बंद आइलैंड पर कितना हिलता है। स्वचालित बैटरी पर ऊर्जा बचाता है।",
-   "es": "Cada cuánto Lumo mira la bandeja de entrada, el calendario y los servicios, y cuánto se mueve en la isla cerrada. Automático ahorra energía con batería.",
-   "ar": "كم مرة يتحقق Lumo من صندوق الوارد والتقويم والخدمات، وكم يتحرك في الجزيرة المغلقة. «تلقائي» يوفّر الطاقة على البطارية.",
-   "fr": "À quelle fréquence Lumo consulte la boîte de réception, le calendrier et les services, et combien il bouge sur l'île fermée. Automatique économise l'énergie sur batterie.",
-   "bn": "Lumo কত ঘন ঘন ইনবক্স, ক্যালেন্ডার ও সার্ভিস দেখে, আর বন্ধ দ্বীপে কতটা নড়াচড়া করে। স্বয়ংক্রিয় ব্যাটারিতে শক্তি বাঁচায়।",
-   "pt-BR": "Com que frequência o Lumo verifica a caixa de entrada, a agenda e os serviços, e quanto ele se mexe na ilha fechada. Automático economiza energia na bateria.",
-   "ru": "Как часто Lumo проверяет почту, календарь и сервисы и сколько двигается на закрытом острове. «Автоматически» экономит энергию от батареи.",
-   "id": "Seberapa sering Lumo memeriksa kotak masuk, kalender, dan layanan, dan seberapa banyak ia bergerak di pulau yang tertutup. Otomatis menghemat energi saat memakai baterai.",
-   "it": "Ogni quanto Lumo controlla posta, calendario e servizi, e quanto si muove sull'isola chiusa. Automatico risparmia energia quando il computer va a batteria."
+  "How often Lumo checks the inbox, the calendar and the services, and how much he moves on the closed island. Automatic saves energy on battery and while Windows' energy saver is on.": {
+   "zh-Hans": "Lumo 查看收件箱、日历和各项服务的频率，以及他在关闭的岛屿上活动的多少。“自动”在使用电池时以及 Windows 节能模式开启时节能。",
+   "hi": "Lumo कितनी बार इनबॉक्स, कैलेंडर और सेवाएँ देखता है, और बंद आइलैंड पर कितना हिलता है। स्वचालित बैटरी पर और Windows का ऊर्जा बचतकर्ता चालू होने पर ऊर्जा बचाता है।",
+   "es": "Cada cuánto Lumo mira la bandeja de entrada, el calendario y los servicios, y cuánto se mueve en la isla cerrada. Automático ahorra energía con batería y cuando el ahorro de energía de Windows está activado.",
+   "ar": "كم مرة يتحقق Lumo من صندوق الوارد والتقويم والخدمات، وكم يتحرك في الجزيرة المغلقة. «تلقائي» يوفّر الطاقة على البطارية وعند تشغيل موفّر الطاقة في Windows.",
+   "fr": "À quelle fréquence Lumo consulte la boîte de réception, le calendrier et les services, et combien il bouge sur l'île fermée. Automatique économise l'énergie sur batterie et quand l'économiseur d'énergie de Windows est activé.",
+   "bn": "Lumo কত ঘন ঘন ইনবক্স, ক্যালেন্ডার ও সার্ভিস দেখে, আর বন্ধ দ্বীপে কতটা নড়াচড়া করে। স্বয়ংক্রিয় ব্যাটারিতে এবং Windows-এর এনার্জি সেভার চালু থাকলে শক্তি বাঁচায়।",
+   "pt-BR": "Com que frequência o Lumo verifica a caixa de entrada, a agenda e os serviços, e quanto ele se mexe na ilha fechada. Automático economiza energia na bateria e quando a economia de energia do Windows está ativada.",
+   "ru": "Как часто Lumo проверяет почту, календарь и сервисы и сколько двигается на закрытом острове. «Автоматически» экономит энергию от батареи и когда включена экономия энергии Windows.",
+   "id": "Seberapa sering Lumo memeriksa kotak masuk, kalender, dan layanan, dan seberapa banyak ia bergerak di pulau yang tertutup. Otomatis menghemat energi saat memakai baterai dan saat penghemat energi Windows aktif.",
+   "it": "Ogni quanto Lumo controlla posta, calendario e servizi, e quanto si muove sull'isola chiusa. Automatico risparmia energia quando il computer va a batteria e quando è attivo il Risparmio energia di Windows."
   },
   "Hide in the edge of the screen": {
    "zh-Hans": "隐藏到屏幕边缘",
@@ -17011,30 +17047,6 @@
    "id": "Membaca pesanmu: {read} dari {of} token",
    "it": "Legge il messaggio: {read} di {of} token"
   },
-  "Rises as it writes": {
-   "zh-Hans": "随写作增加",
-   "hi": "लिखते समय बढ़ता है",
-   "es": "Sube mientras escribe",
-   "ar": "يرتفع أثناء الكتابة",
-   "fr": "Monte pendant qu'il écrit",
-   "bn": "লেখার সঙ্গে সঙ্গে বাড়ে",
-   "pt-BR": "Sobe enquanto escreve",
-   "ru": "Растёт, пока пишет",
-   "id": "Naik selagi menulis",
-   "it": "Sale mentre scrive"
-  },
-  "the exact count when the answer ends": {
-   "zh-Hans": "回答结束时显示准确数字",
-   "hi": "जवाब खत्म होने पर सटीक संख्या",
-   "es": "la cifra exacta al terminar la respuesta",
-   "ar": "العدد الدقيق عند انتهاء الإجابة",
-   "fr": "le chiffre exact à la fin de la réponse",
-   "bn": "উত্তর শেষে সঠিক সংখ্যা",
-   "pt-BR": "o número exato no fim da resposta",
-   "ru": "точное число в конце ответа",
-   "id": "angka pastinya saat jawaban selesai",
-   "it": "il numero esatto a fine risposta"
-  },
   "Live": {
    "zh-Hans": "实时",
    "hi": "लाइव",
@@ -21223,29 +21235,17 @@
    "id": "{minutes} mnt",
    "it": "{minutes} min"
   },
-  "{hours} h": {
-   "zh-Hans": "{hours} 小时",
-   "hi": "{hours} घंटे",
-   "es": "{hours} h",
-   "ar": "{hours} س",
-   "fr": "{hours} h",
-   "bn": "{hours} ঘণ্টা",
-   "pt-BR": "{hours} h",
-   "ru": "{hours} ч",
-   "id": "{hours} j",
-   "it": "{hours} h"
-  },
-  "{hours} h {minutes} min": {
-   "zh-Hans": "{hours} 小时 {minutes} 分钟",
-   "hi": "{hours} घंटे {minutes} मिनट",
-   "es": "{hours} h {minutes} min",
-   "ar": "{hours} س {minutes} د",
-   "fr": "{hours} h {minutes} min",
-   "bn": "{hours} ঘণ্টা {minutes} মিনিট",
-   "pt-BR": "{hours} h {minutes} min",
-   "ru": "{hours} ч {minutes} мин",
-   "id": "{hours} j {minutes} mnt",
-   "it": "{hours} h {minutes} min"
+  "{hours} h {minutes} min {seconds} s": {
+   "zh-Hans": "{hours} 小时 {minutes} 分 {seconds} 秒",
+   "hi": "{hours} घं. {minutes} मि. {seconds} से.",
+   "es": "{hours} h {minutes} min {seconds} s",
+   "ar": "{hours} س {minutes} د {seconds} ث",
+   "fr": "{hours} h {minutes} min {seconds} s",
+   "bn": "{hours} ঘ. {minutes} মি. {seconds} সে.",
+   "pt-BR": "{hours} h {minutes} min {seconds} s",
+   "ru": "{hours} ч {minutes} мин {seconds} с",
+   "id": "{hours} j {minutes} mnt {seconds} dtk",
+   "it": "{hours} h {minutes} min {seconds} s"
   },
   "{count} agents working": {
    "zh-Hans": {
@@ -26238,6 +26238,552 @@
    "ru": "{read} из {total} токенов",
    "id": "{read} dari {total} token",
    "it": "{read} di {total} token"
+  },
+  "The chats' files": {
+   "zh-Hans": "聊天的文件",
+   "hi": "चैटों की फ़ाइलें",
+   "es": "Archivos de los chats",
+   "ar": "ملفات الدردشات",
+   "fr": "Fichiers des discussions",
+   "bn": "চ্যাটগুলোর ফাইল",
+   "pt-BR": "Arquivos das conversas",
+   "ru": "Файлы чатов",
+   "id": "File obrolan",
+   "it": "File delle chat"
+  },
+  "The chats' folders are in {path}.": {
+   "zh-Hans": "聊天的文件夹位于 {path}。",
+   "hi": "चैटों के फ़ोल्डर {path} में हैं।",
+   "es": "Las carpetas de los chats están en {path}.",
+   "ar": "مجلدات الدردشات موجودة في {path}.",
+   "fr": "Les dossiers des discussions sont dans {path}.",
+   "bn": "চ্যাটগুলোর ফোল্ডার {path}-এ আছে।",
+   "pt-BR": "As pastas das conversas ficam em {path}.",
+   "ru": "Папки чатов находятся в {path}.",
+   "id": "Folder obrolan ada di {path}.",
+   "it": "Le cartelle delle chat sono in {path}."
+  },
+  "Real-time backup": {
+   "zh-Hans": "实时备份",
+   "hi": "रियल-टाइम बैकअप",
+   "es": "Copia de seguridad en tiempo real",
+   "ar": "نسخ احتياطي فوري",
+   "fr": "Sauvegarde en temps réel",
+   "bn": "রিয়েল-টাইম ব্যাকআপ",
+   "pt-BR": "Backup em tempo real",
+   "ru": "Резервная копия в реальном времени",
+   "id": "Cadangan waktu nyata",
+   "it": "Backup in tempo reale"
+  },
+  "At each message Lumo saves the chat (the conversation, the model, its files) in the backup folder, and each file as soon as it comes into the chat's folder or changes. What is taken out of the chat stays in the backup. On the same drive, the files take no extra space.": {
+   "zh-Hans": "每条消息时，Lumo 会把聊天（对话、模型、文件）保存到备份文件夹；每个文件一进入聊天的文件夹或发生变化就会保存。从聊天中移除的内容仍保留在备份中。在同一个磁盘上，这些文件不占用额外空间。",
+   "hi": "हर संदेश पर Lumo चैट (बातचीत, मॉडल, उसकी फ़ाइलें) बैकअप फ़ोल्डर में सहेजता है, और हर फ़ाइल को जैसे ही वह चैट के फ़ोल्डर में आती है या बदलती है। चैट से जो हटाया जाता है वह बैकअप में रहता है। उसी ड्राइव पर फ़ाइलें कोई अतिरिक्त जगह नहीं लेतीं।",
+   "es": "Con cada mensaje, Lumo guarda el chat (la conversación, el modelo, sus archivos) en la carpeta de copias, y cada archivo en cuanto entra en la carpeta del chat o cambia. Lo que se quita del chat se queda en la copia. En la misma unidad, los archivos no ocupan espacio extra.",
+   "ar": "مع كل رسالة يحفظ Lumo الدردشة (المحادثة والنموذج وملفاتها) في مجلد النسخ الاحتياطي، وكل ملف فور دخوله مجلد الدردشة أو تغيّره. ما يُزال من الدردشة يبقى في النسخة الاحتياطية. على القرص نفسه لا تشغل الملفات مساحة إضافية.",
+   "fr": "À chaque message, Lumo enregistre la discussion (la conversation, le modèle, ses fichiers) dans le dossier de sauvegarde, et chaque fichier dès qu'il arrive dans le dossier de la discussion ou change. Ce qui est retiré de la discussion reste dans la sauvegarde. Sur le même disque, les fichiers ne prennent pas de place en plus.",
+   "bn": "প্রতিটি মেসেজে Lumo চ্যাটটি (কথোপকথন, মডেল, তার ফাইল) ব্যাকআপ ফোল্ডারে সেভ করে, আর প্রতিটি ফাইল চ্যাটের ফোল্ডারে আসামাত্র বা বদলালেই। চ্যাট থেকে যা সরানো হয় তা ব্যাকআপে থেকে যায়। একই ড্রাইভে ফাইলগুলো বাড়তি জায়গা নেয় না।",
+   "pt-BR": "A cada mensagem, o Lumo salva a conversa (o diálogo, o modelo, os arquivos) na pasta de backup, e cada arquivo assim que entra na pasta da conversa ou muda. O que é tirado da conversa fica no backup. No mesmo disco, os arquivos não ocupam espaço extra.",
+   "ru": "При каждом сообщении Lumo сохраняет чат (переписку, модель, его файлы) в папку резервных копий, а каждый файл — как только он появляется в папке чата или меняется. То, что убрано из чата, остаётся в копии. На том же диске файлы не занимают дополнительного места.",
+   "id": "Di setiap pesan, Lumo menyimpan obrolan (percakapan, model, file-filenya) di folder cadangan, dan setiap file begitu masuk ke folder obrolan atau berubah. Yang dikeluarkan dari obrolan tetap ada di cadangan. Di drive yang sama, file tidak memakan ruang tambahan.",
+   "it": "A ogni messaggio Lumo salva la chat (la conversazione, il modello, i suoi file) nella cartella backup, e ogni file appena entra nella cartella della chat o cambia. Quello che viene tolto dalla chat resta nel backup. Sullo stesso disco i file non occupano spazio in più."
+  },
+  "Backup folder": {
+   "zh-Hans": "备份文件夹",
+   "hi": "बैकअप फ़ोल्डर",
+   "es": "Carpeta de copias",
+   "ar": "مجلد النسخ الاحتياطي",
+   "fr": "Dossier de sauvegarde",
+   "bn": "ব্যাকআপ ফোল্ডার",
+   "pt-BR": "Pasta de backup",
+   "ru": "Папка резервных копий",
+   "id": "Folder cadangan",
+   "it": "Cartella backup"
+  },
+  "{path} · one folder per chat · {size} more on the disk": {
+   "zh-Hans": "{path} · 每个聊天一个文件夹 · 额外占用磁盘 {size}",
+   "hi": "{path} · हर चैट का एक फ़ोल्डर · डिस्क पर {size} अतिरिक्त",
+   "es": "{path} · una carpeta por chat · {size} más en el disco",
+   "ar": "{path} · مجلد لكل دردشة · {size} إضافية على القرص",
+   "fr": "{path} · un dossier par discussion · {size} de plus sur le disque",
+   "bn": "{path} · প্রতি চ্যাটে একটি ফোল্ডার · ডিস্কে বাড়তি {size}",
+   "pt-BR": "{path} · uma pasta por conversa · {size} a mais no disco",
+   "ru": "{path} · по папке на чат · ещё {size} на диске",
+   "id": "{path} · satu folder per obrolan · {size} tambahan di disk",
+   "it": "{path} · una cartella per chat · {size} in più sul disco"
+  },
+  "Change…": {
+   "zh-Hans": "更改…",
+   "hi": "बदलें…",
+   "es": "Cambiar…",
+   "ar": "تغيير…",
+   "fr": "Changer…",
+   "bn": "বদলান…",
+   "pt-BR": "Alterar…",
+   "ru": "Изменить…",
+   "id": "Ubah…",
+   "it": "Cambia…"
+  },
+  "After you delete a chat": {
+   "zh-Hans": "删除聊天后",
+   "hi": "चैट हटाने के बाद",
+   "es": "Cuando borras un chat",
+   "ar": "بعد حذف دردشة",
+   "fr": "Après la suppression d'une discussion",
+   "bn": "চ্যাট মুছে ফেলার পরে",
+   "pt-BR": "Depois de excluir uma conversa",
+   "ru": "После удаления чата",
+   "id": "Setelah obrolan dihapus",
+   "it": "Dopo che elimini una chat"
+  },
+  "Its backup, conversation and files, is kept for these days, then goes to the Windows Recycle Bin.": {
+   "zh-Hans": "它的备份（对话和文件）会保留这些天，然后移到 Windows 回收站。",
+   "hi": "उसका बैकअप, बातचीत और फ़ाइलें, इतने दिन रखा जाता है, फिर Windows के रीसायकल बिन में जाता है।",
+   "es": "Su copia, la conversación y los archivos, se guarda estos días y luego va a la Papelera de reciclaje de Windows.",
+   "ar": "تُحفظ نسختها الاحتياطية، المحادثة والملفات، طوال هذه الأيام، ثم تنتقل إلى سلة محذوفات Windows.",
+   "fr": "Sa sauvegarde, conversation et fichiers, est gardée ces jours-là, puis va dans la Corbeille de Windows.",
+   "bn": "তার ব্যাকআপ, কথোপকথন ও ফাইল, এত দিন রাখা হয়, তারপর Windows-এর রিসাইকেল বিনে যায়।",
+   "pt-BR": "O backup dela, conversa e arquivos, fica guardado por esses dias e depois vai para a Lixeira do Windows.",
+   "ru": "Её копия — переписка и файлы — хранится столько дней, затем попадает в Корзину Windows.",
+   "id": "Cadangannya, percakapan dan file, disimpan selama hari-hari ini, lalu masuk ke Recycle Bin Windows.",
+   "it": "Il suo backup, conversazione e file, resta per questi giorni, poi va nel Cestino di Windows."
+  },
+  "7 days": {
+   "zh-Hans": "7 天",
+   "hi": "7 दिन",
+   "es": "7 días",
+   "ar": "7 أيام",
+   "fr": "7 jours",
+   "bn": "৭ দিন",
+   "pt-BR": "7 dias",
+   "ru": "7 дней",
+   "id": "7 hari",
+   "it": "7 giorni"
+  },
+  "30 days": {
+   "zh-Hans": "30 天",
+   "hi": "30 दिन",
+   "es": "30 días",
+   "ar": "30 يومًا",
+   "fr": "30 jours",
+   "bn": "৩০ দিন",
+   "pt-BR": "30 dias",
+   "ru": "30 дней",
+   "id": "30 hari",
+   "it": "30 giorni"
+  },
+  "90 days": {
+   "zh-Hans": "90 天",
+   "hi": "90 दिन",
+   "es": "90 días",
+   "ar": "90 يومًا",
+   "fr": "90 jours",
+   "bn": "৯০ দিন",
+   "pt-BR": "90 dias",
+   "ru": "90 дней",
+   "id": "90 hari",
+   "it": "90 giorni"
+  },
+  "Deleted chats": {
+   "zh-Hans": "已删除的聊天",
+   "hi": "हटाई गई चैट",
+   "es": "Chats borrados",
+   "ar": "الدردشات المحذوفة",
+   "fr": "Discussions supprimées",
+   "bn": "মুছে ফেলা চ্যাট",
+   "pt-BR": "Conversas excluídas",
+   "ru": "Удалённые чаты",
+   "id": "Obrolan yang dihapus",
+   "it": "Chat eliminate"
+  },
+  "The folder of a chat you delete, or that leaves Past chats, goes to the Windows Recycle Bin, never deleted for good.": {
+   "zh-Hans": "你删除的聊天或移出历史聊天的聊天，其文件夹会移到 Windows 回收站，绝不会被永久删除。",
+   "hi": "जिस चैट को आप हटाते हैं, या जो पिछली चैट से बाहर हो जाती है, उसका फ़ोल्डर Windows के रीसायकल बिन में जाता है, कभी हमेशा के लिए नहीं मिटता।",
+   "es": "La carpeta de un chat que borras, o que sale de Chats anteriores, va a la Papelera de reciclaje de Windows; nunca se borra para siempre.",
+   "ar": "مجلد الدردشة التي تحذفها، أو التي تخرج من المحادثات السابقة، ينتقل إلى سلة محذوفات Windows، ولا يُحذف نهائيًا أبدًا.",
+   "fr": "Le dossier d'une discussion que vous supprimez, ou qui sort des Conversations passées, va dans la Corbeille de Windows, jamais supprimé pour de bon.",
+   "bn": "যে চ্যাট আপনি মুছে ফেলেন, বা যেটি আগের চ্যাট থেকে বেরিয়ে যায়, তার ফোল্ডার Windows-এর রিসাইকেল বিনে যায়, কখনো চিরতরে মোছা হয় না।",
+   "pt-BR": "A pasta de uma conversa que você exclui, ou que sai de Conversas anteriores, vai para a Lixeira do Windows, nunca é apagada de vez.",
+   "ru": "Папка чата, который вы удаляете или который выпадает из «Прошлых чатов», попадает в Корзину Windows и никогда не удаляется навсегда.",
+   "id": "Folder obrolan yang kamu hapus, atau yang keluar dari Obrolan sebelumnya, masuk ke Recycle Bin Windows, tidak pernah dihapus permanen.",
+   "it": "La cartella di una chat che elimini, o che esce da Chat precedenti, va nel Cestino di Windows, mai cancellata per sempre."
+  },
+  "Chat backups": {
+   "zh-Hans": "聊天备份",
+   "hi": "चैट बैकअप",
+   "es": "Copias de los chats",
+   "ar": "النسخ الاحتياطية للدردشات",
+   "fr": "Sauvegardes des discussions",
+   "bn": "চ্যাটের ব্যাকআপ",
+   "pt-BR": "Backups das conversas",
+   "ru": "Резервные копии чатов",
+   "id": "Cadangan obrolan",
+   "it": "Backup delle chat"
+  },
+  "Every chat and its files, saved in case one is deleted by mistake.": {
+   "zh-Hans": "每个聊天及其文件都已保存，以防误删。",
+   "hi": "हर चैट और उसकी फ़ाइलें, गलती से हट जाने की स्थिति के लिए सहेजी गई।",
+   "es": "Cada chat y sus archivos, guardados por si se borran por error.",
+   "ar": "كل دردشة وملفاتها، محفوظة تحسبًا لحذفها بالخطأ.",
+   "fr": "Chaque discussion et ses fichiers, enregistrés au cas où l'un serait supprimé par erreur.",
+   "bn": "প্রতিটি চ্যাট ও তার ফাইল, ভুল করে মুছে গেলে কাজে লাগার জন্য সেভ করা।",
+   "pt-BR": "Cada conversa e seus arquivos, salvos caso algo seja excluído por engano.",
+   "ru": "Каждый чат и его файлы сохранены на случай случайного удаления.",
+   "id": "Setiap obrolan dan file-filenya, disimpan kalau-kalau terhapus tanpa sengaja.",
+   "it": "Ogni chat e i suoi file, salvati in caso di eliminazione involontaria."
+  },
+  "Backup updated at {time}": {
+   "zh-Hans": "备份更新于 {time}",
+   "hi": "बैकअप {time} पर अपडेट हुआ",
+   "es": "Copia actualizada a las {time}",
+   "ar": "حُدّثت النسخة الاحتياطية الساعة {time}",
+   "fr": "Sauvegarde mise à jour à {time}",
+   "bn": "ব্যাকআপ {time}-এ আপডেট হয়েছে",
+   "pt-BR": "Backup atualizado às {time}",
+   "ru": "Копия обновлена в {time}",
+   "id": "Cadangan diperbarui pukul {time}",
+   "it": "Backup aggiornato alle {time}"
+  },
+  "Backup of {date} at {time}": {
+   "zh-Hans": "{date} {time} 的备份",
+   "hi": "{date} को {time} का बैकअप",
+   "es": "Copia del {date} a las {time}",
+   "ar": "نسخة احتياطية بتاريخ {date} الساعة {time}",
+   "fr": "Sauvegarde du {date} à {time}",
+   "bn": "{date}, {time}-এর ব্যাকআপ",
+   "pt-BR": "Backup de {date} às {time}",
+   "ru": "Копия от {date}, {time}",
+   "id": "Cadangan {date} pukul {time}",
+   "it": "Backup del {date} alle {time}"
+  },
+  "chat deleted on {date}: Restore puts it back in Past chats": {
+   "zh-Hans": "聊天已于 {date} 删除：恢复会把它放回历史聊天",
+   "hi": "चैट {date} को हटाई गई: पुनर्स्थापित करें उसे पिछली चैट में वापस रखता है",
+   "es": "chat borrado el {date}: Restaurar lo devuelve a Chats anteriores",
+   "ar": "حُذفت الدردشة في {date}: الاستعادة تعيدها إلى المحادثات السابقة",
+   "fr": "discussion supprimée le {date} : Restaurer la remet dans les Conversations passées",
+   "bn": "চ্যাট {date}-এ মুছে ফেলা হয়েছে: পুনরুদ্ধার করলে আগের চ্যাটে ফিরে আসবে",
+   "pt-BR": "conversa excluída em {date}: Restaurar a devolve a Conversas anteriores",
+   "ru": "чат удалён {date}: «Восстановить» вернёт его в «Прошлые чаты»",
+   "id": "obrolan dihapus pada {date}: Pulihkan mengembalikannya ke Obrolan sebelumnya",
+   "it": "chat eliminata il {date}: Ripristina la rimette in Chat precedenti"
+  },
+  "not in Past chats: Restore puts it back there": {
+   "zh-Hans": "不在历史聊天中：恢复会把它放回去",
+   "hi": "पिछली चैट में नहीं है: पुनर्स्थापित करें उसे वहाँ वापस रखता है",
+   "es": "no está en Chats anteriores: Restaurar lo devuelve allí",
+   "ar": "ليست في المحادثات السابقة: الاستعادة تعيدها إليها",
+   "fr": "absente des Conversations passées : Restaurer l'y remet",
+   "bn": "আগের চ্যাটে নেই: পুনরুদ্ধার করলে সেখানে ফিরে আসবে",
+   "pt-BR": "fora de Conversas anteriores: Restaurar a devolve para lá",
+   "ru": "нет в «Прошлых чатах»: «Восстановить» вернёт его туда",
+   "id": "tidak ada di Obrolan sebelumnya: Pulihkan mengembalikannya ke sana",
+   "it": "non è in Chat precedenti: Ripristina la rimette lì"
+  },
+  "Restore": {
+   "zh-Hans": "恢复",
+   "hi": "पुनर्स्थापित करें",
+   "es": "Restaurar",
+   "ar": "استعادة",
+   "fr": "Restaurer",
+   "bn": "পুনরুদ্ধার",
+   "pt-BR": "Restaurar",
+   "ru": "Восстановить",
+   "id": "Pulihkan",
+   "it": "Ripristina"
+  },
+  "Open backup": {
+   "zh-Hans": "打开备份",
+   "hi": "बैकअप खोलें",
+   "es": "Abrir la copia",
+   "ar": "فتح النسخة الاحتياطية",
+   "fr": "Ouvrir la sauvegarde",
+   "bn": "ব্যাকআপ খুলুন",
+   "pt-BR": "Abrir backup",
+   "ru": "Открыть копию",
+   "id": "Buka cadangan",
+   "it": "Apri il backup"
+  },
+  "The chat is back in Past chats.": {
+   "zh-Hans": "该聊天已回到历史聊天。",
+   "hi": "चैट पिछली चैट में वापस आ गई है।",
+   "es": "El chat ha vuelto a Chats anteriores.",
+   "ar": "عادت الدردشة إلى المحادثات السابقة.",
+   "fr": "La discussion est de retour dans les Conversations passées.",
+   "bn": "চ্যাটটি আগের চ্যাটে ফিরে এসেছে।",
+   "pt-BR": "A conversa voltou para Conversas anteriores.",
+   "ru": "Чат снова в «Прошлых чатах».",
+   "id": "Obrolan kembali ada di Obrolan sebelumnya.",
+   "it": "La chat è di nuovo in Chat precedenti."
+  },
+  "Nothing to restore": {
+   "zh-Hans": "没有需要恢复的内容",
+   "hi": "पुनर्स्थापित करने को कुछ नहीं",
+   "es": "Nada que restaurar",
+   "ar": "لا شيء لاستعادته",
+   "fr": "Rien à restaurer",
+   "bn": "পুনরুদ্ধারের কিছু নেই",
+   "pt-BR": "Nada para restaurar",
+   "ru": "Нечего восстанавливать",
+   "id": "Tidak ada yang perlu dipulihkan",
+   "it": "Niente da ripristinare"
+  },
+  "Every chat and its files are where they should be.": {
+   "zh-Hans": "每个聊天及其文件都在应在的位置。",
+   "hi": "हर चैट और उसकी फ़ाइलें अपनी जगह पर हैं।",
+   "es": "Cada chat y sus archivos están donde deben.",
+   "ar": "كل دردشة وملفاتها في مكانها الصحيح.",
+   "fr": "Chaque discussion et ses fichiers sont à leur place.",
+   "bn": "প্রতিটি চ্যাট ও তার ফাইল ঠিক জায়গায় আছে।",
+   "pt-BR": "Cada conversa e seus arquivos estão onde deveriam.",
+   "ru": "Каждый чат и его файлы на своём месте.",
+   "id": "Setiap obrolan dan file-filenya ada di tempatnya.",
+   "it": "Ogni chat e i suoi file sono al loro posto."
+  },
+  "conversation and {count} files": {
+   "zh-Hans": {
+    "other": "对话和 {count} 个文件"
+   },
+   "hi": {
+    "one": "बातचीत और {count} फ़ाइल",
+    "other": "बातचीत और {count} फ़ाइलें"
+   },
+   "es": {
+    "one": "conversación y {count} archivo",
+    "other": "conversación y {count} archivos"
+   },
+   "ar": {
+    "zero": "المحادثة و{count} ملف",
+    "one": "المحادثة وملف واحد",
+    "two": "المحادثة وملفان",
+    "few": "المحادثة و{count} ملفات",
+    "many": "المحادثة و{count} ملفًا",
+    "other": "المحادثة و{count} ملف"
+   },
+   "fr": {
+    "one": "conversation et {count} fichier",
+    "other": "conversation et {count} fichiers"
+   },
+   "bn": {
+    "one": "কথোপকথন ও {count}টি ফাইল",
+    "other": "কথোপকথন ও {count}টি ফাইল"
+   },
+   "pt-BR": {
+    "one": "conversa e {count} arquivo",
+    "other": "conversa e {count} arquivos"
+   },
+   "ru": {
+    "one": "переписка и {count} файл",
+    "few": "переписка и {count} файла",
+    "many": "переписка и {count} файлов",
+    "other": "переписка и {count} файла"
+   },
+   "id": {
+    "other": "percakapan dan {count} file"
+   },
+   "it": {
+    "one": "conversazione e {count} file",
+    "other": "conversazione e {count} file"
+   }
+  },
+  "the chat's folder is missing {count} files": {
+   "zh-Hans": {
+    "other": "聊天的文件夹缺少 {count} 个文件"
+   },
+   "hi": {
+    "one": "चैट के फ़ोल्डर में {count} फ़ाइल नहीं है",
+    "other": "चैट के फ़ोल्डर में {count} फ़ाइलें नहीं हैं"
+   },
+   "es": {
+    "one": "a la carpeta del chat le falta {count} archivo",
+    "other": "a la carpeta del chat le faltan {count} archivos"
+   },
+   "ar": {
+    "zero": "ينقص مجلد الدردشة {count} ملف",
+    "one": "ينقص مجلد الدردشة ملف واحد",
+    "two": "ينقص مجلد الدردشة ملفان",
+    "few": "ينقص مجلد الدردشة {count} ملفات",
+    "many": "ينقص مجلد الدردشة {count} ملفًا",
+    "other": "ينقص مجلد الدردشة {count} ملف"
+   },
+   "fr": {
+    "one": "il manque {count} fichier au dossier de la discussion",
+    "other": "il manque {count} fichiers au dossier de la discussion"
+   },
+   "bn": {
+    "one": "চ্যাটের ফোল্ডারে {count}টি ফাইল নেই",
+    "other": "চ্যাটের ফোল্ডারে {count}টি ফাইল নেই"
+   },
+   "pt-BR": {
+    "one": "falta {count} arquivo na pasta da conversa",
+    "other": "faltam {count} arquivos na pasta da conversa"
+   },
+   "ru": {
+    "one": "в папке чата не хватает {count} файла",
+    "few": "в папке чата не хватает {count} файлов",
+    "many": "в папке чата не хватает {count} файлов",
+    "other": "в папке чата не хватает {count} файла"
+   },
+   "id": {
+    "other": "folder obrolan kehilangan {count} file"
+   },
+   "it": {
+    "one": "alla cartella della chat manca {count} file",
+    "other": "alla cartella della chat mancano {count} file"
+   }
+  },
+  "{count} files are back in its folder.": {
+   "zh-Hans": {
+    "other": "{count} 个文件已回到它的文件夹。"
+   },
+   "hi": {
+    "one": "{count} फ़ाइल अपने फ़ोल्डर में वापस आ गई।",
+    "other": "{count} फ़ाइलें अपने फ़ोल्डर में वापस आ गईं।"
+   },
+   "es": {
+    "one": "{count} archivo ha vuelto a su carpeta.",
+    "other": "{count} archivos han vuelto a su carpeta."
+   },
+   "ar": {
+    "zero": "عاد {count} ملف إلى مجلده.",
+    "one": "عاد ملف واحد إلى مجلده.",
+    "two": "عاد ملفان إلى مجلدهما.",
+    "few": "عادت {count} ملفات إلى مجلدها.",
+    "many": "عاد {count} ملفًا إلى مجلده.",
+    "other": "عاد {count} ملف إلى مجلده."
+   },
+   "fr": {
+    "one": "{count} fichier est de retour dans son dossier.",
+    "other": "{count} fichiers sont de retour dans leur dossier."
+   },
+   "bn": {
+    "one": "{count}টি ফাইল তার ফোল্ডারে ফিরে এসেছে।",
+    "other": "{count}টি ফাইল তাদের ফোল্ডারে ফিরে এসেছে।"
+   },
+   "pt-BR": {
+    "one": "{count} arquivo voltou para a pasta.",
+    "other": "{count} arquivos voltaram para a pasta."
+   },
+   "ru": {
+    "one": "{count} файл снова в своей папке.",
+    "few": "{count} файла снова в своей папке.",
+    "many": "{count} файлов снова в своей папке.",
+    "other": "{count} файла снова в своей папке."
+   },
+   "id": {
+    "other": "{count} file kembali ke foldernya."
+   },
+   "it": {
+    "one": "{count} file è di nuovo nella sua cartella.",
+    "other": "{count} file sono di nuovo nella loro cartella."
+   }
+  },
+  "Rounds of tools per answer": {
+   "zh-Hans": "每个回答的工具轮数",
+   "hi": "हर जवाब में टूल के दौर",
+   "es": "Rondas de herramientas por respuesta",
+   "ar": "جولات الأدوات لكل إجابة",
+   "fr": "Tours d'outils par réponse",
+   "bn": "প্রতি উত্তরে টুলের রাউন্ড",
+   "pt-BR": "Rodadas de ferramentas por resposta",
+   "ru": "Раундов инструментов на ответ",
+   "id": "Putaran alat per jawaban",
+   "it": "Giri di strumenti per risposta"
+  },
+  "How many times one answer may call its tools before it must stop and answer. A long coding job (read, edit, run the tests, fix) takes many.": {
+   "zh-Hans": "一个回答在必须停下并作答之前可以调用工具多少次。较长的编程任务（读取、编辑、运行测试、修复）需要很多次。",
+   "hi": "एक जवाब रुककर उत्तर देने से पहले कितनी बार अपने टूल बुला सकता है। लंबा कोडिंग काम (पढ़ना, बदलना, टेस्ट चलाना, ठीक करना) कई बार लेता है।",
+   "es": "Cuántas veces una respuesta puede llamar a sus herramientas antes de tener que parar y responder. Un trabajo de código largo (leer, editar, ejecutar las pruebas, corregir) necesita muchas.",
+   "ar": "عدد المرات التي يمكن أن تستدعي فيها إجابة واحدة أدواتها قبل أن تتوقف وتجيب. مهمة برمجة طويلة (قراءة، تعديل، تشغيل الاختبارات، إصلاح) تحتاج إلى كثير منها.",
+   "fr": "Combien de fois une réponse peut appeler ses outils avant de devoir s'arrêter et répondre. Un long travail de code (lire, modifier, lancer les tests, corriger) en demande beaucoup.",
+   "bn": "একটি উত্তর থেমে উত্তর দেওয়ার আগে কতবার তার টুল ডাকতে পারে। লম্বা কোডিং কাজে (পড়া, বদলানো, টেস্ট চালানো, ঠিক করা) অনেকবার লাগে।",
+   "pt-BR": "Quantas vezes uma resposta pode chamar suas ferramentas antes de ter que parar e responder. Um trabalho de código longo (ler, editar, rodar os testes, corrigir) precisa de muitas.",
+   "ru": "Сколько раз один ответ может вызвать инструменты, прежде чем остановиться и ответить. Долгая работа с кодом (прочитать, изменить, запустить тесты, исправить) требует многих.",
+   "id": "Berapa kali satu jawaban boleh memanggil alatnya sebelum harus berhenti dan menjawab. Pekerjaan kode yang panjang (membaca, mengedit, menjalankan tes, memperbaiki) butuh banyak.",
+   "it": "Quante volte una risposta può usare i suoi strumenti prima di doversi fermare e rispondere. Un lavoro di codice lungo (leggere, modificare, lanciare i test, correggere) ne richiede molti."
+  },
+  "Repeats every minute": {
+   "zh-Hans": "每分钟重复一次",
+   "hi": "हर मिनट दोहराता है",
+   "es": "Se repite cada minuto",
+   "ar": "يتكرر كل دقيقة",
+   "fr": "Se répète chaque minute",
+   "bn": "প্রতি মিনিটে পুনরাবৃত্তি হয়",
+   "pt-BR": "Repete a cada minuto",
+   "ru": "Повторяется каждую минуту",
+   "id": "Berulang setiap menit",
+   "it": "Si ripete ogni minuto"
+  },
+  "Repeats every {count} min": {
+   "zh-Hans": "每 {count} 分钟重复一次",
+   "hi": "हर {count} मिनट में दोहराता है",
+   "es": "Se repite cada {count} min",
+   "ar": "يتكرر كل {count} د",
+   "fr": "Se répète toutes les {count} min",
+   "bn": "প্রতি {count} মিনিটে পুনরাবৃত্তি হয়",
+   "pt-BR": "Repete a cada {count} min",
+   "ru": "Повторяется каждые {count} мин",
+   "id": "Berulang setiap {count} mnt",
+   "it": "Si ripete ogni {count} min"
+  },
+  "Repeats every hour": {
+   "zh-Hans": "每小时重复一次",
+   "hi": "हर घंटे दोहराता है",
+   "es": "Se repite cada hora",
+   "ar": "يتكرر كل ساعة",
+   "fr": "Se répète toutes les heures",
+   "bn": "প্রতি ঘণ্টায় পুনরাবৃত্তি হয়",
+   "pt-BR": "Repete a cada hora",
+   "ru": "Повторяется каждый час",
+   "id": "Berulang setiap jam",
+   "it": "Si ripete ogni ora"
+  },
+  "Repeats every {count} h": {
+   "zh-Hans": "每 {count} 小时重复一次",
+   "hi": "हर {count} घंटे में दोहराता है",
+   "es": "Se repite cada {count} h",
+   "ar": "يتكرر كل {count} س",
+   "fr": "Se répète toutes les {count} h",
+   "bn": "প্রতি {count} ঘণ্টায় পুনরাবৃত্তি হয়",
+   "pt-BR": "Repete a cada {count} h",
+   "ru": "Повторяется каждые {count} ч",
+   "id": "Berulang setiap {count} jam",
+   "it": "Si ripete ogni {count} h"
+  },
+  "Repeats on a timer ({cron})": {
+   "zh-Hans": "按计划重复（{cron}）",
+   "hi": "समय-सारिणी पर दोहराता है ({cron})",
+   "es": "Se repite según un horario ({cron})",
+   "ar": "يتكرر وفق جدول ({cron})",
+   "fr": "Se répète selon un horaire ({cron})",
+   "bn": "সময়সূচি অনুযায়ী পুনরাবৃত্তি হয় ({cron})",
+   "pt-BR": "Repete em um horário ({cron})",
+   "ru": "Повторяется по расписанию ({cron})",
+   "id": "Berulang sesuai jadwal ({cron})",
+   "it": "Si ripete a orari fissi ({cron})"
+  },
+  "Waiting for the next scheduled run": {
+   "zh-Hans": "等待下一次计划运行",
+   "hi": "अगली निर्धारित बारी का इंतज़ार",
+   "es": "Esperando la próxima ejecución programada",
+   "ar": "بانتظار التشغيل المجدول التالي",
+   "fr": "En attente de la prochaine exécution prévue",
+   "bn": "পরবর্তী নির্ধারিত চালানোর অপেক্ষায়",
+   "pt-BR": "Aguardando a próxima execução agendada",
+   "ru": "Ждёт следующего запуска по расписанию",
+   "id": "Menunggu jalankan terjadwal berikutnya",
+   "it": "In attesa del prossimo controllo programmato"
+  },
+  "Scheduled task": {
+   "zh-Hans": "计划任务",
+   "hi": "निर्धारित कार्य",
+   "es": "Tarea programada",
+   "ar": "مهمة مجدولة",
+   "fr": "Tâche planifiée",
+   "bn": "নির্ধারিত কাজ",
+   "pt-BR": "Tarefa agendada",
+   "ru": "Задача по расписанию",
+   "id": "Tugas terjadwal",
+   "it": "Attività programmata"
   }
  }
 }

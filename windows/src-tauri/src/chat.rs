@@ -230,6 +230,13 @@ struct Conversation {
     /// go to the model as the summary `.1` instead. The turns stay, so an
     /// edit still finds its place; one before `.0` drops the summary.
     compact: Option<(usize, String)>,
+    /// A local model's tool rounds (its calls and their results, as it was
+    /// sent them) kept by the place of the answer they led to in `native`:
+    /// they go to the model again before that answer, so "continue" picks up
+    /// with what it read and ran, not only their names (local_chat.rs
+    /// `kept_rounds`). Not in `plain`, so `native` and `plain` stay turn for
+    /// turn; gone with another provider, an edit before them, a new chat.
+    rounds: std::collections::BTreeMap<usize, Vec<Value>>,
 }
 
 /// How a summary goes to the model in place of the turns it sums up.
@@ -238,6 +245,22 @@ fn summary_turns(summary: &str) -> [Value; 2] {
         json!({ "role": "user", "content": format!("Summary of our conversation so far, written when it was compacted:\n\n{summary}") }),
         json!({ "role": "assistant", "content": "Understood. I'll continue from this summary." }),
     ]
+}
+
+/// `native` as the model is sent it: the summary, then the turns after it,
+/// each answer after the tool rounds kept for it.
+fn native_history(c: &Conversation) -> Vec<Value> {
+    let (from, mut out) = match &c.compact {
+        Some((upto, summary)) if *upto <= c.native.len() => (*upto, summary_turns(summary).to_vec()),
+        _ => (0, Vec::new()),
+    };
+    for (i, turn) in c.native.iter().enumerate().skip(from) {
+        if let Some(rounds) = c.rounds.get(&i) {
+            out.extend(rounds.iter().cloned());
+        }
+        out.push(turn.clone());
+    }
+    out
 }
 
 /// The history the model is sent: the summary, then the turns after it.
@@ -366,13 +389,14 @@ impl Chat {
         let mut c = self.inner.lock().unwrap();
         if c.owner.as_deref() != Some(provider) {
             c.native = c.plain.clone();
+            c.rounds.clear();
             c.owner = Some(provider.to_string());
         }
         Turn {
             epoch: c.epoch,
             provider: provider.to_string(),
             first: c.plain.is_empty(),
-            history: compacted(&c.native, &c.compact),
+            history: native_history(&c),
             aside: false,
         }
     }
@@ -430,6 +454,7 @@ impl Chat {
             c.compact = None;
         }
         c.native.truncate(keep);
+        c.rounds.retain(|answer, _| *answer < keep);
         if c.native.len() != c.plain.len() {
             c.owner = None; // rebuilt from the plain turns on the next one
         }
@@ -458,8 +483,19 @@ impl Chat {
     /// ring's estimate after a compaction).
     pub fn history_chars(&self) -> usize {
         let c = self.inner.lock().unwrap();
+        let turns = if c.owner.is_some() { native_history(&c) } else { compacted(&c.plain, &c.compact) };
+        turns.iter().map(|t| t.to_string().len()).sum()
+    }
+
+    /// How long the history sent to the model is now, and would be with the
+    /// first `upto` turns summed up as `summary` (characters). What goes is
+    /// what is measured: a local model's turns as they went, a dropped file's
+    /// text in its question, not the plain text `to_compact` sums up.
+    pub fn chars_if_compacted(&self, upto: usize, summary: &str) -> (usize, usize) {
+        let c = self.inner.lock().unwrap();
         let turns = if c.owner.is_some() { &c.native } else { &c.plain };
-        compacted(turns, &c.compact).iter().map(|t| t.to_string().len()).sum()
+        let len = |v: Vec<Value>| v.iter().map(|t| t.to_string().len()).sum::<usize>();
+        (len(compacted(turns, &c.compact)), len(compacted(turns, &Some((upto, summary.to_string())))))
     }
 
     /// The summary of the first `upto` turns goes to the model in their place.
@@ -671,9 +707,19 @@ impl Chat {
     /// provider's format, and their plain text. Only a successful turn is
     /// recorded, so the history always matches what the model saw.
     pub fn commit(&self, turn: &Turn, user: Value, assistant: Value, user_text: &str, answer: &str) {
+        self.commit_with_rounds(turn, user, Vec::new(), assistant, user_text, answer);
+    }
+
+    /// `commit`, with the tool rounds that led to the answer kept for the
+    /// model to see again before it (a local model's, `Conversation::rounds`).
+    pub fn commit_with_rounds(&self, turn: &Turn, user: Value, rounds: Vec<Value>, assistant: Value, user_text: &str, answer: &str) {
         let mut c = self.inner.lock().unwrap();
         if c.epoch != turn.epoch || c.owner.as_deref() != Some(turn.provider.as_str()) {
             return;
+        }
+        if !rounds.is_empty() {
+            let at = c.native.len() + 1;
+            c.rounds.insert(at, rounds);
         }
         c.native.push(user);
         c.native.push(assistant);
@@ -996,7 +1042,7 @@ pub(crate) use math_note;
 /// command line when its instructions can't go in a file.
 macro_rules! rich_note {
     () => {
-        " Lumo draws rich blocks: use them on your own, unasked, wherever one makes the answer clearer, usually one or two per answer, never one inside another. Callouts: GitHub alerts, a quote whose first line is [!NOTE], [!TIP], [!IMPORTANT], [!WARNING] or [!CAUTION], a title optional after it, then its text, every line a quote line. Checklists: GitHub task lists, titled in a lumo-checklist block; to update one, write it again with the same title; what the user ticked comes with their next message. Code changes: diff blocks, the file path after diff. Then fenced blocks whose language is one of these, a title after it. lumo-steps, a derivation or procedure: per step ## step name, then its Markdown, often one $$…$$ line. lumo-cards, 2 to 8 things side by side: per card ## name, optional sub: subtitle and icon: an emoji or 1-2 letters and a colour (blue green amber red pink indigo cyan gray #hex) or icon: planet colour, lines - key: value, a short line of text. lumo-calc, a formula to play with: formula: TeX, lines input: symbol, name, min..max, value, unit and output: symbol, name, expression, unit, each on one line, fields separated by vertical bars; step s may follow a range; expressions in plain arithmetic, never TeX, like V/R, A*sin(w*x)+x**2 or 2*pi. lumo-plot: formula: TeX, up to six y: expressions in x, x: min..max, optional yrange: min..max, inputs as in lumo-calc, region: only when an area is asked for, the points where all its conditions hold, as y ≥ 0 and y ≤ sin(x) for the area under a curve, or x*x+y*y ≤ 1; zeros, extrema and crossings are marked, never list them. lumo-quiz, at most 10 questions: per question a line ? question, lines - wrong answer and + right answer (exactly one right), a quote line explaining it, = a few words naming it. lumo-chart, bar or line before the title: optional unit: and series: A, B, then a line per label, as Q1: 1200, 1450, the label, a colon and its values in the order of the series. lumo-timeline: lines date name: detail, dates as 1947, 1971-11 or 2026-11-08; a from..to range makes it a plan, its single dates deadlines. A picture: a line ![what it shows](https://…), the real address of an image file on any site, one a search found or one you are sure of (Wikimedia Commons is the surest), never one made up."
+        " Lumo draws rich blocks: use them on your own, unasked, wherever one makes the answer clearer, usually one or two per answer, never one inside another. Callouts: GitHub alerts, a quote whose first line is [!NOTE], [!TIP], [!IMPORTANT], [!WARNING] or [!CAUTION], only these five, a title optional after it, then its text, every line a quote line. Checklists: GitHub task lists; a titled one goes in a fenced block whose language is lumo-checklist, the title after it; to update one, write it again with the same title; what the user ticked comes with their next message. Code changes: diff blocks, the file path after diff. Then fenced blocks whose language is one of these, a title after it. lumo-steps, a derivation or procedure: per step ## step name, then its Markdown, often one $$…$$ line. lumo-cards, 2 to 8 things side by side: per card ## name, optional sub: subtitle and icon: an emoji or 1-2 letters and a colour (blue green amber red pink indigo cyan gray #hex) or icon: planet colour, lines - key: value, a short line of text. lumo-calc, a formula to play with: formula: TeX, lines input: symbol, name, min..max, value, unit and output: symbol, name, expression, unit, each on one line, fields separated by vertical bars; step s may follow a range; expressions in plain arithmetic, never TeX, like V/R, A*sin(w*x)+x**2 or 2*pi. lumo-plot: formula: TeX, up to six y: expressions in x, x: min..max, optional yrange: min..max, inputs as in lumo-calc, region: only when an area is asked for, the points where all its conditions hold, as y ≥ 0 and y ≤ sin(x) for the area under a curve, or x*x+y*y ≤ 1; zeros, extrema and crossings are marked, never list them. lumo-quiz, at most 10 questions: per question a line ? question, lines - wrong answer and + right answer (exactly one right), a quote line explaining it, = a few words naming it. lumo-chart, bar or line before the title: optional unit: and series: A, B, then a line per label, as Q1: 1200, 1450, the label, a colon and its values in the order of the series. lumo-timeline: lines date name: detail, dates as 1947, 1971-11 or 2026-11-08; a from..to range makes it a plan, its single dates deadlines. A picture: a line ![what it shows](https://…), the real address of an image file on any site, one a search found or one you are sure of (Wikimedia Commons is the surest), never one made up."
     };
 }
 pub(crate) use rich_note;
@@ -1570,13 +1616,25 @@ pub async fn compact(chat: &Chat, settings: &Settings) -> Result<Option<Compacte
     } else {
         return Err(format!("Unknown chat provider: {provider}"));
     };
-    let summary = summary.trim().to_string();
+    let mut summary = summary.trim().to_string();
     if summary.is_empty() {
         return Err(crate::i18n::t("The model gave no summary. Try again."));
     }
-    // A short chat (its long part a picture or a file, sent with its own
-    // question only): a summary as long as the turns would only add to it.
-    if summary.len() >= text.len() {
+    // The files dropped in the chat go out with the turns that carried their
+    // text: where they are, for the model to read them again with its tools.
+    let files = chat.files();
+    if !files.is_empty() {
+        summary.push_str("\n\nFiles attached earlier (their text is not in this summary; read them again if needed):");
+        for (name, path) in &files {
+            summary.push_str(&format!("\n- {name}: {path}"));
+        }
+    }
+    // Measured on what goes to the model, not on the text summed up: a
+    // dropped file's text rides in its question (a local model's history
+    // keeps it), and only the turns replaced take it out. A chat whose
+    // summary would not make it shorter is left as it is.
+    let (before, after) = chat.chars_if_compacted(upto, &summary);
+    if after >= before {
         return Err(crate::i18n::t("The chat is already short: its summary would take more room than the messages it replaces."));
     }
     let before = chat.history_chars();
@@ -1933,6 +1991,37 @@ mod tests {
     }
 
     #[test]
+    fn a_local_models_tool_rounds_go_again_before_their_answer() {
+        let chat = Chat::default();
+        let call = json!({ "role": "assistant", "content": "", "tool_calls": [{ "id": "c1", "type": "function", "function": { "name": "workspace_read", "arguments": "{}" } }] });
+        let result = json!({ "role": "tool", "tool_call_id": "c1", "name": "workspace_read", "content": "the file" });
+        let t = chat.begin("maya");
+        let (u, r) = qa("read it", "read");
+        chat.commit_with_rounds(&t, u, vec![call.clone(), result.clone()], r, "read it", "read");
+        let t = chat.begin("maya");
+        assert_eq!(t.history.len(), 4, "question, the call, its result, the answer");
+        assert_eq!(t.history[1], call);
+        assert_eq!(t.history[2], result);
+        assert_eq!(t.history[3]["content"], "read");
+        assert_eq!(chat.turns(), 2, "the plain turns don't change");
+        let (u, r) = qa("continue", "done");
+        chat.commit(&t, u, r, "continue", "done");
+        assert_eq!(chat.begin("maya").history.len(), 6);
+        assert!(chat.history_chars() > "the file".len());
+        // A summary of both turns: the rounds go with them.
+        chat.set_compact(4, "Read and done.".into());
+        assert_eq!(chat.begin("maya").history.len(), 2);
+        // An edit of the first question drops them; another provider never sees them.
+        chat.rewind(0);
+        let t = chat.begin("maya");
+        let (u, r) = qa("read it", "read");
+        chat.commit_with_rounds(&t, u, vec![call, result], r, "read it", "read");
+        assert_eq!(chat.begin("maya").history.len(), 4);
+        assert_eq!(chat.begin("ollama").history.len(), 2);
+        assert_eq!(chat.begin("maya").history.len(), 2, "back to the first: rebuilt from the plain turns");
+    }
+
+    #[test]
     fn a_compacted_chat_sends_its_summary_in_place_of_the_turns_it_sums_up() {
         let chat = Chat::default();
         for (q, a) in [("one", "1"), ("two", "2")] {
@@ -1965,6 +2054,27 @@ mod tests {
         assert!(chat.begin("ollama").history[0]["content"].as_str().unwrap().contains('S'));
         chat.restore(vec![("user".into(), "a".into())], None, None, Some((4, "S".into())));
         assert_eq!(chat.begin("ollama").history[0]["content"], "a");
+    }
+
+    #[test]
+    fn a_dropped_file_s_text_counts_when_a_local_chat_is_compacted() {
+        // A local model's question went with a long file's text; its plain
+        // record says only the file's name.
+        let chat = Chat::default();
+        let t = chat.begin("maya");
+        let file = "x".repeat(300_000);
+        chat.commit(&t, json!({ "role": "user", "content": format!("File: Fisica2.tex\nFile contents:\n{file}\n\nChe ne pensi?") }), json!({ "role": "assistant", "content": "Bello." }), "File: Fisica2.tex\n\nChe ne pensi?", "Bello.");
+        let (upto, text) = chat.to_compact().unwrap();
+        // The text summed up is short; what goes to the model is not.
+        let summary = "The user asked about Fisica2.tex; the assistant liked it, and more words than the turns summed up had.".repeat(3);
+        assert!(summary.len() > text.len());
+        let (before, after) = chat.chars_if_compacted(upto, &summary);
+        assert!(before > 300_000 && after < 1_000, "{before} {after}");
+        // Compacted, the file's text no longer goes with the next question.
+        let epoch = chat.epoch();
+        assert!(chat.set_compact_since(epoch, upto, summary));
+        let next = chat.begin("maya");
+        assert!(next.history.iter().all(|m| m.to_string().len() < 1_000), "{:?}", next.history);
     }
 
     #[test]

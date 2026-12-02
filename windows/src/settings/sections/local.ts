@@ -7,6 +7,7 @@ import { h, clear } from "../../views/dom";
 import { accentDot, group, sectionHead, setting, statusDot, wideSetting } from "../parts";
 import { localModelsBlock, type UnslothMemory } from "../local-models";
 import { mayaBlock } from "../maya";
+import { durationText } from "../../core/duration";
 import { N_, t } from "../../i18n/i18n";
 import { CHAT_STRINGS } from "./chat";
 import { save, select, settings, toggle } from "../store";
@@ -65,6 +66,13 @@ const TOKEN_SPEED = {
   get hint() { return t("Under each answer: how many tokens the model made and how many a second, live while it writes. Its reasoning counts too."); },
 };
 
+/** The rounds of tools one answer of a local model may take (local_chat.rs TOOL_ROUNDS). */
+const TOOL_ROUNDS = [25, 50, 100, 200, 500];
+const TOOL_ROUNDS_STRINGS = {
+  get label() { return t("Rounds of tools per answer"); },
+  get hint() { return t("How many times one answer may call its tools before it must stop and answer. A long coding job (read, edit, run the tests, fix) takes many."); },
+};
+
 /** Unsloth Studio started and stopped by Lumo (unsloth_studio.rs). */
 const UNSLOTH_START = {
   label: N_("Start and stop it by itself"),
@@ -83,7 +91,6 @@ const UNSLOTH_START = {
   start: N_("Start now"),
   stop: N_("Stop now"),
   starting: N_("Starting Unsloth Studio…"),
-  seconds: N_("{seconds} s"),
   ownedAfter: N_("Started by Lumo: it stops after {minutes} minutes with no question."),
   ownedExit: N_("Started by Lumo: it stops when Lumo quits."),
   ownedNever: N_("Started by Lumo: it stays on."),
@@ -132,7 +139,7 @@ const unslothMemory: UnslothMemory = {
     const s = live ?? (await Bridge.unslothStudioStatus());
     if (!s) return null;
     if (s.state === "starting") {
-      const seconds = s.seconds >= 2 ? t(UNSLOTH_START.seconds, { seconds: s.seconds }) : "";
+      const seconds = s.seconds >= 2 ? durationText(s.seconds * 1000) : "";
       return { starting: t(UNSLOTH_START.starting), seconds };
     }
     if (reachable) {
@@ -166,6 +173,13 @@ export function localSection(keys: Partial<Record<LocalId, boolean>>): HTMLEleme
       ),
       setting(TOKEN_SPEED.label, TOKEN_SPEED.hint,
         toggle(settings.chatTokenSpeed !== false, (on) => { settings.chatTokenSpeed = on; void save(); }),
+      ),
+      setting(TOOL_ROUNDS_STRINGS.label, TOOL_ROUNDS_STRINGS.hint,
+        select(TOOL_ROUNDS.map((n): [string, string] => [String(n), String(n)]),
+          String(TOOL_ROUNDS.includes(settings.localToolRounds) ? settings.localToolRounds : 100), (v) => {
+            settings.localToolRounds = Number(v);
+            void save();
+          }),
       ),
     ),
   );

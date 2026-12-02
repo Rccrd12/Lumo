@@ -71,6 +71,17 @@ export function agyCardMs(secs: unknown): number {
   return Math.max(500, wait * 1000 - 1000);
 }
 
+/**
+ * How long a chat CLI's question over ACP stays (acp_chat.rs, `lumo_acp`):
+ * a little less than Lumo waits for it (`lumo_card_secs`, pipe.rs
+ * ACP_CARD_TIMEOUT, an hour), never the 8 s of the relay's own runs: the
+ * CLI waits for the click as long as it takes.
+ */
+export function acpCardMs(secs: unknown): number {
+  const wait = typeof secs === "number" && Number.isFinite(secs) ? Math.min(3600, Math.max(1, secs)) : 107;
+  return Math.max(500, wait * 1000 - 1000);
+}
+
 /** Takes the approval or question card down and gives the island back, or to the next request in line. */
 function dropPendingCard(island: Island): void {
   if (!State.pendingApproval) return;
@@ -375,6 +386,8 @@ interface HookPayload {
   lumo_title?: string;
   /** A command of an Antigravity session that none of its rules covers (hook/src/main.rs): a card, else Antigravity asks. */
   lumo_agy_gate?: boolean;
+  /** A request a chat's CLI asked over ACP (acp_chat.rs card): only a click answers it, in Auto too. */
+  lumo_acp?: boolean;
   /** A local model's command, asked for by Lumo itself (terminal.rs): who asks, with the internet or not, for how long. */
   lumo_terminal?: { agent?: unknown; color?: unknown; internet?: unknown; seconds?: unknown };
   /** A call of one of the user's tools, asked for by Lumo itself (tools.rs approve). */
@@ -1142,7 +1155,11 @@ function handleHook(island: Island, payload: HookPayload) {
       // The chat's Antigravity CLI run in Auto, agy's own Turbo preset: everything runs.
       // That chat's own mode (chats.ts permissionsFor), the default where it names none.
       const agyMode = chatAgy ? parsePermissionMode(storedPermissionMode(permissionsFor(payload.lumo_chat ?? "", State.settings), "antigravity-cli"), "antigravity-cli") : "default";
-      if (chatAgy && requestId && !email && !change && agyMode === "auto") {
+      // Over ACP agy's own Auto already lets through what can be undone, and
+      // asks only before the rest (a command outside its sandbox): that one is
+      // a card, never allowed here (pipe.rs auto_allow would refuse it, and
+      // with no card up the request was denied a second later).
+      if (chatAgy && payload.lumo_acp !== true && requestId && !email && !change && agyMode === "auto") {
         void Bridge.log(`permission ${payload.tool_name} req=${requestId} (chat, allowed by ${agyMode})`);
         void Bridge.approvalAutoAllow(requestId);
         break;
@@ -1230,8 +1247,10 @@ function handleHook(island: Island, payload: HookPayload) {
       };
       // Lumo answers within 108 s (DECISION_TIMEOUT in pipe.rs) or not at all.
       // For the chat's Antigravity CLI and Claude Code runs, the relay says how
-      // long it waits. Either way the card goes just before.
+      // long it waits; a chat CLI's question over ACP waits up to an hour
+      // (pipe.rs ACP_CARD_TIMEOUT). Either way the card goes just before.
       const cardMs = email ? mailCardMs(payload.lumo_card_secs)
+        : payload.lumo_acp === true ? acpCardMs(payload.lumo_card_secs)
         : chatAgy || typeof payload.lumo_card_secs === "number" ? agyCardMs(payload.lumo_card_secs) : 107_000;
       if (inLine) {
         State.approvalQueue.push({ ...info, ...(!questions && !email && !change && !terminal && !info.cut && !info.unread && isSimpleRequest(tool, input) ? { simple: true } : {}) });

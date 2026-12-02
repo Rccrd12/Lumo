@@ -22,13 +22,19 @@ export function step(text) {
 const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60);
 
 /** The whole screen as the user would see it (the webview's own shot has no transparency). */
-function desktopShot(file) {
+export function desktopShot(file) {
   const ps = `Add-Type -AssemblyName System.Windows.Forms,System.Drawing
 $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
 $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
 [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
 $bmp.Save('${file.replace(/'/g, "''")}')`;
   spawnSync("powershell", ["-NoProfile", "-Command", ps], { stdio: "ignore", timeout: 15_000 });
+}
+
+/** A picture of the screen kept with the run's (e2e-out/shots), passed or not. */
+export function keepShot(name) {
+  desktopShot(join(SHOTS, `${slug(name)}.png`));
+  step(`screen saved: shots/${slug(name)}.png`);
 }
 
 /**

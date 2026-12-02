@@ -150,6 +150,27 @@ function pickPlural(forms: Plural, lang: Language, count: number): string | unde
   return forms[pluralRule(lang, count)] ?? forms.other ?? Object.values(forms)[0];
 }
 
+/** The current language's text → its English key, built once per language (sourceText). */
+let sources: { lang: Language; map: Map<string, string> } | null = null;
+
+/**
+ * The English text a string on screen was translated from, or undefined (in
+ * English, or for a string that is not a translation): Settings' search
+ * finds a setting by its English name too.
+ */
+export function sourceText(text: string): string | undefined {
+  if (current === "en") return undefined;
+  if (sources?.lang !== current) {
+    const map = new Map<string, string>();
+    for (const [key, entry] of Object.entries(TABLE)) {
+      const found = entry[current];
+      if (typeof found === "string" && !map.has(found)) map.set(found, key);
+    }
+    sources = { lang: current, map };
+  }
+  return sources.map.get(text);
+}
+
 /** The raw translation of `key` in `lang`, or undefined. */
 export function lookup(key: string, lang: Language = current): string | Plural | undefined {
   if (lang === "en") return undefined;

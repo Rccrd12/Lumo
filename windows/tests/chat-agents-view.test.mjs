@@ -248,7 +248,7 @@ test("the typing line says when the answer gives no sign, or waits for the user"
   t.after(() => (Date.now = real));
   Date.now = () => real() + 3 * 60_000;
   emit("chat-signal", { chat, at: now - 1 });
-  assert.equal($(".typing-stall").textContent, "no signal for 3 min");
+  assert.equal($(".typing-stall").textContent, "no signal for 3 min 00 s");
   assert.ok($(".typing-stall").classList.contains("stalled"));
   assert.equal($(".typing-label").textContent, "Thinking…", "the dots' words stay as they are");
 

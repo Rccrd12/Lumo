@@ -364,6 +364,8 @@ test("away from its end, sending and the answer being written never scroll the c
   const log = $(".chat-log");
   log.clientHeight = 100;
   log.scrollHeight = 600;
+  log.scrollTop = 500; // at its end, then up
+  log.fire("scroll");
   log.scrollTop = 250; // where the user is reading
   log.fire("scroll");
   $(".chat-input").value = "tell me a story";
@@ -397,6 +399,8 @@ test("the finished answer drawn again keeps the place it was read while its card
   const log = $(".chat-log");
   log.clientHeight = 100;
   log.scrollHeight = 600;
+  log.scrollTop = 500;
+  log.fire("scroll");
   log.scrollTop = 250;
   log.fire("scroll");
   $(".chat-input").value = "plot it";
@@ -470,6 +474,59 @@ test("scrolled to its end, the chat follows the answer until the slightest scrol
   await flush();
   view.sync();
   assert.equal(log.scrollTop, 1450, "the finished answer leaves it where it was read");
+});
+
+test("stuck to its end, the chat growing under it is not the user scrolling: it stays at its end", async () => {
+  let finish;
+  answers.chat_send = () => new Promise((resolve) => (finish = resolve));
+  const log = $(".chat-log");
+  log.clientHeight = 100;
+  log.scrollHeight = 600;
+  log.scrollTop = 500;
+  log.fire("scroll");
+  $(".chat-input").value = "draw it";
+  $(".send-btn").fire("click");
+  await flush();
+  view.sync();
+  log.scrollHeight = 1000;
+  emit("chat-delta", { chat: State.chatId, text: "Here" });
+  assert.equal(log.scrollTop, 1000);
+  log.scrollTop = 900; // where a real log stops
+  log.fire("scroll");
+  // A card fits itself (a style, which the log's observers do not see), then the scroll event comes.
+  log.scrollHeight = 1080;
+  log.fire("scroll");
+  assert.equal(log.scrollTop, 1080, "still stuck: back to its end");
+  log.scrollTop = 980;
+  log.fire("scroll");
+  log.scrollHeight = 1200;
+  emit("chat-delta", { chat: State.chatId, text: "Here it is" });
+  assert.equal(log.scrollTop, 1200, "and it goes on following the answer");
+  finish({ text: "Here it is." });
+  await flush();
+  view.sync();
+});
+
+test("a turn of the wheel up that cannot move the chat (still short) keeps it at its end", async () => {
+  let finish;
+  answers.chat_send = () => new Promise((resolve) => (finish = resolve));
+  const log = $(".chat-log");
+  log.clientHeight = 300;
+  log.scrollHeight = 300;
+  log.scrollTop = 0;
+  log.fire("scroll");
+  $(".chat-input").value = "a long one";
+  $(".send-btn").fire("click");
+  await flush();
+  view.sync();
+  log.scrollTop = 0; // nothing to scroll yet
+  log.fire("wheel", { deltaY: -100 });
+  log.scrollHeight = 700;
+  emit("chat-delta", { chat: State.chatId, text: "A long answer" });
+  assert.equal(log.scrollTop, 700, "the answer growing past the chat is followed");
+  finish({ text: "A long answer." });
+  await flush();
+  view.sync();
 });
 
 // ── Stop, copy, edit ──────────────────────────────────────────────────────────
@@ -1387,21 +1444,21 @@ test("a CLI that thinks without a word: the seconds move on the closed island fr
     assert.equal(island(), "Thinks… 5 s", "no chat-activity came, the seconds still go on");
     assert.equal(label(), "Thinking… 5 s");
     t.mock.timers.tick(115_000);
-    assert.equal(island(), "Thinks… 120 s");
+    assert.equal(island(), "Thinks… 2 min 00 s");
     t.mock.timers.tick(30_000);
-    assert.equal(island(), "Thinks… 150 s", "past 120 s too");
+    assert.equal(island(), "Thinks… 2 min 30 s", "past 120 s too");
 
     // Hidden: nothing ticks (0 % CPU); shown again, the seconds are where they are at once.
     State.mode = "hidden";
     State.notify();
     t.mock.timers.tick(10_000);
-    assert.equal(island(), "Thinks… 150 s", "nothing redrawn while hidden");
+    assert.equal(island(), "Thinks… 2 min 30 s", "nothing redrawn while hidden");
     State.mode = "compact";
     State.notify();
     await Promise.resolve();
-    assert.equal(island(), "Thinks… 160 s");
+    assert.equal(island(), "Thinks… 2 min 40 s");
     t.mock.timers.tick(1000);
-    assert.equal(island(), "Thinks… 161 s");
+    assert.equal(island(), "Thinks… 2 min 41 s");
   } finally {
     t.mock.timers.reset();
     pending[0]({ text: "Done.", turns: 2 });

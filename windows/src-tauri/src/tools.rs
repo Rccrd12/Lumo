@@ -1112,7 +1112,7 @@ pub fn run_in(dir: &Path, m: &Manifest, input: &Value, contain: Contain) -> RunR
         if let Some(reason) = reason {
             if contain == Contain::SandboxOnly {
                 // For the model, as the other answers of a chat's call (serve_call).
-                return done(false, format!("{} didn't run: it can't run in the Windows sandbox ({reason}), and Run automatically runs a tool like it only there. The user can run it with the chat on Ask for approval or Approve for me.", m.name));
+                return done(false, format!("{} didn't run: it can't run in the Windows sandbox ({reason}), and the chat's mode runs a tool like it without a card only there. The user can run it with the chat on Ask for approval, or on Sandbox Low.", m.name));
             }
             crate::log::line(format!("[tools] {} runs under the guard only: {reason}", m.id));
         }
@@ -1714,7 +1714,8 @@ pub enum Asking {
     Untrusted,
     /// Approve for me: a trusted tool asks only when it is risky (it reaches
     /// the internet, writes or touches the system, or the supervisor said to
-    /// be careful with it).
+    /// be careful with it). In the Windows sandbox, where it can't write or
+    /// touch the system, only when it reaches the internet.
     Risky,
     /// Run automatically: a trusted tool doesn't ask when it runs in the
     /// Windows sandbox (Sandbox High, and a tool that can run there); outside
@@ -1750,6 +1751,11 @@ pub fn risky(tool: &ToolInfo) -> bool {
     !tool.may_trust || careful || reaches_out
 }
 
+/// Whether `tool` declared the internet.
+fn reaches_internet(tool: &ToolInfo) -> bool {
+    tool.manifest.permissions.iter().any(|p| p == "network")
+}
+
 /// Whether a call of `tool` needs a card, `asking` as it does; `sandboxed`:
 /// it will run in the Windows sandbox (Sandbox High, a tool that can run
 /// there, on a Windows that lets Lumo make it). A tool the user didn't trust
@@ -1760,6 +1766,7 @@ pub fn needs_card(tool: &ToolInfo, asking: Asking, sandboxed: bool) -> bool {
         Asking::Always => true,
         _ if !trusted => true,
         Asking::Untrusted => false,
+        Asking::Risky if sandboxed => reaches_internet(tool),
         Asking::Risky => risky(tool),
         Asking::Sandboxed => !sandboxed && risky(tool),
     }
@@ -2377,8 +2384,11 @@ mod tests {
         assert!(!needs_card(&plain, Asking::Risky, false));
         for tool in [&online, &writes, &system, &careful] {
             assert!(needs_card(tool, Asking::Risky, false), "{:?}", tool.manifest.permissions);
-            assert!(needs_card(tool, Asking::Risky, true), "the sandbox changes nothing for Approve for me");
         }
+        // In the Windows sandbox (where a tool that writes or touches the
+        // system never runs), only what reaches the internet.
+        assert!(needs_card(&online, Asking::Risky, true));
+        assert!(!needs_card(&plain, Asking::Risky, true) && !needs_card(&careful, Asking::Risky, true));
         // Run automatically: nothing in the Windows sandbox, as Approve for me out of it.
         for tool in [&plain, &online, &careful] {
             assert!(!needs_card(tool, Asking::Sandboxed, true));

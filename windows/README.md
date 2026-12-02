@@ -159,7 +159,7 @@ Quit. The look of 0.17, with the ring of light and the tabs, is gone since
 | **…** → Hide in the edge of the screen | Hides the island into the edge of the screen nearest to it, wherever it is, as **Hide when unused** does: its two ends close toward each other and toward that edge together and meet as they reach it, leaving nothing on the edge. Bring the mouse to that piece of the edge and it opens back out of it to where it was. A request waiting for your answer is folded instead, never hidden |
 | **…** → Quit | Quits Lumo altogether, tray icon included (open it again from the Start menu) |
 | Drag an edge or a corner of the open island | Resizes it (560–1200 px wide, up to 640 px tall); along the edge it hangs from, both sides move together so it stays in place. A double click on the grip puts the usual size back |
-| Take a screen capture: `Win+Shift+S`, `Print Screen`, or ShareX, Greenshot, Lightshot, Snagit, PicPick, Flameshot, Snipaste, FastStone Capture, Screenpresso, PowerToys' Text Extractor | The island stays under the capture, dimmed with the rest of the screen, so it can be captured where it is; it neither opens under the capture's mouse nor covers its toolbar. An image such a tool pins to the screen is no capture: the island goes on opening under the mouse while it is in front. Once the capture ends, the island is back on top (Windows) |
+| Take a screen capture: `Win+Shift+S`, `Print Screen`, or ShareX, Greenshot, Lightshot, Snagit, PicPick, Flameshot, Snipaste, FastStone Capture, Screenpresso, PowerToys' Text Extractor | The island stays under the capture, dimmed with the rest of the screen, so it can be captured where it is, on any display (with several, under the capture of each); it neither opens under the capture's mouse nor covers its toolbar. An image such a tool pins to the screen is no capture: the island goes on opening under the mouse while it is in front. Once the capture ends, the island is back on top (Windows) |
 | In the open island: `Ctrl +` / `Ctrl −` / `Ctrl 0` | A bigger or smaller island, or the usual size (also **Settings… → Island → Island size**, 80–160 %, 115 % by default). **Icon size** (100–150 %, 125 % by default) sits next to it |
 | `Esc` | Closes the island |
 | Tray icon | A left click hides the island into the edge nearest to it, or brings it back (Windows). A right click: Open, Weekly recap, Wardrobe…, Settings…, Pause (**Resume** while paused), Quit |
@@ -174,7 +174,7 @@ Quit. The look of 0.17, with the ring of light and the tabs, is gone since
 | A chat's name, in **Past chats** | Once the first answer is in, **the chat's own AI names the chat** in a few words, in the language you wrote in (after the second answer when the first question was a word or two, "hi"). Only the chat's provider is asked, which has already read it: with its lightest model (Haiku for Claude and Claude Code, Flash for Gemini and Antigravity CLI, a mini or nano for OpenAI and Codex, the lightest Copilot CLI or Cursor CLI offers), the chat's own for OpenRouter and for a local model (the one already loaded, so nothing leaves the PC). It gets the first two questions and the start of their answers, no files and no tools. A name that doesn't come (no network, no key, no quota, the server off, too slow) changes nothing: the chat keeps the start of its first question, and Lumo asks once more after the next answer. The **pencil** beside the bin renames a chat in its row: `Enter` (or a click away) keeps it, `Esc` cancels, and its AI never renames it again. **Settings → Chat → Chat names** turns it off, or names with the chat's own model. Chats named before keep their names |
 | On a question in the chat | **What went with it**, as small icons in a capsule on its bubble's top right corner: one for each kind (a file, a picture with its own small picture, a screenshot, a window, a web page, a folder, selected text), in the attachments' colours, with how many beside it. A click lists them under the bubble; a click on one opens it: a file in its app, a picture or a screenshot big, the selected text, what a window or a page showed. Kept with the chat |
 | Under a message in the chat | Its actions, as in Claude's app, under the mouse (always under the last answer): under an answer **Copy**, **Retry** and when it came ("2 min ago"); under a question when you sent it, **Retry**, **Edit** and **Copy**. **Copy** takes the text as written, Markdown included. **Edit** puts the question back in the field, and what went with it back in the attachments (its × takes any of it out): sending it replaces it and drops what followed. Over the field, a line says what comes back with it and what leaves the context — what went with the questions after it, and in a chat opened again what can't come back (a window, a tab or a folder showed what it showed then; a file deleted since). **Retry** sends it again with the same. **Retry** is on the last question and its answer only: the question goes again, unchanged, in place of its answer; when an answer failed, it stays in sight under the question. Chats saved before 0.21.0 have no times |
-| Settings: the search field above the list of sections | Shows the matching settings, shortcuts and pills of every section at once ("lingua", "suono", "ctrl+alt"); accents, case and singular or plural aside. `Esc` empties it |
+| Settings: the search field above the list of sections | Shows the matching settings, shortcuts and pills of every section at once ("lingua", "suono", "ctrl+alt"), the best first (a section named so, then a setting named so, then a description that says it), the words found marked; accents, case and singular or plural aside. A word is found where a word starts ("tema" never finds "sistema"), by a setting's English name too and by a few words of its own ("volume" finds Sound, "notifiche" finds Say what's going on); the changelog is never searched. Each section of the list says how many settings it has among those found, and each section found has its page at its right: a click opens it there. `Esc` empties it |
 | In the chat: the screen button → **Folder open in File Explorer** | Shares the folder of the File Explorer window you used last; with several folders open (windows or tabs), **Folders open in File Explorer** lists them, to share one or all. Their files and subfolders (names, sizes, dates) go with your next question, and a file of it you name ("read file.pdf") is attached as if picked with the paperclip (Windows) |
 | `Ctrl+Alt+A` | Jumps to the waiting permission or question |
 | `Ctrl+Alt+T` | Brings the session's window forward ("Open terminal") |
@@ -234,14 +234,21 @@ file dragged near it still opens it for the drop.
 |---|---|
 | **None — near real time** | Everything is asked more often: the inbox looks again every 5 s besides IMAP IDLE, GitHub's pulse every 10 s (5 s while a CI runs) and the contributions every 5 minutes, the calendar every 5 minutes (Google refuses an iCal address read every minute), the other services six times as often (5 s at least), the music every second |
 | **Light** | As Lumo always was |
-| **On — save energy** | The closed island draws 15 frames a second instead of 30; with the mouse far from it Lumo dozes — eyes shut, grey, no motion at all — and with the mouse at rest for a second he stops moving; the cursor far from the island is read 10 times a second instead of 60; everything is asked half as often (the inbox every minute, GitHub every 10 minutes, the calendar every 30). A permission or a question waiting keeps him awake. Opening and closing the island stay smooth |
-| **Automatic** (the default) | On while the computer runs on its battery; plugged in, what **On mains power** says (Light, or None) |
+| **On — save energy** | The closed island draws 15 frames a second instead of 30; with the mouse far from it Lumo dozes — eyes shut, grey, no motion at all — and with the mouse at rest for a second he stops moving; the cursor far from the island is read 10 times a second instead of 60 (the mouse button still 60 times, so a quick click is not missed); everything is asked half as often (the inbox every minute, GitHub every 10 minutes, the calendar every 30). A permission or a question waiting keeps him awake; an agent finished or failed is not slept through either: with the mouse away he shows it in its colour, still. Opening and closing the island stay smooth |
+| **Automatic** (the default) | On while the computer runs on its battery or Windows' own energy saver is on (Settings → System → Power & battery, which can be on while plugged in too); otherwise what **On mains power** says (Light, or None) |
 
 While it saves energy, a green leaf shows at the closed island's right end.
 
-Whether the computer runs on its battery is asked of the system every 20
-seconds (the power status). A desktop has no battery, so Automatic there is
-always the mains-power choice.
+Whether the computer runs on its battery, and whether Windows' energy saver
+is on, is asked of the system every 20 seconds (the power status). A desktop
+has no battery, so Automatic there is the mains-power choice unless Windows'
+energy saver is on. A change of choice, or of power source, reaches every
+service at once: one waiting the 10 minutes of saving energy asks as soon as
+its new, shorter wait is over, not when the old one ends.
+
+Whatever the choice, while the computer is locked nobody sees the island: it
+draws nothing, the mouse is not read and the music is not asked until it is
+unlocked (whether it is locked is looked at about once a second).
 
 ### Live activities
 
@@ -797,14 +804,17 @@ the server's log beside it (the run before kept as `server.previous.log`), and
 starts and stops it as it does Unsloth Studio, on `127.0.0.1:18000` with
 `--fit-max-tokens`. A change of those settings applies at its next start: one
 Lumo started is started again at the next question, never under an answer.
+In the chat's model picker, **Start Maya** under its model starts it without a
+question to send, and **Stop Maya** stops the one Lumo started.
 The chat reads its real context and offers Inkling's reasoning levels, Off to
-Max. Answers stream in as they are
+Max; on Auto it reasons at Medium. Answers stream in as they are
 written, and the `<think>` blocks of reasoning models stay hidden. Local
 models get the same tools as the API providers, the chat's permission modes
 and `/compact`; the tools not loaded are in a catalog the model loads by name.
 With a local model, or a provider called by its API, the shield offers **Ask for approval** (a card for every
 call of your tools and every web search or page read), **Approve for me** (a
-trusted tool asks only for risky calls), **Run automatically** (a trusted tool
+trusted tool asks only for risky calls; in the Windows sandbox, only for one
+that reaches the internet), **Run automatically** (a trusted tool
 never asks when it can run in the Windows sandbox, and otherwise asks as
 Approve for me does) and **Plan only**. A tool left on **Ask every time** in
 the Tools tab always asks, whatever the mode. The **Sandbox** chip beside the title picks how far your tools are kept
@@ -860,8 +870,9 @@ It has no internet; with **Internet in commands** on **Ask every time** (the
 default), a command that needs it (`pip install --target .libs …`, where
 `.libs` is on `PYTHONPATH`) says so and its card asks, in amber, for that
 command only; on **Never** it runs without. The card says who asks, the command
-and where it runs; **Ask for approval** and **Approve for me** ask for every
-command, **Run automatically** only for one that wants the internet, and
+and where it runs; **Ask for approval** asks for every command, **Approve for
+me** and **Run automatically** only for one that wants the internet (a
+command always runs in the sandbox, in the chat's folder only), and
 **Allow for this chat** lets the chat's next commands run without a card
 until Lumo closes (never one that wants the internet). The terminal is offered
 only with **Sandbox High** and never on **Plan only**. Above the answer, each
@@ -1420,13 +1431,29 @@ it, and the question that takes it moves it into the chat's folder, under the
 name it had on your computer. From then on it is the chat's: the chat's Claude
 Code and Antigravity CLI read only that folder without asking, never the files
 of another chat, and the AI writes its own files beside it. Nothing sweeps the
-folder: a deleted chat takes it with it, the × of a file in **Chat files**
+folder: a deleted chat (or one that leaves Past chats) puts it in Windows'
+Recycle Bin (**Settings → Chat → Deleted chats** off: deleted for good), a line
+in `lumo.log` saying which folder went and why, the × of a file in **Chat files**
 deletes that file, and editing a question deletes the files it no longer
 sends. An email's file that an agent saves with `mail_attachment` goes in its
 chat's folder too. **Settings → Security → Other chats' files** (off by
 default) gives them the whole inbox instead. A task Gemini Live hands to
 Claude Code or Antigravity CLI gets no inbox folder unless that switch is on;
 Gemini Live itself can read any file of the inbox, switch or not.
+
+Every chat also has a backup (**Settings → Chat → The chats' files**, on by
+default), in `%LOCALAPPDATA%\com.rccrd12.lumo\backup`, one folder per chat:
+`chat.json`, its conversation as Past chats keeps it, written a moment after
+each change, and `files\`, each file of the chat's folder as soon as it comes
+in or changes (Windows tells Lumo, which waits at no CPU in between). What
+leaves the chat's folder never leaves the backup. On the same drive a file of
+the backup is a hard link to the chat's own: it takes no room, a change made in
+the file in place is in both at once, and deleting the file or the chat's whole
+folder leaves the backup's. Moved to another drive with **Change…**, the files
+are copied, in a folder NTFS compresses. A deleted chat's backup goes to the
+Recycle Bin after 7, 30 or 90 days, or never. **Chat backups** lists only the
+chats with something to give back: **Restore** puts back the files their folder
+lost (never over one that is there) and a chat no longer in Past chats.
 
 Claude Code reads the screenshots from their path; Anthropic, Google AI, OpenAI
 and OpenRouter receive them as images; the local model servers take the window

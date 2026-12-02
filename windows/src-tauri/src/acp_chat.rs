@@ -761,6 +761,9 @@ fn card(agent: Agent, params: &Value, cwd: &Path, calls: &HashMap<String, Value>
         "hook_event_name": "PermissionRequest",
         "lumo_island": true,
         "lumo_agent": agent.tag(),
+        // Asked over ACP: only a click answers it, whatever the chat's mode
+        // (the island's Auto allows on its own only what the relay asks, pipe.rs).
+        "lumo_acp": true,
         "session_id": params["sessionId"],
         "cwd": cwd.to_string_lossy(),
         "tool_name": tool,
@@ -975,8 +978,11 @@ impl Run {
                 }
                 self.text(content["text"].as_str().unwrap_or(""))
             }
+            // Thinking, before any text or back to it after some (agy between
+            // two sentences): said, so the dots come back under the words
+            // and the island shows the last of them whole.
             "agent_thought_chunk" => {
-                if self.pending.is_empty() && self.visible().is_empty() {
+                if self.pending.is_empty() {
                     self.set_activity(Activity::thinking());
                 }
                 false
@@ -2669,6 +2675,10 @@ pub async fn send(
     let stop = chat.stopper();
     // The chat its plan belongs to, whichever chat is on screen when it comes.
     let plan_chat = chat.id().to_string();
+    // The CLI's questions still waiting for a click: they go with the turn
+    // (stopped, or over), so no card waits an hour for a turn that is gone.
+    let cards: std::sync::Arc<std::sync::Mutex<Vec<tauri::async_runtime::JoinHandle<()>>>> = Default::default();
+    let asking = cards.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         live_turn(
             spec,
@@ -2677,10 +2687,11 @@ pub async fn send(
             // The CLI's own question, as a card in the island; only a click allows.
             |payload, answer| {
                 let app = app3.clone();
-                tauri::async_runtime::spawn(async move {
+                let card = tauri::async_runtime::spawn(async move {
                     let decision = crate::pipe::ask(&app, payload).await;
                     answer(decision.as_deref() == Some("allow"));
                 });
+                asking.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(card);
             },
             // agy's title (TITLE_NOTE) is never on screen.
             |text| {
@@ -2698,7 +2709,11 @@ pub async fn send(
         )
     })
     .await
-    .map_err(|e| e.to_string())?;
+    .map_err(|e| e.to_string());
+    for card in cards.lock().unwrap_or_else(std::sync::PoisonError::into_inner).drain(..) {
+        card.abort();
+    }
+    let result = result?;
     // What the turn did on the computer, for under its answer.
     let recap = computer_turn.and_then(|t| t.finish(matches!(&result, Ok((s, _)) if s.stopped)));
     let plain = chat::plain_question(true, context.as_ref(), &query);
@@ -2862,6 +2877,29 @@ mod tests {
     }
 
     #[test]
+    fn thinking_after_some_words_is_said_each_time() {
+        // agy (Gemini 4 Hydrogen): "Shard 057, Shard 058 e Shard 059." then it
+        // thought, and the island kept the last words covered with no dots.
+        let mut run = Run::default();
+        let thought = json!({ "sessionUpdate": "agent_thought_chunk", "content": { "type": "text", "text": "hmm" } });
+        feed(&mut run, thought.clone());
+        assert_eq!(run.take_activity(), Some(Activity::thinking()));
+        assert!(feed(&mut run, json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Shard 057, Shard 058 e Shard 059." } })));
+        feed(&mut run, thought.clone());
+        assert_eq!(run.take_activity(), Some(Activity::thinking()), "back to thinking after the words");
+        feed(&mut run, thought.clone());
+        assert_eq!(run.take_activity(), None, "said once");
+        assert!(feed(&mut run, json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": " Fatto." } })));
+        feed(&mut run, thought.clone());
+        assert_eq!(run.take_activity(), Some(Activity::thinking()), "and again after the next words");
+        // A tool still running says what it does: the thoughts don't cover it.
+        feed(&mut run, json!({ "sessionUpdate": "tool_call", "toolCallId": "c1", "title": "List files", "kind": "search", "status": "in_progress" }));
+        assert_eq!(run.take_activity(), Some(Activity::new("search", "")));
+        feed(&mut run, thought);
+        assert_eq!(run.take_activity(), None);
+    }
+
+    #[test]
     fn what_the_cli_does_shows_without_a_path_or_a_command() {
         let read = json!({ "kind": "read", "title": "Read main.rs", "locations": [{ "path": "C:\\Users\\me\\src\\main.rs" }] });
         assert_eq!(activity_for(&read), Activity::new("read", "main.rs"));
@@ -2950,6 +2988,7 @@ mod tests {
         assert_eq!(c["hook_event_name"], "PermissionRequest");
         assert_eq!(c["lumo_island"], true);
         assert_eq!(c["lumo_agent"], "copilot");
+        assert_eq!(c["lumo_acp"], true, "the island's Auto never answers it by itself");
         assert_eq!(c["tool_name"], "Bash");
         assert_eq!(c["tool_input"]["command"], "npm test");
         assert_eq!(c["session_id"], "s1");
