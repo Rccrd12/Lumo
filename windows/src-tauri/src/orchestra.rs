@@ -230,6 +230,9 @@ pub struct Member {
     pub went_on: u8,
     /// Stopped by a usage limit: when it goes on by itself (ms since the epoch).
     pub resume_at: Option<u64>,
+    /// Consecutive blind retries when a provider reports a limit without a reset time.
+    #[serde(skip)]
+    pub limit_retries: u8,
     /// When Lumo wakes it (ms since the epoch) and what for, as it asked (wake_me_later).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wake_at: Option<(u64, String)>,
@@ -567,6 +570,39 @@ impl Orchestra {
         Some(id)
     }
 
+    /// Records a usage-limit pause on `member`: updates the trailing "limit"
+    /// note in-place when a retry hits the limit again, instead of stacking
+    /// duplicate blocks in the chat.
+    fn record_limit(&mut self, member: &str, text: String, until: Option<u64>) {
+        let now_ms = now();
+        if let Some(last) = self.member_mut(member).and_then(|m| m.messages.last_mut()).filter(|l| l.kind == "note" && l.note.as_deref() == Some("limit")) {
+            last.at = now_ms;
+            last.text = text;
+            last.until = until;
+            self.updated = now_ms;
+            return;
+        }
+        self.push(member, Message { kind: "note".into(), from: "lumo".into(), note: Some("limit".into()), text, until, ..Default::default() });
+    }
+
+    /// Queues Lumo's internal resume prompt for `member` once its usage limit
+    /// resets, without adding an untranslated English relay line to the chat or
+    /// duplicating `RESUMED` in `mail`. Returns whether `member` should be woken.
+    fn queue_resumed(&mut self, member: &str, until: u64) -> Option<bool> {
+        let m = self.member_mut(member)?;
+        if m.state != "paused" || m.resume_at != Some(until) {
+            return None;
+        }
+        m.resume_at = None;
+        m.state = "idle".into();
+        if !m.mail.iter().any(is_resumed) {
+            m.mail.push(Mail { from: "lumo".into(), text: RESUMED.into(), line: String::new() });
+        }
+        let wakes = !m.running;
+        self.updated = now();
+        Some(wakes)
+    }
+
     /// A message from `from` (the user, a member, Lumo) to `to`: a line of
     /// `to`'s chat, waiting for it to read it. Whether `to` must be woken
     /// (no turn of its runs).
@@ -612,6 +648,9 @@ impl Orchestra {
         member.mail.push(Mail { from: from.into(), text: read, line });
         // A new message: a thread that was done or stopped is not any more, and one resolved is open again.
         member.done = false;
+        if from == "user" {
+            member.limit_retries = 0;
+        }
         if member.state == "stopped" || member.state == "done" || member.state == "failed" {
             member.state = "idle".into();
         }
@@ -1451,8 +1490,10 @@ fn run(app: AppHandle, id: String, member: String) -> Pin<Box<dyn Future<Output 
             let next = with(Some(&app), &id, |o| {
                 // Only the user's words woke it: the coordinator reads them with its answer.
                 let asked_by_user = o.member(&member).is_some_and(|m| !m.mail.is_empty() && m.mail.iter().all(|x| x.from == "user"));
+                // Woken by Lumo after a usage limit reset: shown as a localized note once the turn succeeds.
+                let from_limit = o.member(&member).is_some_and(|m| m.mail.iter().any(is_resumed));
                 // Someone wrote to it (not only Lumo telling it to go on): it may go on by itself as many times again.
-                if let Some(m) = o.member_mut(&member).filter(|m| m.mail.iter().any(|x| !is_go_on(x))) {
+                if let Some(m) = o.member_mut(&member).filter(|m| m.mail.iter().any(|x| !is_go_on(x) && !is_resumed(x))) {
                     m.went_on = 0;
                 }
                 let query = o.take_mail(&member, "woke");
@@ -1486,10 +1527,10 @@ fn run(app: AppHandle, id: String, member: String) -> Pin<Box<dyn Future<Output 
                 } else {
                     note_for(o, &member, true)
                 };
-                Some((query, role, m.pick.clone(), chat_of(&m), o.folder.clone(), asked_by_user, attached))
+                Some((query, role, m.pick.clone(), chat_of(&m), o.folder.clone(), asked_by_user, from_limit, attached))
             })
             .flatten();
-            let Some((query, role, pick, conversation, project_folder, asked_by_user, (context, screen))) = next else { return };
+            let Some((query, role, pick, conversation, project_folder, asked_by_user, from_limit, (context, screen))) = next else { return };
             // What it writes during this turn is from now on.
             let started = now();
             // Its environment's repositories, cloned before the first turn that needs them.
@@ -1560,6 +1601,12 @@ fn run(app: AppHandle, id: String, member: String) -> Pin<Box<dyn Future<Output 
                 let mut resume = None;
                 match reply {
                     Ok(r) => {
+                        if let Some(m) = o.member_mut(&member) {
+                            m.limit_retries = 0;
+                        }
+                        if from_limit {
+                            o.push(&member, Message { kind: "note".into(), from: "lumo".into(), note: Some("resumed".into()), ..Default::default() });
+                        }
                         let go = !r.stopped && !command && o.member(&member).is_some_and(|m| goes_on(m, &r));
                         // Going on by itself: the line that asks the user to say continue is not shown.
                         let text = match r.capped.filter(|_| go) {
@@ -1615,12 +1662,28 @@ fn run(app: AppHandle, id: String, member: String) -> Pin<Box<dyn Future<Output 
                             o.push(&member, Message { kind: "note".into(), from: "lumo".into(), note: Some("went-on".into()), text: shown, ..Default::default() });
                         }
                     }
-                    Err(e) => match limit_wait(&e, now() / 1000, local_minute()) {
+                    Err(e) => match limit_wait_detail(&e, now() / 1000, local_minute()) {
                         // A usage limit: the member waits for it to reset, and goes on then when the project says so.
-                        Some(wait) => {
+                        Some((wait, explicit)) => {
+                            let wait = if explicit {
+                                if let Some(m) = o.member_mut(&member) {
+                                    m.limit_retries = 0;
+                                }
+                                wait
+                            } else {
+                                let retries = o
+                                    .member_mut(&member)
+                                    .map(|m| {
+                                        let r = m.limit_retries;
+                                        m.limit_retries = r.saturating_add(1);
+                                        r
+                                    })
+                                    .unwrap_or(0);
+                                blind_limit_wait(retries)
+                            };
                             // A led project goes on only with the user's next message.
                             let until = (o.resume && !o.agy_led()).then(|| now() + wait * 1000);
-                            o.push(&member, Message { kind: "note".into(), from: "lumo".into(), note: Some("limit".into()), text: e, until, ..Default::default() });
+                            o.record_limit(&member, e, until);
                             if let Some(m) = o.member_mut(&member) {
                                 m.state = if until.is_some() { "paused".into() } else { "failed".into() };
                                 m.resume_at = until;
@@ -1676,6 +1739,11 @@ fn is_go_on(mail: &Mail) -> bool {
     mail.from == "lumo" && mail.text == GO_ON_ROUNDS
 }
 
+/// Lumo's own internal message telling a member its usage limits have reset.
+fn is_resumed(mail: &Mail) -> bool {
+    mail.from == "lumo" && mail.text == RESUMED
+}
+
 /// A capped answer (`claude::capped_answer`) without its last line, which asks the user to say continue.
 fn without_capped_note(text: &str, rounds: usize) -> String {
     let text = text.trim();
@@ -1697,16 +1765,7 @@ fn resume_later(app: &AppHandle, id: &str, member: &str, until: u64) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(until.saturating_sub(now()))).await;
         ARMED.lock().unwrap_or_else(|e| e.into_inner()).retain(|k| k != &key);
-        let wakes = with(Some(&app), &id, |o| {
-            let m = o.member_mut(&member)?;
-            if m.state != "paused" || m.resume_at != Some(until) {
-                return None;
-            }
-            m.resume_at = None;
-            m.state = "idle".into();
-            o.deliver("lumo", &member, RESUMED).ok()
-        })
-        .flatten();
+        let wakes = with(Some(&app), &id, |o| o.queue_resumed(&member, until)).flatten();
         if wakes == Some(true) {
             wake(&app, &id, &member);
         }
@@ -1769,19 +1828,38 @@ fn local_minute() -> u32 {
 
 /// How long (seconds) a member stopped by `error` waits before it goes on,
 /// when `error` is a usage limit; None for any other error. The time it says
-/// ("|1764280800", "resets 3pm", "try again in 2 hours"), else `LIMIT_RETRY`;
-/// a minute more, as a limit resets on the minute. `now` in seconds, `minute`
-/// the local minute of the day.
+/// ("|1764280800", RFC 3339, "resets 3pm", "Resets in 1h58m35s", "try again in
+/// 2 hours"), else `LIMIT_RETRY`; a minute more, as a limit resets on the
+/// minute. `now` in seconds, `minute` the local minute of the day.
 fn limit_wait(error: &str, now: u64, minute: u32) -> Option<u64> {
+    limit_wait_detail(error, now, minute).map(|(secs, _)| secs)
+}
+
+/// Like `limit_wait`, also returning whether the provider stated an explicit
+/// reset time (`true`) or we fell back to `LIMIT_RETRY` (`false`).
+fn limit_wait_detail(error: &str, now: u64, minute: u32) -> Option<(u64, bool)> {
     let lower = error.to_lowercase();
-    const SAID: [&str; 11] = [
+    const SAID: [&str; 14] = [
         "usage limit", "limit reached", "hit your limit", "rate limit", "rate_limit", "too many requests", "quota", " 429", "(429", "limit resets", "resets at",
+        "resets in", "resource_exhausted", "resource exhausted",
     ];
     if !SAID.iter().any(|s| lower.contains(s)) && !lower.starts_with("429") {
         return None;
     }
-    let wait = at_epoch(&lower, now).or_else(|| at_clock(&lower, minute)).or_else(|| after_while(&lower)).unwrap_or(LIMIT_RETRY);
-    Some(wait.clamp(60, 24 * 3600) + 60)
+    let parsed = at_epoch(&lower, now).or_else(|| at_rfc3339(error, now)).or_else(|| at_clock(&lower, minute)).or_else(|| after_while(&lower));
+    let explicit = parsed.is_some();
+    let wait = parsed.unwrap_or(LIMIT_RETRY);
+    Some((wait.clamp(60, 24 * 3600) + 60, explicit))
+}
+
+/// Progressive backoff (seconds) when a provider gives no reset time: 15m → 30m → 60m (+1m margin).
+fn blind_limit_wait(retries: u8) -> u64 {
+    let mult = match retries {
+        0 => 1,
+        1 => 2,
+        _ => 4,
+    };
+    LIMIT_RETRY * mult + 60
 }
 
 /// "…|1764280800" (Claude Code's limit): seconds (or ms) since the epoch.
@@ -1790,6 +1868,15 @@ fn at_epoch(text: &str, now: u64) -> Option<u64> {
     let n: u64 = digits.parse().ok()?;
     let secs = if digits.len() >= 13 { n / 1000 } else { n };
     (digits.len() >= 10 && secs > now).then(|| secs - now)
+}
+
+/// An RFC 3339 timestamp in the error ("resets at 2026-12-02T20:28:00Z"), reusing `chat_usage::rfc3339_ms`.
+fn at_rfc3339(text: &str, now: u64) -> Option<u64> {
+    text.split_whitespace().find_map(|tok| {
+        let clean = tok.trim_matches(|c: char| matches!(c, '.' | ',' | ';' | ')' | '(' | '[' | ']' | '"' | '\''));
+        let secs = u64::try_from(crate::chat_usage::rfc3339_ms(clean)? / 1000).ok()?;
+        (secs > now).then(|| secs - now)
+    })
 }
 
 /// "resets 3pm", "resets at 15:00", "resets 3:30 pm (Europe/Rome)": the next time the clock says it.
@@ -1822,25 +1909,61 @@ fn at_clock(text: &str, minute: u32) -> Option<u64> {
     Some(u64::from((target + 1440 - minute % 1440) % 1440) * 60)
 }
 
-/// "try again in 2 hours", "retry after 30 seconds", "in 5 minutes".
+/// "Resets in 1h58m35s.", "try again in 1h 58m 35s", "try again in 2 hours 30 minutes",
+/// "retry after 30 seconds", "in 5 minutes", "in 1d2h".
 fn after_while(text: &str) -> Option<u64> {
-    let words: Vec<&str> = text.split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).collect();
-    words.windows(3).find_map(|w| {
-        if w[0] != "in" && w[0] != "after" {
-            return None;
+    let words: Vec<&str> = text
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '.')
+        .map(|w| w.trim_matches('.'))
+        .filter(|w| !w.is_empty())
+        .collect();
+    for i in 0..words.len() {
+        if words[i] != "in" && words[i] != "after" {
+            continue;
         }
-        let n: u64 = w[1].parse().ok()?;
-        let unit = w[2];
-        if unit.starts_with("sec") || unit == "s" {
-            Some(n)
-        } else if unit.starts_with("min") || unit == "m" {
-            Some(n * 60)
-        } else if unit.starts_with("hour") || unit.starts_with("hr") || unit == "h" {
-            Some(n * 3600)
-        } else {
-            None
+        let mut j = i + 1;
+        let mut total: u64 = 0;
+        let mut matched = false;
+        while j < words.len() {
+            if matched && words[j] == "and" {
+                j += 1;
+                continue;
+            }
+            if let Some(ms) = crate::chat_usage::duration_ms(words[j]).filter(|&ms| ms > 0) {
+                total = total.saturating_add((ms as u64).div_ceil(1000));
+                matched = true;
+                j += 1;
+                continue;
+            }
+            if j + 1 < words.len() {
+                if let (Ok(n), Some(scale)) = (words[j].parse::<u64>(), unit_secs(words[j + 1])) {
+                    total = total.saturating_add(n.saturating_mul(scale));
+                    matched = true;
+                    j += 2;
+                    continue;
+                }
+            }
+            break;
         }
-    })
+        if matched && total > 0 {
+            return Some(total);
+        }
+    }
+    None
+}
+
+fn unit_secs(unit: &str) -> Option<u64> {
+    if unit.starts_with("sec") || unit == "s" {
+        Some(1)
+    } else if unit.starts_with("min") || unit == "m" {
+        Some(60)
+    } else if unit.starts_with("hour") || unit.starts_with("hr") || unit == "h" {
+        Some(3600)
+    } else if unit.starts_with("day") || unit == "d" {
+        Some(86_400)
+    } else {
+        None
+    }
 }
 
 fn is_cli(provider: &str) -> bool {
@@ -3508,11 +3631,59 @@ mod tests {
         // Past it today: tomorrow.
         assert_eq!(limit_wait("usage limit reached, resets at 08:00", now, 9 * 60), Some(23 * 3600 + 60));
         assert_eq!(limit_wait("Rate limit exceeded: try again in 2 minutes", now, 0), Some(120 + 60));
+        // Compact Go/Antigravity CLI durations and multi-unit durations.
+        assert_eq!(
+            limit_wait("Antigravity CLI: Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1h58m35s.", now, 0),
+            Some(7115 + 60)
+        );
+        assert_eq!(limit_wait("Antigravity CLI: Individual quota reached. Resets in 54m14s.", now, 0), Some(54 * 60 + 14 + 60));
+        assert_eq!(limit_wait("Antigravity CLI: Individual quota reached. Resets in 22m4s.", now, 0), Some(22 * 60 + 4 + 60));
+        assert_eq!(limit_wait("Quota reached. Resets in 45s.", now, 0), Some(60 + 60));
+        assert_eq!(limit_wait("Quota reached. Resets in 1d2h.", now, 0), Some(24 * 3600 + 60));
+        assert_eq!(limit_wait("Rate limit exceeded: try again in 1h 58m 35s", now, 0), Some(7115 + 60));
+        assert_eq!(limit_wait("Rate limit exceeded: try again in 2 hours 30 minutes", now, 0), Some(9000 + 60));
+        assert_eq!(limit_wait("Rate limit exceeded: try again in 1 hour and 15 minutes", now, 0), Some(4500 + 60));
+        // RFC 3339 timestamp: 1764270000 is 2025-11-27T19:00:00Z; +1h is 2025-11-27T20:00:00Z.
+        assert_eq!(limit_wait("RESOURCE_EXHAUSTED: resets at 2025-11-27T20:00:00Z", now, 0), Some(3600 + 60));
         assert_eq!(limit_wait("429 Too Many Requests", now, 0), Some(LIMIT_RETRY + 60), "no time said: tried again later");
+        assert_eq!(limit_wait_detail("429 Too Many Requests", now, 0), Some((LIMIT_RETRY + 60, false)));
+        assert_eq!(blind_limit_wait(0), LIMIT_RETRY + 60);
+        assert_eq!(blind_limit_wait(1), LIMIT_RETRY * 2 + 60);
+        assert_eq!(blind_limit_wait(2), LIMIT_RETRY * 4 + 60);
         // Not a limit: a failure as any other.
         assert_eq!(limit_wait("The model is not loaded.", now, 0), None);
         assert_eq!(limit_wait("prompt is too long: 210000 tokens > 200000 maximum", now, 0), None);
         assert_eq!(limit_wait("connection lost, 5 hours of work", now, 0), None);
+    }
+
+    #[test]
+    fn repeated_limits_update_in_place_and_resume_stays_internal_and_deduplicated() {
+        let mut o = orchestra();
+        let until_1 = now() + 60_000;
+        let until_2 = now() + 180_000;
+        // First limit appends one note.
+        o.record_limit(COORDINATOR, "429 Too Many Requests".into(), Some(until_1));
+        assert_eq!(o.coordinator.messages.len(), 1);
+        assert_eq!(o.coordinator.messages[0].note.as_deref(), Some("limit"));
+        assert_eq!(o.coordinator.messages[0].until, Some(until_1));
+        // Pause and resume: internal mail only, no English relay in messages, deduplicated.
+        o.coordinator.state = "paused".into();
+        o.coordinator.resume_at = Some(until_1);
+        assert_eq!(o.queue_resumed(COORDINATOR, until_1), Some(true));
+        assert_eq!(o.coordinator.messages.len(), 1, "no raw English relay added to UI");
+        assert_eq!(o.coordinator.mail.len(), 1);
+        assert!(is_resumed(&o.coordinator.mail[0]));
+        assert!(o.coordinator.mail[0].line.is_empty());
+        // Calling queue_resumed again while RESUMED is already queued does not duplicate it.
+        o.coordinator.state = "paused".into();
+        o.coordinator.resume_at = Some(until_2);
+        assert_eq!(o.queue_resumed(COORDINATOR, until_2), Some(true));
+        assert_eq!(o.coordinator.mail.len(), 1, "RESUMED is never duplicated in mail");
+        // Another limit error right after updates the existing trailing limit note in-place.
+        o.record_limit(COORDINATOR, "429 still limited".into(), Some(until_2));
+        assert_eq!(o.coordinator.messages.len(), 1, "limit note updated in-place, not stacked");
+        assert_eq!(o.coordinator.messages[0].text, "429 still limited");
+        assert_eq!(o.coordinator.messages[0].until, Some(until_2));
     }
 
     #[test]

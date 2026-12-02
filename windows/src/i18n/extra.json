@@ -13019,6 +13019,18 @@
    "id": "Batas penggunaan tercapai: tulis lagi setelah batasnya direset.",
    "it": "Limite di utilizzo raggiunto: scrivigli quando i limiti si ripristinano."
   },
+  "Usage limits reset: resumed automatically.": {
+   "zh-Hans": "用量上限已重置：已自动继续。",
+   "hi": "उपयोग की सीमाएँ रीसेट हो गईं: अपने आप फिर से शुरू हुआ।",
+   "es": "Límites de uso restablecidos: reanudado automáticamente.",
+   "ar": "تمت إعادة ضبط حدود الاستخدام: استؤنف العمل تلقائيًا.",
+   "fr": "Limites d'utilisation réinitialisées : reprise automatique.",
+   "bn": "ব্যবহারের সীমা রিসেট হয়েছে: স্বয়ংক্রিয়ভাবে আবার শুরু হয়েছে।",
+   "pt-BR": "Limites de uso redefinidos: retomado automaticamente.",
+   "ru": "Лимиты использования сброшены: продолжено автоматически.",
+   "id": "Batas penggunaan direset: dilanjutkan secara otomatis.",
+   "it": "Limiti di utilizzo ripristinati: ripreso automaticamente."
+  },
   "It reached the limit of {count} tool rounds of one turn: Lumo lets it go on.": {
    "zh-Hans": "它达到了单轮 {count} 次工具调用的上限：Lumo 让它继续。",
    "hi": "यह एक बारी में {count} टूल दौर की सीमा तक पहुँच गया: Lumo इसे आगे बढ़ने देता है।",

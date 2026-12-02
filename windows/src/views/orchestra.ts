@@ -1173,7 +1173,13 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
       }
       case "relay":
         // Lumo's own (an email), never a member's message.
-        if (msg.from === "lumo") return msg.text ? [h("div", { class: "orc-note", text: msg.text })] : [];
+        if (msg.from === "lumo") {
+          if (!msg.text) return [];
+          const text = msg.text === "The usage limits have reset: go on with your task from where you stopped."
+            ? t(S.limitResumed)
+            : msg.text;
+          return [h("div", { class: "orc-note", text })];
+        }
         return [relay(m, msg)];
       case "card":
         return msg.card ? [card(m, msg)] : [];
@@ -1322,6 +1328,8 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
         const then = msg.until ? t(S.limitResumes, { time: clock(msg.until) }) : t(S.limitStops);
         return h("div", { class: "orc-note limit" }, h("span", { class: "orc-note-main", text: then }), msg.text ? h("span", { class: "orc-note-sub", text: msg.text }) : null);
       }
+      case "resumed":
+        return h("div", { class: "orc-note", text: t(S.limitResumed) });
       default:
         return msg.text ? h("div", { class: "orc-note", text: msg.text }) : null;
     }
