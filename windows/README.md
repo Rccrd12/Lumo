@@ -766,6 +766,28 @@ tools, the email and listening tools and your own tools. With **Lumo's web searc
 search the web (Bing, with Bing News for the latest, and Wikipedia only when neither answers; with Unsloth Studio, its own web search when Lumo has its key) and read a page; it is off
 until you turn it on. `/compact` summarises a long chat into a short one.
 
+**This PC, as a CLI has it**: the API providers (Anthropic, Google AI, OpenAI,
+OpenRouter) work on your computer as Claude Code, Codex and Antigravity CLI do
+(`pc_tools.rs`): `pc_read` reads a file or lists a folder, `pc_write` and
+`pc_edit` write and change your files where they are, and `pc_run` runs a
+command with `cmd.exe` or PowerShell, with your own rights (your programs, the
+graphics card, the internet), stopped with everything it started after 2
+minutes, or up to 10 when the model asks. A server or a long job (`llama-server`,
+a dev server) runs in the background instead: its output goes to a log in
+`%LOCALAPPDATA%\com.rccrd12.lumo\pc-runs` the model reads, and `pc_stop`
+ends it; it also ends when its chat goes or Lumo quits. The commands show under
+the answer and the files in the chat's files, as a CLI's. The chat's shield
+decides the cards, on the island's own Bash, PowerShell, Write and Edit cards:
+**Ask for approval** asks for every change and command, and **Allow for this
+session** lets that chat's next ones of the same kind go until Lumo quits;
+**Approve for me** and **Run automatically** ask only for a risky command
+(deleting, the registry, services, the disk, ending programs, `git push` or a
+hard reset, code it can't read, a file of keys named in it); **Plan only**
+keeps `pc_read` alone. Reading never asks, but in every mode a file of keys or
+passwords, Lumo's own data, and a change in Windows' and the programs' folders
+ask each time. Network paths are never opened. A project's coordinator never
+gets them.
+
 With these providers and Anthropic's API the picker has an **Effort** slider
 for the models that reason, with the levels the model list says (Anthropic's,
 low to max, sent as `output_config.effort`; OpenRouter's for the models that
@@ -1299,7 +1321,7 @@ the chat's Stop stops them all.
 
 For a big job, open **Projects** from the card under the empty chat and make a **New project**: a name and an icon (search, 48 line icons, a colour), what you want to work on (up to 8,000 characters, which every member is told and keeps to), a folder, and a model and an effort for the **Coordinator** and for the **Threads**: any API provider or local model, and the two may differ (a cloud coordinator with local threads, for instance). Claude Code can coordinate too, with its own file, terminal and web tools turned off, and so can a model of **Antigravity CLI**'s (Gemini 4 Neon, Hydrogen…): agy has no flag for that, so its coordinator runs in a folder of its own (`%LOCALAPPDATA%\com.rccrd12.lumo\coordinators\<project>`) whose `.agents/hooks.json`, agy's own customization, sends each of its tool calls to `lumo-hook --coordinator-gate`, which denies agy's own writing, commands, web and subagents with "give this to a thread" and leaves reading and Lumo's tools to agy's permissions. Any CLI (Claude Code, Antigravity CLI, Codex, Copilot CLI, Cursor CLI) can be a thread: it works with its own tools and gets the orchestra's through `lumo-hook --mcp`. In the project's model menu agy's models are one row each with the effort under the list, as in the chat's picker, and its **Orchestrator** is one more model, as coordinator or thread: a **Planner** and an **Executor**, each with ‹ › and its own effort. In a build with `HEADLESS_WITH_ACCOUNT` off ([why](#chat-with-your-google-account-antigravity-cli)) agy can't be a thread and leads a project of its own instead: the project is one agy session you write to, as in the chat. agy plans with its planning model and hands each plan to its execution model itself; Lumo reads the transcript agy keeps of the session (`%USERPROFILE%\.gemini\antigravity-cli\brain`, never written to) while it answers, and shows each plan as a thread with its steps, the files it wrote and its answer. Those threads are to follow only: to change a plan, write to the coordinator. A usage limit waits for your next message. The list of projects says where each stands; a card's **⋯** (in the date's place while the pointer is on it), or a right click, opens **Open**, **Rename** (the name turns into a field: Enter keeps it, Escape leaves it), **Project settings** and **Delete project** (a second click deletes it); held down and dragged, a card takes another place as the others make room, and the list keeps that order (`orchestraOrder` in the settings), a new project coming first. The gear beside **Stop all** opens a project's settings in place of its conversation, with **Delete project**. Its **Environment**, optional, holds your GitHub repositories (with GitHub connected in Settings → Pills & integrations): Lumo clones each with your git into the project's folder before the first turn that needs it (the token goes to git only in its environment, for that clone), and the members work in them, on a branch of their own. The model button says the model of the chat on screen and changes it there: a thread's for that thread only, the coordinator's for the project. Each thread's answers reach the coordinator by themselves, and it tells you in a sentence or two when a thread finished, needs you or failed, and otherwise stays quiet. **‹ Chat** on the list, and **‹** beside a project's name, go back to the chats. The model picker has only models: projects are apart from the chats.
 
-The project's folder: a CLI thread works on the files there directly (Claude Code gets it with `--add-dir`); an API or local model's thread copies the files it needs from it with `workspace_copy` into the folder all threads share and works on the copies, as the chat's AI does, so Lumo itself never writes your files. Without a folder, the project has only its shared one.
+The project's folder: a CLI thread works on the files there directly (Claude Code gets it with `--add-dir`); an API model's thread works on them directly too, with this PC's tools (`pc_read`, `pc_edit`, `pc_run`…, their cards as the shield says); a local model's thread copies the files it needs from it with `workspace_copy` into the folder all threads share and works on the copies, as the chat's AI does. Without a folder, the project has only its shared one.
 
 With **Continue the threads when the usage limits reset** on, a member stopped by a usage limit is paused until the time the error says (Claude Code's "resets 6:30pm", "try again in 2h"; 15 minutes when it says none), then told to go on from where it stopped; the timer comes back after Lumo restarts. Off, it waits for you.
 
@@ -1836,7 +1858,10 @@ together with the review, not a sandbox for code written to escape it.
 island, whoever makes it, with the supervisor's words for what the tool does,
 unless you **Trust it**; a local model's **Approve for me** and **Run
 automatically**, on the chat's shield, then decide which of those calls still
-ask (see the local models above). In a tool's detail, **Trust it** lets agents use it without asking: only
+ask (see the local models above). In the island's chat, the card has **Allow
+for this session** (not for a tool the supervisor found dangerous): that chat's
+next calls of the tool run without a card until Lumo quits, the chat goes or
+the tool changes. In a tool's detail, **Trust it** lets agents use it without asking: only
 offered for a reviewed tool that isn't dangerous, does nothing it didn't
 declare, and that Lumo can hold to what it declared. A change that asks for
 more takes the trust back.

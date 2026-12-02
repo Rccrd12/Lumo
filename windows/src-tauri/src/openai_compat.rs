@@ -369,9 +369,11 @@ pub async fn send(
         crate::api_agents::NOTE
     );
     // A member of an orchestra: its role's words, and below its tools (orchestra.rs).
-    let system = format!("{system}{}", crate::orchestra::note(chat.id()));
+    let system = format!("{system}{}", crate::orchestra::note(chat.id(), true));
     let mut body = request_body(model, &system, &turn.history, &user);
-    let all = tauri::async_runtime::spawn_blocking(move || crate::tools::chat_tools(mail, web, false, browser)).await.unwrap_or_default();
+    let mut all = tauri::async_runtime::spawn_blocking(move || crate::tools::chat_tools(mail, web, false, browser)).await.unwrap_or_default();
+    // The user's files and commands on this PC, as a CLI has them (pc_tools.rs).
+    all.extend(crate::pc_tools::api_tools());
     let mut tools = crate::tools::tools_for_mode(all, mode);
     // Agents of its own, with the chat's tools but none that start more (api_agents.rs).
     let launch = Launch { p, model: model.to_string(), effort: effort.to_string(), key: key.clone(), tools: crate::api_agents::sub_tools(&tools), asking, sandbox_high, budget: Default::default() };
@@ -508,6 +510,8 @@ pub async fn send(
                     crate::browser::activity(&input)
                 } else if crate::orchestra_reads::NAMES.contains(&name) {
                     crate::orchestra_reads::activity(name, &input)
+                } else if crate::pc_tools::NAMES.contains(&name) {
+                    crate::pc_tools::activity(name, &input)
                 } else {
                     crate::claude_code::Activity::new("tool", crate::claude_code::pretty_tool(name))
                 };
@@ -736,6 +740,8 @@ async fn agent_turn(app: &AppHandle, chat_id: &str, l: &Launch, task: crate::api
                 crate::web_search::activity(name)
             } else if crate::browser::NAMES.contains(&name) {
                 crate::browser::activity(&input)
+            } else if crate::pc_tools::NAMES.contains(&name) {
+                crate::pc_tools::activity(name, &input)
             } else {
                 crate::claude_code::Activity::new("tool", crate::claude_code::pretty_tool(name))
             });

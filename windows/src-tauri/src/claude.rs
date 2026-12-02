@@ -232,6 +232,8 @@ fn tool_activity(name: &str, input: &Value) -> crate::claude_code::Activity {
         crate::browser::activity(input)
     } else if crate::orchestra_reads::NAMES.contains(&name) {
         crate::orchestra_reads::activity(name, input)
+    } else if crate::pc_tools::NAMES.contains(&name) {
+        crate::pc_tools::activity(name, input)
     } else {
         crate::claude_code::Activity::new("tool", crate::claude_code::pretty_tool(name))
     }
@@ -474,7 +476,9 @@ pub async fn send(
     let asking = crate::tools::Asking::for_local(mode);
     let sandbox_high = sandbox != "low";
     let browser = tauri::async_runtime::spawn_blocking(crate::browser::enabled).await.unwrap_or(false);
-    let all = tauri::async_runtime::spawn_blocking(move || crate::tools::chat_tools(mail, false, false, browser)).await.unwrap_or_default();
+    let mut all = tauri::async_runtime::spawn_blocking(move || crate::tools::chat_tools(mail, false, false, browser)).await.unwrap_or_default();
+    // The user's files and commands on this PC, as a CLI has them (pc_tools.rs).
+    all.extend(crate::pc_tools::api_tools());
     let mut tools = crate::tools::tools_for_mode(all, mode);
     let plan = if mode == "plan" { crate::tools::PLAN_ONLY_NOTE } else { "" };
     let known = model_facts(&endpoint, &key, model).await;
@@ -494,7 +498,7 @@ pub async fn send(
     // A member of an orchestra: its role's tools and words (orchestra.rs).
     crate::orchestra::shape_tools(chat.id(), &mut tools);
     let browsing = if browser && mode != "plan" { crate::browser::note() } else { String::new() };
-    let system = format!("{}{}{browsing}{plan}{}{}", chat::system_prompt_in(chat, true, true), chat::api_tools_note(mail), crate::api_agents::NOTE, crate::orchestra::note(chat.id()));
+    let system = format!("{}{}{browsing}{plan}{}{}", chat::system_prompt_in(chat, true, true), chat::api_tools_note(mail), crate::api_agents::NOTE, crate::orchestra::note(chat.id(), true));
     let mut body = with_user_tools(request_body(model, &system, &turn.history, &user, known.max_tokens), &tools);
     if NO_CACHE.load(Ordering::Relaxed) {
         without_cache(&mut body);

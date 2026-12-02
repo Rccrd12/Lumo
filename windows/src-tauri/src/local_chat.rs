@@ -1091,7 +1091,7 @@ pub async fn send(
     let mail_on = !crate::mail::ai_tools(app).is_empty();
     // What the model is told, for the tools it has loaded (and none, when the
     // server takes none: then, with email on, that it can't read it).
-    let orchestra_note = crate::orchestra::note(chat.id());
+    let orchestra_note = crate::orchestra::note(chat.id(), false);
     let prompt_for = |loaded: &[String], tools: bool| {
         let groups: Vec<profile::Group> = profile::Group::ALL.into_iter().filter(|g| loaded.iter().any(|id| profile::group_of(id) == Some(*g))).collect();
         let catalog = profile::catalog(&all, loaded);

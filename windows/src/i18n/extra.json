@@ -16291,6 +16291,18 @@
    "id": "Tidak pernah bertanya. Kode tetap di sandbox.",
    "it": "Non chiede mai. Il codice resta nella sandbox."
   },
+  "Asks only for risky commands. Your tools run in the sandbox without asking.": {
+   "zh-Hans": "只在有风险的命令前询问。你的工具在沙盒中运行，无需询问。",
+   "hi": "केवल जोखिम भरे कमांड के लिए पूछता है। आपके टूल बिना पूछे सैंडबॉक्स में चलते हैं।",
+   "es": "Solo pregunta por los comandos arriesgados. Tus herramientas se ejecutan en el sandbox sin preguntar.",
+   "ar": "يسأل فقط عن الأوامر الخطرة. تعمل أدواتك داخل بيئة العزل دون سؤال.",
+   "fr": "Ne demande que pour les commandes risquées. Vos outils tournent dans la sandbox sans demander.",
+   "bn": "শুধু ঝুঁকিপূর্ণ কমান্ডের জন্য জিজ্ঞাসা করে। আপনার টুলগুলো জিজ্ঞাসা ছাড়াই স্যান্ডবক্সে চলে।",
+   "pt-BR": "Só pergunta nos comandos arriscados. Suas ferramentas rodam na sandbox sem perguntar.",
+   "ru": "Спрашивает только о рискованных командах. Ваши инструменты работают в песочнице без вопросов.",
+   "id": "Hanya bertanya untuk perintah berisiko. Alat Anda berjalan di sandbox tanpa bertanya.",
+   "it": "Chiede solo per i comandi rischiosi. I tuoi strumenti girano nella sandbox senza chiedere."
+  },
   "Gets none of your tools: it only answers and plans.": {
    "zh-Hans": "不使用你的任何工具：只回答和规划。",
    "hi": "आपका कोई टूल नहीं मिलता: केवल जवाब देता है और योजना बनाता है।",
