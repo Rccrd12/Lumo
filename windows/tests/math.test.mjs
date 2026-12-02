@@ -292,3 +292,21 @@ test("x^{\\prime} sets its primes as x' does, not raised once more", () => {
   assert.equal(renderMath("x'^2").find("msup").length, 1);
   assert.equal(renderMath("x_1^{\\prime}").find("msubsup").length, 1);
 });
+
+test("a long formula among the words may go on to the next line, after = or between terms", () => {
+  // As an answer wrote it: one box wider than the chat, which then scrolled sideways.
+  const tex = "P(\\max = 5) = P(\\max \\le 5) - P(\\max \\le 4) = (5/6)^4 - (4/6)^4 = 369/1296";
+  const wrap = renderMath(tex, false, true);
+  assert.equal(wrap.className, "mx-wrap");
+  assert.equal(wrap.getAttribute("aria-label"), tex);
+  const pieces = wrap.find("MATH").map((p) => p.textContent.replace(/ /g, " "));
+  // After each = and each − between terms; never inside the brackets.
+  assert.deepEqual(pieces, ["P(max=5)=", "P(max≤5)−", "P(max≤4)=", "(5/6)4−", "(4/6)4=", "369/1296"]);
+  assert.equal(wrap.find("WBR").length, pieces.length - 1);
+  // A sign in front, two relations side by side, the end: no break there.
+  assert.deepEqual(renderMath("-x \\le\\, = y", false, true).find("MATH").map((p) => p.textContent.replace(/ /g, " ")).length, 2);
+  // One formula when it cannot break, on a line of its own, or in a card's one line.
+  assert.equal(renderMath("x^2", false, true).tagName, "MATH");
+  assert.equal(renderMath(tex, true, true).tagName, "MATH");
+  assert.equal(renderMath(tex).tagName, "MATH");
+});

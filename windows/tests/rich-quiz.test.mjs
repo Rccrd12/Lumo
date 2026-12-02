@@ -150,7 +150,8 @@ test("a question at a time: a click marks it, the explanation and the next butto
   assert.equal(stages.length, 2);
   assert.deepEqual(stages.map((s) => s.inert), [false, true]);
   assert.deepEqual(stages.map((s) => s.getAttribute("aria-hidden")), [null, "true"]);
-  assert.equal(shown(card).find(".rc-quiz-q")[0].find("MATH").length, 2);
+  // Its two formulas, each in pieces the line may break between (views/math.ts lineBreaks).
+  assert.equal(shown(card).find(".rc-quiz-q")[0].find(".mx-wrap").length, 2);
   const opts = options(card);
   assert.equal(opts.length, 4);
   assert.equal(opts[0].tagName, "BUTTON");
