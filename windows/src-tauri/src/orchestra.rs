@@ -1831,6 +1831,7 @@ fn local_minute() -> u32 {
 /// ("|1764280800", RFC 3339, "resets 3pm", "Resets in 1h58m35s", "try again in
 /// 2 hours"), else `LIMIT_RETRY`; a minute more, as a limit resets on the
 /// minute. `now` in seconds, `minute` the local minute of the day.
+#[cfg(test)]
 fn limit_wait(error: &str, now: u64, minute: u32) -> Option<u64> {
     limit_wait_detail(error, now, minute).map(|(secs, _)| secs)
 }
