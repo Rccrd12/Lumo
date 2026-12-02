@@ -628,8 +628,10 @@ test("scrolled to its end, a member's conversation follows its answer until the 
   emit("orchestra-update", next);
   assert.equal(log.scrollTop, 1700, "the finished answer keeps it at the end");
 
+  log.fire("pointerdown");
   log.scrollTop = 1450; // the scrollbar dragged up
   log.fire("scroll");
+  log.fire("pointerup");
   log.scrollHeight = 1800;
   emit("chat-delta", { chat: "orc-o1-t1", text: "More" });
   assert.equal(log.scrollTop, 1450, "dragged up, it stays where it is read");
