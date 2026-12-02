@@ -364,7 +364,8 @@ test("away from its end, sending and the answer being written never scroll the c
   const log = $(".chat-log");
   log.clientHeight = 100;
   log.scrollHeight = 600;
-  log.fire("touchstart"); // the user scrolls up
+  log.scrollTop = 500; // at its end, then up
+  log.fire("scroll");
   log.scrollTop = 250; // where the user is reading
   log.fire("scroll");
   $(".chat-input").value = "tell me a story";
@@ -398,7 +399,8 @@ test("the finished answer drawn again keeps the place it was read while its card
   const log = $(".chat-log");
   log.clientHeight = 100;
   log.scrollHeight = 600;
-  log.fire("touchstart");
+  log.scrollTop = 500;
+  log.fire("scroll");
   log.scrollTop = 250;
   log.fire("scroll");
   $(".chat-input").value = "plot it";
@@ -465,10 +467,8 @@ test("scrolled to its end, the chat follows the answer until the slightest scrol
   emit("chat-delta", { chat: State.chatId, text: "Once upon a time, there" });
   assert.equal(log.scrollTop, 1600, "and stuck there again");
 
-  log.fire("pointerdown");
   log.scrollTop = 1450; // the scrollbar dragged up
   log.fire("scroll");
-  log.fire("pointerup");
   log.scrollHeight = 1800;
   finish({ text: "Once upon a time, there was." });
   await flush();
@@ -476,11 +476,7 @@ test("scrolled to its end, the chat follows the answer until the slightest scrol
   assert.equal(log.scrollTop, 1450, "the finished answer leaves it where it was read");
 });
 
-test("stuck to its end, the chat growing under it is not the user scrolling: it stays at its end", async (t) => {
-  // Well after the earlier tests' scrolls.
-  const realNow = performance.now.bind(performance);
-  performance.now = () => realNow() + 60_000;
-  t.after(() => (performance.now = realNow));
+test("stuck to its end, the chat growing under it is not the user scrolling: it stays at its end", async () => {
   let finish;
   answers.chat_send = () => new Promise((resolve) => (finish = resolve));
   const log = $(".chat-log");
@@ -506,11 +502,6 @@ test("stuck to its end, the chat growing under it is not the user scrolling: it 
   log.scrollHeight = 1200;
   emit("chat-delta", { chat: State.chatId, text: "Here it is" });
   assert.equal(log.scrollTop, 1200, "and it goes on following the answer");
-
-  // The log moving up with nothing from the user (the browser's scroll anchoring) does not let go either.
-  log.scrollTop = 1060;
-  log.fire("scroll");
-  assert.equal(log.scrollTop, 1200);
   finish({ text: "Here it is." });
   await flush();
   view.sync();

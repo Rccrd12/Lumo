@@ -293,7 +293,10 @@ export function buildPrompt(
   }
   /** Stuck: down to the end of what is there now. */
   function follow() {
-    if (stuck && log.clientHeight > 0) log.scrollTop = log.scrollHeight;
+    if (stuck && log.clientHeight > 0) {
+      log.scrollTop = log.scrollHeight;
+      ends.put();
+    }
     drawToEnd();
   }
   const ends = watchEnd(log, follow);
@@ -309,8 +312,8 @@ export function buildPrompt(
       return;
     }
     if (fromEnd() <= STUCK_PX) stuck = true;
-    // Stuck, and the end moved away without the user moving up (it grew): back down to it.
-    else if (stuck && !ends.userUp()) return follow();
+    // Stuck, and the end moved away while the log stayed where it was put (it grew): back down to it.
+    else if (stuck && !ends.wentUp()) return follow();
     else stuck = false;
     drawToEnd();
   }, { passive: true });
@@ -5822,6 +5825,7 @@ export function buildPrompt(
         }
         if (!stuck && !readAt) holdPlace();
         log.scrollTop = stuck ? log.scrollHeight : kept;
+        if (stuck) ends.put();
         // Drawn again while the island is closed or opening: the place kept, found in the new log.
         if (readAt?.place && !stuck) putPlace(log, readAt.place);
         openedChat = false;

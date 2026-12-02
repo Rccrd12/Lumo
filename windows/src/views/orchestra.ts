@@ -521,7 +521,10 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
   }
   /** Stuck: down to the end of what is there now. */
   function follow() {
-    if (following && log.clientHeight > 0) log.scrollTop = log.scrollHeight;
+    if (following && log.clientHeight > 0) {
+      log.scrollTop = log.scrollHeight;
+      ends.put();
+    }
     drawToEnd();
   }
   const ends = watchEnd(log, follow);
@@ -532,8 +535,8 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
     // (the place itself is put back by putBackReadAt).
     if (!readAt) {
       if (stuck()) following = true;
-      // Following, and the end moved away without the user moving up (it grew): back down to it.
-      else if (following && !ends.userUp()) return follow();
+      // Following, and the end moved away while the log stayed where it was put (it grew): back down to it.
+      else if (following && !ends.wentUp()) return follow();
       else following = false;
     }
     drawToEnd();
@@ -1057,6 +1060,7 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
     }
     if (error) log.append(h("div", { class: "orc-error", text: error }));
     log.scrollTop = atEnd ? log.scrollHeight : kept;
+    if (atEnd) ends.put();
     if (readAt?.place && !readAt.stuck && readAt.member === m.id) putPlace(log, readAt.place);
     else if (place) holdPlace(place);
     drawToEnd();
