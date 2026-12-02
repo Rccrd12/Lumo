@@ -145,9 +145,30 @@ test("a star between numbers or letters is a multiplication, not italics", () =>
   for (const s of ["cancella i file *.tmp e *.log", "def f(*args, **kwargs)", "x ** 2 + y ** 2"]) {
     assert.deepEqual(parseInline(s), [{ kind: "text", text: s }], s);
   }
-  // Italics inside bold, both at once, and stars written escaped.
+  // Italics inside bold, bold inside italics, both at once, and stars written escaped.
   assert.deepEqual(parseInline("**Nota: usa *sempre* il backup**"), [
     { kind: "strong", children: [{ kind: "text", text: "Nota: usa " }, { kind: "em", children: [{ kind: "text", text: "sempre" }] }, { kind: "text", text: " il backup" }] },
+  ]);
+  assert.deepEqual(parseInline("*(Per il futuro: il `403` dipende da **Lumo GitHub Vault**.)*"), [
+    {
+      kind: "em",
+      children: [
+        { kind: "text", text: "(Per il futuro: il " },
+        { kind: "code", text: "403" },
+        { kind: "text", text: " dipende da " },
+        { kind: "strong", children: [{ kind: "text", text: "Lumo GitHub Vault" }] },
+        { kind: "text", text: ".)" },
+      ],
+    },
+  ]);
+  assert.deepEqual(parseInline("***Nota** importante* e *molto **importante***"), [
+    { kind: "em", children: [{ kind: "strong", children: [{ kind: "text", text: "Nota" }] }, { kind: "text", text: " importante" }] },
+    { kind: "text", text: " e " },
+    { kind: "em", children: [{ kind: "text", text: "molto " }, { kind: "strong", children: [{ kind: "text", text: "importante" }] }] },
+  ]);
+  assert.deepEqual(parseInline("*aperto e **chiuso**"), [
+    { kind: "text", text: "*aperto e " },
+    { kind: "strong", children: [{ kind: "text", text: "chiuso" }] },
   ]);
   assert.deepEqual(parseInline("***molto importante***"), [
     { kind: "strong", children: [{ kind: "em", children: [{ kind: "text", text: "molto importante" }] }] },
