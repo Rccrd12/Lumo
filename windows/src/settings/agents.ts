@@ -1,5 +1,5 @@
-// Settings → Agents: one section for every agent other than Claude Code and
-// Antigravity (which have cards of their own, sections/agent-cards.ts), all
+// Settings → Agents: one section for every agent other than Claude Code,
+// Antigravity and Codex (which have cards of their own, sections/agent-cards.ts), all
 // going through the same steps — preview the exact diff, click to confirm, and
 // only then does agents.rs back the file up and write it.
 
@@ -12,7 +12,7 @@ import { t } from "../i18n/i18n";
 const TEXT = {
   get title() { return t("Agents"); },
   get intro() {
-    return t("Show other coding agents in the island. Before writing to an agent's config, Lumo shows you the exact change and makes a backup; uninstalling removes only what Lumo added.");
+    return t("Show other coding agents in the island.");
   },
   get none() { return t("Lumo could not list the agents."); },
   get approvals() { return t("Sessions, and Allow / Deny from the island"); },
@@ -39,7 +39,7 @@ const TEXT = {
 };
 
 /** The agents with a card of their own on the page (sections/agent-cards.ts), not listed here. */
-export const OWN_CARD = new Set(["antigravity"]);
+export const OWN_CARD = new Set(["antigravity", "codex"]);
 
 export function agentsSection(all: AgentHookStatus[] | null): HTMLElement {
   const list = all?.filter((a) => !OWN_CARD.has(a.id)) ?? null;

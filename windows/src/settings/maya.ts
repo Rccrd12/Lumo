@@ -13,11 +13,11 @@ import { save, select, settings, toggle } from "./store";
 import { CHAT_STRINGS } from "./sections/chat";
 
 const STRINGS = {
-  folderHint: N_("The maya-inkling-mini folder, already built as its guide says: Lumo finds the engine, the model and the tokenizer in it. It installs and downloads nothing itself."),
+  folderHint: N_("The maya-inkling-mini folder, built as its guide explains."),
   folderPlaceholder: N_("The maya-inkling-mini folder"),
   choose: N_("Choose…"),
   autoStart: N_("Start and stop it by itself"),
-  autoStartHint: N_("When you pick it in the chat, Lumo starts Maya in the background, with no terminal window."),
+  autoStartHint: N_("Lumo starts Maya in the background when you pick it in the chat."),
   card: N_("Graphics card"),
   cardHint: N_("Which of Maya's configurations Lumo writes. Below 24 GB the experts stay in the computer's memory (about 15 GB of it) with a cache on the card."),
   card24: N_("24 GB or more: everything on the card"),

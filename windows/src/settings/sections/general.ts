@@ -70,7 +70,7 @@ function energyRows(): HTMLElement[] {
   for (const m of ENERGY_ON_POWER) onPower.append(h("option", { value: m.id, text: t(m.label) }));
   onPower.value = parseOnPower(settings.energyOnPower);
   const now = h("span", { class: "hint" });
-  const powerRow = setting(t("On mains power"), t("with Automatic, what Lumo does while the computer is plugged in; on battery it saves energy"), onPower);
+  const powerRow = setting(t("On mains power"), t("with Automatic, how Lumo behaves while the computer is plugged in"), onPower);
   const redraw = () => {
     const auto = mode.value === "auto";
     powerRow.hidden = !auto;
@@ -116,7 +116,7 @@ function contextMenuRows(): HTMLElement[] {
     })));
   // Named like the other settings of General (Weekly recap…), its switches under it.
   return [
-    setting(t("Right-click menu"), t("Pick what the right-click menu on the island offers, besides Refresh (Ctrl+R) and, in a text field, Cut, Copy and Paste.")),
+    setting(t("Right-click menu"), t("Choose what appears when you right-click the island.")),
     h("div", { class: "setting-list" }, ...items),
   ];
 }

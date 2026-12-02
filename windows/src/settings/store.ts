@@ -8,9 +8,6 @@ import { h } from "../views/dom";
 import { resolveLanguage, setLanguage, systemLanguages } from "../i18n/i18n";
 import { MAINS, type Power } from "../core/energy";
 
-/** Where secrets.rs keeps the keys. */
-export const KEY_STORE = "Windows Credential Manager";
-
 export let settings: Settings = { ...DEFAULT_SETTINGS };
 export let version = "";
 /** The power source (energy.rs), for General → Energy. */
