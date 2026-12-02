@@ -7,7 +7,9 @@ import { effortFor, effortsFor, providerDef } from "../../core/providers";
 import { SHORTCUTS, displayKeys, effective } from "../../core/shortcuts";
 import { h, clear } from "../../views/dom";
 import { accentDot, sectionHead, setting, statusDot, wideSetting } from "../parts";
-import { LIVE_EXTENDED, LIVE_MODEL, THINKING_LEVELS, VOICES, parseLiveModel, parseThinking, parseVoice } from "../../live/protocol";
+import {
+  LIVE_EXTENDED, LIVE_MODEL, THINKING_LEVELS, VOICES, fallbackModel, isExtended, liveModelName, parseLiveModel, parseLiveModels, parseThinking, parseVoice,
+} from "../../live/protocol";
 import { VOICE_SETTINGS } from "../../live/strings";
 import { N_, t } from "../../i18n/i18n";
 import { CHAT_STRINGS } from "./chat";
@@ -15,6 +17,9 @@ import { MORE_MODELS } from "./claude";
 import { rerender, save, select, settings, toggle } from "../store";
 
 // ── Voice: Gemini Live ────────────────────────────────────────────────────────
+
+/** Google's list of Live models was asked in this Settings window (once, or again for a new key). */
+let modelsAsked = false;
 
 const THINKING_NAMES: Record<string, string> = { low: N_("Low"), medium: N_("Medium"), high: N_("High") };
 /** The effort levels (Claude Code's, a local model's), as the chat's picker names them. */
@@ -56,6 +61,8 @@ export function voiceSection(
     }
     present[key] = true;
     input.value = "";
+    // A new key may see other models.
+    modelsAsked = false;
     keyChanged(key, true);
     // The chat's own Google AI row shows it too, on the next draw.
     void rerender();
@@ -81,9 +88,72 @@ export function voiceSection(
     }),
   );
   const showThinking = (m: string) => {
-    thinkingRow.hidden = m !== LIVE_EXTENDED;
+    thinkingRow.hidden = !isExtended(m);
   };
   showThinking(model);
+
+  // The model: Lumo's two, then the newer Live models Google lists for the key.
+  const models = h("select", {}) as HTMLSelectElement;
+  models.addEventListener("change", () => {
+    settings.liveModel = models.value;
+    showThinking(models.value);
+    drawNewer();
+    void save();
+  });
+  const modelRow = setting(t(VOICE_SETTINGS.model), "", models);
+  const newerHint = modelRow.querySelector(".setting-hint") as HTMLElement;
+  const drawModels = () => {
+    const listed = parseLiveModels(settings.liveModels);
+    const chosen = parseLiveModel(settings.liveModel);
+    const all = [LIVE_MODEL, LIVE_EXTENDED, ...listed.map((m) => m.id)];
+    // A model Google no longer lists stays, by its name, while it is the one picked.
+    if (!all.includes(chosen)) all.push(chosen);
+    clear(models);
+    for (const id of all) models.append(h("option", { value: id, text: liveModelName(id, listed) }));
+    models.value = chosen;
+    drawNewer();
+  };
+  // One line under the model when Google lists a newer one: which, and what if it doesn't answer.
+  function drawNewer() {
+    const listed = parseLiveModels(settings.liveModels);
+    const chosen = parseLiveModel(settings.liveModel);
+    const newest = listed.find((m) => !isExtended(m.id)) ?? listed[0];
+    newerHint.textContent = !newest
+      ? ""
+      : listed.some((m) => m.id === chosen)
+        ? t(VOICE_SETTINGS.newerChosen, { model: liveModelName(chosen, listed), fallback: liveModelName(fallbackModel(chosen)) })
+        : t(VOICE_SETTINGS.newerListed, { model: newest.name });
+    newerHint.hidden = !newest;
+  }
+  drawModels();
+  // Google is asked when the page is first seen (not each time Settings draws
+  // it), and again after a new key: nothing is asked without one.
+  const ask = () => {
+    if (modelsAsked || !present[key]) return;
+    modelsAsked = true;
+    void Bridge.liveModels().then(
+      (list) => {
+        const fresh = parseLiveModels(list);
+        if (JSON.stringify(fresh) === JSON.stringify(parseLiveModels(settings.liveModels))) return;
+        settings.liveModels = fresh;
+        void save();
+        // Settings drawn again meanwhile: the page on screen is another one.
+        if (models.isConnected) drawModels();
+        else void rerender();
+      },
+      () => {
+        // Offline or refused: the models listed last time stay.
+      },
+    );
+  };
+  if (typeof IntersectionObserver === "function") {
+    const seen = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      seen.disconnect();
+      ask();
+    });
+    seen.observe(modelRow);
+  }
 
   const { modelRow: helperModelRow, problem: helperProblem, effortRow: helperEffortRow, draw: drawHelper } = helperChoices();
   drawHelper();
@@ -99,13 +169,7 @@ export function voiceSection(
     wideSetting(h("span", { class: "with-dot" }, t(VOICE_SETTINGS.key), dotEl),
       t("Key from {site}", { site: "aistudio.google.com" }),
       input, saveBtn, removeBtn),
-    setting(t(VOICE_SETTINGS.model), null,
-      select([[LIVE_MODEL, "Gemini 3.8 Live"], [LIVE_EXTENDED, "Gemini 3.8 Live Extended Thinking"]], model, (v) => {
-        settings.liveModel = v;
-        showThinking(v);
-        void save();
-      }),
-    ),
+    modelRow,
     thinkingRow,
     setting(t(VOICE_SETTINGS.voice), null,
       select([["", t(VOICE_SETTINGS.automatic)], ...VOICES.map((v): [string, string] => [v, v])], parseVoice(settings.liveVoice), (v) => {

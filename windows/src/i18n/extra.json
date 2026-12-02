@@ -5669,6 +5669,18 @@
    "id": "Antigravity CLI berhenti tanpa jawaban (exit {code}). Sudah masuk? Jalankan `agy` sekali di terminal.",
    "it": "Antigravity CLI si è fermato senza rispondere (codice {code}). Hai effettuato l'accesso? Esegui `agy` una volta in un terminale."
   },
+  "Lumo couldn't prepare the coordinator's folder for Antigravity CLI.": {
+   "zh-Hans": "Lumo 无法为 Antigravity CLI 准备协调者的文件夹。",
+   "hi": "Lumo, Antigravity CLI के लिए समन्वयक का फ़ोल्डर तैयार नहीं कर सका।",
+   "es": "Lumo no pudo preparar la carpeta del coordinador para Antigravity CLI.",
+   "ar": "تعذّر على Lumo تجهيز مجلد المنسّق لـ Antigravity CLI.",
+   "fr": "Lumo n'a pas pu préparer le dossier du coordinateur pour Antigravity CLI.",
+   "bn": "Lumo, Antigravity CLI-এর জন্য সমন্বয়কের ফোল্ডার প্রস্তুত করতে পারেনি।",
+   "pt-BR": "O Lumo não conseguiu preparar a pasta do coordenador para o Antigravity CLI.",
+   "ru": "Lumo не удалось подготовить папку координатора для Antigravity CLI.",
+   "id": "Lumo tidak dapat menyiapkan folder koordinator untuk Antigravity CLI.",
+   "it": "Lumo non è riuscito a preparare la cartella del coordinatore per Antigravity CLI."
+  },
   "Antigravity CLI: {error}": {
    "zh-Hans": "Antigravity CLI：{error}",
    "hi": "Antigravity CLI: {error}",
@@ -13446,6 +13458,30 @@
    "ru": "Удалить проект",
    "id": "Hapus proyek",
    "it": "Elimina progetto"
+  },
+  "Rename": {
+   "zh-Hans": "重命名",
+   "hi": "नाम बदलें",
+   "es": "Cambiar nombre",
+   "ar": "إعادة التسمية",
+   "fr": "Renommer",
+   "bn": "নাম বদলান",
+   "pt-BR": "Renomear",
+   "ru": "Переименовать",
+   "id": "Ganti nama",
+   "it": "Rinomina"
+  },
+  "Project actions": {
+   "zh-Hans": "项目操作",
+   "hi": "प्रोजेक्ट की कार्रवाइयाँ",
+   "es": "Acciones del proyecto",
+   "ar": "إجراءات المشروع",
+   "fr": "Actions du projet",
+   "bn": "প্রজেক্টের কাজ",
+   "pt-BR": "Ações do projeto",
+   "ru": "Действия с проектом",
+   "id": "Tindakan proyek",
+   "it": "Azioni del progetto"
   },
   "Click again to delete it": {
    "zh-Hans": "再点一次即删除",
@@ -25311,6 +25347,66 @@
    "id": "Antigravity sedang ditutup dan tidak bisa lagi menghentikan satu agen saja.",
    "it": "Antigravity si sta chiudendo e non può più fermare un solo agente."
   },
+  "This agent can't be written to on its own.": {
+   "zh-Hans": "无法单独给这个智能体发消息。",
+   "hi": "इस एजेंट को अलग से संदेश नहीं भेजा जा सकता।",
+   "es": "No se puede escribir a este agente por separado.",
+   "ar": "لا يمكن مراسلة هذا الوكيل وحده.",
+   "fr": "Impossible d'écrire à cet agent seul.",
+   "bn": "এই এজেন্টকে আলাদাভাবে লেখা যায় না।",
+   "pt-BR": "Não é possível escrever só para este agente.",
+   "ru": "Этому агенту нельзя написать отдельно.",
+   "id": "Agen ini tidak bisa dikirimi pesan sendiri.",
+   "it": "A questo agente non si può scrivere da solo."
+  },
+  "Antigravity CLI doesn't let Lumo write to one agent alone.": {
+   "zh-Hans": "Antigravity CLI 不允许 Lumo 单独给一个智能体发消息。",
+   "hi": "Antigravity CLI, Lumo को किसी एक एजेंट को अलग से लिखने नहीं देता।",
+   "es": "Antigravity CLI no deja que Lumo escriba a un solo agente.",
+   "ar": "لا يسمح Antigravity CLI لـ Lumo بمراسلة وكيل واحد وحده.",
+   "fr": "Antigravity CLI ne laisse pas Lumo écrire à un agent seul.",
+   "bn": "Antigravity CLI, Lumo-কে আলাদাভাবে একটি এজেন্টকে লিখতে দেয় না।",
+   "pt-BR": "O Antigravity CLI não deixa o Lumo escrever para um agente sozinho.",
+   "ru": "Antigravity CLI не даёт Lumo написать одному агенту отдельно.",
+   "id": "Antigravity CLI tidak mengizinkan Lumo menulis ke satu agen saja.",
+   "it": "Antigravity CLI non lascia che Lumo scriva a un solo agente."
+  },
+  "Antigravity CLI didn't take the message: {error}": {
+   "zh-Hans": "Antigravity CLI 没有接收这条消息：{error}",
+   "hi": "Antigravity CLI ने संदेश नहीं लिया: {error}",
+   "es": "Antigravity CLI no aceptó el mensaje: {error}",
+   "ar": "لم يقبل Antigravity CLI الرسالة: {error}",
+   "fr": "Antigravity CLI n'a pas pris le message : {error}",
+   "bn": "Antigravity CLI বার্তাটি নেয়নি: {error}",
+   "pt-BR": "O Antigravity CLI não aceitou a mensagem: {error}",
+   "ru": "Antigravity CLI не принял сообщение: {error}",
+   "id": "Antigravity CLI tidak menerima pesan: {error}",
+   "it": "Antigravity CLI non ha preso il messaggio: {error}"
+  },
+  "Antigravity CLI has closed: the message didn't go.": {
+   "zh-Hans": "Antigravity CLI 已关闭：消息没有发出。",
+   "hi": "Antigravity CLI बंद हो गया है: संदेश नहीं गया।",
+   "es": "Antigravity CLI se cerró: el mensaje no se envió.",
+   "ar": "أُغلق Antigravity CLI: لم تُرسل الرسالة.",
+   "fr": "Antigravity CLI s'est fermé : le message n'est pas parti.",
+   "bn": "Antigravity CLI বন্ধ হয়ে গেছে: বার্তাটি যায়নি।",
+   "pt-BR": "O Antigravity CLI fechou: a mensagem não foi.",
+   "ru": "Antigravity CLI закрылся: сообщение не ушло.",
+   "id": "Antigravity CLI sudah tertutup: pesan tidak terkirim.",
+   "it": "Antigravity CLI si è chiuso: il messaggio non è partito."
+  },
+  "This agent can't be stopped on its own.": {
+   "zh-Hans": "无法单独停止这个智能体。",
+   "hi": "इस एजेंट को अलग से नहीं रोका जा सकता।",
+   "es": "Este agente no se puede detener por separado.",
+   "ar": "لا يمكن إيقاف هذا الوكيل وحده.",
+   "fr": "Impossible d'arrêter cet agent seul.",
+   "bn": "এই এজেন্টকে আলাদাভাবে থামানো যায় না।",
+   "pt-BR": "Não é possível parar só este agente.",
+   "ru": "Этот агент нельзя остановить отдельно.",
+   "id": "Agen ini tidak bisa dihentikan sendiri.",
+   "it": "Questo agente non si può fermare da solo."
+  },
   "It isn't installed yet.": {
    "zh-Hans": "尚未安装。",
    "hi": "यह अभी इंस्टॉल नहीं है।",
@@ -26700,6 +26796,42 @@
    "ru": "Задача по расписанию",
    "id": "Tugas terjadwal",
    "it": "Attività programmata"
+  },
+  "{model} didn't answer: this call uses {fallback}": {
+   "zh-Hans": "{model} 没有响应：本次通话使用 {fallback}",
+   "hi": "{model} ने जवाब नहीं दिया: यह कॉल {fallback} से चल रही है",
+   "es": "{model} no respondió: esta llamada usa {fallback}",
+   "ar": "لم يستجب {model}: تستخدم هذه المكالمة {fallback}",
+   "fr": "{model} n'a pas répondu : cet appel utilise {fallback}",
+   "bn": "{model} সাড়া দেয়নি: এই কলে {fallback} ব্যবহার হচ্ছে",
+   "id": "{model} tidak menjawab: panggilan ini memakai {fallback}",
+   "it": "{model} non ha risposto: questa chiamata usa {fallback}",
+   "pt-BR": "{model} não respondeu: esta chamada usa {fallback}",
+   "ru": "{model} не ответил: в этом звонке используется {fallback}"
+  },
+  "Google added {model} for your key: pick it here to talk with it.": {
+   "zh-Hans": "Google 已为你的密钥添加 {model}：在这里选择它即可与它对话。",
+   "hi": "Google ने आपकी कुंजी के लिए {model} जोड़ा है: उससे बात करने के लिए उसे यहाँ चुनें।",
+   "es": "Google añadió {model} para tu clave: elígelo aquí para hablar con él.",
+   "ar": "أضافت Google ‏{model} لمفتاحك: اختره هنا لتتحدث معه.",
+   "fr": "Google a ajouté {model} pour ta clé : choisis-le ici pour lui parler.",
+   "bn": "Google আপনার কী-র জন্য {model} যোগ করেছে: এর সঙ্গে কথা বলতে এখানে এটি বেছে নিন।",
+   "id": "Google menambahkan {model} untuk kuncimu: pilih di sini untuk berbicara dengannya.",
+   "it": "Google ha aggiunto {model} per la tua chiave: sceglilo qui per parlarci.",
+   "pt-BR": "O Google adicionou {model} para a sua chave: escolha-o aqui para conversar com ele.",
+   "ru": "Google добавил {model} для вашего ключа: выберите его здесь, чтобы говорить с ним."
+  },
+  "Google added {model} for your key. If it doesn't answer, the call goes on with {fallback}.": {
+   "zh-Hans": "Google 已为你的密钥添加 {model}。如果它没有响应，通话会改用 {fallback} 继续。",
+   "hi": "Google ने आपकी कुंजी के लिए {model} जोड़ा है। अगर वह जवाब न दे, तो कॉल {fallback} से जारी रहती है।",
+   "es": "Google añadió {model} para tu clave. Si no responde, la llamada sigue con {fallback}.",
+   "ar": "أضافت Google ‏{model} لمفتاحك. إن لم يستجب، تستمر المكالمة مع {fallback}.",
+   "fr": "Google a ajouté {model} pour ta clé. S'il ne répond pas, l'appel continue avec {fallback}.",
+   "bn": "Google আপনার কী-র জন্য {model} যোগ করেছে। এটি সাড়া না দিলে কলটি {fallback} দিয়ে চলবে।",
+   "id": "Google menambahkan {model} untuk kuncimu. Jika tidak menjawab, panggilan berlanjut dengan {fallback}.",
+   "it": "Google ha aggiunto {model} per la tua chiave. Se non risponde, la chiamata continua con {fallback}.",
+   "pt-BR": "O Google adicionou {model} para a sua chave. Se ele não responder, a chamada continua com {fallback}.",
+   "ru": "Google добавил {model} для вашего ключа. Если он не ответит, звонок продолжится с {fallback}."
   }
  }
 }

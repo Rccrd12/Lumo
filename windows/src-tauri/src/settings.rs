@@ -21,6 +21,15 @@ pub struct ViewSize {
 
 /// A field the file lacks takes its value from `Default`, so a settings.json
 /// written by an older build still loads, whatever has been added since.
+/// A Live model newer than Gemini 3.8 that Google lists for the user's key
+/// (live.rs live_models): its id, as the call's setup names it, and its name.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LiveModel {
+    pub id: String,
+    pub name: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
@@ -150,6 +159,9 @@ pub struct Settings {
     /// of its threads, for the next New project; empty ones are the chat's own.
     pub orchestra_coordinator: crate::orchestra::Pick,
     pub orchestra_thread: crate::orchestra::Pick,
+    /// The projects in the order the user dragged them to in their list, by
+    /// id; one not in it (new since) comes first, the newest on top.
+    pub orchestra_order: Vec<String>,
     /// What the chat's CLIs (Claude Code, Antigravity CLI) may do without a
     /// card: "default" (ask for everything), "auto" (the CLI decides what is
     /// safe; "acceptEdits", from before, reads as it) or "plan" (plan only,
@@ -263,9 +275,14 @@ pub struct Settings {
     /// at the first start; Security shows it only once a GitHub token is saved.
     pub ai_github_access: String,
     /// Gemini Live, the voice conversation (live.rs, src/live): the model,
-    /// "gemini-3.8-live" or "gemini-3.8-live-extended-thinking". Kept as it
-    /// comes; src/live/protocol.ts reads anything else as "gemini-3.8-live".
+    /// "gemini-3.8-live", "gemini-3.8-live-extended-thinking" or a newer Live
+    /// model of `live_models`. Kept as it comes; src/live/protocol.ts reads
+    /// anything that is not a Live model's id as "gemini-3.8-live".
     pub live_model: String,
+    /// The Live models newer than Gemini 3.8 that Google lists for the
+    /// user's key (live.rs live_models), as last asked when Settings → Voice
+    /// opened: Settings → Voice offers them, the call view names them.
+    pub live_models: Vec<LiveModel>,
     /// How much the Extended Thinking model reasons in the background:
     /// "low", "medium" or "high". The other model takes none.
     pub live_thinking: String,
@@ -448,6 +465,7 @@ impl Default for Settings {
             orchestra_mode: false,
             orchestra_coordinator: Default::default(),
             orchestra_thread: Default::default(),
+            orchestra_order: Vec::new(),
             chat_permission_mode: "default".into(),
             chat_permission_mode_agy: String::new(),
             local_sandbox: "high".into(),
@@ -477,6 +495,7 @@ impl Default for Settings {
             ai_calendar_access: "read".into(),
             ai_github_access: "read".into(),
             live_model: "gemini-3.8-live".into(),
+            live_models: Vec::new(),
             live_thinking: "medium".into(),
             live_voice: String::new(),
             live_helper: "claude-code".into(),
@@ -882,6 +901,7 @@ mod tests {
   "orchestraMode": true,
   "orchestraCoordinator": { "provider": "anthropic", "model": "claude-opus-5-5", "effort": "high" },
   "orchestraThread": { "provider": "lmstudio", "model": "gemma-4-26b-a4b", "effort": "medium" },
+  "orchestraOrder": ["b2", "a1"],
   "chatPermissionMode": "plan",
   "chatPermissionModeAgy": "auto",
   "localSandbox": "low",
@@ -911,6 +931,7 @@ mod tests {
   "aiCalendarAccess": "none",
   "aiGithubAccess": "none",
   "liveModel": "gemini-3.8-live-extended-thinking",
+  "liveModels": [{ "id": "gemini-4-live", "name": "Gemini 4 Live" }],
   "liveThinking": "high",
   "liveVoice": "Kore",
   "liveHelper": "antigravity-cli",
@@ -1520,6 +1541,7 @@ mod tests {
                 "orchestraMode",
                 "orchestraCoordinator",
                 "orchestraThread",
+                "orchestraOrder",
                 "chatPermissionMode",
                 "chatPermissionModeAgy",
                 "localSandbox",
@@ -1549,6 +1571,7 @@ mod tests {
                 "aiCalendarAccess",
                 "aiGithubAccess",
                 "liveModel",
+                "liveModels",
                 "liveThinking",
                 "liveVoice",
                 "liveHelper",
@@ -1609,6 +1632,7 @@ mod tests {
         let s: Settings = serde_json::from_str(r#"{"chatProvider":"google","language":"fr"}"#).unwrap();
         assert_eq!(s.chat_provider, "google");
         assert_eq!(s.live_model, "gemini-3.8-live");
+        assert!(s.live_models.is_empty());
         assert_eq!(s.live_thinking, "medium");
         assert_eq!(s.live_voice, "");
         assert_eq!(s.live_helper, "claude-code");

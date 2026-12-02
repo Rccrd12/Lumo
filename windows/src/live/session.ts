@@ -23,7 +23,8 @@ import { activityLabel } from "../views/chat";
 import { MicError, Microphone, Speaker } from "./audio";
 import {
   FRAME_GAP_MS, RECONNECT_AHEAD_MS, SILENCE_ENDS_MS, TOOL, audioEndMessage, audioMessage, base64ToBytes,
-  bytesToBase64, closeDetail, fitSize, liveModelName, frameMessage, isExtended, parseLiveModel, parseServerMessage,
+  bytesToBase64, closeDetail, fallbackModel, fitSize, liveModelName, frameMessage, isBuiltIn, isExtended, parseLiveModel,
+  parseLiveModels, parseServerMessage,
   parseThinking, parseVoice, setupMessage, textMessage, toolResponseMessage, type FunctionCall, type LiveConfig,
   type ServerEvent, type ToolAnswer,
 } from "./protocol";
@@ -427,7 +428,22 @@ class LiveSession {
       return;
     }
     const key = /API key|API_KEY|permission|unauthenticated/i.test(detail);
-    if (quota) this.fail(t(S.quota, { model: liveModelName(this.model) }), true);
+    // A newer model Google refused (not out yet for this key, or gone): this
+    // call goes on with Lumo's own and says so; the next call tries it again.
+    if (!wasReady && !key && this.cfg && !isBuiltIn(this.cfg.model)) {
+      const listed = parseLiveModels(State.settings.liveModels);
+      const from = liveModelName(this.cfg.model, listed);
+      const to = fallbackModel(this.cfg.model);
+      void Bridge.log(`[live] ${this.cfg.model} refused (${code}${detail ? `: ${detail}` : ""}), going on with ${to}`);
+      this.cfg = { ...this.cfg, model: to };
+      this.model = to;
+      this.handle = null;
+      this.reconnects = 0;
+      this.setDoing(t(S.fellBack, { model: from, fallback: liveModelName(to) }), true);
+      void this.reconnect("connecting");
+      return;
+    }
+    if (quota) this.fail(t(S.quota, { model: liveModelName(this.model, parseLiveModels(State.settings.liveModels)) }), true);
     else this.fail(detail ? t(S.closedBecause, { detail }) : t(S.lost), key);
   }
 

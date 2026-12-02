@@ -29,6 +29,7 @@ export const LIVE_STRINGS = {
   lost: N_("The connection to Gemini Live was lost."),
   closedBecause: N_("Gemini Live ended the call: {detail}"),
   quota: N_("Google refused the call: it says this key's quota for {model} is used up. Its limits are in Google AI Studio, under Rate limit."),
+  fellBack: N_("{model} didn't answer: this call uses {fallback}"),
   // What the model is doing
   lookingLumo: N_("Looking at what Lumo knows"),
   lookingWindows: N_("Looking at the open windows"),
@@ -49,6 +50,8 @@ export const VOICE_SETTINGS = {
   hint: N_("Talk with Gemini from the island, with the microphone next to the chat box or {keys}. It uses your Google AI key, billed by the minute."),
   key: N_("Google AI key"),
   model: N_("Model"),
+  newerListed: N_("Google added {model} for your key: pick it here to talk with it."),
+  newerChosen: N_("Google added {model} for your key. If it doesn't answer, the call goes on with {fallback}."),
   thinking: N_("Thinking"),
   thinkingHint: N_("How long Gemini reasons in the background while it talks. Higher is smarter on hard questions, and slower."),
   voice: N_("Voice"),

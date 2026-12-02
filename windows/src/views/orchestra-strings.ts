@@ -147,6 +147,10 @@ export const ORCHESTRA_STRINGS = {
   create: N_("Create project"),
   save: N_("Save"),
   deleteProject: N_("Delete project"),
+  /** The … of a project's card in the list, and what its menu offers. */
+  projectActions: N_("Project actions"),
+  openProject: N_("Open"),
+  rename: N_("Rename"),
   /** Delete project, clicked once: a second click deletes it. */
   deleteSure: N_("Click again to delete it"),
   searchIcons: N_("Search icons"),

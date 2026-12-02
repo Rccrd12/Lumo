@@ -57,13 +57,16 @@ beforeEach(() => {
 const $ = (cls) => view.el.querySelector(cls);
 const item = (id) => view.el.find(".orc-item").find((e) => e.dataset?.member === id || e.getAttribute("data-member") === id);
 
-test("agy is a thread only while Lumo may run it on its own; otherwise it leads a project of its own", () => {
+test("agy is a thread only while Lumo may run it on its own; then it coordinates as any, its Orchestrator a model as the others", () => {
   assert.ok(!orchestraAllowed("antigravity-cli", "thread"));
   assert.ok(orchestraAllowed("antigravity-cli", "coordinator"));
   assert.ok(agyLed(AGY) && !agyLed({ provider: "claude-code", model: "", effort: "" }));
   setAgyHeadless(true);
-  assert.ok(orchestraAllowed("antigravity-cli", "thread"));
-  assert.ok(!orchestraAllowed("antigravity-cli", "coordinator") && !agyLed(AGY));
+  assert.ok(orchestraAllowed("antigravity-cli", "thread") && orchestraAllowed("antigravity-cli", "coordinator"));
+  assert.ok(!agyLed({ provider: "antigravity-cli", model: "orchestrator:gemini-4-neon-high:gemini-4-hydrogen-high", effort: "" }));
+  assert.ok(!agyLed({ provider: "antigravity-cli", model: "gemini-pro-orchestrator-neon", effort: "" }));
+  assert.ok(!agyLed({ provider: "antigravity-cli", model: "gemini-4-hydrogen-medium", effort: "" }));
+  assert.ok(!orchestraAllowed("codex", "coordinator") && orchestraAllowed("claude-code", "coordinator"));
   setAgyHeadless(false);
 });
 
@@ -108,4 +111,15 @@ test("the project form offers agy's Orchestrator as one row for the coordinator,
   assert.equal(withOrchestrator(models, "orchestrator:gemini-4-neon-low:gemini-4-hydrogen-medium")[0].id, "orchestrator:gemini-4-neon-low:gemini-4-hydrogen-medium");
   // No Orchestrator row from agy: none.
   assert.ok(!withOrchestrator(models.slice(2), "").some((m) => m.id.startsWith("orchestrator:")));
+});
+
+test("the projects keep the order the user dragged them to, new ones on top, and name their models as the menus do", async () => {
+  const { orderProjects, modelsLine } = await import("../src/views/projects.ts");
+  const p = (id, updated) => ({ id, updated });
+  const list = [p("a", 1), p("b", 5), p("c", 3), p("new", 9), p("newer", 10)];
+  assert.deepEqual(orderProjects(list, ["c", "a", "b", "gone"]).map((x) => x.id), ["newer", "new", "c", "a", "b"]);
+  assert.deepEqual(orderProjects(list, []).map((x) => x.id), ["newer", "new", "b", "c", "a"]);
+  const pick = (provider, model) => ({ provider, model, effort: "" });
+  assert.equal(modelsLine(pick("antigravity-cli", "orchestrator:gemini-4-neon-medium:gemini-4-hydrogen-high"), pick("claude-code", "claude-haiku-5-5")), "Orchestrator (Neon → Hydrogen) → Haiku 5.5");
+  assert.equal(modelsLine(pick("claude-code", "claude-opus-5-5"), pick("lmstudio", "google/gemma-4-26b")), "Opus 5.5 → gemma-4-26b");
 });
