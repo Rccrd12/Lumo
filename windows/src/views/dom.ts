@@ -156,8 +156,8 @@ const WHEEL_SHARE = 0.4;
 const FINE_DELTA_PX = 40;
 
 /** Whether something inside `root`, under the pointer, scrolls by itself that way (a code block). */
-function innerScroller(target: EventTarget | null, root: HTMLElement, down: boolean): boolean {
-  for (let n = target instanceof Element ? target : null; n && n !== root; n = n.parentElement) {
+export function innerScroller(target: EventTarget | null, root: HTMLElement, down: boolean): boolean {
+  for (let n = typeof Element !== "undefined" && target instanceof Element ? target : null; n && n !== root; n = n.parentElement) {
     if (n.scrollHeight <= n.clientHeight + 1) continue;
     const overflow = getComputedStyle(n).overflowY;
     if (overflow !== "auto" && overflow !== "scroll") continue;

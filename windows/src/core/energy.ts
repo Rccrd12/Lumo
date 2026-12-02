@@ -8,8 +8,8 @@
 // - "saver": energy saving — the closed island draws 15 frames a second,
 //   Lumo dozes while the mouse is away (eyes shut, grey, still) and stops
 //   moving once the mouse rests, and everything is asked less often;
-// - "auto": "saver" on battery; on mains power, what "On mains power" says
-//   ("none" or "light").
+// - "auto": "saver" on battery or while Windows' own energy saver is on;
+//   otherwise what "On mains power" says ("none" or "light").
 
 import { N_ } from "../i18n/i18n";
 
@@ -37,13 +37,32 @@ export function parseOnPower(v: unknown): EnergyOnPower {
   return v === "none" ? "none" : "light";
 }
 
+/** The power source, as energy.rs tells it (`energy-power`, and at boot). */
+export interface Power {
+  /** The computer runs on its battery. */
+  onBattery: boolean;
+  /** Windows' own energy saver is on (it can be on mains power too). */
+  windowsSaver: boolean;
+}
+
+export const MAINS: Power = { onBattery: false, windowsSaver: false };
+
+/** What Rust sent: anything else reads as mains power, the saver off. */
+export function parsePower(v: unknown): Power {
+  const p = v && typeof v === "object" ? v as Record<string, unknown> : {};
+  return { onBattery: p.onBattery === true, windowsSaver: p.windowsSaver === true };
+}
+
+/** Automatic saves energy: on battery, or Windows' energy saver on. */
+export const powerSaves = (p: Power) => p.onBattery || p.windowsSaver;
+
 /** The effort a setting asks for, given the power source (energy.rs effective). */
-export function effectiveEffort(mode: unknown, onPower: unknown, onBattery: boolean): Effort {
+export function effectiveEffort(mode: unknown, onPower: unknown, power: Power): Effort {
   switch (mode) {
     case "none": return "realtime";
     case "light": return "light";
     case "saver": return "saver";
-    case "auto": return onBattery ? "saver" : onPower === "none" ? "realtime" : "light";
+    case "auto": return powerSaves(power) ? "saver" : onPower === "none" ? "realtime" : "light";
     // A value this build does not know: the usual way.
     default: return "light";
   }

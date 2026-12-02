@@ -8581,6 +8581,18 @@
    "id": "Sedang memakai baterai: menghemat energi.",
    "it": "Ora a batteria: risparmio energetico attivo."
   },
+  "Windows energy saver is on: saving energy.": {
+   "zh-Hans": "Windows 节能模式已开启：正在节能。",
+   "hi": "Windows का ऊर्जा बचतकर्ता चालू है: ऊर्जा बचा रहा है।",
+   "es": "El ahorro de energía de Windows está activado: ahorrando energía.",
+   "ar": "موفّر الطاقة في Windows قيد التشغيل: يتم توفير الطاقة.",
+   "fr": "L'économiseur d'énergie de Windows est activé : économie d'énergie.",
+   "bn": "Windows-এর এনার্জি সেভার চালু: শক্তি সাশ্রয় হচ্ছে।",
+   "pt-BR": "A economia de energia do Windows está ativada: economizando energia.",
+   "ru": "Экономия энергии Windows включена: экономия энергии.",
+   "id": "Penghemat energi Windows aktif: menghemat energi.",
+   "it": "Risparmio energia di Windows attivo: Lumo risparmia energia."
+  },
   "Plugged in now: near real time.": {
    "zh-Hans": "已接通电源：接近实时。",
    "hi": "अभी प्लग इन: लगभग रीयल टाइम।",
@@ -8605,17 +8617,17 @@
    "id": "Sedang dicolokkan: seperti biasa.",
    "it": "Ora collegato alla corrente: come al solito."
   },
-  "How often Lumo checks the inbox, the calendar and the services, and how much he moves on the closed island. Automatic saves energy on battery.": {
-   "zh-Hans": "Lumo 查看收件箱、日历和各项服务的频率，以及他在关闭的岛屿上活动的多少。“自动”在使用电池时节能。",
-   "hi": "Lumo कितनी बार इनबॉक्स, कैलेंडर और सेवाएँ देखता है, और बंद आइलैंड पर कितना हिलता है। स्वचालित बैटरी पर ऊर्जा बचाता है।",
-   "es": "Cada cuánto Lumo mira la bandeja de entrada, el calendario y los servicios, y cuánto se mueve en la isla cerrada. Automático ahorra energía con batería.",
-   "ar": "كم مرة يتحقق Lumo من صندوق الوارد والتقويم والخدمات، وكم يتحرك في الجزيرة المغلقة. «تلقائي» يوفّر الطاقة على البطارية.",
-   "fr": "À quelle fréquence Lumo consulte la boîte de réception, le calendrier et les services, et combien il bouge sur l'île fermée. Automatique économise l'énergie sur batterie.",
-   "bn": "Lumo কত ঘন ঘন ইনবক্স, ক্যালেন্ডার ও সার্ভিস দেখে, আর বন্ধ দ্বীপে কতটা নড়াচড়া করে। স্বয়ংক্রিয় ব্যাটারিতে শক্তি বাঁচায়।",
-   "pt-BR": "Com que frequência o Lumo verifica a caixa de entrada, a agenda e os serviços, e quanto ele se mexe na ilha fechada. Automático economiza energia na bateria.",
-   "ru": "Как часто Lumo проверяет почту, календарь и сервисы и сколько двигается на закрытом острове. «Автоматически» экономит энергию от батареи.",
-   "id": "Seberapa sering Lumo memeriksa kotak masuk, kalender, dan layanan, dan seberapa banyak ia bergerak di pulau yang tertutup. Otomatis menghemat energi saat memakai baterai.",
-   "it": "Ogni quanto Lumo controlla posta, calendario e servizi, e quanto si muove sull'isola chiusa. Automatico risparmia energia quando il computer va a batteria."
+  "How often Lumo checks the inbox, the calendar and the services, and how much he moves on the closed island. Automatic saves energy on battery and while Windows' energy saver is on.": {
+   "zh-Hans": "Lumo 查看收件箱、日历和各项服务的频率，以及他在关闭的岛屿上活动的多少。“自动”在使用电池时以及 Windows 节能模式开启时节能。",
+   "hi": "Lumo कितनी बार इनबॉक्स, कैलेंडर और सेवाएँ देखता है, और बंद आइलैंड पर कितना हिलता है। स्वचालित बैटरी पर और Windows का ऊर्जा बचतकर्ता चालू होने पर ऊर्जा बचाता है।",
+   "es": "Cada cuánto Lumo mira la bandeja de entrada, el calendario y los servicios, y cuánto se mueve en la isla cerrada. Automático ahorra energía con batería y cuando el ahorro de energía de Windows está activado.",
+   "ar": "كم مرة يتحقق Lumo من صندوق الوارد والتقويم والخدمات، وكم يتحرك في الجزيرة المغلقة. «تلقائي» يوفّر الطاقة على البطارية وعند تشغيل موفّر الطاقة في Windows.",
+   "fr": "À quelle fréquence Lumo consulte la boîte de réception, le calendrier et les services, et combien il bouge sur l'île fermée. Automatique économise l'énergie sur batterie et quand l'économiseur d'énergie de Windows est activé.",
+   "bn": "Lumo কত ঘন ঘন ইনবক্স, ক্যালেন্ডার ও সার্ভিস দেখে, আর বন্ধ দ্বীপে কতটা নড়াচড়া করে। স্বয়ংক্রিয় ব্যাটারিতে এবং Windows-এর এনার্জি সেভার চালু থাকলে শক্তি বাঁচায়।",
+   "pt-BR": "Com que frequência o Lumo verifica a caixa de entrada, a agenda e os serviços, e quanto ele se mexe na ilha fechada. Automático economiza energia na bateria e quando a economia de energia do Windows está ativada.",
+   "ru": "Как часто Lumo проверяет почту, календарь и сервисы и сколько двигается на закрытом острове. «Автоматически» экономит энергию от батареи и когда включена экономия энергии Windows.",
+   "id": "Seberapa sering Lumo memeriksa kotak masuk, kalender, dan layanan, dan seberapa banyak ia bergerak di pulau yang tertutup. Otomatis menghemat energi saat memakai baterai dan saat penghemat energi Windows aktif.",
+   "it": "Ogni quanto Lumo controlla posta, calendario e servizi, e quanto si muove sull'isola chiusa. Automatico risparmia energia quando il computer va a batteria e quando è attivo il Risparmio energia di Windows."
   },
   "Hide in the edge of the screen": {
    "zh-Hans": "隐藏到屏幕边缘",
@@ -13019,7 +13031,6 @@
    "id": "Mencapai batas {count} putaran alat dalam satu giliran: Lumo membiarkannya lanjut.",
    "it": "Ha raggiunto il limite di {count} giri di strumenti per turno: Lumo lo fa continuare."
   },
-
   "Projects": {
    "zh-Hans": "项目",
    "hi": "प्रोजेक्ट",
@@ -26593,6 +26604,90 @@
    "ru": "Сколько раз один ответ может вызвать инструменты, прежде чем остановиться и ответить. Долгая работа с кодом (прочитать, изменить, запустить тесты, исправить) требует многих.",
    "id": "Berapa kali satu jawaban boleh memanggil alatnya sebelum harus berhenti dan menjawab. Pekerjaan kode yang panjang (membaca, mengedit, menjalankan tes, memperbaiki) butuh banyak.",
    "it": "Quante volte una risposta può usare i suoi strumenti prima di doversi fermare e rispondere. Un lavoro di codice lungo (leggere, modificare, lanciare i test, correggere) ne richiede molti."
+  },
+  "Repeats every minute": {
+   "zh-Hans": "每分钟重复一次",
+   "hi": "हर मिनट दोहराता है",
+   "es": "Se repite cada minuto",
+   "ar": "يتكرر كل دقيقة",
+   "fr": "Se répète chaque minute",
+   "bn": "প্রতি মিনিটে পুনরাবৃত্তি হয়",
+   "pt-BR": "Repete a cada minuto",
+   "ru": "Повторяется каждую минуту",
+   "id": "Berulang setiap menit",
+   "it": "Si ripete ogni minuto"
+  },
+  "Repeats every {count} min": {
+   "zh-Hans": "每 {count} 分钟重复一次",
+   "hi": "हर {count} मिनट में दोहराता है",
+   "es": "Se repite cada {count} min",
+   "ar": "يتكرر كل {count} د",
+   "fr": "Se répète toutes les {count} min",
+   "bn": "প্রতি {count} মিনিটে পুনরাবৃত্তি হয়",
+   "pt-BR": "Repete a cada {count} min",
+   "ru": "Повторяется каждые {count} мин",
+   "id": "Berulang setiap {count} mnt",
+   "it": "Si ripete ogni {count} min"
+  },
+  "Repeats every hour": {
+   "zh-Hans": "每小时重复一次",
+   "hi": "हर घंटे दोहराता है",
+   "es": "Se repite cada hora",
+   "ar": "يتكرر كل ساعة",
+   "fr": "Se répète toutes les heures",
+   "bn": "প্রতি ঘণ্টায় পুনরাবৃত্তি হয়",
+   "pt-BR": "Repete a cada hora",
+   "ru": "Повторяется каждый час",
+   "id": "Berulang setiap jam",
+   "it": "Si ripete ogni ora"
+  },
+  "Repeats every {count} h": {
+   "zh-Hans": "每 {count} 小时重复一次",
+   "hi": "हर {count} घंटे में दोहराता है",
+   "es": "Se repite cada {count} h",
+   "ar": "يتكرر كل {count} س",
+   "fr": "Se répète toutes les {count} h",
+   "bn": "প্রতি {count} ঘণ্টায় পুনরাবৃত্তি হয়",
+   "pt-BR": "Repete a cada {count} h",
+   "ru": "Повторяется каждые {count} ч",
+   "id": "Berulang setiap {count} jam",
+   "it": "Si ripete ogni {count} h"
+  },
+  "Repeats on a timer ({cron})": {
+   "zh-Hans": "按计划重复（{cron}）",
+   "hi": "समय-सारिणी पर दोहराता है ({cron})",
+   "es": "Se repite según un horario ({cron})",
+   "ar": "يتكرر وفق جدول ({cron})",
+   "fr": "Se répète selon un horaire ({cron})",
+   "bn": "সময়সূচি অনুযায়ী পুনরাবৃত্তি হয় ({cron})",
+   "pt-BR": "Repete em um horário ({cron})",
+   "ru": "Повторяется по расписанию ({cron})",
+   "id": "Berulang sesuai jadwal ({cron})",
+   "it": "Si ripete a orari fissi ({cron})"
+  },
+  "Waiting for the next scheduled run": {
+   "zh-Hans": "等待下一次计划运行",
+   "hi": "अगली निर्धारित बारी का इंतज़ार",
+   "es": "Esperando la próxima ejecución programada",
+   "ar": "بانتظار التشغيل المجدول التالي",
+   "fr": "En attente de la prochaine exécution prévue",
+   "bn": "পরবর্তী নির্ধারিত চালানোর অপেক্ষায়",
+   "pt-BR": "Aguardando a próxima execução agendada",
+   "ru": "Ждёт следующего запуска по расписанию",
+   "id": "Menunggu jalankan terjadwal berikutnya",
+   "it": "In attesa del prossimo controllo programmato"
+  },
+  "Scheduled task": {
+   "zh-Hans": "计划任务",
+   "hi": "निर्धारित कार्य",
+   "es": "Tarea programada",
+   "ar": "مهمة مجدولة",
+   "fr": "Tâche planifiée",
+   "bn": "নির্ধারিত কাজ",
+   "pt-BR": "Tarefa agendada",
+   "ru": "Задача по расписанию",
+   "id": "Tugas terjadwal",
+   "it": "Attività programmata"
   }
  }
 }

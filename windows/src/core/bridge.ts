@@ -149,8 +149,8 @@ export interface BootInfo {
   version: string;
   /** Where the island is drawn in its window, off its usual place (island.rs shift). */
   shift: IslandShift;
-  /** The computer runs on its battery (energy.rs). */
-  onBattery?: boolean;
+  /** The power source (energy.rs): on battery, Windows' energy saver on. */
+  power?: unknown;
 }
 
 /** System dialogs of ours open right now (the file picker): a click in them is not "elsewhere". */
@@ -896,8 +896,8 @@ export interface ChatAgent {
   /** Its task, as the CLI described it. */
   title: string;
   state: ChatAgentState;
-  /** With "waiting": what it waits for ("paused": its CLI holds it, nothing asked of the user). */
-  waitingFor?: "permission" | "rate_limit" | "queue" | "paused" | "retry";
+  /** With "waiting": what it waits for ("paused": its CLI holds it, nothing asked of the user; "schedule": a task on a timer, its next time). */
+  waitingFor?: "permission" | "rate_limit" | "queue" | "paused" | "retry" | "schedule";
   /** Waiting for "queue": its place in line (a local model's agents run as many at once as its server's slots). */
   queue?: number;
   /** What it is doing now, worded as the typing line is (activityLabel). */
@@ -928,6 +928,8 @@ export interface ChatAgent {
    * The Agents card offers Resume for those.
    */
   endedBy?: "cli" | "lumo";
+  /** A task its CLI runs on a timer (Antigravity CLI's `schedule`), not an agent: its cron expression, said in words (scheduleText). */
+  schedule?: string;
   /** The agent that started this one (an Antigravity CLI subagent's own): its row shows under that one's. */
   parent?: string;
   /** Its own plan, when it wrote one (its TodoWrite, its update_plan): its row shows how far along it is. */

@@ -1085,7 +1085,7 @@ function fractionMinus(before: number, after: number): Element {
  * A row of nodes. Numbers stay whole (3.14), a sign in front of a term is
  * not an operation (−x), and \sin x gets its thin space.
  */
-function drawAll(input: Node[]): Element {
+function drawAll(input: Node[], withFrac = input.some((x) => x.t === "frac")): Element {
   const nodes = input;
   const row = m("mrow");
   let prev: Node | null = null;
@@ -1114,7 +1114,7 @@ function drawAll(input: Node[]): Element {
       const beforeFrac = nodes[i + 1]?.t === "frac";
       // A minus in a row with a fraction is drawn with the fraction's own rule,
       // so the two always land on the same pixel row.
-      const el = n.v === "−" && nodes.some((x) => x.t === "frac")
+      const el = n.v === "−" && withFrac
         ? fractionMinus(binary ? 0.2222 : 0, binary ? 0.2222 : beforeFrac ? 0.1111 : 0)
         : m("mo", binary
           ? { class: "mx-bin", lspace: "0.2222em", rspace: "0.2222em" }
@@ -1145,10 +1145,62 @@ function primes(node: Node): Node[] {
   return node.t === "group" ? node.c.flatMap(primes) : [node];
 }
 
-/** TeX as a math element: inline in the text, or a centred line of its own. */
-export function renderMath(tex: string, display = false): Element {
+/**
+ * Where an inline formula may go on to the next line, as TeX breaks one in a
+ * paragraph: after a relation (=, ≤, →…) or a + or − between two terms, out
+ * of every bracket, never between two relations nor at its very end.
+ */
+const OPENS = new Set([..."([{⟨"]);
+const CLOSES = new Set([...")]}⟩"]);
+
+function lineBreaks(nodes: Node[]): Node[][] {
+  const pieces: Node[][] = [];
+  let piece: Node[] = [];
+  let prev: Node | null = null;
+  // Inside brackets written as plain ( ) [ ]: P(X = 5) stays whole.
+  let depth = 0;
+  for (let i = 0; i < nodes.length; i++) {
+    const n = nodes[i];
+    piece.push(n);
+    // A script hangs on its bracket: (5/6)^4 closes like (5/6).
+    const mark = n.t === "sup" ? n.base : n;
+    if (mark?.t === "sym" && OPENS.has(mark.v)) depth++;
+    else if (mark?.t === "sym" && CLOSES.has(mark.v)) depth = Math.max(0, depth - 1);
+    const after = nodes.slice(i + 1).find((x) => !(x.t === "sym" && x.v.trim() === ""));
+    const relation = n.t === "sym" && RELATIONS.has(n.v) && !(after?.t === "sym" && RELATIONS.has(after.v));
+    const binary = n.t === "sym" && n.upright === true && BINARY.has(n.v) && isOperand(prev);
+    if ((relation || binary) && depth === 0 && after && piece.length > 1) {
+      pieces.push(piece);
+      piece = [];
+    }
+    prev = n;
+  }
+  if (piece.length) pieces.push(piece);
+  return pieces;
+}
+
+/**
+ * TeX as a math element: inline in the text, or a centred line of its own.
+ * `breakable`, for a formula among the words of a paragraph: it may go on to
+ * the next line, as TeX's do, in pieces side by side (see lineBreaks). The
+ * cards' one-line formulas (views/rich) stay one box.
+ */
+export function renderMath(tex: string, display = false, breakable = false): Element {
   try {
     const nodes = new Parser(tex.trim()).parseAll();
+    // A math element is one box the line never breaks inside: an inline
+    // formula wider than the chat pushed it sideways. In pieces the line
+    // breaks between them, and side by side they read as the one formula.
+    const pieces = display || !breakable ? [nodes] : lineBreaks(nodes);
+    if (pieces.length > 1) {
+      const withFrac = nodes.some((x) => x.t === "frac");
+      const wrap = h("span", { class: "mx-wrap", role: "math", "aria-label": tex.trim() });
+      pieces.forEach((piece, k) => {
+        if (k) wrap.append(h("wbr"));
+        wrap.append(m("math", { class: "mx", "aria-hidden": "true" }, drawAll(piece, withFrac)));
+      });
+      return wrap;
+    }
     const math = m("math", { class: display ? "mx mx-display" : "mx" }, drawAll(nodes));
     if (display) math.setAttribute("display", "block");
     // The TeX it was written in, for copying and screen readers' fallback.

@@ -92,6 +92,14 @@ export const AGENTS_CARD_TEXT = {
   runningFor: N_("for {time}"),
   paused: N_("Paused"),
   queued: N_("Waiting its turn · {place} in line"),
+  /** A task on a timer (Antigravity CLI's `schedule`), waiting for its next time: how often it runs. */
+  everyMinute: N_("Repeats every minute"),
+  everyMinutes: N_("Repeats every {count} min"),
+  everyHour: N_("Repeats every hour"),
+  everyHours: N_("Repeats every {count} h"),
+  onTimer: N_("Repeats on a timer ({cron})"),
+  /** Over the card when the only ones left are tasks on a timer. */
+  nextRun: N_("Waiting for the next scheduled run"),
   usesComputer: N_("uses the computer"),
   waitingComputer: N_("Waiting for the computer · {place} of {total} · {time}"),
   inLineComputer: N_("Waiting for the computer"),
@@ -556,7 +564,7 @@ export function shadeOf(e: AgentEntry, look: AgentLook, permission?: ReadonlySet
   const r = e.row;
   if (look === "waiting" && !permission?.has(r.id) && !computerOf(r.id)?.waits) {
     if (r.waitingFor === "paused") return "paused";
-    if (r.waitingFor === "rate_limit" || r.waitingFor === "queue" || r.waitingFor === "retry") return "queued";
+    if (r.waitingFor === "rate_limit" || r.waitingFor === "queue" || r.waitingFor === "retry" || r.waitingFor === "schedule") return "queued";
   }
   // Its CLI no longer answers: in red, not amber.
   if (look === "stalled" && agentStall(e, now)?.why === "lost") return "lost";
@@ -650,6 +658,7 @@ function rowLine(e: AgentEntry, look: AgentLook, host: AgentsCardHost, now: numb
       if (r.waitingFor === "queue") return t(AGENTS_CARD_TEXT.queued, { place: r.queue ?? 1 });
       if (r.waitingFor === "retry" && r.retry) return retryLine(r.retry, now);
       if (r.waitingFor === "paused") return t(AGENTS_CARD_TEXT.paused);
+      if (r.waitingFor === "schedule") return scheduleText(r.schedule);
       const pc = computerOf(r.id);
       if (pc?.waits && r.state !== "waiting") {
         return t(AGENTS_CARD_TEXT.waitingComputer, { place: pc.place, total: pc.of, time: durationText(now - pc.since) });
@@ -674,6 +683,23 @@ function rowLine(e: AgentEntry, look: AgentLook, host: AgentsCardHost, now: numb
       return r.now ? host.label(r.now) : r.summary || t(AGENTS_CARD_TEXT.working);
     }
   }
+}
+
+/**
+ * How often a task on a timer runs, from its cron expression (minute, hour,
+ * day, month, weekday): every N minutes or hours in words, any other the
+ * expression itself.
+ */
+export function scheduleText(cron: string | undefined): string {
+  const f = (cron ?? "").trim().split(/\s+/);
+  const every = (field: string) => (field === "*" ? 1 : /^\*\/(\d+)$/.test(field) ? Number(field.slice(2)) : 0);
+  if (f.length === 5 && f.slice(2).every((x) => x === "*")) {
+    const minutes = every(f[0]);
+    if (minutes && f[1] === "*") return minutes === 1 ? t(AGENTS_CARD_TEXT.everyMinute) : t(AGENTS_CARD_TEXT.everyMinutes, { count: minutes });
+    const hours = every(f[1]);
+    if (hours && /^\d+$/.test(f[0])) return hours === 1 ? t(AGENTS_CARD_TEXT.everyHour) : t(AGENTS_CARD_TEXT.everyHours, { count: hours });
+  }
+  return t(AGENTS_CARD_TEXT.onTimer, { cron: (cron ?? "").trim() || "?" });
 }
 
 /** A working agent's silence said for what it is: the command it waits on, or its writing (concepts/segnale-agenti). */
@@ -984,6 +1010,7 @@ function liveLine(entries: AgentEntry[], now: number, permission?: ReadonlySet<s
     if (waits.length && shades.every((s) => s === "paused" || s === "queued")) {
       tone = "queued";
       text = t(shades.every((s) => s === "paused") ? AGENTS_CARD_TEXT.paused
+        : waits.every((e) => e.row.waitingFor === "schedule") ? AGENTS_CARD_TEXT.nextRun
         : waits.some((e) => e.row.waitingFor === "rate_limit") ? AGENTS_CARD_TEXT.rateLimit : AGENTS_CARD_TEXT.inLine);
     } else {
       text = t(waits.length ? AGENTS_CARD_TEXT.permission : AGENTS_CARD_TEXT.inLineComputer);

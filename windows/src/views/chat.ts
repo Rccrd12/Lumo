@@ -75,6 +75,7 @@
 
 import { h, svg, clear, gentleWheel } from "./dom";
 import { readPlace, putPlace, type ReadPlace } from "./read-place";
+import { watchEnd } from "./end-follow";
 import { ICONS } from "./icons";
 import { writeClipboard } from "./markdown";
 import { forgetCardsFrom } from "./rich/index";
@@ -274,8 +275,9 @@ export function buildPrompt(
   gentleWheel(log);
   let openedChat = true;
   // Scrolled all the way down, the log is stuck to its end and follows what is
-  // written there, with no animation; the slightest scroll up lets go of it.
-  // Away from the end, an arrow over the log brings it back down.
+  // written there, with no animation; the slightest scroll up by the user lets
+  // go of it, never the log growing (views/end-follow.ts). Away from the end,
+  // an arrow over the log brings it back down.
   let stuck = true;
   const toEnd = h("button", { class: "chat-to-end", title: tl(STRINGS.toEnd) }, svg(ICONS.arrowDown, 11));
   toEnd.hidden = true;
@@ -291,9 +293,13 @@ export function buildPrompt(
   }
   /** Stuck: down to the end of what is there now. */
   function follow() {
-    if (stuck && log.clientHeight > 0) log.scrollTop = log.scrollHeight;
+    if (stuck && log.clientHeight > 0) {
+      log.scrollTop = log.scrollHeight;
+      ends.put();
+    }
     drawToEnd();
   }
+  const ends = watchEnd(log, follow);
   log.addEventListener("scroll", () => {
     if (log.clientHeight === 0) return; // hidden behind a panel
     // The island closing or opening, or a panel leaving the log, moves the
@@ -305,7 +311,10 @@ export function buildPrompt(
       else if (stuck) follow();
       return;
     }
-    stuck = fromEnd() <= STUCK_PX;
+    if (fromEnd() <= STUCK_PX) stuck = true;
+    // Stuck, and the end moved away while the log stayed where it was put (it grew): back down to it.
+    else if (stuck && !ends.wentUp()) return follow();
+    else stuck = false;
     drawToEnd();
   }, { passive: true });
   // Show more opens a question downwards, from where it is read: the log lets
@@ -313,9 +322,11 @@ export function buildPrompt(
   log.addEventListener("click", (e) => {
     if ((e.target as Element | null)?.closest?.(".msg-fold")) stuck = false;
   }, true);
-  // A turn of the wheel upwards lets go at once, before the scroll it starts.
+  // A turn of the wheel upwards lets go at once, before the scroll it starts,
+  // when it scrolls the log: not when the log cannot go up, nor over a block
+  // that scrolls by itself.
   log.addEventListener("wheel", (e) => {
-    if (e.deltaY < 0 && !e.ctrlKey && !e.shiftKey) stuck = false;
+    if (ends.wheelsUp(e)) stuck = false;
   }, { passive: true });
   // Whatever grows the log (streamed text, the dots, a picture loading, the
   // island resizing) keeps it at its end while it is stuck there.
@@ -5814,6 +5825,7 @@ export function buildPrompt(
         }
         if (!stuck && !readAt) holdPlace();
         log.scrollTop = stuck ? log.scrollHeight : kept;
+        if (stuck) ends.put();
         // Drawn again while the island is closed or opening: the place kept, found in the new log.
         if (readAt?.place && !stuck) putPlace(log, readAt.place);
         openedChat = false;
