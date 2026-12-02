@@ -232,7 +232,8 @@ async fn handle(app: AppHandle, mut pipe: impl Relay) {
     let answer = if let Some(request) = payload.get("lumo_computer") {
         // As the chat's own: a card Lumo raises for another agent's action
         // puts the chat in "waiting for your permission" (computer.rs serve).
-        Some(in_chat(&app, request, Box::pin(crate::computer::serve(&app, request))).await)
+        let out = in_chat(&app, request, Box::pin(crate::computer::serve(&app, request))).await;
+        Some(with_chat_mail(&app, request, out))
     } else if let Some(request) = payload.get("lumo_computer_turn") {
         // A computer tool's turn (computer_turns.rs): waited for while the
         // relay is there; gone, its place is kept a while for the next try.
@@ -246,7 +247,8 @@ async fn handle(app: AppHandle, mut pipe: impl Relay) {
     } else if let Some(request) = payload.get("lumo_browser") {
         // A tab of Lumo's browser for agents (browser.rs), as the chat's own;
         // the card Lumo may ask for leaves the island with the relay.
-        Some(while_relay_waits(&mut pipe, in_chat(&app, request, Box::pin(crate::browser::serve(&app, request)))).await)
+        let out = while_relay_waits(&mut pipe, in_chat(&app, request, Box::pin(crate::browser::serve(&app, request)))).await;
+        Some(with_chat_mail(&app, request, out))
     } else if let Some(request) = payload.get("lumo_browser_claim") {
         // The agent about to open a tab (lumo-hook --browser-claim): noted,
         // and answered at once so the relay lets Claude Code go on.
@@ -254,25 +256,31 @@ async fn handle(app: AppHandle, mut pipe: impl Relay) {
         crate::browser::claim(text("chat"), text("agent"), text("url"));
         Some(Value::from("ok"))
     } else if let Some(request) = payload.get("lumo_mail") {
-        Some(while_relay_waits(&mut pipe, in_chat(&app, request, Box::pin(crate::mail::serve(&app, request)))).await)
+        let out = while_relay_waits(&mut pipe, in_chat(&app, request, Box::pin(crate::mail::serve(&app, request)))).await;
+        Some(with_chat_mail(&app, request, out))
     } else if let Some(request) = payload.get("lumo_tool") {
-        Some(while_relay_waits(&mut pipe, in_chat(&app, request, Box::pin(crate::tools::serve_call(&app, request)))).await)
+        let out = while_relay_waits(&mut pipe, in_chat(&app, request, Box::pin(crate::tools::serve_call(&app, request)))).await;
+        Some(with_chat_mail(&app, request, out))
     } else if payload.get("lumo_tools").is_some() {
         Some(crate::tools::serve_list())
     } else if let Some(request) = payload.get("lumo_orchestra_mail") {
-        // After a tool of a project member's Claude Code (lumo-hook
+        // After a tool of Claude Code in a project or normal chat (lumo-hook
         // --step-mail): the messages that came for it meanwhile, at once.
-        // What the messages brought goes with them: Claude Code reads the files where they are.
         let chat = request.get("chat").and_then(Value::as_str).unwrap_or("");
-        let say = |context, screen| crate::claude_code::attached_text(chat, context, screen);
-        Some(Value::from(crate::orchestra::step_mail(&app, chat, Some(&say))))
+        let mail = if crate::orchestra::parse_chat(chat).is_some() {
+            let say = |context, screen| crate::claude_code::attached_text(chat, context, screen);
+            crate::orchestra::step_mail(&app, chat, Some(&say))
+        } else {
+            crate::chat::step_mail(&app, chat)
+        };
+        Some(Value::from(mail))
     } else if let Some(request) = payload.get("lumo_orchestra") {
         // A CLI member of an orchestra (orchestra.rs): its role's tools.
         Some(crate::orchestra::serve(&app, request))
     } else if let Some(request) = payload.get("lumo_island").filter(|r| r.is_object()) {
         // An object: a hook event of the island's own chat carries
         // `"lumo_island": true` instead, and goes on below as an event.
-        Some(crate::island_tools::serve(request))
+        Some(with_chat_mail(&app, request, crate::island_tools::serve(request)))
     } else {
         // Routed by who sent it, never by what else runs: a lumo-hook that
         // lends the computer says so (`"computer": true`), and its plan is the
@@ -553,6 +561,30 @@ async fn in_chat<T>(app: &AppHandle, request: &Value, work: impl std::future::Fu
         Some(chat) => crate::chat_agents::alive_while(app, chat, Box::pin(CHAT.scope(chat.to_string(), work))).await,
         None => work.await,
     }
+}
+
+/// Appends any pending mid-turn user messages of a normal island chat to a
+/// Lumo MCP tool response (`lumo_tool`, `lumo_mail`, `lumo_browser`, `lumo_island`, `lumo_computer`).
+fn with_chat_mail(app: &AppHandle, request: &Value, mut answer: Value) -> Value {
+    let chat = request.get("chat").and_then(Value::as_str).unwrap_or("");
+    if chat.is_empty() || crate::orchestra::is_member_chat(chat) {
+        return answer;
+    }
+    let mail = crate::chat::step_mail(app, chat);
+    if mail.is_empty() {
+        return answer;
+    }
+    if let Some(obj) = answer.as_object_mut() {
+        for key in ["text", "error"] {
+            if let Some(existing) = obj.get(key).and_then(Value::as_str) {
+                let joined = if existing.is_empty() { mail } else { format!("{existing}\n\n{mail}") };
+                obj.insert(key.into(), Value::String(joined));
+                return answer;
+            }
+        }
+        obj.insert("text".into(), Value::String(mail));
+    }
+    answer
 }
 
 /// A new request id, waiting for the island's replies.

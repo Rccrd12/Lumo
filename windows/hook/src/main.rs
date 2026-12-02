@@ -399,14 +399,14 @@ fn step_mail(raw: &[u8], env: &dyn Fn(&str) -> Option<String>) -> ! {
     std::process::exit(0);
 }
 
-/// The ask, as one line: the member's chat (LUMO_CHAT_ID). None for a
-/// subagent's tool, or a chat that is no project's member.
+/// The ask, as one line: the island chat (LUMO_CHAT_ID), whether a project
+/// member or a normal chat. None for a subagent's tool, or with no chat.
 fn step_mail_line(raw: &[u8], env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
     let v = serde_json::from_slice::<Value>(without_bom(raw)).ok()?;
     if v["agent_id"].as_str().is_some_and(|a| !a.is_empty()) {
         return None;
     }
-    let chat = env("LUMO_CHAT_ID").filter(|c| orchestra_tools::parse_chat(c).is_some())?;
+    let chat = env("LUMO_CHAT_ID").filter(|c| !c.is_empty() && !c.starts_with("${"))?;
     Some(format!("{}\n", serde_json::json!({ "lumo_orchestra_mail": { "chat": chat } })))
 }
 
@@ -983,10 +983,17 @@ mod tests {
             serde_json::from_str::<Value>(step_mail_line(main.as_bytes(), &member).unwrap().trim_end()).unwrap(),
             serde_json::json!({ "lumo_orchestra_mail": { "chat": "orch-p1-m-t2" } })
         );
-        // A subagent's tool, or a chat that is no project's: nothing asked.
+        // Normal island chats also read mid-turn messages after each tool.
+        assert_eq!(
+            serde_json::from_str::<Value>(
+                step_mail_line(main.as_bytes(), &|k: &str| (k == "LUMO_CHAT_ID").then(|| "chat-7".to_string())).unwrap().trim_end()
+            ).unwrap(),
+            serde_json::json!({ "lumo_orchestra_mail": { "chat": "chat-7" } })
+        );
+        // A subagent's tool, missing chat id, or unfilled placeholder: nothing asked.
         let sub = r#"{"hook_event_name":"PostToolUse","tool_name":"Bash","agent_id":"a1"}"#;
         assert!(step_mail_line(sub.as_bytes(), &member).is_none());
-        assert!(step_mail_line(main.as_bytes(), &|k: &str| (k == "LUMO_CHAT_ID").then(|| "chat-7".to_string())).is_none());
+        assert!(step_mail_line(main.as_bytes(), &|k: &str| (k == "LUMO_CHAT_ID").then(|| "${env:LUMO_CHAT_ID}".to_string())).is_none());
         assert!(step_mail_line(main.as_bytes(), &|_| None).is_none());
         // The messages go with the tool's answer; nothing new, nothing printed.
         let out = step_mail_reply(&serde_json::to_string("<lumo-messages>\nfermati\n</lumo-messages>").unwrap()).unwrap();

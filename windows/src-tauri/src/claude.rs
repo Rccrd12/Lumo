@@ -269,6 +269,11 @@ async fn run_user_tools(
             let turn: crate::api_agents::Turn = Box::new(move |task, sink| Box::pin(agent_turn(app, chat.id(), launch, task, sink)));
             let run = Box::pin(crate::api_agents::run(app, chat.id(), chat::ANTHROPIC, &b["input"], crate::api_agents::MAX_AGENTS, &launch.budget, turn));
             let (text, failed) = crate::chat_agents::alive_while(app, chat.id(), run).await;
+            let text = if crate::orchestra::is_member_chat(chat.id()) {
+                crate::orchestra::with_mail(app, chat.id(), text)
+            } else {
+                crate::chat::with_mid_turn_mail(app, chat.id(), text)
+            };
             results.push(json!({ "type": "tool_result", "tool_use_id": id, "content": text, "is_error": failed }));
             continue;
         }

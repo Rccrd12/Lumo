@@ -255,6 +255,12 @@ pub struct Member {
     /// it reads them once Lumo has started again (`go_on`).
     #[serde(skip)]
     pub unread: bool,
+    /// Full text streamed so far in the running turn (`note_live`), and the
+    /// byte offset already committed before a mid-turn user message.
+    #[serde(skip)]
+    pub live_shown: String,
+    #[serde(skip)]
+    pub live_split: usize,
 }
 
 /// When a thread was resolved (ms since the epoch), and by whom: "user" or "coordinator".
@@ -775,10 +781,39 @@ impl Orchestra {
             return None;
         }
         let lines: Vec<String> = mail.iter().map(|m| m.line.clone()).collect();
-        if let Some(m) = self.member_mut(member) {
-            for line in m.messages.iter_mut().filter(|l| lines.contains(&l.id)) {
-                line.delivered = Some(how.into());
+        // Mid-turn delivery while the member already streamed some text: commit
+        // that pre-step text above the user bubble so chronological order holds.
+        if how == "mid-turn" {
+            let pre = self.member_mut(member).and_then(|m| {
+                let mut split = m.live_split.min(m.live_shown.len());
+                while split > 0 && !m.live_shown.is_char_boundary(split) {
+                    split -= 1;
+                }
+                let text = m.live_shown[split..].trim().to_string();
+                m.live_split = m.live_shown.len();
+                let quiet = member == COORDINATOR && text.starts_with(QUIET);
+                (!text.is_empty() && !quiet).then_some(text)
+            });
+            if let Some(text) = pre {
+                self.push(member, Message { kind: "assistant".into(), from: member.into(), text, ..Default::default() });
             }
+        }
+        if let Some(m) = self.member_mut(member) {
+            let mut moved_user: Vec<Message> = Vec::new();
+            let mut kept: Vec<Message> = Vec::with_capacity(m.messages.len());
+            for mut line in std::mem::take(&mut m.messages) {
+                if lines.contains(&line.id) {
+                    let was_queued_user = line.kind == "user" && line.delivered.as_deref() == Some("queued");
+                    line.delivered = Some(how.into());
+                    if was_queued_user {
+                        moved_user.push(line);
+                        continue;
+                    }
+                }
+                kept.push(line);
+            }
+            kept.extend(moved_user);
+            m.messages = kept;
         }
         self.updated = now();
         if mail.len() == 1 && mail[0].from == "user" {
@@ -1458,8 +1493,10 @@ fn run(app: AppHandle, id: String, member: String) -> Pin<Box<dyn Future<Output 
                 let query = o.take_mail(&member, "woke");
                 let m = o.member_mut(&member)?;
                 m.wrote_coordinator = false;
-                // The tokens counted are this turn's from now on.
+                // The tokens counted and streamed text are this turn's from now on.
                 m.speed = None;
+                m.live_shown.clear();
+                m.live_split = 0;
                 // What the messages it reads now brought with them goes with this turn.
                 let taken = std::mem::take(&mut m.attached);
                 m.last_attached = taken.clone();
@@ -1562,12 +1599,25 @@ fn run(app: AppHandle, id: String, member: String) -> Pin<Box<dyn Future<Output 
                     Ok(r) => {
                         let go = !r.stopped && !command && o.member(&member).is_some_and(|m| goes_on(m, &r));
                         // Going on by itself: the line that asks the user to say continue is not shown.
-                        let text = match r.capped.filter(|_| go) {
+                        let full_text = match r.capped.filter(|_| go) {
                             Some(rounds) => without_capped_note(&r.text, rounds),
                             None => r.text.trim().to_string(),
                         };
+                        // Any text already committed above a mid-turn user message stays there;
+                        // only what the member wrote after it goes under the user bubble.
+                        let committed = o.member_mut(&member).map(|m| {
+                            let mut split = m.live_split.min(m.live_shown.len());
+                            while split > 0 && !m.live_shown.is_char_boundary(split) {
+                                split -= 1;
+                            }
+                            let pre = m.live_shown[..split].trim().to_string();
+                            m.live_shown.clear();
+                            m.live_split = 0;
+                            pre
+                        }).unwrap_or_default();
+                        let text = crate::chat::strip_committed_prefix(&full_text, &committed);
                         // The coordinator with nothing to say: kept in its conversation, not shown.
-                        let quiet = member == COORDINATOR && text.starts_with(QUIET);
+                        let quiet = member == COORDINATOR && full_text.starts_with(QUIET);
                         if !text.is_empty() && !quiet {
                             // What the reply says besides its words, as a chat's answer keeps it.
                             let mut extra = serde_json::Map::new();
@@ -1588,7 +1638,7 @@ fn run(app: AppHandle, id: String, member: String) -> Pin<Box<dyn Future<Output 
                             o.push(&member, Message { kind: "assistant".into(), from: member.clone(), text: text.clone(), answer, ..Default::default() });
                         }
                         // Nothing in its chat, having written to the coordinator instead: that is its answer there.
-                        let text = if text.is_empty() && !r.stopped { o.answer_from_report(&member, started).unwrap_or(text) } else { text };
+                        let text = if full_text.is_empty() && !r.stopped { o.answer_from_report(&member, started).unwrap_or(full_text) } else { full_text };
                         // A thread's answer reaches the coordinator by itself, unless it wrote to it meanwhile.
                         let wrote = o.member(&member).is_some_and(|m| m.wrote_coordinator);
                         // Going on by itself, it says what came of it once it stops.
@@ -2404,6 +2454,29 @@ pub fn made(chat_id: &str, speed: &Value) {
             m.speed = Some(speed.clone());
         }
     });
+}
+
+/// Tracks a member's streamed text during its turn (`ChatEvents::delta`) and
+/// returns only what came after the last mid-turn split so the UI streams new
+/// words under the mid-turn user bubble.
+pub fn note_live(chat_id: &str, text: &str) -> String {
+    let Some((id, member)) = parse_chat(chat_id) else { return text.to_string() };
+    let (id, member) = (id.to_string(), member.to_string());
+    with(None, &id, |o| {
+        let Some(m) = o.member_mut(&member).filter(|m| m.running) else { return text.to_string() };
+        m.live_shown.clear();
+        m.live_shown.push_str(text);
+        if m.live_split == 0 {
+            return text.to_string();
+        }
+        let mut split = m.live_split.min(text.len());
+        while split > 0 && !text.is_char_boundary(split) {
+            split -= 1;
+        }
+        m.live_split = split;
+        text[split..].trim_start().to_string()
+    })
+    .unwrap_or_else(|| text.to_string())
 }
 
 /// Whether `chat_id` is the chat of a project's member.
@@ -3663,5 +3736,42 @@ mod tests {
         assert!(words.contains("acme/site (cloned at ") && words.contains("branch of your own"), "{words}");
         assert!(note_for(&o, COORDINATOR, false).contains("tell each which repository"));
         assert!(o.snapshot()["repos"].as_array().is_some_and(|r| r.len() == 3));
+    }
+
+    #[test]
+    fn queued_user_message_moves_below_finished_answer_when_woken() {
+        let mut o = orchestra();
+        o.coordinator.running = true;
+        // Turn 1 opened a thread and was still writing its answer when the user wrote.
+        o.push(COORDINATOR, Message { kind: "note".into(), from: "t1".into(), note: Some("started".into()), text: "T1".into(), ..Default::default() });
+        o.deliver("user", COORDINATOR, "How does the rail shrink?").unwrap();
+        // Turn 1 finishes and commits its answer after deliver() already queued the user message.
+        o.push(COORDINATOR, Message { kind: "assistant".into(), from: COORDINATOR.into(), text: "Started thread T1.".into(), ..Default::default() });
+        // Turn 2 wakes and reads the queued user message: it must move to the bottom, after turn 1's answer.
+        let read = o.take_mail(COORDINATOR, "woke").unwrap();
+        assert_eq!(read, "How does the rail shrink?");
+        let kinds: Vec<(&str, &str)> = o.coordinator.messages.iter().map(|m| (m.kind.as_str(), m.text.as_str())).collect();
+        assert_eq!(
+            kinds,
+            vec![("note", "T1"), ("assistant", "Started thread T1."), ("user", "How does the rail shrink?")]
+        );
+        assert_eq!(o.coordinator.messages.last().unwrap().delivered.as_deref(), Some("woke"));
+    }
+
+    #[test]
+    fn mid_turn_user_message_consolidates_pre_step_streamed_text_above_it() {
+        let mut o = orchestra();
+        o.coordinator.running = true;
+        o.coordinator.live_shown = "Checking the files first...".into();
+        o.deliver("user", COORDINATOR, "Also check dark mode").unwrap();
+        let read = o.take_mail(COORDINATOR, "mid-turn").unwrap();
+        assert_eq!(read, "Also check dark mode");
+        let kinds: Vec<(&str, &str)> = o.coordinator.messages.iter().map(|m| (m.kind.as_str(), m.text.as_str())).collect();
+        assert_eq!(
+            kinds,
+            vec![("assistant", "Checking the files first..."), ("user", "Also check dark mode")]
+        );
+        assert_eq!(o.coordinator.messages[1].delivered.as_deref(), Some("mid-turn"));
+        assert_eq!(o.coordinator.live_split, "Checking the files first...".len());
     }
 }

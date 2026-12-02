@@ -511,18 +511,9 @@ export function buildPrompt(
   micBtn.addEventListener("click", () => talk());
   const bar = h("div", { class: "chat-bar" }, attachBtn, screenBtn, permBtn, input, micBtn, send);
 
-  // The question sent while the chat was answered, just above the field.
-  const queueText = h("div", { class: "queue-text" });
-  const queueEdit = h("button", { class: "queue-btn", title: tl(STRINGS.edit), "aria-label": tl(STRINGS.edit) }, svg(ICONS.pencil, 11, { stroke: 1.8 }));
-  const queueCancel = h("button", { class: "queue-btn", title: tl(STRINGS.cancel), "aria-label": tl(STRINGS.cancel) }, svg(ICONS.xmark, 9));
-  const queueEl = h(
-    "div",
-    { class: "chat-queue", title: tl(STRINGS.queuedHint) },
-    h("span", { class: "queue-label" }, svg(ICONS.clock, 10, { stroke: 2 }), h("span", { text: tl(STRINGS.queued) })),
-    queueText,
-    queueEdit,
-    queueCancel,
-  );
+  // Messages sent while the chat is answering, stacked above the field until
+  // they enter at the next step (or at the end of the reply if no more steps run).
+  const queueEl = h("div", { class: "chat-queue chat-queue-stack" });
   queueEl.hidden = true;
 
   // Ask on an agent's row: that agent over the field, as a quote (WhatsApp's
@@ -1578,7 +1569,8 @@ export function buildPrompt(
     const at = State.chatHistory.findIndex((m) => m.id === id);
     if (at < 0) return;
     const kept = State.chatHistory.slice(0, at);
-    const keep = kept.reduce((n, m) => (m.turn != null ? Math.max(n, m.turn + 1) : n), 0);
+    // Keep strictly complete (user, assistant) turn pairs in Rust (always even).
+    const keep = kept.reduce((n, m) => (m.role === "assistant" && m.turn != null ? Math.max(n, m.turn + 1) : n), 0);
     const file = State.droppedFile;
     // The file went with the edited question: it goes again with it. One that
     // went with a later question leaves the context with it.
@@ -2655,7 +2647,7 @@ export function buildPrompt(
         deleteChat(c.id);
         forgetChat(agentStore, c.id);
         askFor.delete(c.id);
-        queuedAsk.delete(c.id);
+        queued.delete(c.id);
         // What it heard goes with it, and no longer waits to be seen; a task
         // still waiting to go to it goes too, or it would bring the chat back.
         dropHeard(c.id);
@@ -3446,6 +3438,40 @@ export function buildPrompt(
     follow();
   });
 
+  // One or more queued messages entered the running turn at its next step (chat.rs step_mail):
+  // consolidate any pre-step streamed text above the user bubble(s) so chronological order holds.
+  void onEvent<{ chat: string; prefix?: string; items: { id: string; text: string; at?: number }[] }>("chat-mid-turn", ({ chat, prefix, items }) => {
+    const run = runs.get(chat);
+    if (!run || !items?.length) return;
+    const ids = new Set(items.map((x) => x.id));
+    const list = queued.get(chat);
+    if (list) {
+      const left = list.filter((x) => !ids.has(x.id));
+      if (left.length) queued.set(chat, left);
+      else queued.delete(chat);
+    }
+    const pre = (prefix ?? "").trim() || run.text.trim();
+    if (pre) {
+      run.history.push({ id: newMessageId(), role: "assistant", content: pre, at: Date.now() });
+      run.midTurnSplits = (run.midTurnSplits ?? 0) + 1;
+    }
+    run.text = "";
+    run.dots = true;
+    run.midTurnDelivered = (run.midTurnDelivered ?? 0) + items.length;
+    for (const item of items) {
+      run.history.push({ id: newMessageId(), role: "user", content: item.text, at: item.at || Date.now(), midTurn: true });
+    }
+    remember(run);
+    if (State.chatId === chat) {
+      dropInk();
+      live = null;
+      renderedCount = -1;
+      drawQueue();
+      drawSend();
+      State.notify();
+    }
+  });
+
   // A local model's tokens so far (local_chat.rs, lumo-local `Seen::Made`).
   void onEvent<{ chat: string } & Record<string, unknown>>("chat-tokens", (made) => {
     const run = runs.get(made.chat);
@@ -4013,29 +4039,40 @@ export function buildPrompt(
     releaseHeld();
   });
 
+  /** A message waiting above the field while a turn is running. */
+  interface QueuedItem {
+    id: string;
+    text: string;
+    quote?: AskQuote;
+    /** Handed to Rust's mid-turn queue so it can enter at the next step. */
+    midTurn: boolean;
+  }
+  let nextQueueId = 1;
   /** The answers a queued question waits for (`sendAfter`). */
   const waitingFor = new Set<Run>();
-  /** The question sent while its chat was answered, by chat: it waits above the field. */
-  const queued = new Map<string, string>();
-  /** The agent a queued question is asked of (Ask), by chat. */
-  const queuedAsk = new Map<string, AskQuote>();
+  /** Messages sent while their chat was answering, by chat: stacked above the field. */
+  const queued = new Map<string, QueuedItem[]>();
   let queueShown = "";
 
   /**
-   * The question leaves the field and waits above it; a second one joins it.
+   * The question leaves the field and waits above it; additional messages stack
+   * underneath (individually editable/cancellable until delivered at the next step).
    * One asked of an agent never joins another, which would go to that agent
    * too, or to none: it stays in the field (false).
    */
   function enqueue(run: Run, text: string, typed: boolean): boolean {
-    const before = queued.get(run.chatId);
+    const before = queued.get(run.chatId) ?? [];
     const quote = typed ? askFor.get(run.chatId) : undefined;
-    if (before != null && (quote || queuedAsk.has(run.chatId))) {
+    if (before.length > 0 && (quote || before.some((x) => x.quote != null))) {
       Sound.play("error");
       return false;
     }
-    queued.set(run.chatId, before ? `${before}\n${text}` : text);
+    // Plain messages enter at the next step; agent quotes and slash commands wait for a fresh turn.
+    const midTurn = !quote && !text.trim().startsWith("/");
+    const item: QueuedItem = { id: `q-${nextQueueId++}`, text, quote, midTurn };
+    queued.set(run.chatId, [...before, item]);
+    if (midTurn) void Bridge.chatQueueAdd(run.chatId, item.id, text);
     if (quote) {
-      queuedAsk.set(run.chatId, quote);
       askFor.delete(run.chatId);
       drawAsk();
     }
@@ -4048,17 +4085,48 @@ export function buildPrompt(
     return true;
   }
 
-  /** The queued question of the chat on screen, back in the field (before what is typed there now). */
+  /** One queued item taken back: gone (Cancel), or back in the field (Edit). Already delivered mid-turn: stays. */
+  async function unqueueOne(chatId: string, item: QueuedItem, toField: boolean) {
+    if (item.midTurn) {
+      const removed = await Bridge.chatQueueTake(chatId, item.id);
+      if (removed === false) return;
+    }
+    const list = queued.get(chatId);
+    if (!list) return;
+    const next = list.filter((x) => x.id !== item.id);
+    if (next.length) queued.set(chatId, next);
+    else queued.delete(chatId);
+    if (toField && State.chatId === chatId) {
+      if (item.quote) {
+        askFor.set(chatId, item.quote);
+        drawAsk();
+      }
+      const typed = input.value.trim();
+      setInput(typed ? `${item.text}\n${typed}` : item.text);
+    }
+    Sound.play(toField ? "blip" : "pop");
+    drawQueue();
+    drawSend();
+    if (State.chatId === chatId) {
+      input.focus();
+      if (toField) input.setSelectionRange(input.value.length, input.value.length);
+    }
+  }
+
+  /** Every queued message of the chat on screen, back in the field (e.g. after Stop). */
   function unqueue() {
-    const text = queued.get(State.chatId);
-    if (text == null) return;
+    const list = queued.get(State.chatId);
+    if (!list?.length) return;
     queued.delete(State.chatId);
-    const quote = queuedAsk.get(State.chatId);
-    queuedAsk.delete(State.chatId);
+    for (const item of list) {
+      if (item.midTurn) void Bridge.chatQueueTake(State.chatId, item.id);
+    }
+    const quote = list.find((x) => x.quote)?.quote;
     if (quote) {
       askFor.set(State.chatId, quote);
       drawAsk();
     }
+    const text = list.map((x) => x.text).join("\n");
     const typed = input.value.trim();
     setInput(typed ? `${text}\n${typed}` : text);
     drawQueue();
@@ -4066,15 +4134,38 @@ export function buildPrompt(
   }
 
   function drawQueue() {
-    const text = queued.get(State.chatId) ?? "";
-    const quote = text ? queuedAsk.get(State.chatId) : undefined;
-    // Asked of an agent: its name before the question.
-    const shown = quote ? `${t(STRINGS.asking, { name: quote.title })} · ${text}` : text;
-    if (shown === queueShown) return;
-    queueShown = shown;
-    queueEl.hidden = !shown;
-    queueText.textContent = shown;
-    queueText.title = shown;
+    const list = queued.get(State.chatId) ?? [];
+    const key = list.map((x) => `${x.id}:${x.midTurn ? 1 : 0}:${x.quote?.title ?? ""}:${x.text}`).join("\0");
+    if (key === queueShown) return;
+    queueShown = key;
+    clear(queueEl);
+    queueEl.hidden = list.length === 0;
+    for (const item of list) {
+      const shown = item.quote ? `${t(STRINGS.asking, { name: item.quote.title })} · ${item.text}` : item.text;
+      const edit = h("button", { class: "queue-btn", title: tl(STRINGS.edit), "aria-label": tl(STRINGS.edit) }, svg(ICONS.pencil, 11, { stroke: 1.8 }));
+      const cancel = h("button", { class: "queue-btn", title: tl(STRINGS.cancel), "aria-label": tl(STRINGS.cancel) }, svg(ICONS.xmark, 9));
+      const text = h("div", { class: "queue-text", text: shown, title: shown });
+      edit.addEventListener("click", (e) => {
+        e.stopPropagation();
+        void unqueueOne(State.chatId, item, true);
+      });
+      text.addEventListener("click", () => edit.click());
+      cancel.addEventListener("click", (e) => {
+        e.stopPropagation();
+        void unqueueOne(State.chatId, item, false);
+      });
+      const label = item.midTurn ? STRINGS.nextStep : STRINGS.queued;
+      const hint = item.midTurn ? STRINGS.nextStepHint : STRINGS.queuedHint;
+      queueEl.append(h(
+        "div",
+        { class: "chat-queue-row", title: tl(hint) },
+        h("span", { class: "queue-label" }, svg(ICONS.clock, 10, { stroke: 2 }), h("span", { text: tl(label) })),
+        text,
+        edit,
+        cancel,
+      ));
+    }
+    onHeightChange();
   }
 
   /** The quote over the field, by chat: the agent Ask was clicked on. */
@@ -4309,33 +4400,16 @@ export function buildPrompt(
     input.focus();
   });
 
-  queueEdit.addEventListener("click", (e) => {
-    e.stopPropagation();
-    unqueue();
-    Sound.play("blip");
-    input.focus();
-    input.setSelectionRange(input.value.length, input.value.length);
-  });
-  queueText.addEventListener("click", () => queueEdit.click());
-  queueCancel.addEventListener("click", (e) => {
-    e.stopPropagation();
-    queued.delete(State.chatId);
-    queuedAsk.delete(State.chatId);
-    drawQueue();
-    Sound.play("pop");
-    input.focus();
-  });
-
   /**
-   * The queued question goes as soon as `run` ends, if its chat is on screen
-   * (otherwise once it is again). After Stop it comes back to the field.
+   * Any queued question not delivered mid-turn goes as soon as `run` ends, if
+   * its chat is on screen (otherwise once it is again). After Stop it comes back to the field.
    */
   function sendAfter(run: Run) {
     if (waitingFor.has(run)) return;
     waitingFor.add(run);
     void run.done.then(() => {
       waitingFor.delete(run);
-      if (!queued.has(run.chatId)) return;
+      if (!queued.get(run.chatId)?.length) return;
       if (!run.stopping) sendQueued();
       else if (State.chatId === run.chatId) unqueue();
       // Stopped while elsewhere: back in the field once the chat is on screen.
@@ -4345,15 +4419,18 @@ export function buildPrompt(
   /** Chats whose answer was stopped while they were not on screen: their queued question does not go by itself. */
   const stoppedAway = new Set<string>();
 
-  /** The queued question of the chat on screen goes, once it is done answering. */
+  /** Any unconsumed queued questions of the chat on screen go, once it is done answering. */
   function sendQueued() {
     const chatId = State.chatId;
-    const text = queued.get(chatId);
-    if (text == null || preparing || answering() || editing != null || stoppedAway.has(chatId)) return;
+    const list = queued.get(chatId);
+    if (!list?.length || preparing || answering() || editing != null || stoppedAway.has(chatId)) return;
     for (const r of waitingFor) if (r.chatId === chatId) return;
     queued.delete(chatId);
-    const quote = queuedAsk.get(chatId);
-    queuedAsk.delete(chatId);
+    for (const item of list) {
+      if (item.midTurn) void Bridge.chatQueueTake(chatId, item.id);
+    }
+    const text = list.map((x) => x.text).join("\n");
+    const quote = list.length === 1 ? list[0].quote : undefined;
     drawQueue();
     void submit(undefined, text, undefined, quote);
   }
@@ -4380,12 +4457,10 @@ export function buildPrompt(
    * waited already gives way to one queued since.
    */
   function waitAgain(chatId: string, text: string, wasQueued: boolean, quote?: AskQuote) {
-    const before = queued.get(chatId);
-    if (before != null && wasQueued) return;
-    queued.set(chatId, before ? `${before}\n${text}` : text);
-    // Joined to another, it is asked of no agent: going to one, the other would too.
-    if (before != null) queuedAsk.delete(chatId);
-    else if (quote) queuedAsk.set(chatId, quote);
+    const before = queued.get(chatId) ?? [];
+    if (before.length > 0 && wasQueued) return;
+    const item: QueuedItem = { id: `q-${nextQueueId++}`, text, quote: before.length > 0 ? undefined : quote, midTurn: false };
+    queued.set(chatId, [...before, item]);
     drawQueue();
   }
 
@@ -4756,17 +4831,47 @@ export function buildPrompt(
       // the next question.
       const ticked = auto || command ? null : checklistsToTell(run.chatId, run.history);
       const reply = await Bridge.chatSend(run.chatId, ticked?.text ? `${asked}\n\n${ticked.text}` : asked, context, screenContext, { provider: run.provider, model: run.model, effort: run.effort }, run.permissions);
+      // Drop any queued items Rust confirmed as delivered mid-turn (guards against event ordering).
+      if (reply.deliveredMidTurn?.length) {
+        const doneIds = new Set(reply.deliveredMidTurn);
+        const list = queued.get(run.chatId);
+        if (list) {
+          const left = list.filter((x) => !doneIds.has(x.id));
+          if (left.length) queued.set(run.chatId, left);
+          else queued.delete(run.chatId);
+          if (State.chatId === run.chatId) drawQueue();
+        }
+      }
       // Stopped before anything was written: the question stays, unanswered,
       // and Rust kept nothing of it (the file goes with the next one). Unless
       // it used the computer meanwhile: Rust kept the turn ("(No answer.)",
       // reply.kept), and its recap says how far it went.
       const recap = cleanRecap(reply.computer);
+      const midDelivered = (run.midTurnDelivered ?? 0) > 0;
       const recorded = !reply.stopped || reply.text !== "" || recap != null;
       if (recorded && ticked) checklistsTold(run.chatId, ticked.told);
-      if (recorded && reply.turns != null) question.turn = reply.turns - 2;
+      if (recorded && reply.turns != null) {
+        const splits = run.midTurnSplits ?? 0;
+        const base = reply.turns - 2 * (1 + splits);
+        question.turn = base;
+        if (splits > 0) {
+          const qIdx = run.history.indexOf(question);
+          if (qIdx >= 0) {
+            let nextTurn = base + 1;
+            for (let i = qIdx + 1; i < run.history.length; i++) {
+              const m = run.history[i];
+              if (m.role === "assistant") {
+                m.turn = nextTurn++;
+              } else if (m.role === "user" && nextTurn % 2 === 0) {
+                m.turn = nextTurn++;
+              }
+            }
+          }
+        }
+      }
       const content = await lumoLines(run.chatId, reply.text);
       // Nothing of it was kept: what went with it leaves the chat's files until it goes again.
-      if (!recorded) unsend(run, sent);
+      if (!recorded && !midDelivered) unsend(run, sent);
       if (recorded) {
         for (const f of sent) addChatFile(run.chatId, "attached", f.path, f.name, Date.now(), question.turn ?? run.turn);
         run.history.push({
@@ -4788,7 +4893,7 @@ export function buildPrompt(
         });
         run.commands = undefined;
         run.touched = undefined;
-      } else {
+      } else if (!midDelivered) {
         giveBack();
       }
       if (reply.session) run.session = reply.session;

@@ -584,19 +584,21 @@ test("a message sent while the answer is written waits above the field, then goe
   type("Enter");
   await flush();
   assert.equal(sent("chat_send").length, 1, "it waits");
+  assert.equal(sent("chat_queue_add").length, 1, "handed to Rust for next-step delivery");
   assert.equal(input.value, "", "it leaves the field");
   assert.ok(!$(".chat-queue").hidden, "and waits above it");
   assert.equal($(".queue-text").textContent, "and another");
-  // A second one joins it.
+  assert.equal($(".chat-queue").find(".queue-btn").length, 2, "only Edit and Cancel, no interrupt button");
+  // A second one stacks under it as its own row.
   input.value = "and a third";
   type("Enter");
   await flush();
-  assert.equal($(".queue-text").textContent, "and another\nand a third");
+  assert.deepEqual($(".chat-queue").find(".queue-text").map((el) => el.textContent), ["and another", "and a third"]);
   input.value = "still typing";
   pending[0]({ text: "Once upon a time.", turns: 2 });
   await flush();
   await flush();
-  assert.equal(sent("chat_send").length, 2, "then it goes");
+  assert.equal(sent("chat_send").length, 2, "then it goes as fallback if not delivered mid-turn");
   assert.equal(sent("chat_send")[1].query, "and another\nand a third");
   assert.equal(input.value, "still typing", "what is typed meanwhile stays");
   view.sync();
@@ -611,17 +613,65 @@ test("a queued message can be edited or cancelled", async () => {
   type("Enter");
   await flush();
   $(".chat-queue").find(".queue-btn")[0].fire("click");
+  await flush();
   assert.equal(input.value, "and another", "Edit puts it back in the field");
   assert.ok($(".chat-queue").hidden);
   type("Enter");
   await flush();
   $(".chat-queue").find(".queue-btn")[1].fire("click");
+  await flush();
   assert.ok($(".chat-queue").hidden, "Cancel drops it");
   assert.equal(input.value, "");
   pending[0]({ text: "Once upon a time.", turns: 2 });
   await flush();
   await flush();
   assert.equal(sent("chat_send").length, 1, "nothing else goes");
+});
+
+test("a queued message delivered mid-turn consolidates streamed text above it and shows Read while it worked", async () => {
+  const pending = heldAnswers();
+  await ask("analyze styles");
+  emit("chat-delta", { chat: State.chatId, text: "Checking CSS files..." });
+  const input = $(".chat-input");
+  input.value = "use 12px radius";
+  type("Enter");
+  await flush();
+  const added = sent("chat_queue_add");
+  assert.equal(added.length, 1);
+  assert.ok(!$(".chat-queue").hidden);
+
+  emit("chat-mid-turn", {
+    chat: State.chatId,
+    prefix: "Checking CSS files...",
+    items: [{ id: added[0].id, text: "use 12px radius", at: Date.now() }],
+  });
+  view.sync();
+  assert.ok($(".chat-queue").hidden, "leaves the waiting strip once delivered");
+  assert.deepEqual(
+    State.chatHistory.map((m) => [m.role, m.content, !!m.midTurn]),
+    [
+      ["user", "analyze styles", false],
+      ["assistant", "Checking CSS files...", false],
+      ["user", "use 12px radius", true],
+    ],
+  );
+  assert.ok($(".chat-seen").textContent.includes("Read while it worked"));
+
+  emit("chat-delta", { chat: State.chatId, text: "Applying 12px radius now." });
+  pending[0]({ text: "Applying 12px radius now.", turns: 4, deliveredMidTurn: [added[0].id] });
+  await flush();
+  await flush();
+  view.sync();
+  assert.equal(sent("chat_send").length, 1, "already delivered mid-turn, not sent again");
+  assert.deepEqual(
+    State.chatHistory.map((m) => [m.role, m.content, m.turn]),
+    [
+      ["user", "analyze styles", 0],
+      ["assistant", "Checking CSS files...", 1],
+      ["user", "use 12px radius", 2],
+      ["assistant", "Applying 12px radius now.", 3],
+    ],
+  );
 });
 
 test("while an answer is written, send is a Stop button, and the arrow again once something is typed", async () => {

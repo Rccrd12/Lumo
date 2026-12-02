@@ -78,6 +78,9 @@ pub struct ChatReply {
     /// by itself from there (orchestra.rs `goes_on`); a chat waits for the user.
     #[serde(skip)]
     pub capped: Option<usize>,
+    /// Ids of queued mid-turn messages delivered while this turn was running.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub delivered_mid_turn: Vec<String>,
 }
 
 /// A problem under an answer: what kind ("malformed": the model sent a tool
@@ -120,11 +123,11 @@ pub fn with_fix(error: String, fix: &str) -> String {
 
 impl ChatReply {
     pub fn answer(text: String, session: Option<String>) -> Self {
-        ChatReply { text, session, stopped: false, turns: 0, kept: None, cli: None, computer: None, warning: None, fix: None, capped: None }
+        ChatReply { text, session, stopped: false, turns: 0, kept: None, cli: None, computer: None, warning: None, fix: None, capped: None, delivered_mid_turn: Vec::new() }
     }
 
     pub fn stopped(text: String, session: Option<String>) -> Self {
-        ChatReply { text, session, stopped: true, turns: 0, kept: None, cli: None, computer: None, warning: None, fix: None, capped: None }
+        ChatReply { text, session, stopped: true, turns: 0, kept: None, cli: None, computer: None, warning: None, fix: None, capped: None, delivered_mid_turn: Vec::new() }
     }
 
     /// The CLI answered with nothing: the island shows `why`, the
@@ -378,6 +381,7 @@ impl Chat {
     pub fn reset(&self) {
         crate::island_tools::forget_plan(&self.id);
         crate::local_profile::forget(&self.id);
+        clear_mid_turn(&self.id);
         let mut c = self.inner.lock().unwrap();
         let epoch = c.epoch + 1;
         *c = Conversation { epoch, ..Default::default() };
@@ -736,6 +740,277 @@ impl Chat {
             }
         }
     }
+
+    /// Rewrites the last committed `(user, assistant)` pair in `plain` to
+    /// reflect mid-turn user messages delivered during the turn, preserving
+    /// strictly alternating `user`/`assistant` turns.
+    fn apply_mid_turn(&self, delivered: &[DeliveredMail], final_suffix: &str) {
+        if delivered.is_empty() {
+            return;
+        }
+        let mut c = self.inner.lock().unwrap();
+        let old_len = c.plain.len();
+        if old_len < 2 {
+            return;
+        }
+        let base_user = c.plain[old_len - 2]["content"].as_str().unwrap_or("").to_string();
+        let mut pending_user = base_user;
+        let mut expanded: Vec<Value> = Vec::new();
+        for batch in delivered {
+            let joined = batch.items.iter().map(|i| i.text.as_str()).collect::<Vec<_>>().join("\n");
+            if !batch.prefix.is_empty() {
+                expanded.push(json!({ "role": "user", "content": pending_user }));
+                expanded.push(json!({ "role": "assistant", "content": batch.prefix }));
+                pending_user = joined;
+            } else if pending_user.is_empty() {
+                pending_user = joined;
+            } else {
+                pending_user = format!("{pending_user}\n\n{joined}");
+            }
+        }
+        expanded.push(json!({ "role": "user", "content": pending_user }));
+        expanded.push(json!({ "role": "assistant", "content": final_suffix }));
+        c.plain.truncate(old_len - 2);
+        c.plain.extend(expanded);
+        let new_len = c.plain.len();
+        // Rebuild native from plain on the next turn so API/local providers see the exact chronological turns.
+        c.owner = None;
+        c.native.clear();
+        c.rounds.clear();
+        for session in &mut c.cli.sessions {
+            if session.seen == old_len {
+                session.seen = new_len;
+            }
+        }
+    }
+}
+
+// ── Mid-turn messages (normal chats) ──────────────────────────────────────────
+
+#[derive(Clone, Debug)]
+pub(crate) struct QueuedMail {
+    pub id: String,
+    pub text: String,
+    pub at: u64,
+}
+
+#[derive(Clone, Debug)]
+struct DeliveredMail {
+    prefix: String,
+    items: Vec<QueuedMail>,
+}
+
+#[derive(Default)]
+struct MidTurnState {
+    pending: Vec<QueuedMail>,
+    shown: String,
+    split: usize,
+    delivered: Vec<DeliveredMail>,
+}
+
+static MID_TURN: Mutex<Option<HashMap<String, MidTurnState>>> = Mutex::new(None);
+
+fn with_mid_turn<T>(f: impl FnOnce(&mut HashMap<String, MidTurnState>) -> T) -> T {
+    f(MID_TURN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new))
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+fn char_boundary_at_or_before(s: &str, mut at: usize) -> usize {
+    at = at.min(s.len());
+    while at > 0 && !s.is_char_boundary(at) {
+        at -= 1;
+    }
+    at
+}
+
+/// Queues a message typed while `chat_id` is answering, to be delivered at its
+/// next tool/step (or as the next turn if the answer finishes without another step).
+pub fn queue_mid_turn(chat_id: &str, id: &str, text: &str) -> bool {
+    let text = text.trim();
+    if chat_id.is_empty() || id.is_empty() || text.is_empty() || crate::orchestra::is_member_chat(chat_id) {
+        return false;
+    }
+    with_mid_turn(|map| {
+        let state = map.entry(chat_id.to_string()).or_default();
+        if state.pending.iter().any(|m| m.id == id) {
+            return false;
+        }
+        state.pending.push(QueuedMail { id: id.to_string(), text: text.to_string(), at: now_ms() });
+        true
+    })
+}
+
+/// Removes queued message `id` of `chat_id` (Edit / Cancel) if it has not been
+/// delivered yet. Returns `true` when removed, `false` if already consumed.
+pub fn unqueue_mid_turn(chat_id: &str, id: &str) -> bool {
+    if chat_id.is_empty() || id.is_empty() {
+        return false;
+    }
+    with_mid_turn(|map| {
+        let Some(state) = map.get_mut(chat_id) else { return false };
+        let Some(at) = state.pending.iter().position(|m| m.id == id) else { return false };
+        state.pending.remove(at);
+        true
+    })
+}
+
+/// Drops any pending mid-turn messages for `chat_id` (Stop, Reset, Close).
+pub fn clear_mid_turn(chat_id: &str) {
+    if chat_id.is_empty() {
+        return;
+    }
+    with_mid_turn(|map| {
+        if let Some(state) = map.get_mut(chat_id) {
+            state.pending.clear();
+        }
+    });
+}
+
+/// Resets per-turn streaming split tracking at the start of a normal chat turn.
+fn begin_mid_turn(chat_id: &str) {
+    if chat_id.is_empty() || crate::orchestra::is_member_chat(chat_id) {
+        return;
+    }
+    with_mid_turn(|map| {
+        let state = map.entry(chat_id.to_string()).or_default();
+        state.shown.clear();
+        state.split = 0;
+        state.delivered.clear();
+    });
+}
+
+/// Ends per-turn tracking for `chat_id`, returning what was delivered mid-turn
+/// and the committed assistant prefix already emitted before those messages.
+fn finish_mid_turn(chat_id: &str) -> (Vec<DeliveredMail>, String) {
+    if chat_id.is_empty() || crate::orchestra::is_member_chat(chat_id) {
+        return (Vec::new(), String::new());
+    }
+    with_mid_turn(|map| {
+        let Some(state) = map.get_mut(chat_id) else { return (Vec::new(), String::new()) };
+        let split = char_boundary_at_or_before(&state.shown, state.split);
+        let committed = state.shown[..split].trim().to_string();
+        let delivered = std::mem::take(&mut state.delivered);
+        state.shown.clear();
+        state.split = 0;
+        if state.pending.is_empty() {
+            map.remove(chat_id);
+        }
+        (delivered, committed)
+    })
+}
+
+/// Notes the full text streamed so far for `chat_id` and returns the suffix
+/// after the last mid-turn checkpoint so the UI streams new text below the
+/// delivered user bubble.
+fn note_shown(chat_id: &str, text: &str) -> String {
+    if chat_id.is_empty() {
+        return text.to_string();
+    }
+    with_mid_turn(|map| {
+        let Some(state) = map.get_mut(chat_id) else { return text.to_string() };
+        state.shown.clear();
+        state.shown.push_str(text);
+        if state.split == 0 {
+            return text.to_string();
+        }
+        let split = char_boundary_at_or_before(text, state.split);
+        state.split = split;
+        text[split..].trim_start().to_string()
+    })
+}
+
+/// Formats mid-turn user messages for the model (`<lumo-messages>`).
+pub(crate) fn format_mid_turn(items: &[QueuedMail]) -> String {
+    let body = items.iter().map(|m| m.text.as_str()).collect::<Vec<_>>().join("\n\n");
+    format!("<lumo-messages>\nWhile you were working, the user sent a new message. Read it now and take it into account before continuing:\n\n{body}\n</lumo-messages>")
+}
+
+/// Peeks pending mid-turn messages for `chat_id` without consuming them yet
+/// (used by CLIs such as Codex `turn/steer` that confirm delivery asynchronously).
+pub(crate) fn peek_mid_turn(chat_id: &str) -> Vec<QueuedMail> {
+    if chat_id.is_empty() || crate::orchestra::is_member_chat(chat_id) {
+        return Vec::new();
+    }
+    with_mid_turn(|map| map.get(chat_id).map(|s| s.pending.clone()).unwrap_or_default())
+}
+
+/// Marks the given `ids` as delivered mid-turn for `chat_id`, consolidates any
+/// pre-step assistant text, and notifies the island (`chat-mid-turn`).
+pub(crate) fn confirm_mid_turn(app: &AppHandle, chat_id: &str, ids: &[String]) -> Vec<QueuedMail> {
+    if chat_id.is_empty() || ids.is_empty() || crate::orchestra::is_member_chat(chat_id) {
+        return Vec::new();
+    }
+    let taken = with_mid_turn(|map| {
+        let Some(state) = map.get_mut(chat_id) else { return None };
+        let mut items = Vec::new();
+        state.pending.retain(|m| {
+            if ids.contains(&m.id) {
+                items.push(m.clone());
+                false
+            } else {
+                true
+            }
+        });
+        if items.is_empty() {
+            return None;
+        }
+        let split = char_boundary_at_or_before(&state.shown, state.split);
+        let prefix = state.shown[split..].trim().to_string();
+        state.split = state.shown.len();
+        state.delivered.push(DeliveredMail { prefix: prefix.clone(), items: items.clone() });
+        Some((prefix, items))
+    });
+    let Some((prefix, items)) = taken else { return Vec::new() };
+    let payload: Vec<Value> = items.iter().map(|m| json!({ "id": m.id, "text": m.text, "at": m.at })).collect();
+    let _ = app.emit_to(WINDOW_LABEL, "chat-mid-turn", json!({ "chat": chat_id, "prefix": prefix, "items": payload }));
+    items
+}
+
+/// Drains pending mid-turn messages for a normal chat at the end of a tool step,
+/// emits `chat-mid-turn` to move them into the log in chronological order, and
+/// returns the `<lumo-messages>` block for the model (or empty string if none).
+pub fn step_mail(app: &AppHandle, chat_id: &str) -> String {
+    if chat_id.is_empty() || crate::orchestra::is_member_chat(chat_id) {
+        return String::new();
+    }
+    let ids: Vec<String> = with_mid_turn(|map| {
+        map.get(chat_id).map(|s| s.pending.iter().map(|m| m.id.clone()).collect()).unwrap_or_default()
+    });
+    if ids.is_empty() {
+        return String::new();
+    }
+    let items = confirm_mid_turn(app, chat_id, &ids);
+    if items.is_empty() { String::new() } else { format_mid_turn(&items) }
+}
+
+/// Appends any pending mid-turn messages for a normal chat to a tool's answer.
+pub fn with_mid_turn_mail(app: &AppHandle, chat_id: &str, text: String) -> String {
+    match step_mail(app, chat_id) {
+        mail if mail.is_empty() => text,
+        mail => format!("{text}\n\n{mail}"),
+    }
+}
+
+/// Removes pre-step assistant text already committed before mid-turn messages,
+/// leaving only what the model wrote after them.
+pub(crate) fn strip_committed_prefix(full: &str, committed: &str) -> String {
+    let committed = committed.trim();
+    if committed.is_empty() {
+        return full.to_string();
+    }
+    let full_trimmed = full.trim_start();
+    if let Some(rest) = full_trimmed.strip_prefix(committed) {
+        return rest.trim_start().to_string();
+    }
+    let prefix_parts: Vec<&str> = committed.split("\n\n").map(str::trim).filter(|s| !s.is_empty()).collect();
+    let full_parts: Vec<&str> = full_trimmed.split("\n\n").map(str::trim).filter(|s| !s.is_empty()).collect();
+    if !prefix_parts.is_empty() && full_parts.len() >= prefix_parts.len() && full_parts[..prefix_parts.len()] == prefix_parts[..] {
+        return full_parts[prefix_parts.len()..].join("\n\n");
+    }
+    full.to_string()
 }
 
 /// `answer` added to the last turn when it is an answer in plain text.
@@ -780,7 +1055,12 @@ impl ChatEvents {
 
     /// The text of the answer written so far.
     pub fn delta(&self, app: &AppHandle, text: &str) {
-        let _ = app.emit_to(WINDOW_LABEL, "chat-delta", json!({ "chat": self.chat, "text": text }));
+        let shown = if crate::orchestra::is_member_chat(&self.chat) {
+            crate::orchestra::note_live(&self.chat, text)
+        } else {
+            note_shown(&self.chat, text)
+        };
+        let _ = app.emit_to(WINDOW_LABEL, "chat-delta", json!({ "chat": self.chat, "text": shown }));
     }
 
     /// What the answer is doing while no text shows (claude_code.rs Activity).
@@ -1407,7 +1687,9 @@ async fn dispatch(
         screen.as_ref().map(|s| s.files.iter().map(|f| (f.name.clone(), f.path.clone())).collect()).unwrap_or_default();
     // The island moved the files of this question into the chat's own folder
     // of the inbox as it sent it (files.rs adopt): where its CLI reads them.
+    begin_mid_turn(chat.id());
     let reply = send_to(app, chat, settings, query, context.clone(), screen, usage).await;
+    let (delivered, committed_prefix) = finish_mid_turn(chat.id());
     // What the island's tools asked for during the turn (island_tools.rs), as
     // the lines the island reads; a failed turn, or one stopped before it
     // said anything, drops them. One stopped that used the computer is kept
@@ -1420,6 +1702,13 @@ async fn dispatch(
     }
     if !asked.is_empty() && kept {
         reply.text = keep_lumo_lines(std::mem::take(&mut reply.text), &asked);
+    }
+    if !delivered.is_empty() {
+        reply.delivered_mid_turn = delivered.iter().flat_map(|d| d.items.iter().map(|i| i.id.clone())).collect();
+        if kept {
+            reply.text = strip_committed_prefix(&reply.text, &committed_prefix);
+            chat.apply_mid_turn(&delivered, &reply.text);
+        }
     }
     // Remembered once it went, for a fresh Claude Code session after an edit.
     if let Some(ChatContext::File { name, path }) = &context {
@@ -2575,5 +2864,76 @@ mod tests {
         assert_eq!(with_pick(settings.clone(), Some("claude-code"), None, Some("")).chat_effort, "");
         // None (Antigravity CLI, a chat saved before): the settings' own.
         assert_eq!(with_pick(settings, Some("codex"), Some("gpt-5"), None).chat_effort, "low");
+    }
+
+    #[test]
+    fn mid_turn_queue_supports_add_take_clear_and_prefix_stripping() {
+        let id = "test-mid-turn-q-1";
+        clear_mid_turn(id);
+        assert!(queue_mid_turn(id, "m1", "first follow-up"));
+        assert!(!queue_mid_turn(id, "m1", "duplicate id ignored"));
+        assert!(queue_mid_turn(id, "m2", "second follow-up"));
+        assert!(!queue_mid_turn(id, "m3", "   "));
+        // Orchestra chats are handled by orchestra.rs, not chat.rs mid-turn queue.
+        assert!(!queue_mid_turn("orch-p1-m-t1", "m4", "nope"));
+        assert_eq!(peek_mid_turn(id).len(), 2);
+        assert!(unqueue_mid_turn(id, "m1"));
+        assert!(!unqueue_mid_turn(id, "m1"));
+        assert_eq!(peek_mid_turn(id).len(), 1);
+        assert_eq!(peek_mid_turn(id)[0].text, "second follow-up");
+        clear_mid_turn(id);
+        assert!(peek_mid_turn(id).is_empty());
+
+        // Stripping pre-step assistant text preserves only what was written after.
+        assert_eq!(strip_committed_prefix("Checking styles...\n\nApplying 12px radius.", "Checking styles..."), "Applying 12px radius.");
+        assert_eq!(strip_committed_prefix("Applying 12px radius.", "Checking styles..."), "Applying 12px radius.");
+        assert_eq!(strip_committed_prefix("Para 1\n\nPara 2\n\nPara 3", "Para 1\n\nPara 2"), "Para 3");
+    }
+
+    #[test]
+    fn apply_mid_turn_keeps_chronological_alternating_turns() {
+        let chat = Chat::new("test-mid-turn-history");
+        let turn = chat.begin(claude_code::PROVIDER);
+        chat.set_cli_session(&turn, "s1");
+        chat.commit(
+            &turn,
+            json!({ "role": "user", "content": "Analyze CSS" }),
+            json!({ "role": "assistant", "content": "Checking styles...\n\nDone with 12px." }),
+            "Analyze CSS",
+            "Checking styles...\n\nDone with 12px.",
+        );
+        let delivered = vec![DeliveredMail {
+            prefix: "Checking styles...".into(),
+            items: vec![QueuedMail { id: "q1".into(), text: "Use 12px radius".into(), at: 1 }],
+        }];
+        chat.apply_mid_turn(&delivered, "Done with 12px.");
+        let c = chat.inner.lock().unwrap();
+        assert_eq!(c.plain.len(), 4);
+        assert_eq!(c.plain[0], json!({ "role": "user", "content": "Analyze CSS" }));
+        assert_eq!(c.plain[1], json!({ "role": "assistant", "content": "Checking styles..." }));
+        assert_eq!(c.plain[2], json!({ "role": "user", "content": "Use 12px radius" }));
+        assert_eq!(c.plain[3], json!({ "role": "assistant", "content": "Done with 12px." }));
+        assert_eq!(c.cli.of(claude_code::PROVIDER).unwrap().seen, 4);
+        drop(c);
+
+        // When no assistant text preceded the mid-turn message, plain stays strictly alternating.
+        let chat2 = Chat::new("test-mid-turn-no-prefix");
+        let turn2 = chat2.begin(ANTHROPIC);
+        chat2.commit(
+            &turn2,
+            json!({ "role": "user", "content": "Q1" }),
+            json!({ "role": "assistant", "content": "A1" }),
+            "Q1",
+            "A1",
+        );
+        let delivered2 = vec![DeliveredMail {
+            prefix: String::new(),
+            items: vec![QueuedMail { id: "q2".into(), text: "Q2".into(), at: 2 }],
+        }];
+        chat2.apply_mid_turn(&delivered2, "A1");
+        let c2 = chat2.inner.lock().unwrap();
+        assert_eq!(c2.plain.len(), 2);
+        assert_eq!(c2.plain[0], json!({ "role": "user", "content": "Q1\n\nQ2" }));
+        assert_eq!(c2.plain[1], json!({ "role": "assistant", "content": "A1" }));
     }
 }
