@@ -2,7 +2,7 @@
 // menus and notes say, the effort and permission names, and the limits it
 // keeps to.
 
-import { usesLumoTools, type PermissionMode, type ProviderDef, type SandboxLevel } from "../core/providers";
+import { isApiProvider, usesLumoTools, type PermissionMode, type ProviderDef, type SandboxLevel } from "../core/providers";
 import { N_, t } from "../i18n/i18n";
 
 /** At most this many watches wait for the user's word in one chat: the latest are kept. */
@@ -195,8 +195,15 @@ const LOCAL_TEXT: Record<PermissionMode, { name: string; note: string }> = {
   plan: { name: PERMISSION_TEXT.plan.name, note: N_("Gets none of your tools: it only answers and plans.") },
 };
 
+/**
+ * Run automatically with a provider called by its API: its commands on this PC
+ * run outside the sandbox, and the risky ones still ask (pc_tools.rs).
+ */
+const API_OFF_NOTE = N_("Asks only for risky commands. Your tools run in the sandbox without asking.");
+
 /** A mode's name and note with `provider`. */
 export function modeText(provider: ProviderDef, mode: PermissionMode): { name: string; note: string } {
+  if (mode === "off" && isApiProvider(provider.id)) return { ...LOCAL_TEXT.off, note: API_OFF_NOTE };
   if (usesLumoTools(provider.id) || mode === "off") return LOCAL_TEXT[mode];
   const text = PERMISSION_TEXT[mode];
   if (mode === "auto" && provider.id === "antigravity-cli") return { ...text, note: AGY_AUTO_NOTE };

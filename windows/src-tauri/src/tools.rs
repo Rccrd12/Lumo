@@ -1383,6 +1383,7 @@ pub fn tools_for_mode(all: Vec<(String, String, Value)>, mode: &str) -> Vec<(Str
             || crate::github_tools::NAMES.contains(&id)
             || crate::web_search::NAMES.contains(&id)
             || crate::workspace::READS.contains(&id)
+            || crate::pc_tools::READS.contains(&id)
     };
     all.into_iter().filter(|(id, _, _)| reads(id)).collect()
 }
@@ -1429,6 +1430,7 @@ pub fn chat_tools(mail: &str, web: bool, workspace: bool, browser: bool) -> Vec<
                     && !crate::web_search::NAMES.contains(&id)
                     && !crate::workspace::NAMES.contains(&id)
                     && !crate::terminal::NAMES.contains(&id)
+                    && !crate::pc_tools::NAMES.contains(&id)
                     && !crate::browser::NAMES.contains(&id)
             })
             .map(|t| {
@@ -1632,6 +1634,10 @@ async fn call_plain(app: &AppHandle, chat_id: &str, provider: &str, id: &str, in
         }
         return (text, failed);
     }
+    // The user's files and commands on this PC, an API provider's: their card as the shield says (pc_tools.rs).
+    if crate::pc_tools::NAMES.contains(&id) {
+        return crate::pc_tools::call(app, chat_id, id, &input, asking).await;
+    }
     // Commands in the chat's folder, in the Windows sandbox: their card as the shield says (terminal.rs).
     if crate::terminal::NAMES.contains(&id) {
         return crate::terminal::call(app, chat_id, provider, &input, asking).await;
@@ -1772,13 +1778,35 @@ pub fn needs_card(tool: &ToolInfo, asking: Asking, sandboxed: bool) -> bool {
     }
 }
 
+/// The tools a chat's calls run without a card ("Allow for this session" on
+/// their card): the chat, the tool and the review it had, until Lumo quits.
+static CHAT_ALLOWED: Mutex<Vec<(String, String, String)>> = Mutex::new(Vec::new());
+
+fn chat_allowed(chat: &str, id: &str, review: &str) -> bool {
+    CHAT_ALLOWED.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(c, i, r)| c == chat && i == id && r == review)
+}
+
+/// The chat is gone: the tools it was allowed go with it.
+pub fn forget_chat(chat: &str) {
+    CHAT_ALLOWED.lock().unwrap_or_else(|e| e.into_inner()).retain(|(c, _, _)| c != chat);
+}
+
 /// The user's go-ahead for one call that needs a card: the click on Claude
 /// Code's own card when there was one, else an Allow / Deny card on the island.
+/// In an island chat (pipe.rs CHAT) the card offers "Allow for this session"
+/// for a tool the supervisor didn't find dangerous: the chat's next calls of
+/// it run without one, until Lumo quits, the chat goes or the tool changes.
 async fn approve(app: &AppHandle, tool: &ToolInfo, input: &Value) -> Result<(), String> {
     let m = &tool.manifest;
     if take_allowed(&m.id, input) {
         return Ok(());
     }
+    let chat = crate::pipe::CHAT.try_with(String::clone).unwrap_or_default();
+    let review = m.review.as_ref().map(|r| r.fingerprint.clone()).unwrap_or_default();
+    if !chat.is_empty() && chat_allowed(&chat, &m.id, &review) {
+        return Ok(());
+    }
+    let keep = !chat.is_empty() && m.review.as_ref().is_some_and(|r| r.verdict != "danger");
     let summary = m.review.as_ref().map(|r| r.summary.clone()).unwrap_or_default();
     let payload = json!({
         "hook_event_name": "PermissionRequest",
@@ -1786,9 +1814,16 @@ async fn approve(app: &AppHandle, tool: &ToolInfo, input: &Value) -> Result<(), 
         "tool_name": format!("mcp__{SERVER}__{}", m.id),
         "tool_input": input,
         "lumo_user_tool": { "name": m.name, "summary": summary, "verdict": m.review.as_ref().map(|r| r.verdict.clone()) },
+        "lumo_session_allow": keep,
     });
-    match crate::pipe::ask(app, payload).await.as_deref() {
+    match crate::pipe::ask_keeping(app, payload).await.as_deref() {
         Some("allow") => Ok(()),
+        Some("always") => {
+            if keep {
+                CHAT_ALLOWED.lock().unwrap_or_else(|e| e.into_inner()).push((chat, m.id.clone(), review));
+            }
+            Ok(())
+        }
         Some(_) => Err(format!("The user said no to running {} this time.", m.name)),
         None => Err("Lumo couldn't ask the user (the island is paused or busy). Try again in a moment.".into()),
     }

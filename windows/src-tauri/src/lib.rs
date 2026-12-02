@@ -83,6 +83,7 @@ mod orchestra_reads;
 mod outlook;
 mod outlook_mapi;
 mod pc_status;
+mod pc_tools;
 mod pdf_pages;
 mod pdf_text;
 mod pipe;
