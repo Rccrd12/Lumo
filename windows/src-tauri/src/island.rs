@@ -373,8 +373,14 @@ fn float_of(p: Placement) -> f64 {
 /// window: where a floating island (or one floated near a corner) really is,
 /// once the window was kept on the display.
 pub fn shift(area: (i32, i32, u32, u32), scale: f64, p: Placement) -> (f64, f64) {
+    shift_in(area, scale, p, frame(area, scale, p, false))
+}
+
+/// The same for a window that is not where `frame` puts it: one a grip made
+/// bigger (`resize`), which keeps its place until the island next hides.
+fn shift_in(area: (i32, i32, u32, u32), scale: f64, p: Placement, window: (i32, i32, u32, u32)) -> (f64, f64) {
     let (ax, ay, aw, ah) = (area.0 as f64, area.1 as f64, area.2 as f64, area.3 as f64);
-    let (x, y, w, h) = frame(area, scale, p, false);
+    let (x, y, w, h) = window;
     let (x, y, w, h) = (x as f64, y as f64, w as f64, h as f64);
     let k = scale * clamp_zoom(p.zoom);
     let off = finite(p.offset) * scale;
@@ -819,6 +825,11 @@ struct SizePayload {
     height: f64,
     /// The view's slot the size is kept under (`size_slot`), or none for the shared size.
     slot: Option<String>,
+    /// How far the window's top left corner moved since the drag began, in
+    /// page pixels: only against the end of the display (`grown_frame`). The
+    /// page keeps the island where it was on the screen meanwhile.
+    moved_x: f64,
+    moved_y: f64,
 }
 
 /// The size a grip dragged by `d` page pixels gives. `fx` and `fy` say how
@@ -843,12 +854,16 @@ fn resized(p: Placement, min: f64, f: (f64, f64), height: f64, d: (f64, f64), ro
 
 /// Resizes the island with the mouse while the left button is held on one of
 /// its grips (see `resized`). The page hears each new size (`island-resize`)
-/// and springs to it; the window only grows meanwhile, so the island is never
-/// cut, and fits it again once the button is let go. Returns the size it ended
-/// at. Needs the cursor poll (Windows): elsewhere it returns at once. `min` is
-/// the narrowest width (`min_width_of`). `start` holds the size of the view
-/// being resized, `window_now` the room the window keeps already (every
-/// view's largest size, `Placement::of`), `slot` that view's slot.
+/// and springs to it, keeping the island where it was on the screen. The
+/// window only grows meanwhile, so the island is never cut, toward the right
+/// and the bottom (`grown_frame`), and keeps that room once the button is let
+/// go: it is fitted again when the island next hides (set_collapsed), where
+/// nobody sees it move. The page then hears where the island is drawn in it
+/// (`island-resize-end`). Returns the size it ended at. Needs the cursor poll
+/// (Windows): elsewhere it returns at once. `min` is the narrowest width
+/// (`min_width_of`). `start` holds the size of the view being resized,
+/// `window_now` the room the window keeps already (every view's largest size,
+/// `Placement::of`), `slot` that view's slot.
 #[allow(clippy::too_many_arguments)]
 pub fn resize(
     app: &AppHandle,
@@ -869,6 +884,12 @@ pub fn resize(
     let f = (finite(f.0).clamp(-2.0, 2.0), finite(f.1).clamp(-2.0, 2.0));
     let room = (area.2 as f64 / k, area.3 as f64 / k);
     let height = if height.is_finite() && height > 0.0 { height } else { MIN_HEIGHT };
+    // Where the window is now, which is not always where `frame` puts it: a
+    // drag before this one may have made it bigger.
+    let origin = win.outer_position().ok()?;
+    let size = win.outer_size().ok()?;
+    let mut now = (origin.x, origin.y, size.width, size.height);
+    let start_at = (origin.x, origin.y);
     let mut p = start;
     // The largest size reached: the window keeps room for it until the end.
     let mut room_for = window_now;
@@ -887,19 +908,39 @@ pub fn resize(
         };
         if grown != room_for {
             room_for = grown;
-            let (x, y, w, h) = frame(area, scale, room_for, false);
-            // A floating window reaching a side grows on one side only: where the island is drawn moves.
-            let _ = app.emit_to(WINDOW_LABEL, "island-shift", shift_payload(area, scale, room_for));
-            let _ = win.set_size(PhysicalSize::new(w, h));
-            let _ = win.set_position(PhysicalPosition::new(x, y));
+            let (_, _, w, h) = frame(area, scale, room_for, false);
+            let next = grown_frame(area, now, (w, h));
+            if next != now {
+                now = next;
+                platform::set_frame(&win, now);
+            }
         }
         let _ = app.emit_to(
             WINDOW_LABEL,
             "island-resize",
-            SizePayload { width: clamp_width_to(p.width, min), height: p.height, slot: slot.map(str::to_string) },
+            SizePayload {
+                width: clamp_width_to(p.width, min),
+                height: p.height,
+                slot: slot.map(str::to_string),
+                moved_x: (now.0 - start_at.0) as f64 / k,
+                moved_y: (now.1 - start_at.1) as f64 / k,
+            },
         );
     }
+    // Where the island is drawn in the window as it now is: where the page
+    // kept it, so nothing moves when it goes back to placing it itself.
+    let (x, y) = shift_in(area, scale, p, now);
+    let _ = app.emit_to(WINDOW_LABEL, "island-resize-end", ShiftPayload { x, y, edge: hide_edge(area, scale, p) });
     Some(p)
+}
+
+/// Whether the window, as it is, holds the panel `placement` needs: a size
+/// put back with a double click on a grip often fits in the room a drag left
+/// it, and the window then stays where it is under the island.
+pub fn window_holds(app: &AppHandle, pref: &str, placement: Placement) -> bool {
+    let (Some(win), Some(m)) = (window(app), target_monitor(app, pref)) else { return false };
+    let (_, _, w, h) = frame(area_of(&m), m.scale_factor(), placement, false);
+    win.outer_size().is_ok_and(|size| size.width >= w && size.height >= h)
 }
 
 /// The page hears where a dropped island is going before the window moves.
@@ -935,6 +976,23 @@ pub struct ShiftPayload {
 fn shift_payload(area: (i32, i32, u32, u32), scale: f64, p: Placement) -> ShiftPayload {
     let (x, y) = shift(area, scale, p);
     ShiftPayload { x, y, edge: hide_edge(area, scale, p) }
+}
+
+/// Where a grip drag makes the window grow to `need` (physical width and
+/// height), from the frame it has `now` (x, y, width, height): to the right
+/// and down, so its top left corner, and the page drawn from it, stay where
+/// they are on the screen. Windows shows the page as it was drawn for a frame
+/// or two after the window moves: moving it made the island jump back at each
+/// step, and at the release, when it went back to its size. Against the right
+/// or bottom end of the display it moves only as much as it must. Never
+/// smaller than it is.
+fn grown_frame(area: (i32, i32, u32, u32), now: (i32, i32, u32, u32), need: (u32, u32)) -> (i32, i32, u32, u32) {
+    let (ax, ay, aw, ah) = area;
+    let w = now.2.max(need.0).min(aw);
+    let h = now.3.max(need.1).min(ah);
+    let x = now.0.min(ax + aw as i32 - w as i32).max(ax);
+    let y = now.1.min(ay + ah as i32 - h as i32).max(ay);
+    (x, y, w, h)
 }
 
 /// One axis of a damped spring, for the window's bounce into place.
@@ -1355,6 +1413,37 @@ mod placement_tests {
         assert_eq!(docked_offset(FHD, 1.0, Dock::Top, 820.0), 820.0);
         assert_eq!(docked_offset(FHD, 1.0, Dock::Top, 5000.0), 960.0);
         assert_eq!(docked_offset(FHD, 2.0, Dock::Left, -5000.0), -270.0);
+    }
+
+    #[test]
+    fn a_grip_grows_the_window_without_moving_its_corner() {
+        // 720 wide at the top centre: 1100 wide, it grows to the right only…
+        let now = frame(FHD, 1.0, HOME, false);
+        assert_eq!(now, (600, 0, 720, 480));
+        assert_eq!(grown_frame(FHD, now, (1100, 480)), (600, 0, 1100, 480));
+        // …and down, never smaller than it is.
+        assert_eq!(grown_frame(FHD, now, (640, 600)), (600, 0, 720, 600));
+        // Against the right end of the display it moves only as much as it must…
+        assert_eq!(grown_frame(FHD, now, (1500, 480)), (420, 0, 1500, 480));
+        // …and at the bottom (an island on the bottom edge) it grows up.
+        assert_eq!(grown_frame(FHD, (600, 600, 720, 480), (720, 600)), (600, 480, 720, 600));
+        // Never bigger than the display.
+        assert_eq!(grown_frame(FHD, now, (4000, 4000)), (0, 0, 1920, 1080));
+    }
+
+    #[test]
+    fn the_island_stays_where_it_was_in_a_window_grown_to_the_right() {
+        // Centred on the display: in a window grown 380 px to the right, it is
+        // drawn 190 px left of the window's middle, where it was.
+        assert_eq!(shift_in(FHD, 1.0, HOME, (600, 0, 1100, 480)), (-190.0, 0.0));
+        // The window where `frame` puts it: as shift says.
+        let far = Placement { offset: 820.0, ..HOME };
+        assert_eq!(shift_in(FHD, 1.0, far, frame(FHD, 1.0, far, false)), shift(FHD, 1.0, far));
+        // At a scale of 1.5 and a zoom of 1.15, in page pixels.
+        let zoomed = Placement { zoom: 1.15, ..HOME };
+        let (x, y, w, h) = frame(FHD, 1.5, zoomed, false);
+        let (dx, dy) = shift_in(FHD, 1.5, zoomed, (x, y, w + 345, h));
+        assert_eq!((dx, dy), (-100.0, 0.0));
     }
 
     #[test]

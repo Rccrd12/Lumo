@@ -420,6 +420,34 @@ export function gripFactors(grip: Grip, dock: Dock, corner: Corner = null): { fx
   return { fx, fy };
 }
 
+/** A grip being dragged (island.ts): the factors it moves the size by, the edge the island hangs from, and where it was drawn when the drag began. */
+export interface ResizePin {
+  fx: number;
+  fy: number;
+  dock: Dock;
+  from: { x: number; y: number; w: number; h: number };
+  /** How far the window's top left corner moved since then, in page pixels (island.rs grown_frame). */
+  moved: { x: number; y: number };
+}
+
+/**
+ * Where the island is drawn while a grip is dragged: where it was on the
+ * screen, growing or shrinking as the grip's factors say (gripFactors: 2
+ * keeps its middle, 1 its left or top side, −1 its right or bottom one); a
+ * size the grip leaves alone keeps the side it hangs from. The window grows
+ * meanwhile (island.rs resize) from its top left corner, which moves only
+ * against the end of the display (`moved`, taken back): the island never
+ * follows the middle of a window that changes size under it.
+ */
+export function pinnedRect(pin: ResizePin, w: number, h: number): { x: number; y: number; w: number; h: number } {
+  const { fx, fy, dock, from, moved } = pin;
+  const keepX = fx !== 0 ? fx : dock === "left" ? 1 : dock === "right" ? -1 : 2;
+  const keepY = fy !== 0 ? fy : dock === "top" ? 1 : dock === "bottom" ? -1 : 2;
+  const along = (keep: number, start: number, size: number, now: number) =>
+    keep === 1 ? start : keep === -1 ? start + size - now : start + (size - now) / 2;
+  return { x: along(keepX, from.x, from.w, w) - moved.x, y: along(keepY, from.y, from.h, h) - moved.y, w, h };
+}
+
 export function islandSize(
   mode: IslandMode,
   view: IslandViewName,
