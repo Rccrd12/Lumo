@@ -1842,6 +1842,7 @@ pub fn run() {
             listen::listen_history,
             listen::listen_history_clear,
             live::live_token,
+            live::live_models,
             live::live_read,
             live::live_find,
             live::live_document,

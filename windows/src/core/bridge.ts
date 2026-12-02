@@ -693,6 +693,8 @@ export const Bridge = {
   // ── Gemini Live (src-tauri/src/live.rs, src/live) ─────────────────────────
   /** A short-lived token that opens one connection: the Google AI key stays in Rust. */
   liveToken: () => callOrThrow<LiveToken>("live_token"),
+  /** Settings → Voice: the Live models newer than Gemini 3.8 that Google lists for the key. */
+  liveModels: () => callOrThrow<{ id: string; name: string }[]>("live_models"),
   /** A file's text, an image, a folder's listing, or what kind of document it is. */
   liveRead: (path: string) => callOrThrow<LiveReading>("live_read", { path }),
   /** Files and folders whose names match, in the user's folders or `within`. */

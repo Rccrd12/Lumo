@@ -1640,7 +1640,11 @@ Extended Thinking**, which reasons in the background while it talks (pick it
 and its thinking level in **Settings… → Voice**, with one of Google's 30
 voices). It uses the Google AI key of Settings, from
 [aistudio.google.com](https://aistudio.google.com): Google bills each call
-by the minute.
+by the minute. When Settings… → Voice is first seen, Lumo asks Google which
+Live models the key can use: one newer than Gemini 3.8 (such as Gemini 4
+Live, once Google opens it) joins the Model menu by Google's own name and
+id, and is used only once you pick it. If Google refuses it, the call goes
+on with Gemini 3.8 Live and says so.
 
 Talk as you would to someone at your desk; you can speak over Gemini, and
 it stops. What both of you say is written in the island as you go, there is
