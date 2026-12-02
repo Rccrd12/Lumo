@@ -45,7 +45,7 @@ export const CARD_TEXT = {
   update: N_("Update…"),
   planUsage: N_("Plan usage"),
   askAnthropic: N_("Ask Anthropic"),
-  askAnthropicHint: N_("Lumo asks Anthropic for your plan's usage every 3 minutes while the island is open, as /usage does, so it shows outside the terminal too. Claude Code's sign-in is only read, never kept."),
+  askAnthropicHint: N_("Updates your plan's usage every 3 minutes while the island is open, even outside the terminal."),
   details: N_("Technical details"),
   program: N_("Program"),
   relay: N_("Relay"),

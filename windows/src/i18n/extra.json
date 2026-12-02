@@ -1237,17 +1237,17 @@
    "id": "Ditolak oleh mode otomatis: {action}",
    "it": "Negato dalla modalità automatica: {action}"
   },
-  "Shows your Antigravity CLI quotas (5-hour and weekly) in the island's header, asked from agy as its /usage does; nothing is installed. agy must be signed in with your Google account.": {
-   "zh-Hans": "在岛的顶栏中显示你的 Antigravity CLI 配额（5 小时和每周），像 /usage 一样向 agy 询问；无需安装任何东西。agy 必须已用你的 Google 账号登录。",
-   "hi": "आपके Antigravity CLI कोटा (5 घंटे और साप्ताहिक) द्वीप के हेडर में दिखाता है, जो /usage की तरह agy से पूछे जाते हैं; कुछ भी इंस्टॉल नहीं होता। agy में आपके Google खाते से साइन इन होना ज़रूरी है।",
-   "es": "Muestra tus cuotas de Antigravity CLI (5 horas y semanal) en la cabecera de la isla, consultadas a agy como hace su /usage; no se instala nada. agy debe tener la sesión iniciada con tu cuenta de Google.",
-   "ar": "يعرض حصص Antigravity CLI الخاصة بك (5 ساعات وأسبوعية) في رأس الجزيرة، ويسأل عنها agy كما يفعل أمر /usage؛ لا يُثبَّت أي شيء. يجب أن يكون agy مسجَّل الدخول بحساب Google الخاص بك.",
-   "fr": "Affiche vos quotas Antigravity CLI (5 heures et semaine) dans l'en-tête de l'île, demandés à agy comme le fait son /usage ; rien n'est installé. agy doit être connecté avec votre compte Google.",
-   "bn": "আপনার Antigravity CLI কোটা (৫ ঘণ্টা ও সাপ্তাহিক) দ্বীপের হেডারে দেখায়, /usage-এর মতো agy-কে জিজ্ঞাসা করে; কিছুই ইনস্টল হয় না। agy-তে আপনার Google অ্যাকাউন্ট দিয়ে সাইন ইন থাকতে হবে।",
-   "pt-BR": "Mostra suas cotas do Antigravity CLI (5 horas e semanal) no cabeçalho da ilha, consultadas ao agy como o /usage dele faz; nada é instalado. O agy precisa estar conectado com sua conta Google.",
-   "ru": "Показывает квоты Antigravity CLI (5 часов и неделя) в заголовке острова, запрашивая их у agy, как это делает его /usage; ничего не устанавливается. В agy нужно войти с вашим аккаунтом Google.",
-   "id": "Menampilkan kuota Antigravity CLI Anda (5 jam dan mingguan) di header pulau, ditanyakan ke agy seperti /usage-nya; tidak ada yang dipasang. agy harus sudah masuk dengan akun Google Anda.",
-   "it": "Mostra le quote di Antigravity CLI (5 ore e settimanale) nell'intestazione dell'isola, chieste ad agy come fa il suo /usage; non viene installato nulla. agy deve aver fatto l'accesso con il tuo account Google."
+  "Shows your Antigravity CLI quotas in the island's header. agy must be signed in with your Google account.": {
+   "zh-Hans": "在岛的标题栏显示 Antigravity CLI 的配额。agy 需要用你的 Google 账号登录。",
+   "hi": "आइलैंड के हेडर में आपके Antigravity CLI कोटा दिखाता है। agy में आपके Google खाते से साइन इन होना ज़रूरी है।",
+   "es": "Muestra las cuotas de Antigravity CLI en la cabecera de la isla. agy debe tener la sesión iniciada con tu cuenta de Google.",
+   "ar": "يعرض حصص Antigravity CLI في رأس الجزيرة. يجب تسجيل الدخول إلى agy بحساب Google الخاص بك.",
+   "fr": "Affiche les quotas d'Antigravity CLI dans l'en-tête de l'île. agy doit être connecté avec votre compte Google.",
+   "bn": "আইল্যান্ডের হেডারে আপনার Antigravity CLI কোটা দেখায়। agy-তে আপনার Google অ্যাকাউন্ট দিয়ে সাইন ইন থাকতে হবে।",
+   "pt-BR": "Mostra as cotas do Antigravity CLI no cabeçalho da ilha. O agy precisa estar conectado com sua conta Google.",
+   "ru": "Показывает квоты Antigravity CLI в заголовке острова. В agy нужно войти через аккаунт Google.",
+   "id": "Menampilkan kuota Antigravity CLI di header pulau. agy harus masuk dengan akun Google Anda.",
+   "it": "Mostra le quote di Antigravity CLI nell'intestazione dell'isola. agy deve avere l'accesso con il tuo account Google."
   },
   "Codex runs new hooks only once you trust them: start Codex and review them once with /hooks.": {
    "zh-Hans": "Codex 只会运行你信任的新 hooks：启动 Codex，并用 /hooks 检查一次。",
@@ -9013,17 +9013,17 @@
    "id": "Seret bilah atas untuk memindahkan pulau, atau tepinya untuk mengubah ukuran. Klik dua kali untuk kembali ke ukuran biasa.",
    "it": "Trascina la barra in alto per spostare l'isola, o un bordo per ridimensionarla. Doppio clic per tornare alla dimensione normale."
   },
-  "Lumo asks Anthropic for your plan's usage every 3 minutes while the island is open, as /usage does, so it shows outside the terminal too. Claude Code's sign-in is only read, never kept.": {
-   "zh-Hans": "岛打开时，Lumo 每 3 分钟向 Anthropic 查询一次你的套餐用量，与 /usage 相同，因此在终端之外也能看到。Claude Code 的登录信息只会被读取，绝不保存。",
-   "hi": "आइलैंड खुला रहने पर Lumo हर 3 मिनट में Anthropic से आपके प्लान का उपयोग पूछता है, जैसे /usage करता है, ताकि वह टर्मिनल के बाहर भी दिखे। Claude Code का साइन-इन सिर्फ़ पढ़ा जाता है, कभी रखा नहीं जाता।",
-   "es": "Lumo pide a Anthropic el uso de tu plan cada 3 minutos mientras la isla está abierta, como hace /usage, para que se vea también fuera de la terminal. El inicio de sesión de Claude Code solo se lee, nunca se guarda.",
-   "ar": "يسأل Lumo شركة Anthropic عن استخدام خطتك كل 3 دقائق ما دامت الجزيرة مفتوحة، كما يفعل /usage، ليظهر خارج الطرفية أيضًا. يُقرأ تسجيل دخول Claude Code فقط ولا يُحفظ أبدًا.",
-   "fr": "Lumo demande à Anthropic l'utilisation de votre forfait toutes les 3 minutes tant que l'île est ouverte, comme /usage, pour l'afficher aussi hors du terminal. La connexion de Claude Code est seulement lue, jamais conservée.",
-   "bn": "আইল্যান্ড খোলা থাকলে Lumo প্রতি ৩ মিনিটে Anthropic-এর কাছে আপনার প্ল্যানের ব্যবহার জানতে চায়, /usage যেমন করে, যাতে টার্মিনালের বাইরেও দেখা যায়। Claude Code-এর সাইন-ইন শুধু পড়া হয়, কখনও রাখা হয় না।",
-   "pt-BR": "O Lumo pede à Anthropic o uso do seu plano a cada 3 minutos enquanto a ilha está aberta, como o /usage faz, para que apareça também fora do terminal. O login do Claude Code é só lido, nunca guardado.",
-   "ru": "Пока остров открыт, Lumo каждые 3 минуты запрашивает у Anthropic расход вашего плана, как это делает /usage, чтобы он был виден и вне терминала. Вход Claude Code только читается и никогда не сохраняется.",
-   "id": "Lumo menanyakan pemakaian paket Anda ke Anthropic setiap 3 menit selama pulau terbuka, seperti /usage, agar terlihat juga di luar terminal. Info masuk Claude Code hanya dibaca, tidak pernah disimpan.",
-   "it": "Lumo chiede ad Anthropic l'utilizzo del tuo piano ogni 3 minuti mentre l'isola è aperta, come fa /usage, così lo vedi anche fuori dal terminale. L'accesso di Claude Code viene solo letto, mai conservato."
+  "Updates your plan's usage every 3 minutes while the island is open, even outside the terminal.": {
+   "zh-Hans": "岛打开时每 3 分钟更新一次套餐用量，即使不在终端中也能看到。",
+   "hi": "आइलैंड खुला रहने पर हर 3 मिनट में आपके प्लान का उपयोग अपडेट करता है, टर्मिनल के बाहर भी।",
+   "es": "Actualiza el uso de tu plan cada 3 minutos mientras la isla está abierta, también fuera de la terminal.",
+   "ar": "يحدّث استخدام خطتك كل 3 دقائق أثناء فتح الجزيرة، حتى خارج الطرفية.",
+   "fr": "Met à jour l'utilisation de votre forfait toutes les 3 minutes tant que l'île est ouverte, même hors du terminal.",
+   "bn": "আইল্যান্ড খোলা থাকলে প্রতি ৩ মিনিটে আপনার প্ল্যানের ব্যবহার আপডেট করে, টার্মিনালের বাইরেও।",
+   "pt-BR": "Atualiza o uso do seu plano a cada 3 minutos enquanto a ilha está aberta, mesmo fora do terminal.",
+   "ru": "Обновляет использование плана каждые 3 минуты, пока остров открыт, даже вне терминала.",
+   "id": "Memperbarui penggunaan paket Anda setiap 3 menit selama pulau terbuka, bahkan di luar terminal.",
+   "it": "Aggiorna l'utilizzo del piano ogni 3 minuti mentre l'isola è aperta, anche fuori dal terminale."
   },
   "Add a key to chat with Google AI, OpenAI or OpenRouter, then pick the model above the chat box.": {
    "zh-Hans": "添加密钥即可与 Google AI、OpenAI 或 OpenRouter 聊天，然后在聊天框上方选择模型。",

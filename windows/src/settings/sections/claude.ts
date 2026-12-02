@@ -177,7 +177,7 @@ export function backgroundSection(): HTMLElement {
 export const PLAN_SETTINGS_TEXT = {
   get claude() { return t("Shows how much of your Claude plan you've used, in the island's header. Paid plans only."); },
   get codex() { return t("Shows how much of your Codex plan you've used, in the island's header. Codex must be signed in with ChatGPT."); },
-  get antigravity() { return t("Shows your Antigravity CLI quotas (5-hour and weekly) in the island's header, asked from agy as its /usage does; nothing is installed. agy must be signed in with your Google account."); },
+  get antigravity() { return t("Shows your Antigravity CLI quotas in the island's header. agy must be signed in with your Google account."); },
   get antigravityStatusLine() { return t("Shows your Antigravity CLI quotas in the island's header. They update when you open agy in a terminal."); },
   get agyBackground() { return t("Refresh by opening agy in the background"); },
   get agyBackgroundHint() { return t("Lumo opens agy in a hidden window now and then to update the quotas, at most every 10 minutes."); },
