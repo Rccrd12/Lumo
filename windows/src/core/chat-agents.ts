@@ -16,7 +16,7 @@ import type { AgentWebTab, AgentWebTabs, ChatActivity, ChatAgent, ChatAgentEvent
 import type { AskQuote, SavedAgent, SavedTalk, SavedTurn } from "./chats";
 import type { AgentsPeek } from "./compact";
 import { isApiProvider, isCliProvider, usesLumoTools } from "./providers";
-import { N_, tn } from "../i18n/i18n";
+import { N_, t, tn } from "../i18n/i18n";
 
 // ── Thresholds ────────────────────────────────────────────────────────────────
 
@@ -774,6 +774,8 @@ export const AGENT_TEXT = {
   islandStalled: N_("{count} agents with no signal for {time}"),
   /** Some need a look (concepts/segnale-agenti): said in amber. */
   islandToCheck: N_("{count} agents to check"),
+  /** Only tasks on a timer are left (Antigravity CLI's `schedule`): none works, each waits for its next time. */
+  islandNextRun: N_("Waiting for the next scheduled run"),
 };
 
 /** A length of time, as every timer says it (core/duration.ts): "45 s", "14 min 07 s", "1 h 20 min 05 s". */
@@ -789,5 +791,7 @@ export function islandAgentsLine(entries: AgentEntry[], now = Date.now(), permis
   const n = countAgents(entries, now, permission);
   if (n.open === 0) return null;
   if (n.stalled) return { text: tn("{count} agent to check", AGENT_TEXT.islandToCheck, n.stalled), stalled: true };
+  const open = entries.filter((e) => !isFinal(e.row.state));
+  if (open.every((e) => e.row.state === "waiting" && e.row.waitingFor === "schedule")) return { text: t(AGENT_TEXT.islandNextRun), stalled: false };
   return { text: tn("{count} agent working", AGENT_TEXT.islandWorking, n.open), stalled: false };
 }
