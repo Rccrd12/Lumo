@@ -944,7 +944,7 @@ pub(crate) fn confirm_mid_turn(app: &AppHandle, chat_id: &str, ids: &[String]) -
         return Vec::new();
     }
     let taken = with_mid_turn(|map| {
-        let Some(state) = map.get_mut(chat_id) else { return None };
+        let state = map.get_mut(chat_id)?;
         let mut items = Vec::new();
         state.pending.retain(|m| {
             if ids.contains(&m.id) {
