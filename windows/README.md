@@ -476,8 +476,10 @@ island shows it in Outlook.
 IMAP: Gmail, Outlook, iCloud, Yahoo or any IMAP server, with an **app
 password**. The connection stays open and the server says when an email
 arrives (IMAP IDLE); Lumo also looks every 20 seconds in case the server is
-slow to say, fetching only new emails. A server without IDLE is asked every
-30 seconds. Its card lists the newest unread emails, and a new one
+slow to say, fetching only new emails. An email you read elsewhere (in Gmail,
+on the phone) stops counting as unread at the next look: Gmail doesn't say so
+in IDLE, so each look opens the inbox again to see every email as it is now.
+A server without IDLE is asked every 30 seconds. Its card lists the newest unread emails, and a new one
 shows on the closed island (see [The closed island](#the-closed-island)).
 The pill only reads: the inbox is opened read only, emails stay unread, and
 nothing is ever deleted for good. An email is sent, or one changed, only as

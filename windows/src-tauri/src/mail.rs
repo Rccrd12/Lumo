@@ -450,8 +450,9 @@ fn shows_error(failures: u32, has_read: bool) -> bool {
     failures >= if has_read { FAILURES_SHOWN } else { 2 }
 }
 /// How long one IDLE lasts before Lumo looks again anyway. The server should
-/// say at once when an email arrives, but some (Gmail) can be slow to: looking
-/// every 20 seconds costs one tiny SEARCH, as only new emails are fetched.
+/// say at once when an email arrives, but some (Gmail) can be slow to, and
+/// Gmail never says when one was read elsewhere: looking every 20 seconds
+/// costs one tiny EXAMINE and SEARCH, as only new emails are fetched.
 /// Settings → General → Energy makes it 5 seconds with nothing spared, a
 /// minute while saving energy.
 pub(crate) fn idle_for() -> Duration {
@@ -506,6 +507,10 @@ async fn watch(app: &AppHandle, acct: &Account, health: &mut Health) -> Result<(
             let _ = tokio::time::timeout(Duration::from_secs(5), imap.run("LOGOUT")).await;
             return Ok(());
         }
+        // An email read elsewhere (in Gmail, on the phone) is never told in
+        // IDLE by Gmail, and the inbox it keeps open goes on seeing it unread:
+        // opened again, it reads every email's flags as they are now.
+        timed(host, imap.run("EXAMINE INBOX")).await?;
     }
 }
 
