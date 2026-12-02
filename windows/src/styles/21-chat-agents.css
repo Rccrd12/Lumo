@@ -1,3 +1,14 @@
+/* The dots of an answer on the middle of their words, whatever else is on
+   the row: the site and Watch of .typing-browser (24 px) made it taller and
+   left the dots at its top, the words 5 px under them. As tall as a line of
+   the words (.typing-label's font), the dots sit where they sit next to the
+   words alone. */
+.chat-row > .typing {
+  align-self: center;
+  height: 1lh;
+  font: 400 11.5px var(--font);
+}
+
 /* The conversation's own browser tab next to the typing dots (chat.ts drawMainBrowser). */
 .typing-browser {
   display: inline-flex;
