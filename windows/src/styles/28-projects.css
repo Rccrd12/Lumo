@@ -380,6 +380,11 @@
   color: #80868e;
 }
 
+/* Thread's note on Antigravity CLI's executor: only while it leads the project. */
+.pj-lbl small[hidden] {
+  display: none;
+}
+
 .pj-field {
   flex: 0 0 auto;
   display: flex;
