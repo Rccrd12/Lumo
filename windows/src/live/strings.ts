@@ -47,7 +47,7 @@ export const LIVE_STRINGS = {
 /** Settings → Voice. */
 export const VOICE_SETTINGS = {
   page: N_("Voice"),
-  hint: N_("Talk with Gemini from the island, with the microphone next to the chat box or {keys}. It answers out loud, looks at your screen when that helps and hands the rest to the helper below. It uses your Google AI key, billed by the minute; a call ends after 5 minutes of silence."),
+  hint: N_("Talk with Gemini from the island, with the microphone next to the chat box or {keys}. It uses your Google AI key, billed by the minute."),
   key: N_("Google AI key"),
   model: N_("Model"),
   newerListed: N_("Google added {model} for your key: pick it here to talk with it."),
@@ -57,9 +57,9 @@ export const VOICE_SETTINGS = {
   voice: N_("Voice"),
   automatic: N_("Automatic"),
   screen: N_("Gemini can look at the screen"),
-  screenHint: N_("It takes a screenshot only when it decides it needs one, and only during a call. Nothing is kept: the picture goes to Google and is deleted from this computer."),
+  screenHint: N_("During a call, Gemini can look at your screen when it helps."),
   helper: N_("Helper"),
-  helperHint: N_("The agent Gemini hands what it can't do itself. It follows the chat's permissions: anything else is a card in the island for you to allow or deny."),
+  helperHint: N_("The agent Gemini asks for help with what it can't do itself."),
   helperModel: N_("Helper's model"),
   helperEffort: N_("Helper's effort"),
 };

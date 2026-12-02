@@ -192,7 +192,7 @@ export function recapRows(): HTMLElement[] {
     keep: t("Keep a history of my coding sessions"),
     clear: t("Clear history"),
     cleared: t("History cleared."),
-    about: t("Counts and project names only — never commands, files or prompts. Kept on this computer for 12 weeks."),
+    about: t("The history is kept for 12 weeks."),
   };
   const feedback = h("span", { class: "hint" });
   const sw = toggle(true, (v) => { void Bridge.recapSetEnabled(v); });

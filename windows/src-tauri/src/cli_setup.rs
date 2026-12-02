@@ -1,4 +1,4 @@
-// Claude Code and the Antigravity CLI as Settings → Agents shows them: whether
+// Claude Code, the Antigravity CLI and Codex as Settings → Agents shows them: whether
 // each is installed, which version, and a button that opens its own sign-in.
 // Lumo never reads or keeps their sign-in: the CLI asks for it in a window of
 // its own, as it would in a terminal.
@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 
-use crate::{antigravity_cli, claude_code, platform};
+use crate::{antigravity_cli, claude_code, codex_chat, platform};
 
 /// How long `--version` may take before the version shows as unknown.
 const VERSION_TIMEOUT: Duration = Duration::from_secs(8);
@@ -31,6 +31,7 @@ fn candidates(provider: &str) -> Option<Vec<PathBuf>> {
     match provider {
         claude_code::PROVIDER => Some(platform::claude_candidates()),
         antigravity_cli::PROVIDER => Some(platform::agy_candidates()),
+        codex_chat::PROVIDER => Some(platform::codex_candidates()),
         _ => None,
     }
 }

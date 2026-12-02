@@ -8,7 +8,7 @@ import { colorDot } from "../colors";
 import { errorText, sectionHead, setting, statusDot } from "../parts";
 import { N_, t } from "../../i18n/i18n";
 import { CHAT_STRINGS } from "./chat";
-import { KEY_STORE, declaredViews, pickColor, save, settings, toggle, whileShown } from "../store";
+import { declaredViews, pickColor, save, settings, toggle, whileShown } from "../store";
 
 // ── Active pills section ──────────────────────────────────────────────────────
 
@@ -145,7 +145,7 @@ export function integrationsSection(
 
   function updateNote() {
     const used = settings.activeIntegrations.length;
-    note.textContent = t("Pick up to {max} pills to show next to Lumo — {used}/{max} in use. Keys are stored in the {store}, never on disk.", { max: MAX_ACTIVE, used, store: KEY_STORE });
+    note.textContent = t("Pick up to {max} pills to show next to Lumo — {used}/{max} in use.", { max: MAX_ACTIVE, used });
   }
   declaredViews.push(updateNote);
 
