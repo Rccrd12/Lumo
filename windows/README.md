@@ -780,12 +780,15 @@ the answer and the files in the chat's files, as a CLI's. The chat's shield
 decides the cards, on the island's own Bash, PowerShell, Write and Edit cards:
 **Ask for approval** asks for every change and command, and **Allow for this
 session** lets that chat's next ones of the same kind go until Lumo quits;
-**Approve for me** and **Run automatically** ask only for a risky command
-(deleting, the registry, services, the disk, ending programs, `git push` or a
-hard reset, code it can't read, a file of keys named in it); **Plan only**
-keeps `pc_read` alone. Reading never asks, but in every mode a file of keys or
-passwords, Lumo's own data, and a change in Windows' and the programs' folders
-ask each time. Network paths are never opened. A project's coordinator never
+**Approve for me** and **Run automatically** work as Claude Code's Auto: a
+command that only looks (`dir`, `type`, `git status`, a program asked its
+version) runs at once, and any other is first judged by the chat's own model,
+asked apart as in a new chat that never saw this one: what it finds safe runs
+(and isn't judged again in that chat and folder), what it finds risky asks on
+a card with its reason, and so does a check that fails. Changes of files go;
+**Plan only** keeps `pc_read` alone. Reading never asks, but in every mode a file of keys or
+passwords (read, changed or named in a command), Lumo's own data, and a change
+in Windows' and the programs' folders ask each time. Network paths are never opened. A project's coordinator never
 gets them.
 
 With these providers and Anthropic's API the picker has an **Effort** slider

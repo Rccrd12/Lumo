@@ -477,8 +477,9 @@ pub async fn send(
     let sandbox_high = sandbox != "low";
     let browser = tauri::async_runtime::spawn_blocking(crate::browser::enabled).await.unwrap_or(false);
     let mut all = tauri::async_runtime::spawn_blocking(move || crate::tools::chat_tools(mail, false, false, browser)).await.unwrap_or_default();
-    // The user's files and commands on this PC, as a CLI has them (pc_tools.rs).
+    // The user's files and commands on this PC, as a CLI has them; this model judges its own commands (pc_tools.rs).
     all.extend(crate::pc_tools::api_tools());
+    crate::pc_tools::turn_model(chat.id(), chat::ANTHROPIC, model);
     let mut tools = crate::tools::tools_for_mode(all, mode);
     let plan = if mode == "plan" { crate::tools::PLAN_ONLY_NOTE } else { "" };
     let known = model_facts(&endpoint, &key, model).await;

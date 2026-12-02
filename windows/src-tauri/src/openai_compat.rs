@@ -372,8 +372,9 @@ pub async fn send(
     let system = format!("{system}{}", crate::orchestra::note(chat.id(), true));
     let mut body = request_body(model, &system, &turn.history, &user);
     let mut all = tauri::async_runtime::spawn_blocking(move || crate::tools::chat_tools(mail, web, false, browser)).await.unwrap_or_default();
-    // The user's files and commands on this PC, as a CLI has them (pc_tools.rs).
+    // The user's files and commands on this PC, as a CLI has them; this model judges its own commands (pc_tools.rs).
     all.extend(crate::pc_tools::api_tools());
+    crate::pc_tools::turn_model(chat.id(), p.id, model);
     let mut tools = crate::tools::tools_for_mode(all, mode);
     // Agents of its own, with the chat's tools but none that start more (api_agents.rs).
     let launch = Launch { p, model: model.to_string(), effort: effort.to_string(), key: key.clone(), tools: crate::api_agents::sub_tools(&tools), asking, sandbox_high, budget: Default::default() };
