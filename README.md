@@ -17,7 +17,7 @@
 </div>
 
 > [!IMPORTANT]
-> **Antigravity CLI now runs over ACP (since 0.24.0).** Google's terms don't let another app use Antigravity with your Google account on its own, and headless mode (`agy -p`) is for your own scripts, not for apps like Lumo. What Google allows is what an editor does: the official `agy acp`, driven by you. So Lumo's chat now talks to Antigravity CLI over ACP: every turn is a message you wrote, agy asks for its commands on Lumo's card, and only Gemini's models are offered. What Lumo used to start with agy on its own (a separate request for the chat's name, a tool's review, `agy -p /usage` for the plan's usage, the voice's helper, agy as another coordinator's thread) no longer uses agy, and the plan's quotas now come from agy's own status line; a project can still be led by agy's own Orchestrator. The old way is kept in the code behind one switch, off, in case Google allows it. [Details](windows/README.md#chat-with-your-google-account-antigravity-cli)
+> **Antigravity CLI is headless again (since 0.24.1).** Since December 1, 2026 Google's terms let apps like Lumo run the official, unmodified Antigravity CLI with your Google account, headless or over ACP. So Lumo runs agy as it did before 0.24.0, with one change kept: agy names the chat in its first answer. The ACP way of 0.24.0 stays in the code behind one switch. [Details](windows/README.md#chat-with-your-google-account-antigravity-cli)
 
 ## What is it?
 

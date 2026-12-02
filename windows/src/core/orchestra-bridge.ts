@@ -272,6 +272,8 @@ export const Orchestra = {
   /** Stops `member`, or everyone without it. */
   stop: (id: string, member?: string) => tell("orchestra_stop", member ? { id, member } : { id }),
   remove: (id: string) => tell("orchestra_delete", { id }),
+  /** The project's name only, from the list's menu. */
+  rename: (id: string, title: string) => ask<void>("orchestra_rename", { id, title }),
   /** The user resolves thread `member` (or reopens it, with `on` false): the coordinator can do the same, never delete it. */
   resolve: (id: string, member: string, on: boolean) => ask<void>("orchestra_resolve", { id, member, on }),
   /** The user deletes thread `member` for good: its chat, its messages, its place in the rail. Only the user can. */

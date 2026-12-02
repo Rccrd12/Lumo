@@ -3,9 +3,11 @@
  * whole behind a switch in Rust to turn back on if they do:
  *
  * - `agyHeadless`: Lumo runs Antigravity CLI headless with the user's Google
- *   sign-in (`agy -p`: the chats' names, the plan's usage, the voice's
- *   helper, a project's threads): antigravity_cli.rs HEADLESS_WITH_ACCOUNT.
- *   Off, the island chat talks to agy over ACP and the page hides the rest.
+ *   sign-in (`agy -p`: the chat, the plan's usage, the voice's helper, a
+ *   project's threads), as Google's terms allow since December 1, 2026:
+ *   antigravity_cli.rs HEADLESS_WITH_ACCOUNT. The chat's name comes in agy's
+ *   first answer either way. Off, the island chat talks to agy over ACP and
+ *   the page hides the rest.
  * - `claudeToken`: Lumo reads Claude Code's sign-in to ask Anthropic for the
  *   plan's usage (Settings → Agents → Ask Anthropic): plan_usage.rs
  *   READ_CLAUDE_TOKEN. Off, the option is hidden and never asks.

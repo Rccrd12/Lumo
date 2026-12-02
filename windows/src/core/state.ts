@@ -404,6 +404,8 @@ export interface Settings {
   orchestraCoordinator: OrchestraPick;
   /** The threads of the last project made: one provider, model and effort for all of them ("" = the chat's own). */
   orchestraThread: OrchestraPick;
+  /** The projects in the order dragged to in their list, by id; one not in it (new since) comes first. */
+  orchestraOrder: string[];
   /** What the chat's CLIs may do without asking (core/providers.ts PERMISSION_MODES). */
   chatPermissionMode: string;
   /** Antigravity CLI's own mode, apart from the others' (its Auto lets every command run); "" until picked (core/providers.ts storedPermissionMode). */
@@ -531,8 +533,16 @@ export interface Settings {
   /** Settings → Agents → Progress summaries: the chat's Claude Code agents say
    * now and then what they are doing (a few tokens more). On unless turned off. */
   agentProgressSummaries: boolean;
-  /** Gemini Live (Settings → Voice): "gemini-3.8-live" or its Extended Thinking. */
+  /**
+   * Gemini Live (Settings → Voice): "gemini-3.8-live", its Extended Thinking,
+   * or a newer Live model of liveModels.
+   */
   liveModel: string;
+  /**
+   * The Live models newer than Gemini 3.8 that Google lists for the user's
+   * key, by id and name, as last asked when Settings → Voice opened.
+   */
+  liveModels: { id: string; name: string }[];
   /** Extended Thinking's level: "low", "medium" or "high". */
   liveThinking: string;
   /** One of Google's voices; "" lets Gemini pick. */
@@ -598,6 +608,7 @@ export const DEFAULT_SETTINGS: Settings = {
   orchestraMode: false,
   orchestraCoordinator: { provider: "", model: "", effort: "" },
   orchestraThread: { provider: "", model: "", effort: "" },
+  orchestraOrder: [],
   chatPermissionMode: "default",
   chatPermissionModeAgy: "",
   localSandbox: "high",
@@ -654,6 +665,7 @@ export const DEFAULT_SETTINGS: Settings = {
   googleCalendars: {},
   agentProgressSummaries: true,
   liveModel: "gemini-3.8-live",
+  liveModels: [],
   liveThinking: "medium",
   liveVoice: "",
   liveHelper: "claude-code",
