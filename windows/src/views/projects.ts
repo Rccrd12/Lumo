@@ -231,6 +231,9 @@ async function levelsOf(pick: OrchestraPick): Promise<string[]> {
   return levels;
 }
 
+/** The least a menu's list shows beside its field (a provider and four of its models), else the menu goes over the field. */
+const MIN_LIST = 150;
+
 /**
  * The form of a new project (`mode` "new") or of one open ("edit": its
  * settings, with Delete). `save` answers what went wrong, or null.
@@ -251,6 +254,10 @@ export function buildProjectForm(opts: {
   /** The menu open over the form, and the field it belongs to. */
   let pop: HTMLElement | null = null;
   let popFor: HTMLElement | null = null;
+  /** The side of its field the menu opened on: it stays there while open. */
+  let popSide: "below" | "above" | null = null;
+  /** Where it went once over its field, short of room: it stays there while open, so its rows don't move under the mouse. */
+  let popOver: number | null = null;
   let saving = false;
   let deleteArmed: ReturnType<typeof setTimeout> | null = null;
 
@@ -508,6 +515,8 @@ export function buildProjectForm(opts: {
     const was = popFor;
     pop = null;
     popFor = null;
+    popSide = null;
+    popOver = null;
     if (was === coordBtn || was === threadBtn) drawPicks();
   }
 
@@ -523,21 +532,47 @@ export function buildProjectForm(opts: {
     place();
   }
 
-  /** Under its field when it fits there, else over it, its list shortened to fit. */
+  /**
+   * Under its field when it fits there at its full height, else over it when
+   * that fits or has more room, its list shortened to the room on that side.
+   * With too little room on either side for a few rows of its list, over its
+   * field instead, as tall as the page lets it be, and there until it closes.
+   * Placed again each time its content changes (the models answering, the
+   * effort shown or gone), its list measured from its own full height each
+   * time: what it shows depends on the room it has, never on what was picked
+   * before, on the side it opened on.
+   */
   function place() {
     if (!pop || !popFor) return;
     const f0 = popFor.getBoundingClientRect();
     const b = page.getBoundingClientRect();
     pop.style.left = `${Math.max(0, f0.left - b.left)}px`;
-    const below = b.bottom - f0.bottom - 10;
-    if (below >= pop.offsetHeight) {
-      pop.style.top = `${f0.bottom - b.top + 6}px`;
-      return;
-    }
-    const above = f0.top - b.top - 4;
     const list = pop.querySelector<HTMLElement>(".pj-list");
-    if (list && pop.offsetHeight > above && above > 0) list.style.maxHeight = `${Math.max(80, list.offsetHeight - (pop.offsetHeight - above))}px`;
-    pop.style.top = `${Math.max(0, f0.top - b.top - pop.offsetHeight - 6)}px`;
+    const scrolled = list?.scrollTop ?? 0;
+    if (list) list.style.maxHeight = "";
+    // The list as tall as its style lets it be (its models may not be in yet).
+    const full = list ? (typeof getComputedStyle === "function" ? parseFloat(getComputedStyle(list).maxHeight) : 0) || list.offsetHeight : 0;
+    const rest = pop.offsetHeight - (list?.offsetHeight ?? 0);
+    const below = b.bottom - f0.bottom - 10;
+    const above = f0.top - b.top - 4;
+    if (!popSide) popSide = below >= rest + full || below >= above ? "below" : "above";
+    const fit = (room: number) => {
+      if (list && rest + list.offsetHeight > room) list.style.maxHeight = `${Math.max(80, room - rest)}px`;
+    };
+    const room = popSide === "below" ? below : above;
+    if (popOver == null && (!list || room - rest >= Math.min(full, MIN_LIST))) {
+      fit(room);
+      pop.style.top = popSide === "below"
+        ? `${f0.bottom - b.top + 6}px`
+        : `${Math.max(0, f0.top - b.top - pop.offsetHeight - 6)}px`;
+    } else {
+      fit(b.height - 8);
+      // On its field's side as far as the page lets it be.
+      popOver ??= popSide === "below" ? f0.top - b.top : f0.bottom - b.top - pop.offsetHeight;
+      popOver = Math.max(4, Math.min(popOver, b.height - pop.offsetHeight - 4));
+      pop.style.top = `${popOver}px`;
+    }
+    if (list) list.scrollTop = scrolled;
   }
 
   /** Search, the icons, the colours, and Reset. */
@@ -750,7 +785,10 @@ export function buildModelMenu(o: {
     if (ticket !== drawn) return;
     clear(effort);
     effort.hidden = levels.length === 0;
-    if (effort.hidden) return;
+    if (effort.hidden) {
+      o.placed();
+      return;
+    }
     const seg = h("div", { class: "pj-seg" });
     for (const e of levels) {
       const b = h("button", { class: pick.effort === e ? "on" : "", "data-effort": e, text: effortLabel(e) });
@@ -777,6 +815,7 @@ export function buildModelMenu(o: {
       // Still open: the provider's models join the list, the model picked in sight.
       if (!o.open(menu)) return;
       drawList();
+      o.placed();
       if (!shown) {
         const on = list.querySelector<HTMLElement>(".pj-opt.on");
         if (on) {
