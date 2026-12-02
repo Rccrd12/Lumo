@@ -8,7 +8,7 @@ import { MENU_ITEMS, pickedItems, withItem } from "../../core/context-menu";
 import { N_, t } from "../../i18n/i18n";
 import { languageRow } from "./island";
 import { recapRows } from "./shortcuts";
-import { onBattery, save, settings, toggle } from "../store";
+import { power, save, settings, toggle } from "../store";
 
 /** Redraws General → Energy's line about the power source. */
 export let energyRedraw: (() => void) | null = null;
@@ -53,6 +53,7 @@ export function generalSection(): HTMLElement {
 /** What General → Energy says of the power source, with Automatic. */
 const ENERGY_NOW = {
   battery: N_("On battery now: saving energy."),
+  windowsSaver: N_("Windows energy saver is on: saving energy."),
   realtime: N_("Plugged in now: near real time."),
   usual: N_("Plugged in now: as usual."),
 };
@@ -73,9 +74,11 @@ function energyRows(): HTMLElement[] {
   const redraw = () => {
     const auto = mode.value === "auto";
     powerRow.hidden = !auto;
-    const effort = effectiveEffort(mode.value, onPower.value, onBattery);
+    const effort = effectiveEffort(mode.value, onPower.value, power);
     now.textContent = !auto ? ""
-      : t(onBattery ? ENERGY_NOW.battery : effort === "realtime" ? ENERGY_NOW.realtime : ENERGY_NOW.usual);
+      : t(power.onBattery ? ENERGY_NOW.battery
+        : power.windowsSaver ? ENERGY_NOW.windowsSaver
+          : effort === "realtime" ? ENERGY_NOW.realtime : ENERGY_NOW.usual);
   };
   mode.addEventListener("change", () => {
     settings.energyMode = mode.value;
@@ -93,7 +96,7 @@ function energyRows(): HTMLElement[] {
     setting(
       t("Energy saving"),
       h("span", {},
-        t("How often Lumo checks the inbox, the calendar and the services, and how much he moves on the closed island. Automatic saves energy on battery."),
+        t("How often Lumo checks the inbox, the calendar and the services, and how much he moves on the closed island. Automatic saves energy on battery and while Windows' energy saver is on."),
         h("br"), now),
       mode,
     ),

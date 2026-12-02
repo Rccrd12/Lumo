@@ -28,7 +28,8 @@ import { activePillsSection, integrationsSection } from "./sections/pills";
 import { securitySection } from "./sections/security";
 import { setShortcutsListener, shortcutsListener, shortcutsSection } from "./sections/shortcuts";
 import { voiceSection } from "./sections/voice";
-import { applyLanguage, declaredViews, onRerender, save, setOnBattery, setSettings, setVersion, settings, toggle, version } from "./store";
+import { parsePower } from "../core/energy";
+import { applyLanguage, declaredViews, onRerender, save, setPower, setSettings, setVersion, settings, toggle, version } from "./store";
 
 const root = document.getElementById("settings-root")!;
 
@@ -155,10 +156,10 @@ export async function main() {
   if (boot) {
     setSettings({ ...settings, ...boot.settings });
     setVersion(boot.version);
-    setOnBattery(boot.onBattery === true);
+    setPower(parsePower(boot.power));
   }
-  void onEvent<boolean>("energy-power", (now) => {
-    setOnBattery(now === true);
+  void onEvent<unknown>("energy-power", (now) => {
+    setPower(parsePower(now));
     energyRedraw?.();
   });
   setLanguage(resolveLanguage(settings.language, systemLanguages()));

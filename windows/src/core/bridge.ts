@@ -149,8 +149,8 @@ export interface BootInfo {
   version: string;
   /** Where the island is drawn in its window, off its usual place (island.rs shift). */
   shift: IslandShift;
-  /** The computer runs on its battery (energy.rs). */
-  onBattery?: boolean;
+  /** The power source (energy.rs): on battery, Windows' energy saver on. */
+  power?: unknown;
 }
 
 /** System dialogs of ours open right now (the file picker): a click in them is not "elsewhere". */

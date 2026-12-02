@@ -22,6 +22,9 @@ use ::windows::Win32::System::Diagnostics::ToolHelp::{
 use ::windows::Win32::System::Ole::RevokeDragDrop;
 use ::windows::Win32::System::Pipes::GetNamedPipeClientProcessId;
 use ::windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+use ::windows::Win32::System::StationsAndDesktops::{
+    CloseDesktop, GetUserObjectInformationW, OpenInputDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS, UOI_NAME,
+};
 use ::windows::Win32::System::SystemInformation::GetLocalTime;
 use ::windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use ::windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -588,10 +591,41 @@ pub fn msi_installed(upgrade_code: &str) -> bool {
 
 // ── Cursor ────────────────────────────────────────────────────────────────────
 
-/// The computer runs on its battery (energy.rs). Unknown reads as mains power.
-pub fn on_battery() -> bool {
+/// The power source (energy.rs): whether the computer runs on its battery,
+/// and whether Windows' energy saver (battery saver before Windows 11) is on,
+/// which it can be on mains power too. Unknown reads as mains power, saver off.
+pub fn power_status() -> (bool, bool) {
     let mut status = SYSTEM_POWER_STATUS::default();
-    unsafe { GetSystemPowerStatus(&mut status) }.is_ok() && status.ACLineStatus == 0
+    if unsafe { GetSystemPowerStatus(&mut status) }.is_err() {
+        return (false, false);
+    }
+    (status.ACLineStatus == 0, status.SystemStatusFlag == 1)
+}
+
+/// The session is locked (or its secure desktop is up, as for a UAC prompt):
+/// the input desktop is not the user's "Default" one, or cannot even be
+/// opened. Nothing on screen is seen then (island.rs stops drawing).
+pub fn screen_locked() -> bool {
+    let Ok(desk) = (unsafe { OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_READOBJECTS) }) else {
+        return true;
+    };
+    let mut name = [0u16; 64];
+    let mut needed = 0u32;
+    let read = unsafe {
+        GetUserObjectInformationW(
+            HANDLE(desk.0),
+            UOI_NAME,
+            Some(name.as_mut_ptr().cast()),
+            (name.len() * 2) as u32,
+            Some(&mut needed),
+        )
+    };
+    let _ = unsafe { CloseDesktop(desk) };
+    if read.is_err() {
+        return false;
+    }
+    let len = name.iter().position(|&c| c == 0).unwrap_or(name.len());
+    !String::from_utf16_lossy(&name[..len]).eq_ignore_ascii_case("Default")
 }
 
 /// Cursor position in physical screen pixels.
