@@ -38,8 +38,8 @@ use ::windows::Win32::UI::WindowsAndMessaging::{
 };
 // The drag's own (thread_under, may_carry_file): apart, so the list above stays as other changes edit it.
 use ::windows::Win32::UI::WindowsAndMessaging::{GetGUIThreadInfo, WindowFromPoint, GUITHREADINFO, GUI_INMOVESIZE};
-// The windows above the island (overlay_above_island), and every one on top (topmost_band).
-use ::windows::Win32::UI::WindowsAndMessaging::{GetTopWindow, GW_HWNDNEXT, GW_HWNDPREV};
+// The windows above the island (overlay_above_island).
+use ::windows::Win32::UI::WindowsAndMessaging::GW_HWNDPREV;
 
 use super::LocalTime;
 use crate::session_window::{self, Proc};
@@ -905,6 +905,7 @@ pub fn capture_window() -> Option<isize> {
 /// others in the windows' order): a few dozen at most, most of them hidden.
 /// Whether one covers a whole display is asked of process `pid`'s alone.
 fn topmost_band(pid_of_capture: u32) -> Vec<crate::island::TopWindow> {
+    use ::windows::Win32::UI::WindowsAndMessaging::{GetTopWindow, GW_HWNDNEXT};
     let mut band = Vec::new();
     let mut next = unsafe { GetTopWindow(None) };
     while let Ok(hwnd) = next {
