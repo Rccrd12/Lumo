@@ -60,11 +60,11 @@
   box-sizing: border-box;
 }
 
-/* Back to the chats: the same "‹ Chat" beside the project's name in the rail and on the list. */
+/* Back to the chats: the rail's ‹ beside the project's name, and the list's "‹ Chat". */
 .orc-top-row {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   min-width: 0;
 }
 
@@ -75,19 +75,20 @@
 
 .orc-rail .orc-back {
   flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
   margin-bottom: 2px;
+  border-radius: 999px;
+  color: #8b929e;
 }
 
-/* A narrow rail keeps the room for the project's name: the pill holds only its ‹. */
-.orc-narrow .orc-rail .orc-back {
-  padding: 5px 7px;
+.orc-rail .orc-back:hover {
+  background: rgba(255, 255, 255, 0.07);
+  color: #f1f2f4;
 }
 
-.orc-narrow .orc-rail .orc-back span {
-  display: none;
-}
-
-.orc-rail .orc-back,
 .orc-page .pj-back {
   display: inline-flex;
   align-items: center;
@@ -101,7 +102,6 @@
   cursor: default;
 }
 
-.orc-rail .orc-back:hover,
 .orc-page .pj-back:hover {
   background: rgba(255, 255, 255, 0.1);
   color: #f1f2f4;

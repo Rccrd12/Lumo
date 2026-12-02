@@ -26784,6 +26784,42 @@
    "ru": "Задача по расписанию",
    "id": "Tugas terjadwal",
    "it": "Attività programmata"
+  },
+  "{model} didn't answer: this call uses {fallback}": {
+   "zh-Hans": "{model} 没有响应：本次通话使用 {fallback}",
+   "hi": "{model} ने जवाब नहीं दिया: यह कॉल {fallback} से चल रही है",
+   "es": "{model} no respondió: esta llamada usa {fallback}",
+   "ar": "لم يستجب {model}: تستخدم هذه المكالمة {fallback}",
+   "fr": "{model} n'a pas répondu : cet appel utilise {fallback}",
+   "bn": "{model} সাড়া দেয়নি: এই কলে {fallback} ব্যবহার হচ্ছে",
+   "id": "{model} tidak menjawab: panggilan ini memakai {fallback}",
+   "it": "{model} non ha risposto: questa chiamata usa {fallback}",
+   "pt-BR": "{model} não respondeu: esta chamada usa {fallback}",
+   "ru": "{model} не ответил: в этом звонке используется {fallback}"
+  },
+  "Google added {model} for your key: pick it here to talk with it.": {
+   "zh-Hans": "Google 已为你的密钥添加 {model}：在这里选择它即可与它对话。",
+   "hi": "Google ने आपकी कुंजी के लिए {model} जोड़ा है: उससे बात करने के लिए उसे यहाँ चुनें।",
+   "es": "Google añadió {model} para tu clave: elígelo aquí para hablar con él.",
+   "ar": "أضافت Google ‏{model} لمفتاحك: اختره هنا لتتحدث معه.",
+   "fr": "Google a ajouté {model} pour ta clé : choisis-le ici pour lui parler.",
+   "bn": "Google আপনার কী-র জন্য {model} যোগ করেছে: এর সঙ্গে কথা বলতে এখানে এটি বেছে নিন।",
+   "id": "Google menambahkan {model} untuk kuncimu: pilih di sini untuk berbicara dengannya.",
+   "it": "Google ha aggiunto {model} per la tua chiave: sceglilo qui per parlarci.",
+   "pt-BR": "O Google adicionou {model} para a sua chave: escolha-o aqui para conversar com ele.",
+   "ru": "Google добавил {model} для вашего ключа: выберите его здесь, чтобы говорить с ним."
+  },
+  "Google added {model} for your key. If it doesn't answer, the call goes on with {fallback}.": {
+   "zh-Hans": "Google 已为你的密钥添加 {model}。如果它没有响应，通话会改用 {fallback} 继续。",
+   "hi": "Google ने आपकी कुंजी के लिए {model} जोड़ा है। अगर वह जवाब न दे, तो कॉल {fallback} से जारी रहती है।",
+   "es": "Google añadió {model} para tu clave. Si no responde, la llamada sigue con {fallback}.",
+   "ar": "أضافت Google ‏{model} لمفتاحك. إن لم يستجب، تستمر المكالمة مع {fallback}.",
+   "fr": "Google a ajouté {model} pour ta clé. S'il ne répond pas, l'appel continue avec {fallback}.",
+   "bn": "Google আপনার কী-র জন্য {model} যোগ করেছে। এটি সাড়া না দিলে কলটি {fallback} দিয়ে চলবে।",
+   "id": "Google menambahkan {model} untuk kuncimu. Jika tidak menjawab, panggilan berlanjut dengan {fallback}.",
+   "it": "Google ha aggiunto {model} per la tua chiave. Se non risponde, la chiamata continua con {fallback}.",
+   "pt-BR": "O Google adicionou {model} para a sua chave. Se ele não responder, a chamada continua com {fallback}.",
+   "ru": "Google добавил {model} для вашего ключа. Если он не ответит, звонок продолжится с {fallback}."
   }
  }
 }

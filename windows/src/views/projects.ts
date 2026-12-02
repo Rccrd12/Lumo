@@ -1107,8 +1107,8 @@ export function buildModelMenu(o: {
           drawList();
         }),
       );
-      o.placed();
     }
+    o.placed();
     return true;
   };
   const drawEffort = async () => {
