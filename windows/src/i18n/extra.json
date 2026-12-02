@@ -26047,6 +26047,54 @@
    "id": "Di salinan Lumo: file Anda tetap seperti semula",
    "it": "Nelle copie di Lumo: il tuo file è com'era"
   },
+  "In the project's shared folder": {
+   "zh-Hans": "在项目的共享文件夹中",
+   "hi": "प्रोजेक्ट के शेयर किए गए फ़ोल्डर में",
+   "es": "En la carpeta compartida del proyecto",
+   "ar": "في المجلد المشترك للمشروع",
+   "fr": "Dans le dossier partagé du projet",
+   "bn": "প্রজেক্টের শেয়ার করা ফোল্ডারে",
+   "pt-BR": "Na pasta compartilhada do projeto",
+   "ru": "В общей папке проекта",
+   "id": "Di folder bersama proyek",
+   "it": "Nella cartella condivisa del progetto"
+  },
+  "This file wasn't copied from the computer.": {
+   "zh-Hans": "此文件不是从电脑复制过来的。",
+   "hi": "यह फ़ाइल कंप्यूटर से कॉपी नहीं की गई थी।",
+   "es": "Este archivo no se copió desde el ordenador.",
+   "ar": "لم يتم نسخ هذا الملف من الكمبيوتر.",
+   "fr": "Ce fichier n'a pas été copié depuis l'ordinateur.",
+   "bn": "এই ফাইলটি কম্পিউটার থেকে কপি করা হয়নি।",
+   "pt-BR": "Este arquivo não foi copiado do computador.",
+   "ru": "Этот файл не был скопирован с компьютера.",
+   "id": "File ini tidak disalin dari komputer.",
+   "it": "Questo file non è stato copiato dal computer."
+  },
+  "This file wasn't copied from the computer: there's nowhere to put it back.": {
+   "zh-Hans": "此文件不是从电脑复制过来的：没有原位置可以放回。",
+   "hi": "यह फ़ाइल कंप्यूटर से कॉपी नहीं की गई थी: इसे वापस रखने की कोई जगह नहीं है।",
+   "es": "Este archivo no se copió desde el ordenador: no hay dónde devolverlo.",
+   "ar": "لم يتم نسخ هذا الملف من الكمبيوتر: لا يوجد مكان لإعادته إليه.",
+   "fr": "Ce fichier n'a pas été copié depuis l'ordinateur : il n'y a nulle part où le remettre.",
+   "bn": "এই ফাইলটি কম্পিউটার থেকে কপি করা হয়নি: এটি ফেরত রাখার কোনো জায়গা নেই।",
+   "pt-BR": "Este arquivo não foi copiado do computador: não há onde colocá-lo de volta.",
+   "ru": "Этот файл не был скопирован с компьютера: его некуда вернуть.",
+   "id": "File ini tidak disalin dari komputer: tidak ada tempat untuk mengembalikannya.",
+   "it": "Questo file non è stato copiato dal computer: non c'è un file originale da sovrascrivere."
+  },
+  "This copy isn't text: its changes can't be shown.": {
+   "zh-Hans": "此副本不是文本文件：无法显示更改。",
+   "hi": "यह कॉपी टेक्स्ट नहीं है: इसके बदलाव नहीं दिखाए जा सकते।",
+   "es": "Esta copia no es de texto: no se pueden mostrar sus cambios.",
+   "ar": "هذه النسخة ليست نصية: لا يمكن عرض تغييراتها.",
+   "fr": "Cette copie n'est pas un fichier texte : ses modifications ne peuvent pas être affichées.",
+   "bn": "এই কপিটি টেক্সট নয়: এর পরিবর্তনগুলো দেখানো যাবে না।",
+   "pt-BR": "Esta cópia não é texto: não é possível mostrar as alterações.",
+   "ru": "Эта копия не является текстовым файлом: изменения нельзя показать.",
+   "id": "Salinan ini bukan teks: perubahannya tidak dapat ditampilkan.",
+   "it": "Questa copia non è testo: le modifiche non possono essere mostrate."
+  },
   "Working": {
    "zh-Hans": "工作中",
    "hi": "काम कर रहा है",

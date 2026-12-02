@@ -755,7 +755,7 @@ impl Workspace {
 
     /// The copy over its original, after the user's click.
     fn put_back(&self, copy: &Path) -> Result<(), String> {
-        let (entry, _) = self.entry_of(copy).ok_or("This file wasn't copied from the computer: there's nowhere to put it back.")?;
+        let (entry, _) = self.entry_of(copy).ok_or_else(|| crate::i18n::t("This file wasn't copied from the computer: there's nowhere to put it back."))?;
         let original = Path::new(&entry.original);
         let bytes = std::fs::read(copy).map_err(|e| e.to_string())?;
         if let Some(parent) = original.parent().filter(|_| !original.exists()) {
@@ -780,9 +780,9 @@ impl Workspace {
 #[tauri::command(async)]
 pub fn workspace_diff(chat: String, path: String) -> Result<Diff, String> {
     let ws = Workspace::new(dir(&chat));
-    let (entry, _) = ws.entry_of(Path::new(&path)).ok_or("This file wasn't copied from the computer.")?;
+    let (entry, _) = ws.entry_of(Path::new(&path)).ok_or_else(|| crate::i18n::t("This file wasn't copied from the computer."))?;
     let before = std::fs::read_to_string(&entry.original).unwrap_or_default();
-    let after = std::fs::read_to_string(&path).map_err(|_| "This copy isn't text: its changes can't be shown.".to_string())?;
+    let after = std::fs::read_to_string(&path).map_err(|_| crate::i18n::t("This copy isn't text: its changes can't be shown."))?;
     let (lines, numbers) = diff_numbered(&before, &after);
     let mut text: String = after.chars().take(DIFF_TEXT).collect();
     if text.len() < after.len() {
@@ -1180,5 +1180,21 @@ mod tests {
         assert_eq!(diff_lines("a", "a\nb"), [" a", "+b"]);
         assert_eq!(diff_numbered("a\nb\nc", "a\nB\nc").1, [1, 2, 2, 3]);
         assert_eq!(safe_id("chat-1/../x"), "chat-1____x");
+    }
+
+    #[test]
+    fn untracked_copy_errors_go_through_i18n() {
+        let base = temp("untracked-i18n");
+        let ws = Workspace::new(base.join("ws"));
+        std::fs::create_dir_all(&ws.dir).unwrap();
+        let file = ws.dir.join("note.txt");
+        std::fs::write(&file, "hi\n").unwrap();
+        assert_eq!(
+            ws.put_back(&file).unwrap_err(),
+            crate::i18n::t("This file wasn't copied from the computer: there's nowhere to put it back."),
+        );
+        let diff_err = workspace_diff("nonexistent-chat-untracked-i18n".into(), file.to_string_lossy().into()).unwrap_err();
+        assert_eq!(diff_err, crate::i18n::t("This file wasn't copied from the computer."));
+        let _ = std::fs::remove_dir_all(base);
     }
 }

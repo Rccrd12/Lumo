@@ -7,7 +7,11 @@ import assert from "node:assert/strict";
 import { installFakeDom } from "./fakedom.mjs";
 
 installFakeDom();
-const { namesIn, wholeName, withReplyFile, readReplyFiles, replyCounts, mainFolder, MAX_CARDS } = await import("../src/core/file-names.ts");
+const {
+  namesIn, wholeName, withReplyFile, readReplyFiles, replyCounts, mainFolder, MAX_CARDS,
+  inWorkspace, inProjectWorkspace, changedCopy,
+} = await import("../src/core/file-names.ts");
+const { replyFilesBox } = await import("../src/views/file-links.ts");
 const { parseInline, localTarget } = await import("../src/views/markdown.ts");
 const { toSavedTurn, fromSavedTurn } = await import("../src/core/chats.ts");
 
@@ -80,4 +84,32 @@ test("an answer's files are saved with it and checked when they come back", () =
   assert.equal(toSavedTurn({ role: "user", content: "q", files }).files, undefined, "a question has none");
   assert.deepEqual(readReplyFiles([{ path: "C:\\a", kind: "read" }, { path: 3 }, null, { path: "C:\\b.txt", kind: "edited" }]), [{ path: "C:\\b.txt", kind: "edited" }]);
   assert.equal(readReplyFiles("nope"), undefined);
+});
+
+test("project shared folders under workspaces\\orch- are not mistaken for local-model sandbox copies", () => {
+  const projectFile = "C:\\Users\\me\\AppData\\Local\\com.rccrd12.lumo\\workspaces\\orch-1a2379be4b16e62\\wt\\codex_chat.rs";
+  const projectForward = "C:/Users/me/AppData/Local/com.rccrd12.lumo/workspaces/ORCH-abc/report.md";
+  const sandboxFile = "C:\\Users\\me\\AppData\\Local\\com.rccrd12.lumo\\workspaces\\chat-42\\notes.txt";
+  const computerFile = "C:\\Users\\me\\Lumo\\codex_chat.rs";
+
+  assert.equal(inProjectWorkspace(projectFile), true);
+  assert.equal(inWorkspace(projectFile), false);
+  assert.equal(changedCopy({ path: projectFile, kind: "edited" }), false);
+
+  assert.equal(inProjectWorkspace(projectForward), true);
+  assert.equal(inWorkspace(projectForward), false);
+  assert.equal(changedCopy({ path: projectForward, kind: "edited" }), false);
+
+  assert.equal(inProjectWorkspace(sandboxFile), false);
+  assert.equal(inWorkspace(sandboxFile), true);
+  assert.equal(changedCopy({ path: sandboxFile, kind: "edited" }), true);
+  assert.equal(changedCopy({ path: sandboxFile, kind: "created" }), false);
+
+  assert.equal(inProjectWorkspace(computerFile), false);
+  assert.equal(inWorkspace(computerFile), false);
+  assert.equal(changedCopy({ path: computerFile, kind: "edited" }), false);
+
+  const box = replyFilesBox([{ path: projectFile, kind: "edited" }]);
+  assert.ok(box);
+  assert.equal(box.querySelector(".attach-path")?.textContent, "In the project's shared folder");
 });
