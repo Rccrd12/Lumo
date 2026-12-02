@@ -22,7 +22,7 @@ import type { BackgroundInfo } from "./background";
 import type { SentAgain, SentItem } from "./sent";
 import { DEFAULT_COMPUTER_CURSOR } from "../character/wardrobe";
 import { pillColor } from "./pill-colors";
-import { effectiveEffort, type Effort } from "./energy";
+import { MAINS, effectiveEffort, type Effort, type Power } from "./energy";
 import { WORKSHOP_PREFIX, type ToolInfo } from "./tools";
 
 export type AgentSource = "claudeCode" | "n8n" | "agent";
@@ -746,12 +746,14 @@ class AppState {
 
   isPinned = false;
   paused = false;
-  /** The computer runs on its battery (energy.rs), for Settings → General → Energy. */
-  onBattery = false;
+  /** The power source (energy.rs), for Settings → General → Energy. */
+  power: Power = MAINS;
+  /** The session is locked (island.rs): the island draws nothing, the music is not asked. */
+  screenLocked = false;
 
   /** How hard Lumo works now (core/energy.ts). */
   get effort(): Effort {
-    return effectiveEffort(this.settings.energyMode, this.settings.energyOnPower, this.onBattery);
+    return effectiveEffort(this.settings.energyMode, this.settings.energyOnPower, this.power);
   }
 
   /** The upload bar: how far the copy into the inbox is (upload/meter.ts). */

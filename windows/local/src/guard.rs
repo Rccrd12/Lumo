@@ -15,7 +15,7 @@ pub fn asks_change(query: &str) -> bool {
 /// Whether an answer says, in the first person, that a file was changed
 /// ("non ho modificato nulla" says it wasn't).
 pub fn claims_change(text: &str) -> bool {
-    said(text, &[
+    said_words(text, &[
         "ho modificato", "ho scritto", "ho salvato", "ho aggiornato", "ho aggiunto", "ho sovrascritto", "ho cancellato", "ho riscritto", "ho corretto",
         "è stato modificato", "è stata modificata", "è stato aggiornato", "è stata aggiornata",
         "i modified", "i've modified", "i have modified", "i updated", "i've updated", "i have updated", "i wrote", "i've written", "i saved",
@@ -27,7 +27,7 @@ pub fn claims_change(text: &str) -> bool {
 /// a file changed, a timer set, a folder listened to, a mail written.
 pub fn claims_done(text: &str) -> bool {
     claims_change(text)
-        || said(text, &[
+        || said_words(text, &[
             "ho impostato", "ho attivato", "ho messo", "ho creato", "ho programmato", "ho iniziato", "ho avviato", "ho preparato", "ho inviato", "ho mandato",
             "ti avviserò", "ti avviso io", "i've set", "i have set", "i set up", "i've created", "i created", "i've started", "i started", "i'll let you know",
             "i will let you know", "i'll notify", "i've sent", "i sent",
@@ -53,6 +53,16 @@ const BUT: &[&str] = &["ma", "però", "but", "however", "mais", "pero"];
 fn said(text: &str, words: &[&str]) -> bool {
     let t = text.to_lowercase();
     words.iter().any(|w| t.match_indices(w).any(|(at, _)| !negated(&t[..at])))
+}
+
+/// Like `said`, but each of `words` only as whole words: "i sent" is not in
+/// "si sentiva" nor in "i sentieri", "ho messo" not in "cho messo".
+fn said_words(text: &str, words: &[&str]) -> bool {
+    let t = text.to_lowercase();
+    let bound = |c: Option<char>| !c.is_some_and(char::is_alphanumeric);
+    words.iter().any(|w| {
+        t.match_indices(w).any(|(at, _)| bound(t[..at].chars().next_back()) && bound(t[at + w.len()..].chars().next()) && !negated(&t[..at]))
+    })
 }
 
 /// Whether the clause that `before` ends with (from the last , . ; : ! ? or
@@ -351,6 +361,13 @@ mod tests {
         assert!(claims_done("Ho impostato l'ascolto per la cartella Downloads. Ti avviserò."));
         assert!(!claims_done("Non posso prenotare tavoli, ma posso scrivere una mail."));
         assert!(claims_done("Ho fatto diverse ricerche (in italiano, inglese e polacco) ma non ho trovato alcuna notizia."));
+        // A phrase inside other words is no claim: a story told in Italian
+        // ("si sentiva", "mai sentito") says nothing of "I sent".
+        assert!(!claims_done("Nessuno di loro si sentiva a proprio agio con quella voce."));
+        assert!(!claims_done("Una voce più profonda di qualsiasi di loro avesse mai sentito."));
+        assert!(!claims_done("Camminarono per i sentieri della stazione."));
+        assert!(claims_done("I sent the mail."));
+        assert!(claims_done("Ok, i sent it."));
         assert!(announces("Cerco subito l'informazione."));
         assert!(announces("Let me read the contents of the file first so I can expand on it appropriately."));
         assert!(announces("Prima leggo il file, poi lo allungo."));

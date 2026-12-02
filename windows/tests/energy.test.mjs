@@ -6,20 +6,23 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  byEffort, distanceTo, effectiveEffort, parseEnergyMode, parseOnPower,
+  MAINS, byEffort, distanceTo, effectiveEffort, parseEnergyMode, parseOnPower, parsePower,
 } from "../src/core/energy.ts";
 import { BotEngine } from "../src/character/engine.ts";
 import { DEFAULT_SETTINGS, State } from "../src/core/state.ts";
 
+const BATTERY = { onBattery: true, windowsSaver: false };
+const WINDOWS_SAVER = { onBattery: false, windowsSaver: true };
+
 test("the choice and the power source make the effort", () => {
-  assert.equal(effectiveEffort("none", "light", true), "realtime");
-  assert.equal(effectiveEffort("light", "none", true), "light");
-  assert.equal(effectiveEffort("saver", "none", false), "saver");
-  assert.equal(effectiveEffort("auto", "light", true), "saver");
-  assert.equal(effectiveEffort("auto", "none", true), "saver", "on battery Automatic always saves");
-  assert.equal(effectiveEffort("auto", "light", false), "light");
-  assert.equal(effectiveEffort("auto", "none", false), "realtime");
-  assert.equal(effectiveEffort("turbo", "none", false), "light", "an unknown choice is the usual way");
+  assert.equal(effectiveEffort("none", "light", BATTERY), "realtime");
+  assert.equal(effectiveEffort("light", "none", BATTERY), "light");
+  assert.equal(effectiveEffort("saver", "none", MAINS), "saver");
+  assert.equal(effectiveEffort("auto", "light", BATTERY), "saver");
+  assert.equal(effectiveEffort("auto", "none", BATTERY), "saver", "on battery Automatic always saves");
+  assert.equal(effectiveEffort("auto", "light", MAINS), "light");
+  assert.equal(effectiveEffort("auto", "none", MAINS), "realtime");
+  assert.equal(effectiveEffort("turbo", "none", MAINS), "light", "an unknown choice is the usual way");
   assert.equal(byEffort("realtime", 1, 2, 3), 1);
   assert.equal(byEffort("light", 1, 2, 3), 2);
   assert.equal(byEffort("saver", 1, 2, 3), 3);
@@ -31,11 +34,26 @@ test("Automatic, plugged in as usual, is the default: nothing changes until the 
   assert.equal(parseEnergyMode("whatever"), "auto");
   assert.equal(parseOnPower("whatever"), "light");
   State.settings = { ...DEFAULT_SETTINGS };
-  State.onBattery = false;
+  State.power = MAINS;
   assert.equal(State.effort, "light");
-  State.onBattery = true;
+  State.power = BATTERY;
   assert.equal(State.effort, "saver");
-  State.onBattery = false;
+  State.power = MAINS;
+});
+
+test("Automatic also saves while Windows' energy saver is on, plugged in or not", () => {
+  assert.equal(effectiveEffort("auto", "none", WINDOWS_SAVER), "saver");
+  assert.equal(effectiveEffort("auto", "light", WINDOWS_SAVER), "saver");
+  assert.equal(effectiveEffort("auto", "light", { onBattery: true, windowsSaver: true }), "saver");
+  // A choice of its own is kept whatever Windows does.
+  assert.equal(effectiveEffort("none", "light", WINDOWS_SAVER), "realtime");
+  assert.equal(effectiveEffort("light", "light", WINDOWS_SAVER), "light");
+  // What Rust sends, and anything else.
+  assert.deepEqual(parsePower({ onBattery: true, windowsSaver: false }), BATTERY);
+  assert.deepEqual(parsePower({ onBattery: false, windowsSaver: true }), WINDOWS_SAVER);
+  assert.deepEqual(parsePower(true), MAINS, "the old payload, a bare boolean, reads as mains");
+  assert.deepEqual(parsePower(null), MAINS);
+  assert.deepEqual(parsePower({ onBattery: "yes" }), MAINS);
 });
 
 test("how far the mouse is from the island", () => {
@@ -95,4 +113,41 @@ test("the leaf steps aside for a new email, already when it comes (island.ts)", 
   const leaf = island.indexOf("this.leafEl.classList.toggle(\"on\"");
   assert.ok(sync > 0 && leaf > 0);
   assert.ok(sync < leaf, "the leaf is decided after the closed island knows what it shows");
+});
+
+test("away, Lumo does not sleep through an agent finished or failed, still all the same (island.ts)", () => {
+  const island = readFileSync(new URL("../src/island/island.ts", import.meta.url), "utf8");
+  const body = island.slice(island.indexOf("private applyEnergy("), island.indexOf("onScreenLocked("));
+  assert.match(body, /const tells = shown === "finished" \|\| shown === "error";/);
+  assert.match(body, /this\.dozing = away && !tells;/, "he dozes only when there is nothing to tell");
+  assert.match(body, /this\.engine\.still = saving && !waiting && \(away \|\|/, "still when away, telling or not: no frames");
+  // A mouse moving far away does not wake him either while he tells.
+  assert.match(island, /const stillAway = this\.restingAway && /);
+});
+
+test("still, finished or failed, Lumo asks for no more frames", (t) => {
+  Object.defineProperty(performance, "now", { value: () => clock, configurable: true, writable: true });
+  t.after(() => Object.defineProperty(performance, "now", { value: realNow, configurable: true, writable: true }));
+  for (const state of ["finished", "error"]) {
+    const e = new BotEngine();
+    e.ambient = 1;
+    e.setState(state);
+    e.still = true;
+    step(e, 4);
+    assert.equal(e.busy, false, `${state}: nothing moves`);
+  }
+});
+
+test("the session locked, the island draws nothing and the music is not asked", () => {
+  const island = readFileSync(new URL("../src/island/island.ts", import.meta.url), "utf8");
+  const frame = island.slice(island.indexOf("const sparing = State.mode"), island.indexOf("private updateBotTargets"));
+  assert.ok(frame.indexOf("if (State.screenLocked)") >= 0 && frame.indexOf("if (State.screenLocked)") < frame.indexOf("requestAnimationFrame"),
+    "locked, the loop stops before any frame is asked for");
+  const compact = readFileSync(new URL("../src/island/compact.ts", import.meta.url), "utf8");
+  assert.match(compact, /this\.pollMedia\(mediaWanted && !State\.screenLocked && /);
+  const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
+  assert.match(main, /onEvent<boolean>\("screen-locked"/);
+  const rust = readFileSync(new URL("../src-tauri/src/island.rs", import.meta.url), "utf8");
+  assert.match(rust, /emit_to\(WINDOW_LABEL, "screen-locked", now\)/);
+  State.screenLocked = false;
 });

@@ -373,8 +373,14 @@ fn float_of(p: Placement) -> f64 {
 /// window: where a floating island (or one floated near a corner) really is,
 /// once the window was kept on the display.
 pub fn shift(area: (i32, i32, u32, u32), scale: f64, p: Placement) -> (f64, f64) {
+    shift_in(area, scale, p, frame(area, scale, p, false))
+}
+
+/// The same for a window that is not where `frame` puts it: one a grip made
+/// bigger (`resize`), which keeps its place until the island next hides.
+fn shift_in(area: (i32, i32, u32, u32), scale: f64, p: Placement, window: (i32, i32, u32, u32)) -> (f64, f64) {
     let (ax, ay, aw, ah) = (area.0 as f64, area.1 as f64, area.2 as f64, area.3 as f64);
-    let (x, y, w, h) = frame(area, scale, p, false);
+    let (x, y, w, h) = window;
     let (x, y, w, h) = (x as f64, y as f64, w as f64, h as f64);
     let k = scale * clamp_zoom(p.zoom);
     let off = finite(p.offset) * scale;
@@ -819,6 +825,11 @@ struct SizePayload {
     height: f64,
     /// The view's slot the size is kept under (`size_slot`), or none for the shared size.
     slot: Option<String>,
+    /// How far the window's top left corner moved since the drag began, in
+    /// page pixels: only against the end of the display (`grown_frame`). The
+    /// page keeps the island where it was on the screen meanwhile.
+    moved_x: f64,
+    moved_y: f64,
 }
 
 /// The size a grip dragged by `d` page pixels gives. `fx` and `fy` say how
@@ -843,12 +854,16 @@ fn resized(p: Placement, min: f64, f: (f64, f64), height: f64, d: (f64, f64), ro
 
 /// Resizes the island with the mouse while the left button is held on one of
 /// its grips (see `resized`). The page hears each new size (`island-resize`)
-/// and springs to it; the window only grows meanwhile, so the island is never
-/// cut, and fits it again once the button is let go. Returns the size it ended
-/// at. Needs the cursor poll (Windows): elsewhere it returns at once. `min` is
-/// the narrowest width (`min_width_of`). `start` holds the size of the view
-/// being resized, `window_now` the room the window keeps already (every
-/// view's largest size, `Placement::of`), `slot` that view's slot.
+/// and springs to it, keeping the island where it was on the screen. The
+/// window only grows meanwhile, so the island is never cut, toward the right
+/// and the bottom (`grown_frame`), and keeps that room once the button is let
+/// go: it is fitted again when the island next hides (set_collapsed), where
+/// nobody sees it move. The page then hears where the island is drawn in it
+/// (`island-resize-end`). Returns the size it ended at. Needs the cursor poll
+/// (Windows): elsewhere it returns at once. `min` is the narrowest width
+/// (`min_width_of`). `start` holds the size of the view being resized,
+/// `window_now` the room the window keeps already (every view's largest size,
+/// `Placement::of`), `slot` that view's slot.
 #[allow(clippy::too_many_arguments)]
 pub fn resize(
     app: &AppHandle,
@@ -869,6 +884,12 @@ pub fn resize(
     let f = (finite(f.0).clamp(-2.0, 2.0), finite(f.1).clamp(-2.0, 2.0));
     let room = (area.2 as f64 / k, area.3 as f64 / k);
     let height = if height.is_finite() && height > 0.0 { height } else { MIN_HEIGHT };
+    // Where the window is now, which is not always where `frame` puts it: a
+    // drag before this one may have made it bigger.
+    let origin = win.outer_position().ok()?;
+    let size = win.outer_size().ok()?;
+    let mut now = (origin.x, origin.y, size.width, size.height);
+    let start_at = (origin.x, origin.y);
     let mut p = start;
     // The largest size reached: the window keeps room for it until the end.
     let mut room_for = window_now;
@@ -887,19 +908,39 @@ pub fn resize(
         };
         if grown != room_for {
             room_for = grown;
-            let (x, y, w, h) = frame(area, scale, room_for, false);
-            // A floating window reaching a side grows on one side only: where the island is drawn moves.
-            let _ = app.emit_to(WINDOW_LABEL, "island-shift", shift_payload(area, scale, room_for));
-            let _ = win.set_size(PhysicalSize::new(w, h));
-            let _ = win.set_position(PhysicalPosition::new(x, y));
+            let (_, _, w, h) = frame(area, scale, room_for, false);
+            let next = grown_frame(area, now, (w, h));
+            if next != now {
+                now = next;
+                platform::set_frame(&win, now);
+            }
         }
         let _ = app.emit_to(
             WINDOW_LABEL,
             "island-resize",
-            SizePayload { width: clamp_width_to(p.width, min), height: p.height, slot: slot.map(str::to_string) },
+            SizePayload {
+                width: clamp_width_to(p.width, min),
+                height: p.height,
+                slot: slot.map(str::to_string),
+                moved_x: (now.0 - start_at.0) as f64 / k,
+                moved_y: (now.1 - start_at.1) as f64 / k,
+            },
         );
     }
+    // Where the island is drawn in the window as it now is: where the page
+    // kept it, so nothing moves when it goes back to placing it itself.
+    let (x, y) = shift_in(area, scale, p, now);
+    let _ = app.emit_to(WINDOW_LABEL, "island-resize-end", ShiftPayload { x, y, edge: hide_edge(area, scale, p) });
     Some(p)
+}
+
+/// Whether the window, as it is, holds the panel `placement` needs: a size
+/// put back with a double click on a grip often fits in the room a drag left
+/// it, and the window then stays where it is under the island.
+pub fn window_holds(app: &AppHandle, pref: &str, placement: Placement) -> bool {
+    let (Some(win), Some(m)) = (window(app), target_monitor(app, pref)) else { return false };
+    let (_, _, w, h) = frame(area_of(&m), m.scale_factor(), placement, false);
+    win.outer_size().is_ok_and(|size| size.width >= w && size.height >= h)
 }
 
 /// The page hears where a dropped island is going before the window moves.
@@ -935,6 +976,23 @@ pub struct ShiftPayload {
 fn shift_payload(area: (i32, i32, u32, u32), scale: f64, p: Placement) -> ShiftPayload {
     let (x, y) = shift(area, scale, p);
     ShiftPayload { x, y, edge: hide_edge(area, scale, p) }
+}
+
+/// Where a grip drag makes the window grow to `need` (physical width and
+/// height), from the frame it has `now` (x, y, width, height): to the right
+/// and down, so its top left corner, and the page drawn from it, stay where
+/// they are on the screen. Windows shows the page as it was drawn for a frame
+/// or two after the window moves: moving it made the island jump back at each
+/// step, and at the release, when it went back to its size. Against the right
+/// or bottom end of the display it moves only as much as it must. Never
+/// smaller than it is.
+fn grown_frame(area: (i32, i32, u32, u32), now: (i32, i32, u32, u32), need: (u32, u32)) -> (i32, i32, u32, u32) {
+    let (ax, ay, aw, ah) = area;
+    let w = now.2.max(need.0).min(aw);
+    let h = now.3.max(need.1).min(ah);
+    let x = now.0.min(ax + aw as i32 - w as i32).max(ax);
+    let y = now.1.min(ay + ah as i32 - h as i32).max(ay);
+    (x, y, w, h)
 }
 
 /// One axis of a damped spring, for the window's bounce into place.
@@ -1216,6 +1274,32 @@ pub fn covers_display(window: (i32, i32, i32, i32), display: (i32, i32, i32, i32
         && window.3 >= display.3
 }
 
+/// One always-on-top window, as `capture_floor` sees it: its program, whether
+/// it is on screen (visible, not cloaked), whether it covers a whole display.
+pub struct TopWindow {
+    pub hwnd: isize,
+    pub pid: u32,
+    pub on_screen: bool,
+    pub whole_display: bool,
+}
+
+/// The window the island goes right under while a capture is open: the lowest
+/// of the capture's windows in the always-on-top windows (`band`, front to
+/// back), from `overlay` (the capture's window Lumo found) down. Its windows
+/// are those on screen of the same program, every one for Windows' own tool
+/// (`any_window`), the whole-display ones of another. The Snipping Tool shows
+/// one overlay per display and only one of them is in front: the island goes
+/// under all of them, not only under the one in front, else on any other
+/// display it stays above that display's overlay.
+pub fn capture_floor(band: &[TopWindow], overlay: isize, any_window: bool) -> isize {
+    let Some(at) = band.iter().position(|w| w.hwnd == overlay) else { return overlay };
+    let pid = band[at].pid;
+    band[at + 1..]
+        .iter()
+        .rfind(|w| w.pid == pid && w.on_screen && (any_window || w.whole_display))
+        .map_or(overlay, |w| w.hwnd)
+}
+
 /// A screen capture came to the front (platform::capturing): the island goes
 /// right under its overlay, even if it climbed above it a moment before (the
 /// tool brought a window of its own to the front first, or the event of the
@@ -1247,6 +1331,46 @@ mod placement_tests {
         for exe in ["vlc", "Discord", "explorer", "ShareXHelper", "PowerToys", "Snipaste2", ""] {
             assert!(!is_capture_tool(exe), "{exe}");
         }
+    }
+
+    /// The always-on-top windows measured on a PC with two displays, front to
+    /// back, 400 ms after Print Screen, with the island added where it was
+    /// put under the overlay in front: the taskbar's helpers, the Snipping
+    /// Tool's overlay of the main display (in front), the island, the
+    /// overlay of the other display (where the island is), the tool's root
+    /// window over both (cloaked, never on screen).
+    fn two_displays() -> Vec<TopWindow> {
+        let w = |hwnd, pid, on_screen, whole_display| TopWindow { hwnd, pid, on_screen, whole_display };
+        vec![
+            w(1312754, 4, false, false),
+            w(1640572, 4, false, false),
+            w(8456192, 77, true, true),
+            w(555, 9, true, false),
+            w(1707640, 77, true, true),
+            w(2101002, 77, false, true),
+        ]
+    }
+
+    #[test]
+    fn the_island_goes_under_every_display_overlay_not_only_the_one_in_front() {
+        assert_eq!(capture_floor(&two_displays(), 8456192, true), 1707640);
+        // Found from below too (the cursor poll finds the one above the island).
+        assert_eq!(capture_floor(&two_displays(), 1707640, true), 1707640);
+    }
+
+    #[test]
+    fn under_a_capture_s_toolbar_the_island_goes_under_its_overlay() {
+        let w = |hwnd, pid, on_screen, whole_display| TopWindow { hwnd, pid, on_screen, whole_display };
+        // ShareX: toolbar in front, its overlay under it, an image it pinned
+        // elsewhere (no capture), another program's window, the island.
+        let band = vec![w(1, 5, true, false), w(2, 5, true, true), w(3, 5, true, false), w(4, 6, true, true), w(9, 7, true, false)];
+        assert_eq!(capture_floor(&band, 1, false), 2);
+        // Windows' own tool: its every window on top is the capture's.
+        assert_eq!(capture_floor(&band, 1, true), 3);
+        // A window Lumo no longer finds among them: right under it, as before.
+        assert_eq!(capture_floor(&band, 42, true), 42);
+        // Only one window: under it.
+        assert_eq!(capture_floor(&band[..1], 1, true), 1);
     }
 
     #[test]
@@ -1355,6 +1479,37 @@ mod placement_tests {
         assert_eq!(docked_offset(FHD, 1.0, Dock::Top, 820.0), 820.0);
         assert_eq!(docked_offset(FHD, 1.0, Dock::Top, 5000.0), 960.0);
         assert_eq!(docked_offset(FHD, 2.0, Dock::Left, -5000.0), -270.0);
+    }
+
+    #[test]
+    fn a_grip_grows_the_window_without_moving_its_corner() {
+        // 720 wide at the top centre: 1100 wide, it grows to the right only…
+        let now = frame(FHD, 1.0, HOME, false);
+        assert_eq!(now, (600, 0, 720, 480));
+        assert_eq!(grown_frame(FHD, now, (1100, 480)), (600, 0, 1100, 480));
+        // …and down, never smaller than it is.
+        assert_eq!(grown_frame(FHD, now, (640, 600)), (600, 0, 720, 600));
+        // Against the right end of the display it moves only as much as it must…
+        assert_eq!(grown_frame(FHD, now, (1500, 480)), (420, 0, 1500, 480));
+        // …and at the bottom (an island on the bottom edge) it grows up.
+        assert_eq!(grown_frame(FHD, (600, 600, 720, 480), (720, 600)), (600, 480, 720, 600));
+        // Never bigger than the display.
+        assert_eq!(grown_frame(FHD, now, (4000, 4000)), (0, 0, 1920, 1080));
+    }
+
+    #[test]
+    fn the_island_stays_where_it_was_in_a_window_grown_to_the_right() {
+        // Centred on the display: in a window grown 380 px to the right, it is
+        // drawn 190 px left of the window's middle, where it was.
+        assert_eq!(shift_in(FHD, 1.0, HOME, (600, 0, 1100, 480)), (-190.0, 0.0));
+        // The window where `frame` puts it: as shift says.
+        let far = Placement { offset: 820.0, ..HOME };
+        assert_eq!(shift_in(FHD, 1.0, far, frame(FHD, 1.0, far, false)), shift(FHD, 1.0, far));
+        // At a scale of 1.5 and a zoom of 1.15, in page pixels.
+        let zoomed = Placement { zoom: 1.15, ..HOME };
+        let (x, y, w, h) = frame(FHD, 1.5, zoomed, false);
+        let (dx, dy) = shift_in(FHD, 1.5, zoomed, (x, y, w + 345, h));
+        assert_eq!((dx, dy), (-100.0, 0.0));
     }
 
     #[test]
@@ -1633,6 +1788,11 @@ const DRAG_NEAR: f64 = 120.0;
 /// (page pixels; Windows' own threshold is 4 px).
 const DRAG_START: f64 = 6.0;
 const FAR_PERIOD_MS: u64 = 100;
+/// How often the cursor poll asks whether the session is locked: every so
+/// many ticks (about once a second) while it is not…
+const LOCK_EVERY: u32 = 60;
+/// …and every so many ms while it is, the mouse not read meanwhile.
+const LOCKED_PERIOD_MS: u64 = 500;
 
 /// Emits `cursor` (window-logical coordinates) at ~60 Hz while the island is
 /// visible. Parked on a condvar the rest of the time.
@@ -1650,6 +1810,8 @@ pub fn spawn_cursor_poll(app: AppHandle, gate: Arc<PollGate>) {
         // moment the island comes back.
         let mut last_screen: Option<(i32, i32, u32, u32, u64)> = None;
         let (period, screen_every) = (16, 30);
+        // The session locked (platform::screen_locked), as the page was last told.
+        let mut locked = false;
         loop {
             gate.wait_until_active();
             let mut last = (f64::MIN, f64::MIN);
@@ -1696,10 +1858,34 @@ pub fn spawn_cursor_poll(app: AppHandle, gate: Arc<PollGate>) {
                     }
                 }
 
+                // The session locked, looked at about once a second: nobody
+                // sees the island, so the page stops drawing (`screen-locked`)
+                // and the mouse is not read. Locked, it is looked at every
+                // LOCKED_PERIOD_MS, to come back soon after the unlock.
+                if locked || ticks.is_multiple_of(LOCK_EVERY) {
+                    let now = platform::screen_locked();
+                    if now != locked {
+                        locked = now;
+                        crate::log::line(if now { "screen locked: the island rests" } else { "screen unlocked" });
+                        let _ = app.emit_to(WINDOW_LABEL, "screen-locked", now);
+                    }
+                    if locked {
+                        std::thread::sleep(Duration::from_millis(LOCKED_PERIOD_MS));
+                        continue;
+                    }
+                }
+
                 // A screen capture is open over the island (platform::capturing):
                 // the mouse is the capture's, so the island neither opens under
                 // it nor hears its clicks.
-                if platform::capturing() {
+                if let Some(overlay) = platform::capture_window() {
+                    // Under every window of the capture, not only the one
+                    // in front: with two displays the Snipping Tool shows an
+                    // overlay on each, and the island under the one in front
+                    // was still above the overlay of its own display.
+                    if let Some(floor) = platform::under_capture(overlay) {
+                        stay_under(&app, floor);
+                    }
                     // The button is still followed: a capture that ends with
                     // it held (a window picked with a press) is no new press
                     // outside the island, which could close it.

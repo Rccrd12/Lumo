@@ -42,7 +42,7 @@ public static class LumoE2eCapture {
     protected override bool ShowWithoutActivation { get { return true; } }
   }
 
-  static Form main, other, overlay, pin;
+  static Form main, other, overlay, second, pin;
 
   static Form Make(Form f, string title, Rectangle at, bool top, Color color) {
     f.Text = title;
@@ -62,6 +62,10 @@ public static class LumoE2eCapture {
     other = Make(new Form(), "Fake capture tool, options", new Rectangle(b.Width / 2 - 200, b.Height / 2 + 140, 400, 140), false, Color.WhiteSmoke);
     overlay = Make(new Quiet(), "Fake capture overlay", b, true, Color.Black);
     overlay.Opacity = 0.4;
+    // The overlay of another display, as Windows' Snipping Tool shows one on
+    // each: on the test's one display, over the same place, under the first.
+    second = Make(new Quiet(), "Fake capture overlay, second display", b, true, Color.DarkBlue);
+    second.Opacity = 0.3;
     pin = Make(new Quiet(), "Fake pinned image", new Rectangle(b.Width / 2 - 150, b.Height - 280, 300, 180), true, Color.SteelBlue);
     main.Shown += delegate { new Thread(Read) { IsBackground = true }.Start(); };
     Application.Run(main);
@@ -148,8 +152,17 @@ public static class LumoE2eCapture {
           Thread.Sleep(300);
           answer = Hwnd(overlay) + " " + On(delegate { return Front(overlay); });
           break;
+        case "two":
+          // One overlay per display, as Windows' Snipping Tool after Print
+          // Screen: both over everything, then one of them comes to the front
+          // (the display the mouse is on), the other stays under it.
+          On(delegate { second.Show(); overlay.Show(); return ""; });
+          Thread.Sleep(300);
+          On(delegate { ToFront(overlay); return ""; });
+          answer = Hwnd(overlay) + " " + Settled(overlay) + " " + Hwnd(second);
+          break;
         case "end":
-          On(delegate { overlay.Hide(); other.Hide(); ToFront(main); return ""; });
+          On(delegate { overlay.Hide(); second.Hide(); other.Hide(); ToFront(main); return ""; });
           answer = Settled(main);
           break;
         case "pin":
@@ -238,6 +251,12 @@ export class FakeCapture {
   async quiet() {
     const [hwnd, front] = (await this.send("quiet")).split(" ");
     return { hwnd, front: front === "front", seen: front };
+  }
+
+  /** Opens one overlay per display, the first in front, the second under it; { hwnd, front, second }. */
+  async twoDisplays() {
+    const [hwnd, front, second] = (await this.send("two")).split(" ");
+    return { hwnd, front: front === "front", seen: front, second };
   }
 
   /** Closes the capture: the tool's ordinary window comes to the front. */

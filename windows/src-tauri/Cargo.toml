@@ -111,6 +111,8 @@ windows = { version = "0.62", features = [
   "Win32_System_Registry",
   # Gemini Live's control_computer: locking the computer.
   "Win32_System_Shutdown",
+  # The session locked: the island stops drawing (island.rs, platform screen_locked).
+  "Win32_System_StationsAndDesktops",
   "Win32_System_SystemInformation",
   # The Unsloth Studio Lumo starts ends with Lumo, a crash included (unsloth_studio.rs).
   "Win32_System_JobObjects",
