@@ -10,6 +10,7 @@ import { accentDot, cancelledByHand, renderDiff, sectionHead, setting, statusDot
 import { PLAN_AGENT, agentPlanOn } from "../../core/plan";
 import { parseBackgroundMode } from "../../core/background";
 import { N_, t } from "../../i18n/i18n";
+import { tc } from "../../views/chat-strings";
 import { save, select, settings, toggle } from "../store";
 
 // ── Changes to Claude Code's settings.json ────────────────────────────────────
@@ -249,7 +250,7 @@ export function apiSection(hasKey: boolean): HTMLElement {
     try {
       await Bridge.secretSet("anthropic-api-key", value);
       field.value = "";
-      feedback.append(h("div", { class: "notice ok", text: t("Saved.") }));
+      feedback.append(h("div", { class: "notice ok", text: tc(N_("key|Saved")) }));
       await refresh();
     } catch (err) {
       feedback.append(h("div", { class: "notice err", text: t("Could not save: {error}", { error: String(err) }) }));
@@ -260,7 +261,7 @@ export function apiSection(hasKey: boolean): HTMLElement {
     clear(feedback);
     try {
       await Bridge.secretClear("anthropic-api-key");
-      feedback.append(h("div", { class: "notice ok", text: t("Key removed.") }));
+      feedback.append(h("div", { class: "notice ok", text: t("Key removed") }));
       await refresh();
     } catch (err) {
       feedback.append(h("div", { class: "notice err", text: t("Could not remove: {error}", { error: String(err) }) }));
