@@ -94,6 +94,19 @@ test("every tool runs without blocking the voice; the screen tool exists only wh
 test("settings read back safely", () => {
   assert.equal(P.parseLiveModel("gemini-3.8-live-extended-thinking"), P.LIVE_EXTENDED);
   assert.equal(P.parseLiveModel("gpt"), P.LIVE_MODEL);
+  // A newer Live model Google listed is kept; anything shaped otherwise is not.
+  assert.equal(P.parseLiveModel("gemini-4-live"), "gemini-4-live");
+  assert.equal(P.parseLiveModel("gemini-4-pro"), P.LIVE_MODEL);
+  assert.equal(P.parseLiveModel("gemini-4-live\"}"), P.LIVE_MODEL);
+  assert.equal(P.parseLiveModel("Gemini-4-Live"), P.LIVE_MODEL);
+  assert.deepEqual(
+    P.parseLiveModels([
+      { id: "gemini-4-live", name: " Gemini 4 Live " }, { id: "gemini-4-live", name: "again" }, { id: P.LIVE_MODEL, name: "x" },
+      { id: "gemini-4-pro", name: "Gemini 4 Pro" }, { id: "gemini-4.1-live" }, "gemini-5-live", null,
+    ]),
+    [{ id: "gemini-4-live", name: "Gemini 4 Live" }, { id: "gemini-4.1-live", name: "Gemini 4.1 Live" }],
+  );
+  assert.deepEqual(P.parseLiveModels("nope"), []);
   assert.equal(P.parseThinking("minimal"), "medium");
   assert.equal(P.parseThinking("low"), "low");
   assert.equal(P.parseVoice("Puck"), "Puck");
@@ -473,6 +486,82 @@ test("on an open island the shortcut opens the call view; on a call, it pauses a
     Live.muted = false;
     State.mode = "hidden";
     State.view = "prompt";
+  }
+});
+
+test("a newer model is named as Google names it, and its bulb is there only with both of its kinds", () => {
+  const listed = [{ id: "gemini-4-live", name: "Gemini 4 Live" }, { id: "gemini-4-live-extended-thinking", name: "Gemini 4 Live ET" }];
+  assert.equal(P.liveModelName("gemini-4-live", listed), "Gemini 4 Live");
+  assert.equal(P.liveModelName("gemini-4-live"), "Gemini 4 Live", "no longer listed: its id in words");
+  assert.equal(P.liveModelName(P.LIVE_MODEL, listed), "Gemini 3.8 Live");
+  assert.equal(P.extendedPair(P.LIVE_MODEL), P.LIVE_EXTENDED);
+  assert.equal(P.extendedPair(P.LIVE_EXTENDED), P.LIVE_MODEL);
+  assert.equal(P.extendedPair("gemini-4-live", listed), "gemini-4-live-extended-thinking");
+  assert.equal(P.extendedPair("gemini-4-live-extended-thinking", listed), "gemini-4-live");
+  assert.equal(P.extendedPair("gemini-4-live", listed.slice(0, 1)), null);
+  assert.equal(P.fallbackModel("gemini-4-live"), P.LIVE_MODEL);
+  assert.equal(P.fallbackModel("gemini-4-live-extended-thinking"), P.LIVE_EXTENDED);
+  // An Extended Thinking model of the newer ones gets its level too.
+  const ext = P.setupMessage({ ...CFG, model: "gemini-4-live-extended-thinking", thinking: "low" }, null).setup;
+  assert.equal(ext.model, "models/gemini-4-live-extended-thinking");
+  assert.deepEqual(ext.generationConfig.thinkingConfig, { thinkingLevel: "LOW" });
+});
+
+test("the call view names a newer model and hides the bulb when Google lists no Extended Thinking for it", () => {
+  State.settings = { ...DEFAULT_SETTINGS, liveModel: "gemini-4-live", liveModels: [{ id: "gemini-4-live", name: "Gemini 4 Live" }] };
+  const view = buildLive(() => {});
+  view.sync();
+  assert.equal(view.el.querySelector(".live-title").textContent, "Gemini 4 Live");
+  assert.equal(view.el.querySelector(".live-think").hidden, true);
+  State.settings = { ...DEFAULT_SETTINGS };
+  view.sync();
+  assert.equal(view.el.querySelector(".live-title").textContent, "Gemini 3.8 Live");
+  assert.equal(view.el.querySelector(".live-think").hidden, false);
+});
+
+test("a newer model Google refuses: the call goes on with Gemini 3.8 Live and says so", async () => {
+  const sockets = [];
+  const before = globalThis.WebSocket;
+  globalThis.WebSocket = class {
+    static OPEN = 1;
+    readyState = 1;
+    constructor(url) {
+      this.url = url;
+      this.sent = [];
+      sockets.push(this);
+    }
+    send(m) {
+      this.sent.push(JSON.parse(m));
+    }
+    close() {}
+  };
+  State.settings = { ...DEFAULT_SETTINGS, liveModel: "gemini-4-live", liveModels: [{ id: "gemini-4-live", name: "Gemini 4 Live" }] };
+  Live.cfg = { ...CFG, model: "gemini-4-live" };
+  Live.model = "gemini-4-live";
+  Live.problem = null;
+  Live.phase = "connecting";
+  try {
+    await withRust((cmd) => (cmd === "live_token" ? { url: "wss://example.test/live", token: "t" } : null), async () => {
+      Live.onClose(1008, "models/gemini-4-live is not found for API version v1beta, or is not supported for bidiGenerateContent.", false);
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    assert.equal(Live.model, P.LIVE_MODEL);
+    assert.equal(Live.doing, "Gemini 4 Live didn't answer: this call uses Gemini 3.8 Live");
+    assert.equal(Live.problem, null, "the call goes on");
+    assert.equal(sockets.length, 1);
+    sockets[0].onopen();
+    assert.equal(sockets[0].sent[0].setup.model, "models/gemini-3.8-live");
+    // The setting stays: the next call tries Gemini 4 Live again.
+    assert.equal(State.settings.liveModel, "gemini-4-live");
+    // Lumo's own model refused in turn: nothing to fall back on, the call ends saying why.
+    Live.onClose(1008, "Something else.", false);
+    assert.equal(Live.active, false);
+    assert.match(Live.problem, /Something else/);
+  } finally {
+    globalThis.WebSocket = before;
+    Live.end();
+    Live.setDoing(null);
+    State.settings = { ...DEFAULT_SETTINGS };
   }
 });
 
