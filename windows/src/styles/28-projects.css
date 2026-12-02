@@ -499,7 +499,7 @@
   color: #80868e;
 }
 
-/* Thread's note on Antigravity CLI's executor: only while it leads the project. */
+/* A note that says nothing for the pick on screen (the Orchestrator's, under Thread). */
 .pj-lbl small[hidden] {
   display: none;
 }
