@@ -650,7 +650,7 @@ the details and the reset times. All are off by default; turn them on in
 **Settings… → Agents**: **Plan usage** on the Claude Code, Antigravity and
 Codex cards.
 
-- **Claude** (Pro and Max plans): the numbers come from Claude Code's own status
+- **Claude** (paid plans): the numbers come from Claude Code's own status
   line. **Plan usage** on Claude Code's card first shows you the diff of the `statusLine` change in
   `%USERPROFILE%\.claude\settings.json`, takes a dated backup and writes only
   after your click, with the same writer as the hooks: the status line becomes `lumo-hook --statusline`, which

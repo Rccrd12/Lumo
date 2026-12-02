@@ -175,7 +175,7 @@ export function backgroundSection(): HTMLElement {
 
 /** The plans' usage in the island's header, on the agents' cards (sections/agent-cards.ts). */
 export const PLAN_SETTINGS_TEXT = {
-  get claude() { return t("Shows how much of your Claude plan you've used, in the island's header. Pro and Max plans only."); },
+  get claude() { return t("Shows how much of your Claude plan you've used, in the island's header. Paid plans only."); },
   get codex() { return t("Shows how much of your Codex plan you've used, in the island's header. Codex must be signed in with ChatGPT."); },
   get antigravity() { return t("Shows your Antigravity CLI quotas (5-hour and weekly) in the island's header, asked from agy as its /usage does; nothing is installed. agy must be signed in with your Google account."); },
   get antigravityStatusLine() { return t("Shows your Antigravity CLI quotas in the island's header. They update when you open agy in a terminal."); },

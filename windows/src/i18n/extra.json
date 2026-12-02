@@ -9061,17 +9061,17 @@
    "id": "Tampilkan agen pemrograman lain di pulau.",
    "it": "Mostra altri agenti di programmazione nell'isola."
   },
-  "Shows how much of your Claude plan you've used, in the island's header. Pro and Max plans only.": {
-   "zh-Hans": "在岛的标题栏显示你的 Claude 套餐已用多少。仅限 Pro 和 Max 套餐。",
-   "hi": "आइलैंड के हेडर में दिखाता है कि आपने अपने Claude प्लान का कितना इस्तेमाल किया है। सिर्फ़ Pro और Max प्लान।",
-   "es": "Muestra en la cabecera de la isla cuánto has usado de tu plan de Claude. Solo planes Pro y Max.",
-   "ar": "يعرض في رأس الجزيرة مقدار ما استخدمته من خطة Claude. لخطتي Pro وMax فقط.",
-   "fr": "Affiche dans l'en-tête de l'île ce que vous avez utilisé de votre forfait Claude. Forfaits Pro et Max uniquement.",
-   "bn": "আইল্যান্ডের হেডারে দেখায় আপনার Claude প্ল্যানের কতটা ব্যবহার হয়েছে। শুধু Pro ও Max প্ল্যান।",
-   "pt-BR": "Mostra no cabeçalho da ilha quanto você já usou do seu plano Claude. Só planos Pro e Max.",
-   "ru": "Показывает в заголовке острова, сколько вы израсходовали из плана Claude. Только планы Pro и Max.",
-   "id": "Menampilkan di header pulau berapa banyak paket Claude yang sudah Anda pakai. Hanya paket Pro dan Max.",
-   "it": "Mostra nell'intestazione dell'isola quanto hai usato del tuo piano Claude. Solo piani Pro e Max."
+  "Shows how much of your Claude plan you've used, in the island's header. Paid plans only.": {
+   "zh-Hans": "在岛的标题栏显示你的 Claude 套餐已用多少。仅限付费套餐。",
+   "hi": "आइलैंड के हेडर में दिखाता है कि आपने अपने Claude प्लान का कितना इस्तेमाल किया है। सिर्फ़ पेड प्लान।",
+   "es": "Muestra en la cabecera de la isla cuánto has usado de tu plan de Claude. Solo planes de pago.",
+   "ar": "يعرض في رأس الجزيرة مقدار ما استخدمته من خطة Claude. للخطط المدفوعة فقط.",
+   "fr": "Affiche dans l'en-tête de l'île ce que vous avez utilisé de votre forfait Claude. Forfaits payants uniquement.",
+   "bn": "আইল্যান্ডের হেডারে দেখায় আপনার Claude প্ল্যানের কতটা ব্যবহার হয়েছে। শুধু পেইড প্ল্যান।",
+   "pt-BR": "Mostra no cabeçalho da ilha quanto você já usou do seu plano Claude. Só planos pagos.",
+   "ru": "Показывает в заголовке острова, сколько вы израсходовали из плана Claude. Только платные планы.",
+   "id": "Menampilkan di header pulau berapa banyak paket Claude yang sudah Anda pakai. Hanya paket berbayar.",
+   "it": "Mostra nell'intestazione dell'isola quanto hai usato del tuo piano Claude. Solo piani a pagamento."
   },
   "Choose what appears when you right-click the island.": {
    "zh-Hans": "选择右键点击岛时显示的内容。",
