@@ -460,6 +460,33 @@ pub fn antigravity_island(decision: Option<&str>, why: Unanswered, secs: u64) ->
     }
 }
 
+/// agy's own tools a project's coordinator may not use: it plans and hands
+/// the work to threads (the app's antigravity_cli.rs `coordinator_gated`).
+/// Exact names first, then words a tool that changes things carries.
+const COORDINATOR_DENIED: &[&str] = &[
+    "write_to_file", "replace_file_content", "multi_replace_file_content", "run_command", "send_command_input",
+    "browser_subagent", "invoke_subagent", "define_subagent", "read_url_content", "search_web", "generate_image",
+];
+const COORDINATOR_DENIED_WORDS: &[&str] = &["write", "replace", "edit", "delete", "remove", "move", "rename", "command", "terminal", "shell", "browser", "subagent", "url", "web"];
+
+fn coordinator_denies(tool: &str) -> bool {
+    let tool = tool.trim().to_ascii_lowercase();
+    COORDINATOR_DENIED.contains(&tool.as_str()) || COORDINATOR_DENIED_WORDS.iter().any(|w| tool.contains(w))
+}
+
+/// The coordinator's PreToolUse reply (`--coordinator-gate`, from the hook of
+/// its own folder): a deny that says what to do instead for agy's own tools
+/// that change things, run things or go on the web; "ask", no opinion, for
+/// the rest (reading, Lumo's tools), which agy's permissions decide.
+pub fn coordinator_gate(raw: &[u8]) -> String {
+    let tool = serde_json::from_slice::<Value>(raw).ok().and_then(|v| v["tool_name"].as_str().map(str::to_string)).unwrap_or_default();
+    if coordinator_denies(&tool) {
+        json!({ "decision": "deny", "reason": "You are this project's coordinator: you plan and hand the work to threads, you don't do it yourself. Give this to a thread with start_thread or message_thread instead." }).to_string()
+    } else {
+        r#"{"decision":"ask"}"#.to_string()
+    }
+}
+
 /// Antigravity's PreToolUse reply to the card of a command in your own session
 /// (main.rs): `allow` only after a click on Allow, `deny` after one on Deny.
 /// Anything else (Reply in Antigravity, no click in time, Lumo closed) is
@@ -891,5 +918,22 @@ mod tests {
         assert_eq!(stdout("copilot", "PermissionRequest", Some("edits"), None).unwrap(), r#"{"permissionDecision":"allow"}"#);
         // And it only ever answers a permission request.
         assert!(stdout("", "PreToolUse", Some("edits"), None).is_none());
+    }
+}
+
+#[cfg(test)]
+mod coordinator_gate_tests {
+    use super::*;
+
+    #[test]
+    fn the_coordinator_reads_and_delegates_but_never_writes_runs_or_browses() {
+        let gate = |tool: &str| coordinator_gate(format!(r#"{{"hook_event_name":"PreToolUse","tool_name":"{tool}","tool_input":{{}}}}"#).as_bytes());
+        for tool in ["write_to_file", "replace_file_content", "multi_replace_file_content", "run_command", "browser_subagent", "invoke_subagent", "search_web", "read_url_content", "delete_file", "Edit_Notebook"] {
+            assert!(gate(tool).starts_with(r#"{"decision":"deny","reason":"You are this project's coordinator"#), "{tool}");
+        }
+        for tool in ["view_file", "list_dir", "grep_search", "find_by_name", "codebase_search", "mcp_lumo_start_thread", "message_thread", "update_plan", "share_file", "task_boundary"] {
+            assert_eq!(gate(tool), r#"{"decision":"ask"}"#, "{tool}");
+        }
+        assert_eq!(coordinator_gate(b"not json"), r#"{"decision":"ask"}"#);
     }
 }

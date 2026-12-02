@@ -159,6 +159,9 @@ pub struct Settings {
     /// of its threads, for the next New project; empty ones are the chat's own.
     pub orchestra_coordinator: crate::orchestra::Pick,
     pub orchestra_thread: crate::orchestra::Pick,
+    /// The projects in the order the user dragged them to in their list, by
+    /// id; one not in it (new since) comes first, the newest on top.
+    pub orchestra_order: Vec<String>,
     /// What the chat's CLIs (Claude Code, Antigravity CLI) may do without a
     /// card: "default" (ask for everything), "auto" (the CLI decides what is
     /// safe; "acceptEdits", from before, reads as it) or "plan" (plan only,
@@ -462,6 +465,7 @@ impl Default for Settings {
             orchestra_mode: false,
             orchestra_coordinator: Default::default(),
             orchestra_thread: Default::default(),
+            orchestra_order: Vec::new(),
             chat_permission_mode: "default".into(),
             chat_permission_mode_agy: String::new(),
             local_sandbox: "high".into(),
@@ -897,6 +901,7 @@ mod tests {
   "orchestraMode": true,
   "orchestraCoordinator": { "provider": "anthropic", "model": "claude-opus-5-5", "effort": "high" },
   "orchestraThread": { "provider": "lmstudio", "model": "gemma-4-26b-a4b", "effort": "medium" },
+  "orchestraOrder": ["b2", "a1"],
   "chatPermissionMode": "plan",
   "chatPermissionModeAgy": "auto",
   "localSandbox": "low",
@@ -1536,6 +1541,7 @@ mod tests {
                 "orchestraMode",
                 "orchestraCoordinator",
                 "orchestraThread",
+                "orchestraOrder",
                 "chatPermissionMode",
                 "chatPermissionModeAgy",
                 "localSandbox",

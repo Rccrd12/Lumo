@@ -1459,7 +1459,26 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
     clear(pageEl);
     if (page === "list") {
       form = null;
-      pageEl.append(buildProjectList(listed ? summaries : null, { open: (id) => void openOrchestra(id), create: () => startNew(), back: () => toChats() }));
+      pageEl.append(buildProjectList(listed ? summaries : null, {
+        open: (id) => void openOrchestra(id),
+        create: () => startNew(),
+        back: () => toChats(),
+        settings: (id) => void openOrchestra(id).then(() => openSettings()),
+        rename: async (id, title) => {
+          try {
+            await Orchestra.rename(id, title);
+          } catch (err) {
+            return String(err).replace(/^Error:\s*/, "");
+          }
+          summaries = summaries.map((x) => (x.id === id ? { ...x, title } : x));
+          return null;
+        },
+        remove: (id) => void removeProject(id),
+        reorder: (ids) => {
+          State.settings = { ...State.settings, orchestraOrder: ids };
+          saveSettings();
+        },
+      }));
     } else if (page === "form") {
       form = buildProjectForm({ mode: "new", fields: newFields(), save: create, cancel: () => go(formBack === "project" && snap ? "project" : "list") });
       pageEl.append(form.el);
@@ -1627,9 +1646,11 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
   }
 
   async function removeProject(id: string) {
+    // Deleted from the list, the project may not be the one open: its members are asked for.
+    const gone = snap?.id === id ? snap : await Orchestra.open(id).catch(() => null);
     await Orchestra.remove(id);
     // Its members' files go from the list with it, as a deleted chat's (the files stay where they are).
-    if (snap?.id === id) for (const m of membersOf(snap)) dropChatFiles(m.chat);
+    if (gone) for (const m of membersOf(gone)) dropChatFiles(m.chat);
     summaries = summaries.filter((x) => x.id !== id);
     if (snap?.id === id) {
       snap = null;

@@ -1119,6 +1119,13 @@ fn chat_stop_agent(chat_id: String, agent_id: String, source: Option<String>) ->
     chat_agents::stop(&chat_id, &agent_id, source.as_deref())
 }
 
+/// Ask on a row of agy's subagents over ACP (`askDirect`): the user's text,
+/// as typed, to that one agent. Waits a moment for agy to refuse it.
+#[tauri::command]
+async fn chat_write_agent(chat_id: String, agent_id: String, text: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || chat_agents::write(&chat_id, &agent_id, &text)).await.map_err(|e| e.to_string())?
+}
+
 /// "Give it the turn" on an agent waiting for the computer: first in line
 /// (computer_turns.rs); it gets the computer once the holder lets it go.
 #[tauri::command]
@@ -1724,6 +1731,7 @@ pub fn run() {
             orchestra::orchestra_answer,
             orchestra::orchestra_stop,
             orchestra::orchestra_update,
+            orchestra::orchestra_rename,
             orchestra::orchestra_set_pick,
             orchestra::orchestra_keep_answer,
             orchestra::orchestra_keep_context,
@@ -1817,6 +1825,7 @@ pub fn run() {
             chat_context_report,
             chat_stop,
             chat_stop_agent,
+            chat_write_agent,
             chat_computer_first,
             chat_browser_frame,
             chat_allow_restart,
