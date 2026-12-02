@@ -1,6 +1,6 @@
 // Settings → Claude Code and the other CLIs: the changes to Claude Code's
 // settings.json (each shown as a diff first, for its card in
-// sections/agent-cards.ts), background sessions, Codex's plan usage, the
+// sections/agent-cards.ts), background sessions, the plans' usage texts, the
 // Claude API key and models, and the Antigravity, Codex, Copilot and Cursor CLIs.
 
 import { Bridge, type HookPreview, type ModelInfo } from "../../core/bridge";
@@ -10,7 +10,7 @@ import { accentDot, cancelledByHand, renderDiff, sectionHead, setting, statusDot
 import { PLAN_AGENT, agentPlanOn } from "../../core/plan";
 import { parseBackgroundMode } from "../../core/background";
 import { N_, t } from "../../i18n/i18n";
-import { KEY_STORE, save, select, settings, toggle } from "../store";
+import { save, select, settings, toggle } from "../store";
 
 // ── Changes to Claude Code's settings.json ────────────────────────────────────
 
@@ -127,10 +127,10 @@ export async function reviewChange(
 /** The agents an AI starts in the island's chat (views/agents-card.ts). */
 const CHAT_AGENTS_TEXT = {
   get title() { return t("Agents in the chat"); },
-  get intro() { return t("The agents an AI starts in the island's chat, each a row of its Agents card."); },
+  get intro() { return t("The agents an AI starts from the island's chat."); },
   get summaries() { return t("Progress summaries"); },
   get summariesHint() {
-    return t("Claude Code's agents say now and then what they are doing, on their row. It costs a few tokens of your plan. A chat already under way keeps how it started.");
+    return t("Claude Code's agents tell you now and then what they're doing. Uses a few tokens of your plan.");
   },
 };
 
@@ -147,7 +147,7 @@ export function chatAgentsSection(): HTMLElement {
 const BACKGROUND_SETTINGS_TEXT = {
   get title() { return t("Background sessions"); },
   get intro() {
-    return t("Sessions another program starts on its own, not you: Claude Code run with ‑p or through the Agent SDK, or any agent started with LUMO_BACKGROUND=1. Grouped, each program gets one row, with no sound or alert for every answer and one notice when it is done. Permission requests always come up.");
+    return t("Sessions started by another program instead of by you, such as a script or the Agent SDK. Permission requests always show up.");
   },
   get show() { return t("Show them"); },
   get grouped() { return t("Grouped"); },
@@ -170,20 +170,16 @@ export function backgroundSection(): HTMLElement {
     h("div", { class: "setting-list" }, setting(BACKGROUND_SETTINGS_TEXT.show, null, menu)));
 }
 
-// ── Plan usage section ────────────────────────────────────────────────────────
+// ── Plan usage ────────────────────────────────────────────────────────────────
 
-/**
- * Codex's weekly limit in the island's header. Claude Code's and Antigravity
- * CLI's are in their own cards (sections/agent-cards.ts).
- */
+/** The plans' usage in the island's header, on the agents' cards (sections/agent-cards.ts). */
 export const PLAN_SETTINGS_TEXT = {
-  get claude() { return t("Shows your Claude plan's 5-hour and weekly limits in the island's header, through a status line relay in ~/.claude/settings.json. A status line you already have keeps working. Pro and Max plans only."); },
-  get codex() { return t("Shows your Codex plan's weekly limit in the island's header, asked from the Codex CLI; nothing is installed. Codex must be signed in with ChatGPT."); },
-  get showCodex() { return t("Show Codex plan in the island"); },
+  get claude() { return t("Shows how much of your Claude plan you've used, in the island's header. Pro and Max plans only."); },
+  get codex() { return t("Shows how much of your Codex plan you've used, in the island's header. Codex must be signed in with ChatGPT."); },
   get antigravity() { return t("Shows your Antigravity CLI quotas (5-hour and weekly) in the island's header, asked from agy as its /usage does; nothing is installed. agy must be signed in with your Google account."); },
-  get antigravityStatusLine() { return t("Shows your Antigravity CLI quotas (5-hour and weekly) in the island's header, from agy's status line when you open agy in a terminal. Adds a status line to ~/.gemini/antigravity-cli/settings.json; one you already have stays visible."); },
+  get antigravityStatusLine() { return t("Shows your Antigravity CLI quotas in the island's header. They update when you open agy in a terminal."); },
   get agyBackground() { return t("Refresh by opening agy in the background"); },
-  get agyBackgroundHint() { return t("Lumo opens agy in a hidden window to read the quotas once, then again only after agy has answered you in Lumo's chat, at most every 10 minutes. It sends agy nothing and closes it once the quotas have come. Google sees agy opening with your account, as when you open it."); },
+  get agyBackgroundHint() { return t("Lumo opens agy in a hidden window now and then to update the quotas, at most every 10 minutes."); },
 };
 
 /** Codex's or agy's switch: on by itself once the agent is added, until turned off here. */
@@ -195,14 +191,6 @@ export function agentPlanToggle(kind: "codex" | "antigravity", connected: Record
     settings.hiddenPlanPills = on ? others : [...others, kind];
     void save();
   });
-}
-
-export function planSection(connected: Record<string, boolean>): HTMLElement {
-  return h("section", {}, ...sectionHead(t("Plan usage")),
-    h("div", { class: "setting-list" },
-      // Codex: nothing to install, Lumo asks the Codex CLI when the pill shows.
-      setting(PLAN_SETTINGS_TEXT.showCodex, PLAN_SETTINGS_TEXT.codex, agentPlanToggle("codex", connected)),
-    ));
 }
 
 // ── Claude API section ────────────────────────────────────────────────────────
@@ -226,11 +214,11 @@ const CLAUDE_CODE_MODELS: [string, string][] = [
 /** The older versions Claude Code lists, apart in the field (the chat's "More models"). */
 export const MORE_MODELS = N_("More models ({count})");
 
-const NO_KEY = N_("No key yet. Only the Anthropic API needs one: Claude Code uses your Claude plan.");
+const NO_KEY = N_("No key yet. Only the Anthropic API needs one.");
 
 export function apiSection(hasKey: boolean): HTMLElement {
   const dot = statusDot(hasKey);
-  const state = h("span", { text: hasKey ? t("Key saved in the {store}.", { store: KEY_STORE }) : t(NO_KEY) });
+  const state = h("span", { text: hasKey ? t("Key saved.") : t(NO_KEY) });
 
   const field = h("input", {
     type: "password",
@@ -248,7 +236,7 @@ export function apiSection(hasKey: boolean): HTMLElement {
     const present = (await Bridge.secretPresent("anthropic-api-key")) ?? false;
     dot.style.background = present ? "#22c55e" : "#f4505e";
     state.textContent = present
-      ? t("Key saved in the {store}.", { store: KEY_STORE })
+      ? t("Key saved.")
       : t(NO_KEY);
     field.placeholder = present ? `••••••••••••  ${t("(stored)")}` : "sk-ant-...";
     clearBtn.style.display = present ? "" : "none";
@@ -261,7 +249,7 @@ export function apiSection(hasKey: boolean): HTMLElement {
     try {
       await Bridge.secretSet("anthropic-api-key", value);
       field.value = "";
-      feedback.append(h("div", { class: "notice ok", text: t("Saved. It never touches disk.") }));
+      feedback.append(h("div", { class: "notice ok", text: t("Saved.") }));
       await refresh();
     } catch (err) {
       feedback.append(h("div", { class: "notice err", text: t("Could not save: {error}", { error: String(err) }) }));
@@ -393,7 +381,7 @@ export function cliSection(id: "antigravity-cli" | "codex" | "copilot-cli" | "cu
     "section",
     {},
     ...sectionHead(p.name, null, accentDot(p.accent)),
-    setting(t("Show in the chat"), t("Off, it leaves the chat's list of providers. Nothing is uninstalled."), shown),
+    setting(t("Show in the chat"), t("Lists it among the chat's providers."), shown),
     setting(t("Model"), t(note), model),
     absent,
   );

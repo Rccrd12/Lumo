@@ -14,19 +14,19 @@ import { save, select, settings, toggle } from "../store";
 
 export const CHAT_STRINGS = {
   get providersTitle() { return t("Chat providers"); },
-  get providersHint() { return t("Chat with Google AI, OpenAI or OpenRouter: add a key here, then pick the model above the chat box. Keys stay in the system keychain. These providers can only answer, never act on this computer."); },
+  get providersHint() { return t("Add a key to chat with Google AI, OpenAI or OpenRouter, then pick the model above the chat box."); },
   get stored() { return `••••••••  ${t("(stored)")}`; },
   get save() { return t("Save"); },
   get remove() { return t("Remove"); },
   get localTitle() { return t("Local models"); },
-  get localHint() { return t("Chat with a model you run yourself: Ollama, LM Studio or any OpenAI-compatible server (vLLM, llama.cpp…). Leave the address empty for the usual one on this computer."); },
+  get localHint() { return t("Chat with a model running on your computer or your own server: Ollama, LM Studio or any OpenAI-compatible server. Leave the address empty to use the default one."); },
   get connect() { return t("Connect"); },
   get connecting() { return t("Connecting…"); },
   get disconnect() { return t("Disconnect"); },
   get useInChat() { return t("Use in chat"); },
   get inUse() { return t("In use"); },
   get keyOptional() { return t("API key (optional)"); },
-  get localOnly() { return t("Nothing leaves your PC: the server runs on this computer."); },
+  get localOnly() { return t("The server runs on this computer."); },
   get remote() { return t("This address is another machine: what you ask is sent to it."); },
   get remoteHttp() { return t("This address is another machine, over plain http: what you ask travels unencrypted."); },
   get keyOverHttp() { return t("Warning: the key would be sent unencrypted (http://) to another machine. Use https://, or a server on this computer."); },
@@ -133,7 +133,7 @@ export function chatNamesSection(): HTMLElement {
     {},
     ...sectionHead(t("Chat names")),
     setting(t("The AI names the chats"),
-      t("After the first answer, the chat's AI picks a name of a few words. Off, the name is the start of the first question, as before. A chat you rename yourself keeps its name."),
+      t("After the first answer, the AI gives the chat a short name. When off, the chat is named after your first question."),
       toggle(settings.chatAiTitles !== false, (on) => {
         settings.chatAiTitles = on;
         model.disabled = !on;
@@ -153,7 +153,7 @@ export function chatUsageSection(): HTMLElement {
     {},
     ...sectionHead(t("Remaining usage")),
     setting(t("Show remaining usage in the chat"),
-      t("A ring next to the past chats shows how much the provider in use has used; a click shows each limit and when it resets. For Claude Code it needs the relay from {path}. Nothing is shown for Google or the local models.", { path: `${t("Agents")} → ${t("Plan usage")}` }),
+      t("A ring next to the past chats shows how much you've used of the current provider; click it to see each limit and when it resets. For Claude Code, turn on {path} first.", { path: `${t("Agents")} → ${t("Plan usage")}` }),
       toggle(settings.chatShowUsage, (on) => {
         settings.chatShowUsage = on;
         void save();
@@ -234,7 +234,7 @@ export function chatFilesSection(): HTMLElement {
     h("h2", {}, h("span", { text: t("The chats' files") })),
     intro,
     setting(t("Real-time backup"),
-      t("At each message Lumo saves the chat (the conversation, the model, its files) in the backup folder, and each file as soon as it comes into the chat's folder or changes. What is taken out of the chat stays in the backup. On the same drive, the files take no extra space."),
+      t("Saves every chat and its files as you go, so you can get them back if they're deleted. On the same drive it takes no extra space."),
       toggle(settings.chatBackup !== false, (on) => {
         settings.chatBackup = on;
         void save();
@@ -242,11 +242,11 @@ export function chatFilesSection(): HTMLElement {
     ),
     setting(t("Backup folder"), folderHint, open, change),
     setting(t("After you delete a chat"),
-      t("Its backup, conversation and files, is kept for these days, then goes to the Windows Recycle Bin."),
+      t("How long a deleted chat's backup is kept before it goes to the Recycle Bin."),
       keep,
     ),
     setting(t("Deleted chats"),
-      t("The folder of a chat you delete, or that leaves Past chats, goes to the Windows Recycle Bin, never deleted for good."),
+      t("A deleted chat's folder goes to the Recycle Bin instead of being deleted for good."),
       toggle(settings.chatTrashFolders !== false, (on) => {
         settings.chatTrashFolders = on;
         void save();

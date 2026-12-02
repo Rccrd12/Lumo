@@ -9,7 +9,7 @@ import { errorText, group, sectionHead, setting, statusDot, wideSetting } from "
 import { FRAME_SHOWN } from "../../views/settings-frame";
 import { LANGUAGES, N_, t } from "../../i18n/i18n";
 import { CHAT_STRINGS } from "./chat";
-import { KEY_STORE, applyLanguage, declaredViews, save, select, settings, toggle, whileShown } from "../store";
+import { applyLanguage, declaredViews, save, select, settings, toggle, whileShown } from "../store";
 
 // ── Island section ────────────────────────────────────────────────────────────
 
@@ -109,13 +109,13 @@ export function islandSection(): HTMLElement {
     group(t("Position and size")),
     setting(t("Island lives on"), null, screen),
     setting(t("Island size"), null, size),
-    setting(t("Closed island width"), t("only the closed island: the text, the icons and the open island keep their size. What it has to say still widens it"), compactW),
-    setting(t("Distance from the edge"), t("between the island and the edge of the screen it is docked to. With Medium the mouse can cross the top of the screen above the island without opening it"), gap),
+    setting(t("Closed island width"), t("only the closed island; it still widens when it has something to say"), compactW),
+    setting(t("Distance from the edge"), t("between the island and the edge of the screen. From Medium up, the mouse can pass above the island without opening it"), gap),
     setting(t("Icon size"), null, icons),
     setting(t("Put the island back in the centre"), null,
       h("button", { text: t("Put back"), onclick: () => void Bridge.islandRecenter() })),
     h("p", { class: "section-note" },
-      t("Drag the top bar to move the island: near an edge it docks to it. Drag an edge or a corner to resize it; a double click puts the usual size back.")),
+      t("Drag the top bar to move the island, or an edge to resize it. Double-click to restore the usual size.")),
   );
 }
 
@@ -158,15 +158,15 @@ function behaviourRows(): HTMLElement[] {
     setting(t("Close the open island"), null, close, h("span", { class: "with-unit" }, seconds, secondsHint)),
     setting(t("Open on hover"), t("opens the closed island when the mouse rests on it"),
       toggle(settings.islandHoverOpen, (v) => { settings.islandHoverOpen = v; void save(); })),
-    setting(t("Hide when unused"), t("the closed island slips into the edge of the screen a minute after you leave it"),
+    setting(t("Hide when unused"), t("the closed island hides at the edge of the screen after a minute"),
       toggle(settings.islandAutoHide, (v) => { settings.islandAutoHide = v; void save(); })),
     group(t("The closed island")),
-    setting(t("Say what's going on"), t("the closed island says what the AI is doing, and when an answer or an email arrives"),
+    setting(t("Say what's going on"), t("shows what the AI is doing and when an answer or an email arrives"),
       toggle(settings.compactActivity, (v) => { settings.compactActivity = v; void save(); })),
     setting(t("Show the music playing"), t("with play, pause and skip, when nothing else is showing"),
       toggle(settings.compactMedia, (v) => { settings.compactMedia = v; void save(); })),
     setting(t("Allow simple requests from the closed island"),
-      t("reads and commands that only look (ls, git status…) are answered from the closed island; anything else opens the full card"),
+      t("approve harmless commands (like ls or git status) without opening the island"),
       toggle(settings.quickApprovals !== false, (v) => { settings.quickApprovals = v; void save(); })),
     group(t("Live Activities")),
     googleCalendarRow(),
@@ -176,7 +176,7 @@ function behaviourRows(): HTMLElement[] {
 
 const GOOGLE_CAL = {
   get hint() {
-    return t("Sign in with your Google account: Lumo reads your calendars without changing them, and sees a new event within a minute (within 15 while saving energy). The client and the access stay in the {store}, and Lumo talks only to Google.", { store: KEY_STORE });
+    return t("Sign in with Google to see your upcoming events on the island.");
   },
   get guideTitle() { return t("Once only: your own Google client (free, about 10 minutes)"); },
   get guide() {
@@ -464,7 +464,7 @@ function calendarRow(): HTMLElement {
     }
   });
   return wideSetting(h("span", { class: "with-dot" }, t("Calendar"), dotEl),
-    t("The calendar's secret iCal address. Google Calendar: Settings → your calendar → Integrate calendar → Secret address in iCal format. It stays in the {store}, and Lumo only reads it.", { store: KEY_STORE }),
+    t("Your calendar's secret iCal address. In Google Calendar: Settings → your calendar → Integrate calendar → Secret address in iCal format."),
     input, saveBtn, removeBtn);
 }
 

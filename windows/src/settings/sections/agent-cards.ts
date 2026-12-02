@@ -1,4 +1,4 @@
-// Settings → Agents: Claude Code and Antigravity, one card each, saying in
+// Settings → Agents: Claude Code, Antigravity and Codex, one card each, saying in
 // plain words what works — installed, signed in, its terminal sessions in the
 // island, its plan in the header — with what is technical (files, the relay,
 // the status line) folded under Technical details. Every write to an agent's
@@ -29,15 +29,18 @@ export const CARD_TEXT = {
   copy: N_("Copy"),
   copied: N_("Copied"),
   signIn: N_("Sign-in"),
-  claudeSignInHint: N_("With your Claude plan, in Claude Code's own window. Lumo never sees or keeps your sign-in."),
-  agySignInHint: N_("With your Google account, in agy's own window. Lumo never sees or keeps your sign-in."),
+  claudeSignInHint: N_("Sign in with your Claude plan, in Claude Code's window."),
+  agySignInHint: N_("Sign in with your Google account, in agy's window."),
+  codexSignInHint: N_("Sign in with your ChatGPT account, in Codex's window."),
   openSignIn: N_("Open sign-in…"),
   claudeSessions: N_("Terminal sessions in the island"),
-  claudeSessionsOn: N_("You see them, approve permissions and answer questions from here."),
-  claudeSessionsOff: N_("Not connected yet: Lumo shows you the change to settings.json before writing it."),
+  claudeSessionsOn: N_("Approve permissions and answer questions right from the island."),
+  sessionsOff: N_("Connect to follow {name} from the island."),
   agySessions: N_("Sessions and commands in the island"),
-  agySessionsOn: N_("The Antigravity app's and agy's sessions show here, and agy's commands come as Allow / Deny."),
-  agySessionsOff: N_("Not connected yet: agy skips the commands it should ask you about, and its answer only says it didn't run them."),
+  agySessionsOn: N_("Sessions from the Antigravity app and agy show in the island, and you approve agy's commands from here."),
+  agySessionsOff: N_("Not connected yet: without it, agy skips the commands that need your approval."),
+  codexSessions: N_("Sessions and commands in the island"),
+  codexSessionsOn: N_("Codex's sessions show in the island, and you approve its commands from here."),
   connect: N_("Connect…"),
   update: N_("Update…"),
   planUsage: N_("Plan usage"),
@@ -57,16 +60,17 @@ export const CARD_TEXT = {
   reinstall: N_("Reinstall…"),
   uninstall: N_("Uninstall…"),
   relayMissing: N_("The relay isn't installed yet."),
-  outdated: N_("This version of Lumo installs the hooks a little differently: Claude Code no longer waits for Lumo, except to ask for a permission. Reinstall them to get it."),
+  outdated: N_("This version of Lumo connects a little differently. Click Update… to apply it."),
   noRelay: N_("lumo-hook.exe is not in place yet. Restart Lumo; if it still fails, build it with `cargo build -p lumo-hook`."),
   cantOpen: N_("It couldn't open: {error}"),
   signInOpened: N_("A window opened: sign in there."),
   connected: N_("Connected"),
 };
 
-/** Rust's chat providers (claude_code.rs, antigravity_cli.rs PROVIDER). */
+/** Rust's chat providers (claude_code.rs, antigravity_cli.rs, codex_chat.rs PROVIDER). */
 const CLAUDE = "claude-code";
 const AGY = "antigravity-cli";
+const CODEX = "codex";
 
 /** Whether the technical details of each card are open: a redrawn card keeps them as they were. */
 const detailsOpen = new Set<string>();
@@ -174,7 +178,7 @@ export function claudeCard(status: HookStatus): HTMLElement {
       connect.title = t(CARD_TEXT.relayMissing);
     }
     const linked = status.installed && status.current !== false;
-    const sessions = setting(t(CARD_TEXT.claudeSessions), t(linked ? CARD_TEXT.claudeSessionsOn : status.installed ? CARD_TEXT.outdated : CARD_TEXT.claudeSessionsOff), linked ? check() : connect);
+    const sessions = setting(t(CARD_TEXT.claudeSessions), t(linked ? CARD_TEXT.claudeSessionsOn : status.installed ? CARD_TEXT.outdated : CARD_TEXT.sessionsOff, { name: "Claude Code" }), linked ? check() : connect);
 
     // Plan usage: the status line relay first, written only once its change is confirmed.
     const plan = toggle(settings.showPlanInNotch, (on) => {
@@ -357,6 +361,78 @@ export function antigravityCard(hooks: AgentHookStatus | null, connected: Record
 
   draw();
   void Bridge.cliInfo(AGY).then((found) => {
+    info = found;
+    redraw();
+  });
+  return section;
+}
+
+// ── Codex ─────────────────────────────────────────────────────────────────────
+
+/**
+ * Codex: its hooks (agents.rs) bring its sessions to the island and its
+ * commands as Allow / Deny; its plan's usage is asked of the Codex CLI
+ * (codex_plan.rs), with nothing to install. `hooks` is null when Lumo could
+ * not list them.
+ */
+export function codexCard(hooks: AgentHookStatus | null, connected: Record<string, boolean>): HTMLElement {
+  const section = h("section", { class: "agent-card" });
+  let status = hooks;
+  let info: CliInfo | null | undefined;
+
+  const redraw = () => {
+    clear(section);
+    draw();
+  };
+  const refresh = async () => {
+    const list = await Bridge.agentHooksList();
+    status = list?.find((a) => a.id === "codex") ?? status;
+    redraw();
+  };
+  const state = () => (info && !info.installed ? "missing" : status?.installed ? "ok" : "step");
+  const review = (install: boolean) => {
+    if (!status) return;
+    const body = h("div", { class: "setting-block" });
+    clear(section);
+    section.append(cardHead("Codex", state()), body);
+    void reviewAgentHooks(body, status, install, redraw, () => void refresh());
+  };
+
+  function draw() {
+    const installed = info?.installed ?? true;
+    const linked = status?.installed ?? false;
+    const connect = h("button", { class: "primary", text: t(CARD_TEXT.connect) });
+    connect.addEventListener("click", () => review(true));
+    if (!status?.hookReady) {
+      connect.disabled = true;
+      connect.title = t(CARD_TEXT.relayMissing);
+    }
+    const hooksButtons: HTMLElement[] = [];
+    if (linked) {
+      const again = h("button", { text: t(CARD_TEXT.reinstall) });
+      again.addEventListener("click", () => review(true));
+      again.disabled = !status?.hookReady;
+      const remove = h("button", { class: "danger", text: t(CARD_TEXT.uninstall) });
+      remove.addEventListener("click", () => review(false));
+      hooksButtons.push(again, remove);
+    }
+    section.append(
+      cardHead("Codex", state()),
+      h("div", { class: "setting-list" },
+        installedRow(info, INSTALL_COMMANDS.codex),
+        signInRow(CODEX, CARD_TEXT.codexSignInHint, installed),
+        status ? setting(t(CARD_TEXT.codexSessions), t(linked ? CARD_TEXT.codexSessionsOn : CARD_TEXT.sessionsOff, { name: "Codex" }), linked ? check() : connect) : null,
+        setting(t(CARD_TEXT.planUsage), PLAN_SETTINGS_TEXT.codex, agentPlanToggle("codex", connected)),
+      ),
+      details("codex",
+        info?.path ? setting(t(CARD_TEXT.program), h("span", { class: "path", text: info.path })) : null,
+        status ? setting(t(CARD_TEXT.hooksFile), h("span", { class: "path", text: status.path }), ...hooksButtons) : null,
+      ),
+    );
+  }
+
+  draw();
+  void Bridge.cliInfo(CODEX).then((found) => {
     info = found;
     redraw();
   });

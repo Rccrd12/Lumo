@@ -57,26 +57,26 @@ function exposureNotice(url: string, withKey: boolean): HTMLElement | null {
 const AUTO_COMPACT = {
   get group() { return t("For all local models"); },
   get label() { return t("Compact by itself when the context is full"); },
-  get hint() { return t("Over 80 %, before the question goes: the model starts again from a summary of the chat."); },
+  get hint() { return t("Above 80 %, the model continues from a summary of the chat."); },
 };
 
 /** The line under a local model's answer with its tokens and how fast (views/chat.ts drawSpeed). */
 const TOKEN_SPEED = {
   get label() { return t("Show tokens per second"); },
-  get hint() { return t("Under each answer: how many tokens the model made and how many a second, live while it writes. Its reasoning counts too."); },
+  get hint() { return t("Shows under each answer how many tokens the model wrote and how fast."); },
 };
 
 /** The rounds of tools one answer of a local model may take (local_chat.rs TOOL_ROUNDS). */
 const TOOL_ROUNDS = [25, 50, 100, 200, 500];
 const TOOL_ROUNDS_STRINGS = {
   get label() { return t("Rounds of tools per answer"); },
-  get hint() { return t("How many times one answer may call its tools before it must stop and answer. A long coding job (read, edit, run the tests, fix) takes many."); },
+  get hint() { return t("How many times the model can use its tools in a single answer. Long coding tasks need more."); },
 };
 
 /** Unsloth Studio started and stopped by Lumo (unsloth_studio.rs). */
 const UNSLOTH_START = {
   label: N_("Start and stop it by itself"),
-  hint: N_("When you pick it in the chat, Lumo starts Unsloth Studio in the background, with no window."),
+  hint: N_("Lumo starts Unsloth Studio in the background when you pick it in the chat."),
   notInstalled: N_("Not found on this computer: install Unsloth Studio first."),
   notHere: N_("Only for Unsloth Studio on this computer."),
   stopAfter: N_("Stop after"),
