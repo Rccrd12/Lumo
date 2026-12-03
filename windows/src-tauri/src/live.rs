@@ -1,4 +1,5 @@
-// Gemini Live: a spoken conversation with Gemini 3.8 Live, from the island.
+// Gemini Live: a spoken conversation with Gemini 3.8 Live (or a newer Live
+// model Google lists for the user's key, `live_models`), from the island.
 //
 // The conversation itself runs in the island's page (src/live): the
 // microphone, Gemini's voice and the WebSocket to Google's Live API. The
@@ -36,6 +37,7 @@ use crate::chat::Stop;
 use crate::explorer::{self, FolderEntry};
 use crate::i18n::{t, tf};
 use crate::island::WINDOW_LABEL;
+use crate::settings::LiveModel;
 use crate::{net, platform, secrets};
 
 /// The Google AI key of Settings → Chat (openai_compat.rs keeps it there too).
@@ -166,6 +168,87 @@ pub async fn token() -> Result<Token, String> {
         .filter(|n| !n.is_empty())
         .ok_or_else(|| t("Unexpected API response."))?;
     Ok(Token { token: name, url: WS_URL.to_string() })
+}
+
+// ── Newer models ──────────────────────────────────────────────────────────────
+
+/// The Live models Lumo knows by itself: the ones every call falls back on.
+const OWN_VERSION: (u32, u32) = (3, 8);
+
+/// The version in a Live model's id, `gemini-4-live` → (4, 0),
+/// `gemini-3.8-live` → (3, 8); None for an id that is not a Live model's
+/// (src/live/protocol.ts isLiveId keeps the same ones).
+pub fn live_version(id: &str) -> Option<(u32, u32)> {
+    if id.is_empty() || id.len() > 100 || !id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-') {
+        return None;
+    }
+    let rest = id.strip_prefix("gemini-")?;
+    if !rest.split('-').skip(1).any(|w| w == "live") {
+        return None;
+    }
+    let version = rest.split('-').next()?;
+    let (major, minor) = version.split_once('.').unwrap_or((version, "0"));
+    Some((major.parse().ok()?, minor.parse().ok()?))
+}
+
+/// What Google's model list (`GET /models`) holds of Live models newer than
+/// Gemini 3.8: each one that takes a Live conversation (`bidiGenerateContent`),
+/// by its id and the name Google gives it, newest first.
+pub fn newer_live_models(body: &Value) -> Vec<LiveModel> {
+    let mut out: Vec<(LiveModel, (u32, u32))> = Vec::new();
+    for m in body.get("models").and_then(Value::as_array).into_iter().flatten() {
+        let Some(id) = m.get("name").and_then(Value::as_str).and_then(|n| n.strip_prefix("models/")) else { continue };
+        let live = m
+            .get("supportedGenerationMethods")
+            .and_then(Value::as_array)
+            .is_some_and(|all| all.iter().any(|x| x.as_str() == Some("bidiGenerateContent")));
+        let Some(version) = live_version(id).filter(|v| live && *v > OWN_VERSION) else { continue };
+        if out.iter().any(|(o, _)| o.id == id) {
+            continue;
+        }
+        let name = m
+            .get("displayName")
+            .and_then(Value::as_str)
+            .map(|n| n.trim().chars().filter(|c| !c.is_control()).take(80).collect::<String>())
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| id.to_string());
+        out.push((LiveModel { id: id.to_string(), name }, version));
+    }
+    // Newest first; Google's order within a version.
+    out.sort_by_key(|m| std::cmp::Reverse(m.1));
+    out.into_iter().map(|(m, _)| m).collect()
+}
+
+/// Settings → Voice: the Live models newer than Gemini 3.8 that Google lists
+/// for the user's key. None without a key; asked only when that page opens.
+pub async fn live_models_listed() -> Result<Vec<LiveModel>, String> {
+    let Some(key) = secrets::get(KEY).filter(|k| !k.trim().is_empty()) else {
+        return Ok(Vec::new());
+    };
+    let mut all: Vec<Value> = Vec::new();
+    let mut page: Option<String> = None;
+    // A few pages at most: Google lists a few dozen models in one.
+    for _ in 0..5 {
+        let mut url = Url::parse(&format!("{API}/models")).map_err(|e| e.to_string())?;
+        url.query_pairs_mut().append_pair("pageSize", "1000");
+        if let Some(token) = &page {
+            url.query_pairs_mut().append_pair("pageToken", token);
+        }
+        let client = net::client(&url, Duration::from_secs(20))?;
+        let response = client.get(url).header("x-goog-api-key", key.trim()).send().await.map_err(network)?;
+        let status = response.status().as_u16();
+        let bytes = net::read_capped(response, 4 * 1024 * 1024).await?;
+        if !(200..300).contains(&status) {
+            return Err(api_error(status, &bytes));
+        }
+        let body: Value = serde_json::from_slice(&bytes).map_err(|_| t("Unexpected API response."))?;
+        all.extend(body.get("models").and_then(Value::as_array).cloned().unwrap_or_default());
+        page = body.get("nextPageToken").and_then(Value::as_str).filter(|p| !p.is_empty()).map(str::to_string);
+        if page.is_none() {
+            break;
+        }
+    }
+    Ok(newer_live_models(&json!({ "models": all })))
 }
 
 // ── Files ─────────────────────────────────────────────────────────────────────
@@ -994,6 +1077,11 @@ pub async fn live_token() -> Result<Token, String> {
 }
 
 #[tauri::command]
+pub async fn live_models() -> Result<Vec<LiveModel>, String> {
+    live_models_listed().await
+}
+
+#[tauri::command]
 pub async fn live_read(app: AppHandle, path: String) -> Result<Reading, String> {
     let full = full_path(&path).ok_or_else(|| missing(&path))?;
     may_use(&app, &full, Use::Read).await?;
@@ -1220,6 +1308,45 @@ mod imp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_live_models_version_is_read_from_its_id() {
+        assert_eq!(live_version("gemini-3.8-live"), Some((3, 8)));
+        assert_eq!(live_version("gemini-3.8-live-extended-thinking"), Some((3, 8)));
+        assert_eq!(live_version("gemini-4-live"), Some((4, 0)));
+        assert_eq!(live_version("gemini-4.1-flash-live-preview"), Some((4, 1)));
+        assert_eq!(live_version("gemini-3.10-live"), Some((3, 10)));
+        assert_eq!(live_version("gemini-4-pro"), None);
+        assert_eq!(live_version("gemini-4-liveliness"), None);
+        assert_eq!(live_version("gemini-live"), None);
+        assert_eq!(live_version("Gemini-4-Live"), None);
+        assert_eq!(live_version("gemini-4-live\"},{"), None);
+    }
+
+    #[test]
+    fn only_newer_models_that_take_a_live_conversation_are_offered() {
+        let bidi = json!(["bidiGenerateContent"]);
+        let body = json!({ "models": [
+            { "name": "models/gemini-3.8-live", "displayName": "Gemini 3.8 Live", "supportedGenerationMethods": bidi },
+            { "name": "models/gemini-3.1-flash-live", "displayName": "Gemini 3.1 Flash Live", "supportedGenerationMethods": bidi },
+            { "name": "models/gemini-4-pro", "displayName": "Gemini 4 Pro", "supportedGenerationMethods": ["generateContent"] },
+            { "name": "models/gemini-4-live-preview", "displayName": "Gemini 4 Live Preview", "supportedGenerationMethods": ["generateContent"] },
+            { "name": "models/gemini-4-live", "displayName": "  Gemini 4 Live  ", "supportedGenerationMethods": ["generateContent", "bidiGenerateContent"] },
+            { "name": "models/gemini-4-live", "displayName": "again", "supportedGenerationMethods": bidi },
+            { "name": "models/gemini-4.2-live", "supportedGenerationMethods": bidi },
+            { "name": "tunedModels/gemini-5-live", "supportedGenerationMethods": bidi },
+        ]});
+        let got = newer_live_models(&body);
+        assert_eq!(
+            got,
+            vec![
+                LiveModel { id: "gemini-4.2-live".into(), name: "gemini-4.2-live".into() },
+                LiveModel { id: "gemini-4-live".into(), name: "Gemini 4 Live".into() },
+            ]
+        );
+        assert!(newer_live_models(&json!({})).is_empty());
+        assert!(newer_live_models(&json!({ "models": "none" })).is_empty());
+    }
 
     #[test]
     fn times_are_written_the_way_google_reads_them() {

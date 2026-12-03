@@ -5,6 +5,7 @@
 
 import { Bridge, MAYA_EVENT, onEvent, type MayaInstall, type MayaServer } from "../core/bridge";
 import { providerDef } from "../core/providers";
+import { durationText } from "../core/duration";
 import { N_, t } from "../i18n/i18n";
 import { h, clear } from "../views/dom";
 import { accentDot, errorText, setting, statusDot, wideSetting } from "./parts";
@@ -12,11 +13,11 @@ import { save, select, settings, toggle } from "./store";
 import { CHAT_STRINGS } from "./sections/chat";
 
 const STRINGS = {
-  folderHint: N_("The maya-inkling-mini folder, already built as its guide says: Lumo finds the engine, the model and the tokenizer in it. It installs and downloads nothing itself."),
+  folderHint: N_("The maya-inkling-mini folder, built as its guide explains."),
   folderPlaceholder: N_("The maya-inkling-mini folder"),
   choose: N_("Choose…"),
   autoStart: N_("Start and stop it by itself"),
-  autoStartHint: N_("When you pick it in the chat, Lumo starts Maya in the background, with no terminal window."),
+  autoStartHint: N_("Lumo starts Maya in the background when you pick it in the chat."),
   card: N_("Graphics card"),
   cardHint: N_("Which of Maya's configurations Lumo writes. Below 24 GB the experts stay in the computer's memory (about 15 GB of it) with a cache on the card."),
   card24: N_("24 GB or more: everything on the card"),
@@ -43,7 +44,6 @@ const STRINGS = {
   off: N_("Off: it starts when you use it in the chat."),
   offPlain: N_("Off."),
   starting: N_("Starting Maya…"),
-  seconds: N_("{seconds} s"),
   loaded: N_("{model} · context {size}"),
   ownedAfter: N_("Started by Lumo: it stops after {minutes} minutes with no question."),
   ownedExit: N_("Started by Lumo: it stops when Lumo quits."),
@@ -216,7 +216,7 @@ export function mayaBlock(redrawAll: () => void): HTMLElement {
       h("div", { class: "row" },
         h("span", { class: "hint", text: t(STRINGS.starting) }),
         h("span", { class: "spacer" }),
-        h("span", { class: "hint", text: s.seconds >= 2 ? t(STRINGS.seconds, { seconds: s.seconds }) : "" }),
+        h("span", { class: "hint", text: s.seconds >= 2 ? durationText(s.seconds * 1000) : "" }),
       ),
       h("div", { class: "progress busy" }, h("i", {})),
     );

@@ -348,6 +348,7 @@ function store(list: SavedChat[]): SavedChat[] {
   for (let pictured = picturedRecaps(bounded); ; pictured--) {
     try {
       s.setItem(KEY, JSON.stringify(bounded));
+      tellStored(bounded);
       return bounded;
     } catch {
       // Full: one recap's pictures fewer, the oldest.
@@ -361,6 +362,7 @@ function store(list: SavedChat[]): SavedChat[] {
     const kept = bounded.slice(0, keep);
     try {
       s.setItem(KEY, JSON.stringify(kept));
+      tellStored(kept);
       return kept;
     } catch {
       // Full: one chat fewer.
@@ -397,6 +399,55 @@ export function makeRoom(keep?: string): boolean {
     return false;
   }
   tellLeft(list, less);
+  return true;
+}
+
+// ── Chats written ─────────────────────────────────────────────────────────────
+//
+// Each write of the history is heard, so each chat's conversation goes to its
+// backup as it changes (core/chat-backup.ts, backup.rs).
+
+const storedListeners = new Set<(list: readonly SavedChat[]) => void>();
+
+/** `fn` hears the history each time it was written, newest first. */
+export function onChatsStored(fn: (list: readonly SavedChat[]) => void): () => void {
+  storedListeners.add(fn);
+  return () => storedListeners.delete(fn);
+}
+
+function tellStored(list: readonly SavedChat[]) {
+  for (const fn of storedListeners) {
+    try {
+      fn(list);
+    } catch {
+      // A listener's trouble is not the history's.
+    }
+  }
+}
+
+/**
+ * A chat back from its backup (Settings → Chat → Chat backups): `saved` as
+ * core/chat-backup.ts sent it, the chat with its summary and its CLI
+ * sessions. It goes back at the top of Past chats; one still there is left
+ * as it is. False when `saved` holds no chat, or it is there already.
+ */
+export function restoreChat(saved: string): boolean {
+  let parsed: { chat?: unknown; compact?: unknown; cli?: unknown };
+  try {
+    parsed = JSON.parse(saved);
+  } catch {
+    return false;
+  }
+  const chat = parsed?.chat;
+  if (!isChat(chat)) return false;
+  const chats = loadChats();
+  if (chats.some((c) => c.id === chat.id)) return false;
+  const stored = store([chat, ...chats].slice(0, MAX_CHATS));
+  if (!stored.some((c) => c.id === chat.id)) return false;
+  tellLeft(chats, stored);
+  const compact = parsed.compact as ChatCompact | null;
+  if (compact && typeof compact.upto === "number" && typeof compact.summary === "string") setCompact(chat.id, compact);
+  if (typeof parsed.cli === "string" && parsed.cli) setChatCli(chat.id, parsed.cli);
   return true;
 }
 

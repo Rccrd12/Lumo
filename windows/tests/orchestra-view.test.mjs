@@ -103,7 +103,7 @@ test("the projects take the chat's place: the last one opens on its coordinator"
   assert.ok(item("coordinator").classList.contains("on"));
   // Where each stands: at work with its step, done with its time, waiting for you with its card.
   assert.match(item("t1").querySelector(".orc-item-step").textContent, /^gemma-4-26b-a4b · .*main-st\.pdf/);
-  assert.equal(item("t2").querySelector(".orc-item-step").textContent, "Finished in 2 min");
+  assert.equal(item("t2").querySelector(".orc-item-step").textContent, "Finished in 2 min 00 s");
   assert.equal(item("t3").querySelector(".orc-item-step").textContent, "Waiting for you");
   // Its tooltip is its whole name, never the task the coordinator wrote for it.
   assert.equal(item("t1").getAttribute("title"), "Main St");

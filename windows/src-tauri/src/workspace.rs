@@ -801,14 +801,22 @@ pub fn workspace_put_back(chat: String, path: String) -> Result<(), String> {
     Workspace::new(dir(&chat)).put_back(Path::new(&path))
 }
 
-/// The chat is deleted: its folder too.
+/// The chat is deleted, or left Past chats (`reason` "left"): its folder too.
 #[tauri::command(async)]
-pub fn workspace_delete(chat: String) {
+pub fn workspace_delete(chat: String, reason: Option<String>) {
     delete(&chat);
-    // "Allow for this chat" of its commands goes with it (terminal.rs).
+    // "Allow for this chat" of its commands goes with it (terminal.rs), and
+    // what it was allowed on this PC and of the user's tools, its commands
+    // left running in the background too (pc_tools.rs, tools.rs).
     crate::terminal::forget(&chat);
-    // Its folder in the inbox too, with what it was sent and its AI wrote (files.rs).
-    crate::files::forget_chat(&chat);
+    crate::pc_tools::forget(&chat);
+    crate::tools::forget_chat(&chat);
+    let reason = if reason.as_deref() == Some("left") { "left Past chats" } else { "chat deleted" };
+    // Its files are saved a last time in its backup, kept for the days picked (backup.rs)…
+    crate::backup::chat_deleted(&chat, reason);
+    // …and its folder in the inbox goes to the Recycle Bin, with what it was
+    // sent and its AI wrote (files.rs).
+    crate::files::delete_chat_folder(&chat, reason);
 }
 
 #[derive(Debug, Serialize, PartialEq)]

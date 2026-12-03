@@ -14,8 +14,8 @@ import { GOAL_MAX, Orchestra, type OrchestraMemoryNote, type OrchestraSummary, t
 import { ORCHESTRA_ACCENT, agyLed, orchestraProviders, shortModel, type OrchestraRole } from "../core/orchestra-picks";
 import { apiCaps, effortsFor, isCliProvider, providerDef } from "../core/providers";
 import { cliModelName } from "../core/model-names";
-import { defaultOrchestrator, isOrchestratorRow, offersOrchestrator, orchestratorListed, orchestratorModel, orchestratorName, parseOrchestrator } from "../core/orchestrator";
-import { groupByEffort } from "../core/effort-groups";
+import { defaultOrchestrator, isOrchestratorRow, offersOrchestrator, orchestratorListed, orchestratorModel, orchestratorName, orchestratorRoles, parseOrchestrator, roleName, stepRole, withRoleLevel, type Orchestration } from "../core/orchestrator";
+import { groupByEffort, groupOf, levelOf, variantFor, type ModelGroup } from "../core/effort-groups";
 import { agyHeadless } from "../core/terms";
 import { Sound } from "../core/sound";
 import { State, type OrchestraPick } from "../core/state";
@@ -78,13 +78,53 @@ export function stateOf(p: OrchestraSummary): { text: string; color: string } {
 
 /** Who plays the two roles, short: "Opus 5.5 → gemma-4-26b". */
 export function modelsLine(coordinator: OrchestraPick, thread: OrchestraPick): string {
-  const c = shortModel(coordinator.provider, coordinator.model);
-  const x = shortModel(thread.provider, thread.model);
+  // As the menus name them (a CLI's models), not by their ids; agy's Orchestrator
+  // with its two models in brackets, apart from the arrow between the roles.
+  const name = (p: OrchestraPick) => {
+    if (!p.model) return "";
+    const o = parseOrchestrator(p.model);
+    return o ? `Orchestrator (${roleName(o.planner)} → ${roleName(o.executor)})` : modelName(p.provider, p.model);
+  };
+  const c = name(coordinator);
+  const x = name(thread);
   return c && x ? `${c} → ${x}` : c || x;
 }
 
-/** The projects, newest first, under "Projects", the way back to the chat and New project. */
-export function buildProjectList(list: readonly OrchestraSummary[] | null, on: { open(id: string): void; create(): void; back(): void }): HTMLElement {
+/**
+ * The projects in the order the user dragged them to (`order`, by id); those
+ * not in it, new since, first, the newest on top.
+ */
+export function orderProjects<T extends { id: string; updated: number }>(list: readonly T[], order: readonly string[]): T[] {
+  const at = new Map(order.map((id, i) => [id, i]));
+  const fresh = list.filter((p) => !at.has(p.id)).sort((a, b) => b.updated - a.updated);
+  const placed = list.filter((p) => at.has(p.id)).sort((a, b) => at.get(a.id)! - at.get(b.id)!);
+  return [...fresh, ...placed];
+}
+
+/** What the list of projects does with what the user picks. */
+export interface ProjectListActions {
+  open(id: string): void;
+  create(): void;
+  back(): void;
+  /** The project's settings, in its place. */
+  settings(id: string): void;
+  /** Its new name: an error to show, or null. */
+  rename(id: string, title: string): Promise<string | null>;
+  remove(id: string): void;
+  /** The projects in the order the user dragged them to. */
+  reorder(ids: string[]): void;
+}
+
+/** Pixels the pointer moves, held down on a card, before the card follows it. */
+const DRAG_FROM = 5;
+
+/**
+ * The projects under "Projects", the way back to the chat and New project, in
+ * the order the user dragged them to (`orderProjects`). A card's … (or a right
+ * click) opens its menu: Open, Rename, Project settings, Delete project; held
+ * down and dragged, a card takes another place, the others making room.
+ */
+export function buildProjectList(list: readonly OrchestraSummary[] | null, on: ProjectListActions): HTMLElement {
   const fresh = h("button", { class: "pj-new" }, svg(ICONS.plus, 9), h("span", { text: t(S.newProject) }));
   fresh.addEventListener("click", () => on.create());
   // The way back to the chat, first in the row.
@@ -97,9 +137,180 @@ export function buildProjectList(list: readonly OrchestraSummary[] | null, on: {
     return page;
   }
   if (list.length === 0) page.append(h("div", { class: "pj-none", text: t(S.noProjects) }));
-  for (const p of [...list].sort((a, b) => b.updated - a.updated)) {
+  const cards: HTMLElement[] = [];
+  let menu: { card: HTMLElement; el: HTMLElement; armed: ReturnType<typeof setTimeout> | null } | null = null;
+  const closeMenu = () => {
+    if (!menu) return;
+    if (menu.armed) clearTimeout(menu.armed);
+    menu.card.classList.remove("menu-open");
+    menu.el.remove();
+    menu = null;
+  };
+  // A click anywhere else closes the menu.
+  page.addEventListener("pointerdown", (e) => {
+    if (menu && !menu.el.contains(e.target as Node) && !(e.target as Element).closest?.(".pj-card-more")) closeMenu();
+  });
+
+  /** The card's name turned into a field: Enter or a click away keeps it, Escape leaves it. */
+  const rename = (p: OrchestraSummary, card: HTMLElement) => {
+    const name = card.querySelector<HTMLElement>(".pj-name");
+    if (!name) return;
+    const field = h("input", { class: "pj-rename", value: p.title, maxlength: 80, "aria-label": t(S.rename) }) as HTMLInputElement;
+    let done = false;
+    const finish = async (keep: boolean) => {
+      if (done) return;
+      done = true;
+      const title = field.value.trim();
+      if (keep && title && title !== p.title) {
+        const err = await on.rename(p.id, title);
+        if (!err) {
+          p = { ...p, title };
+          name.textContent = title;
+        }
+      }
+      field.replaceWith(name);
+      card.classList.remove("renaming");
+    };
+    field.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.key === "Enter") void finish(true);
+      if (e.key === "Escape") void finish(false);
+    });
+    field.addEventListener("blur", () => void finish(true));
+    for (const type of ["click", "pointerdown"]) field.addEventListener(type, (e) => e.stopPropagation());
+    card.classList.add("renaming");
+    name.replaceWith(field);
+    field.focus();
+    field.select();
+  };
+
+  const openMenu = (p: OrchestraSummary, card: HTMLElement) => {
+    closeMenu();
+    const el = h("div", { class: "pj-pop pj-card-menu", role: "menu" });
+    el.addEventListener("click", (e) => e.stopPropagation());
+    el.addEventListener("pointerdown", (e) => e.stopPropagation());
+    const row = (icon: string, text: string, act: () => void, cls = "") => {
+      const b = h("button", { class: `orc-actions-row${cls}`, role: "menuitem" }, svg(icon, 11, { stroke: 1.8 }), h("span", { text }));
+      b.addEventListener("click", act);
+      return b;
+    };
+    const del = row(ICONS.trash, t(S.deleteProject), () => {
+      if (!menu) return;
+      if (menu.armed) {
+        closeMenu();
+        // The card leaves its place, the others close up.
+        card.style.height = `${card.offsetHeight}px`;
+        void card.offsetHeight;
+        card.classList.add("leaving");
+        setTimeout(() => on.remove(p.id), 240);
+        return;
+      }
+      del.classList.add("armed");
+      del.querySelector("span")!.textContent = t(S.deleteSure);
+      menu.armed = setTimeout(() => {
+        if (!menu) return;
+        menu.armed = null;
+        del.classList.remove("armed");
+        del.querySelector("span")!.textContent = t(S.deleteProject);
+      }, 4000);
+    }, " danger");
+    el.append(
+      row(ICONS.arrowUpRight, t(S.openProject), () => { closeMenu(); on.open(p.id); }),
+      row(ICONS.pencil, t(S.rename), () => { closeMenu(); rename(p, card); }),
+      row(GEAR_LINE, t(S.projectSettings), () => { closeMenu(); on.settings(p.id); }),
+      h("div", { class: "orc-actions-sep" }),
+      del,
+    );
+    card.classList.add("menu-open");
+    card.append(el);
+    // Under the card, or over it near the bottom of the list.
+    const room = page.getBoundingClientRect().bottom - card.getBoundingClientRect().bottom;
+    if (room < el.offsetHeight + 8) el.classList.add("up");
+    menu = { card, el, armed: null };
+    Sound.play("pop");
+  };
+
+  /** Held down and dragged: the card follows the pointer, the others make room, and it lands in its place. */
+  const drag = (card: HTMLElement, down: PointerEvent) => {
+    const startY = down.clientY;
+    const startScroll = page.scrollTop;
+    let moving = false;
+    let from = cards.indexOf(card);
+    let to = from;
+    // Where each card is, from the top of the list's content, as the drag starts.
+    let tops: number[] = [];
+    let step = 0;
+    const move = (e: PointerEvent) => {
+      let dy = e.clientY - startY + (page.scrollTop - startScroll);
+      if (!moving) {
+        if (Math.abs(dy) < DRAG_FROM || cards.length < 2) return;
+        moving = true;
+        closeMenu();
+        from = cards.indexOf(card);
+        tops = cards.map((c) => c.offsetTop);
+        step = card.offsetHeight + 8;
+        card.setPointerCapture(down.pointerId);
+        card.classList.add("dragging");
+        page.classList.add("sorting");
+      }
+      // Near an edge of the list, it scrolls.
+      const box = page.getBoundingClientRect();
+      if (e.clientY < box.top + 28) page.scrollTop -= 8;
+      else if (e.clientY > box.bottom - 28) page.scrollTop += 8;
+      // Never past the first card or the last.
+      const last = cards.length - 1;
+      dy = Math.max(tops[0] - tops[from], Math.min(dy, tops[last] + cards[last].offsetHeight - card.offsetHeight - tops[from]));
+      card.style.transform = `translateY(${dy}px) scale(1.015)`;
+      // Its middle among the others' middles: its place.
+      const mid = tops[from] + dy + card.offsetHeight / 2;
+      to = cards.filter((c, i) => i !== from && mid > tops[i] + c.offsetHeight / 2).length;
+      cards.forEach((c, i) => {
+        if (c === card) return;
+        const shift = from < to && i > from && i <= to ? -step : from > to && i >= to && i < from ? step : 0;
+        c.style.transform = shift ? `translateY(${shift}px)` : "";
+      });
+    };
+    const up = () => {
+      card.removeEventListener("pointermove", move);
+      card.removeEventListener("pointerup", up);
+      card.removeEventListener("pointercancel", up);
+      if (!moving) return;
+      // A click does not follow a drag.
+      card.addEventListener("click", (e) => e.stopImmediatePropagation(), { capture: true, once: true });
+      // It lands where it goes: the room the others made for it.
+      const land = to === from ? 0 : to > from ? tops[to] + cards[to].offsetHeight - card.offsetHeight - tops[from] : tops[to] - tops[from];
+      card.classList.add("landing");
+      card.style.transform = `translateY(${land}px)`;
+      const settle = () => {
+        page.classList.remove("sorting");
+        for (const c of cards) {
+          c.classList.add("still");
+          c.style.transform = "";
+        }
+        card.classList.remove("dragging", "landing");
+        if (to !== from) {
+          cards.splice(from, 1);
+          cards.splice(to, 0, card);
+          const after = cards[to + 1] ?? null;
+          page.insertBefore(card, after);
+          on.reorder(cards.map((c) => c.dataset.project ?? ""));
+          Sound.play("blip");
+        }
+        void page.offsetHeight;
+        for (const c of cards) c.classList.remove("still");
+      };
+      setTimeout(settle, 200);
+    };
+    card.addEventListener("pointermove", move);
+    card.addEventListener("pointerup", up);
+    card.addEventListener("pointercancel", up);
+  };
+
+  for (const p of orderProjects(list, State.settings.orchestraOrder ?? [])) {
     const state = stateOf(p);
-    const card = h("button", { class: "pj-card", "data-project": p.id },
+    const more = h("button", { class: "pj-card-more", title: t(S.projectActions), "aria-label": t(S.projectActions), "aria-haspopup": "menu" },
+      svg(ICONS.ellipsis, 13, { stroke: 1.8 }));
+    const card = h("div", { class: "pj-card", role: "button", tabindex: 0, "data-project": p.id },
       projectMark(p.icon, p.color),
       h("span", { class: "pj-main" },
         h("span", { class: "pj-name", text: p.title || t(S.untitled) }),
@@ -107,8 +318,32 @@ export function buildProjectList(list: readonly OrchestraSummary[] | null, on: {
         h("span", { class: "pj-meta" },
           h("span", { class: "pj-state", style: `color:${state.color};background:${state.color}1f` }, h("i", { class: "pj-dot", style: `background:${state.color}` }), h("span", { text: state.text })),
           h("span", { class: "pj-models", text: modelsLine(p.coordinator, p.thread) }))),
-      h("span", { class: "pj-side", text: sentAgo(p.updated) }));
-    card.addEventListener("click", () => on.open(p.id));
+      h("span", { class: "pj-side" }, h("span", { class: "pj-when", text: sentAgo(p.updated) }), more));
+    more.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (menu?.card === card) closeMenu();
+      else openMenu(p, card);
+    });
+    more.addEventListener("pointerdown", (e) => e.stopPropagation());
+    card.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      openMenu(p, card);
+    });
+    card.addEventListener("click", () => {
+      if (card.classList.contains("renaming")) return;
+      on.open(p.id);
+    });
+    card.addEventListener("keydown", (e) => {
+      if (e.target === card && (e.key === "Enter" || e.key === " ")) {
+        e.preventDefault();
+        on.open(p.id);
+      }
+    });
+    card.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || card.classList.contains("renaming")) return;
+      drag(card, e);
+    });
+    cards.push(card);
     page.append(card);
   }
   return page;
@@ -145,6 +380,13 @@ function reposOf(): Promise<RepoName[]> {
   return reposListed;
 }
 
+const AGY = "antigravity-cli";
+
+/** agy's models grouped by effort (core/effort-groups.ts), its Orchestrator row left out. */
+function agyGroups(models: readonly ModelInfo[]): ModelGroup[] {
+  return groupByEffort(models.map((m) => m.id).filter((id) => !parseOrchestrator(id)));
+}
+
 /** The models each provider lists, asked once while the island is open. */
 const listed = new Map<string, Promise<ModelInfo[]>>();
 /** The efforts each model takes, by "provider|model". */
@@ -162,6 +404,8 @@ function modelsOf(provider: string): Promise<ModelInfo[]> {
       // Antigravity CLI over ACP leads its project with its Orchestrator alone: its
       // threads are the plans the planner hands its executor, which no other model has.
       if (provider === "antigravity-cli" && !agyHeadless()) return agyProjectModels(models, State.settings.chatModels?.[provider] ?? "");
+      // Headless, its Orchestrator is one row among its models, a model as any other.
+      if (provider === "antigravity-cli") return withOrchestrator(models, State.settings.chatModels?.[provider] ?? "");
       return models.filter((m) => !isOrchestratorRow(m.id));
     })();
     // A failure is asked again the next time.
@@ -231,6 +475,9 @@ async function levelsOf(pick: OrchestraPick): Promise<string[]> {
   return levels;
 }
 
+/** The least a menu's list shows beside its field (a provider and four of its models), else the menu goes over the field. */
+const MIN_LIST = 150;
+
 /**
  * The form of a new project (`mode` "new") or of one open ("edit": its
  * settings, with Delete). `save` answers what went wrong, or null.
@@ -251,6 +498,10 @@ export function buildProjectForm(opts: {
   /** The menu open over the form, and the field it belongs to. */
   let pop: HTMLElement | null = null;
   let popFor: HTMLElement | null = null;
+  /** The side of its field the menu opened on: it stays there while open. */
+  let popSide: "below" | "above" | null = null;
+  /** Where it went once over its field, short of room: it stays there while open, so its rows don't move under the mouse. */
+  let popOver: number | null = null;
   let saving = false;
   let deleteArmed: ReturnType<typeof setTimeout> | null = null;
 
@@ -508,6 +759,8 @@ export function buildProjectForm(opts: {
     const was = popFor;
     pop = null;
     popFor = null;
+    popSide = null;
+    popOver = null;
     if (was === coordBtn || was === threadBtn) drawPicks();
   }
 
@@ -523,21 +776,47 @@ export function buildProjectForm(opts: {
     place();
   }
 
-  /** Under its field when it fits there, else over it, its list shortened to fit. */
+  /**
+   * Under its field when it fits there at its full height, else over it when
+   * that fits or has more room, its list shortened to the room on that side.
+   * With too little room on either side for a few rows of its list, over its
+   * field instead, as tall as the page lets it be, and there until it closes.
+   * Placed again each time its content changes (the models answering, the
+   * effort shown or gone), its list measured from its own full height each
+   * time: what it shows depends on the room it has, never on what was picked
+   * before, on the side it opened on.
+   */
   function place() {
     if (!pop || !popFor) return;
     const f0 = popFor.getBoundingClientRect();
     const b = page.getBoundingClientRect();
     pop.style.left = `${Math.max(0, f0.left - b.left)}px`;
-    const below = b.bottom - f0.bottom - 10;
-    if (below >= pop.offsetHeight) {
-      pop.style.top = `${f0.bottom - b.top + 6}px`;
-      return;
-    }
-    const above = f0.top - b.top - 4;
     const list = pop.querySelector<HTMLElement>(".pj-list");
-    if (list && pop.offsetHeight > above && above > 0) list.style.maxHeight = `${Math.max(80, list.offsetHeight - (pop.offsetHeight - above))}px`;
-    pop.style.top = `${Math.max(0, f0.top - b.top - pop.offsetHeight - 6)}px`;
+    const scrolled = list?.scrollTop ?? 0;
+    if (list) list.style.maxHeight = "";
+    // The list as tall as its style lets it be (its models may not be in yet).
+    const full = list ? (typeof getComputedStyle === "function" ? parseFloat(getComputedStyle(list).maxHeight) : 0) || list.offsetHeight : 0;
+    const rest = pop.offsetHeight - (list?.offsetHeight ?? 0);
+    const below = b.bottom - f0.bottom - 10;
+    const above = f0.top - b.top - 4;
+    if (!popSide) popSide = below >= rest + full || below >= above ? "below" : "above";
+    const fit = (room: number) => {
+      if (list && rest + list.offsetHeight > room) list.style.maxHeight = `${Math.max(80, room - rest)}px`;
+    };
+    const room = popSide === "below" ? below : above;
+    if (popOver == null && (!list || room - rest >= Math.min(full, MIN_LIST))) {
+      fit(room);
+      pop.style.top = popSide === "below"
+        ? `${f0.bottom - b.top + 6}px`
+        : `${Math.max(0, f0.top - b.top - pop.offsetHeight - 6)}px`;
+    } else {
+      fit(b.height - 8);
+      // On its field's side as far as the page lets it be.
+      popOver ??= popSide === "below" ? f0.top - b.top : f0.bottom - b.top - pop.offsetHeight;
+      popOver = Math.max(4, Math.min(popOver, b.height - pop.offsetHeight - 4));
+      pop.style.top = `${popOver}px`;
+    }
+    if (list) list.scrollTop = scrolled;
   }
 
   /** Search, the icons, the colours, and Reset. */
@@ -716,17 +995,32 @@ export function buildModelMenu(o: {
       if (models == null) rows.push(h("div", { class: "pj-opt-note", text: t(STRINGS.loading) }));
       else if (typeof models === "string") rows.push(h("div", { class: "pj-opt-note", text: models }));
       else {
+        // Antigravity CLI: a model's variants by effort on one row, the effort under the
+        // list picks the variant (as in the chat's picker); its Orchestrator one row too.
+        const groups = p.id === AGY ? agyGroups(models) : null;
+        const placed = new Set<ModelGroup>();
         for (const m of models) {
-          const label = modelName(p.id, m.id, m.label);
+          const now = o.get();
+          const mine = now.provider === p.id;
+          const g = groups && !parseOrchestrator(m.id) ? groupOf(groups, m.id) : undefined;
+          if (g && placed.has(g)) continue;
+          if (g) placed.add(g);
+          const grouped = g != null && g.levels.length > 0;
+          const label = grouped ? cliModelName(p.id, g.name) : modelName(p.id, m.id, m.label);
           if (words && !`${label} ${m.id} ${t(p.name)}`.toLowerCase().includes(words)) continue;
-          const on = o.get().provider === p.id && o.get().model === m.id;
+          const on = mine && (grouped ? [...g.ids.values()].includes(now.model) : parseOrchestrator(m.id) ? parseOrchestrator(now.model) != null : now.model === m.id);
           const b = h("button", { class: on ? "pj-opt on" : "pj-opt", title: m.id, "data-model": m.id },
             h("i", { class: "pj-pdot", style: `background:${p.accent}` }),
             h("span", { class: "pj-opt-name", text: label }),
             on ? svg(ICONS.check, 10, { stroke: 2.4 }) : null);
           b.addEventListener("click", () => {
-            const now = o.get();
-            o.set({ provider: p.id, model: m.id, effort: now.provider === p.id && now.model === m.id ? now.effort : "" });
+            const at = o.get();
+            const same = at.provider === p.id;
+            // A group: its variant at the level in use; the Orchestrator: the one in use, if it is.
+            const model = grouped && groups ? ([...g.ids.values()].includes(at.model) && same ? at.model : variantFor(g, same ? levelOf(groups, at.model) : ""))
+              : parseOrchestrator(m.id) && same && parseOrchestrator(at.model) ? at.model
+              : m.id;
+            o.set({ provider: p.id, model, effort: p.id === AGY ? "" : same && at.model === model ? at.effort : "" });
             Sound.play("blip");
             drawList();
             void drawEffort();
@@ -743,14 +1037,92 @@ export function buildModelMenu(o: {
   };
   let drawn = 0;
   let shown = false;
+  /** The effort segment of `levels`, `current` on; a click on one gives `set` it. */
+  const seg = (levels: string[], current: string, set: (e: string) => void): HTMLElement => {
+    const row = h("div", { class: "pj-seg" });
+    for (const e of levels) {
+      const b = h("button", { class: current === e ? "on" : "", "data-effort": e, text: effortLabel(e) });
+      b.addEventListener("click", () => {
+        set(e);
+        Sound.play("pop");
+        void drawEffort();
+      });
+      row.append(b);
+    }
+    return row;
+  };
+  /**
+   * Antigravity CLI: the effort of the model picked is one of its variants;
+   * with its Orchestrator, a Planner and an Executor, each with ‹ › through
+   * the models agy lets take that role and its own effort. False when the
+   * pick is not agy's.
+   */
+  const drawAgyEffort = (): boolean => {
+    const pick = o.get();
+    const models = got.get(AGY);
+    if (pick.provider !== AGY || !Array.isArray(models)) return false;
+    const groups = agyGroups(models);
+    clear(effort);
+    const orch = parseOrchestrator(pick.model);
+    if (orch) {
+      const roles = orchestratorRoles(groups);
+      const save = (next: Orchestration) => o.set({ ...o.get(), model: orchestratorModel(next), effort: "" });
+      for (const [role, label, count] of [["planner", STRINGS.planner, roles.planners.length], ["executor", STRINGS.executor, roles.executors.length]] as const) {
+        const arrow = (step: number, text: string, hint: string) => {
+          const b = h("button", { class: "pj-orch-step", title: t(hint), "aria-label": t(hint), text, disabled: count < 2 });
+          b.addEventListener("click", () => {
+            const now = parseOrchestrator(o.get().model) ?? orch;
+            save(stepRole(groups, now, role, step));
+            Sound.play("blip");
+            drawList();
+            void drawEffort();
+          });
+          return b;
+        };
+        const g = groupOf(groups, orch[role]);
+        effort.append(
+          h("div", { class: "pj-effort-l pj-orch-l" },
+            h("span", { text: t(label) }),
+            h("span", { class: "pj-orch-pick" }, arrow(-1, "‹", STRINGS.previousModel), h("b", { text: roleName(orch[role]), title: orch[role] }), arrow(1, "›", STRINGS.nextModel))),
+        );
+        if (g && g.levels.length > 1) {
+          effort.append(seg(g.levels, levelOf(groups, orch[role]), (e) => {
+            const now = parseOrchestrator(o.get().model) ?? orch;
+            save(withRoleLevel(groups, now, role, e));
+          }));
+        }
+      }
+      effort.hidden = false;
+      o.placed();
+      return true;
+    }
+    const g = groupOf(groups, pick.model);
+    effort.hidden = !g || g.levels.length === 0;
+    if (g && !effort.hidden) {
+      const level = levelOf(groups, pick.model);
+      effort.append(
+        h("div", { class: "pj-effort-l" }, h("span", { text: t(S.effort) }), h("b", { text: effortLabel(level) })),
+        seg(g.levels, level, (e) => {
+          if (g.ids.has(e)) o.set({ ...o.get(), model: g.ids.get(e)!, effort: "" });
+          drawList();
+        }),
+      );
+    }
+    o.placed();
+    return true;
+  };
   const drawEffort = async () => {
     const ticket = ++drawn;
+    if (drawAgyEffort()) return;
     const pick = o.get();
     const levels = await levelsOf(pick);
     if (ticket !== drawn) return;
     clear(effort);
     effort.hidden = levels.length === 0;
-    if (effort.hidden) return;
+    if (effort.hidden) {
+      o.placed();
+      return;
+    }
     const seg = h("div", { class: "pj-seg" });
     for (const e of levels) {
       const b = h("button", { class: pick.effort === e ? "on" : "", "data-effort": e, text: effortLabel(e) });
@@ -777,6 +1149,9 @@ export function buildModelMenu(o: {
       // Still open: the provider's models join the list, the model picked in sight.
       if (!o.open(menu)) return;
       drawList();
+      o.placed();
+      // agy's efforts are its models' variants: known once its list is.
+      if (p.id === AGY && o.get().provider === AGY) void drawEffort();
       if (!shown) {
         const on = list.querySelector<HTMLElement>(".pj-opt.on");
         if (on) {

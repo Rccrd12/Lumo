@@ -75,6 +75,19 @@ test("a message to an agent is a talk of the answer that sent it, until its answ
   assert.equal(c.talks.at(-1).call, `m${MAX_TALKS + 4}`);
 });
 
+test("a message sent between two answers goes after the last one, its agent's card staying where it is", () => {
+  const store = newAgentStore();
+  send(store, "c", agent("a"), 1);
+  // No answer being written: the agent's card under the last answer (1), the message after it (2).
+  applyAgent(store, { chat: "c", agent: agent("a", { talk: talk("t1") }) }, () => 1, () => 2);
+  const c = store.get("c");
+  assert.deepEqual(c.batches.map((b) => b.anchor), [1]);
+  assert.deepEqual(c.talks.map((x) => x.anchor), [2]);
+  // A new agent with no talk anchor of its own: its card's.
+  applyAgent(store, { chat: "c", agent: agent("b", { talk: talk("t2") }) }, 1);
+  assert.deepEqual(c.talks.map((x) => x.anchor), [2, 1]);
+});
+
 test("talks are saved with their answer, and an unanswered one comes back as such", () => {
   const store = newAgentStore();
   send(store, "c", agent("a", { state: "done", endedAt: T0 + S }), 0);
@@ -148,7 +161,7 @@ test("Ask on a row its CLI can pass a message to; a row whose message waits says
   // No sign of life: Ask first, then Wait and Stop.
   assert.deepEqual(rows[1].querySelector(".agents-side").find(".agents-btn").map((b) => b.textContent), ["Ask", "Wait", "Stop"]);
   rows[1].querySelector(".agents-btn.ask").fire("click");
-  assert.deepEqual(log.asked, [{ agentId: "b", title: "Transcribe b", line: "No sign for 11 min, no command running", look: "stalled" }]);
+  assert.deepEqual(log.asked, [{ agentId: "b", title: "Transcribe b", line: "No sign for 11 min 01 s, no command running", look: "stalled" }]);
   // At work: Ask is in the opened row, before Stop.
   rows[0].querySelector(".agents-row-head").fire("click");
   assert.deepEqual(el.querySelector(".agents-detail").find(".agents-btn").map((b) => b.textContent), ["Ask", "Stop this agent", "Close"]);

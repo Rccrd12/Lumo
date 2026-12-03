@@ -990,6 +990,8 @@ impl Orchestra {
     /// Led by Antigravity CLI (agy_project.rs): its coordinator is an agy
     /// session that answers only the user, and its threads are the plans agy
     /// hands to its own executor, followed in its transcript, never written to.
+    /// Over ACP only: headless, agy coordinates as Claude Code does, its
+    /// Orchestrator as any other of its models.
     pub fn agy_led(&self) -> bool {
         self.coordinator.pick.provider == crate::antigravity_cli::PROVIDER && !crate::antigravity_cli::headless()
     }
@@ -1527,8 +1529,9 @@ fn run(app: AppHandle, id: String, member: String) -> Pin<Box<dyn Future<Output 
                     // Never a message of Lumo's or of another member: Google's terms (antigravity_cli.rs).
                     Err(crate::i18n::t("Antigravity CLI answers only your messages: write to the coordinator."))
                 }
-            } else if cli && member == COORDINATOR && settings.chat_provider != crate::claude_code::PROVIDER {
-                // Only Claude Code's own tools can be taken away: another CLI would do the work itself.
+            } else if cli && member == COORDINATOR && settings.chat_provider != crate::claude_code::PROVIDER && settings.chat_provider != crate::antigravity_cli::PROVIDER {
+                // Only Claude Code's and agy's own tools can be taken away (agy's by a hook of the
+                // coordinator's folder, antigravity_cli.rs `coordinator_gate`): another CLI would do the work itself.
                 Err(crate::i18n::t("The coordinator can be an API model, a local model or Claude Code: pick one of them for it."))
             } else if settings.chat_provider == crate::antigravity_cli::PROVIDER && !crate::antigravity_cli::headless() {
                 // The coordinator writes to the threads, not the user: Google's terms don't let
@@ -1887,15 +1890,17 @@ pub fn shape_tools(chat_id: &str, tools: &mut Vec<(String, String, Value)>) {
 }
 
 /// What a member is told besides Lumo's instructions: its role, the others,
-/// and how messages come.
-pub fn note(chat_id: &str) -> String {
+/// and how messages come. `on_pc`: its model works on the user's files and
+/// runs commands on this PC itself (an API provider's, pc_tools.rs), as a CLI does.
+pub fn note(chat_id: &str, on_pc: bool) -> String {
     let Some((id, member)) = parse_chat(chat_id) else { return String::new() };
     let (id, member) = (id.to_string(), member.to_string());
-    let Some(text) = with(None, &id, |o| note_for(o, &member, false)) else { return String::new() };
+    let Some(text) = with(None, &id, |o| note_for(o, &member, on_pc)) else { return String::new() };
     text
 }
 
-/// `cli`: the member is a CLI, which works with its own tools on the user's files.
+/// `cli`: the member works with its own tools on the user's files (a CLI,
+/// or an API model with this PC's tools); else on copies in the shared folder.
 fn note_for(o: &Orchestra, member: &str, cli: bool) -> String {
     let threads = if o.threads.is_empty() {
         "There are no threads yet.".to_string()
@@ -1910,7 +1915,7 @@ fn note_for(o: &Orchestra, member: &str, cli: bool) -> String {
 You understand what the user wants, make a plan (update_plan), split the work into threads (start_thread), each with a clear, self-contained task, and follow them: \
 you can write to them (message_thread), read them (read_thread, list_threads) and stop them (stop_thread). \
 When a thread has nothing left to do, resolve it (resolve_thread): the user finds it under Resolved, and you can reopen it (reopen_thread). You can never delete a thread: only the user can. \
-Threads share one folder for what they make (some of them, the CLIs, also work on the user's files directly), and hand finished files over with share_file. \
+Threads share one folder for what they make (the CLIs and the API models also work on the user's files and run commands on this PC directly; local models work on copies), and hand finished files over with share_file. \
 Two threads never change the same file at once: Lumo tells you when one tries. \
 Messages from threads, from Lumo and the user's answers to your cards come to you as new messages that start with [From …]. While you are working they may also come inside a tool's result, between <lumo-messages> tags: read them and change your plan if needed. \
 Every answer a thread writes in its own chat comes to you by itself, marked \"Its answer in its own chat\": the user sees it there, and talks to each thread directly. Most of them need nothing from you (progress, or the user and the thread talking): then answer only {QUIET}, which the user never sees. Write to the user only when a thread finished its task (one or two sentences on what came of it, never its text again), needs the user, or failed; when several threads work together, wait for them and write one summary. \
@@ -2324,10 +2329,13 @@ fn inside(folder: &Path, path: &str) -> Option<PathBuf> {
 pub fn before(app: &AppHandle, chat_id: &str, name: &str, input: &Value) -> Result<(), String> {
     let Some((id, member)) = parse_chat(chat_id) else { return Ok(()) };
     let (id, member) = (id.to_string(), member.to_string());
-    let changes = [crate::workspace::WRITE, crate::workspace::EDIT, crate::workspace::DELETE].contains(&name);
+    let changes = [crate::workspace::WRITE, crate::workspace::EDIT, crate::workspace::DELETE].contains(&name) || crate::pc_tools::CHANGES.contains(&name);
     let path = input.get("path").and_then(Value::as_str).unwrap_or("").to_string();
     let activity = if crate::workspace::NAMES.contains(&name) {
         let a = crate::workspace::activity(name, input);
+        Activity { kind: a.kind.into(), detail: a.detail }
+    } else if crate::pc_tools::NAMES.contains(&name) {
+        let a = crate::pc_tools::activity(name, input);
         Activity { kind: a.kind.into(), detail: a.detail }
     } else if crate::orchestra_reads::NAMES.contains(&name) {
         let a = crate::orchestra_reads::activity(name, input);
@@ -2597,6 +2605,17 @@ pub fn orchestra_create(project: Project) -> Result<Value, String> {
 #[tauri::command]
 pub fn orchestra_update(app: AppHandle, id: String, project: Project) -> Result<Value, String> {
     with(Some(&app), &id, |o| o.apply(project).map(|_| o.snapshot())).ok_or_else(not_found)?
+}
+
+/// A project renamed from the list's menu: its name only, when it last
+/// changed left as it was (the list says when it last worked).
+#[tauri::command]
+pub fn orchestra_rename(app: AppHandle, id: String, title: String) -> Result<(), String> {
+    let title = clip(title.trim(), TITLE_MAX);
+    if title.is_empty() {
+        return Err(crate::i18n::t("A project needs a name."));
+    }
+    with(Some(&app), &id, |o| o.title = title).ok_or_else(not_found)
 }
 
 /// One member's model and effort, picked in its chat.
@@ -2877,8 +2896,11 @@ mod tests {
         use crate::agy_project::{End, Plan};
         let agy = Pick { provider: crate::antigravity_cli::PROVIDER.into(), model: "gemini-pro-orchestrator-neon".into(), effort: String::new() };
         let mut o = Orchestra::new("o1", agy, Pick::default());
-        assert!(o.agy_led(), "while Lumo may not run agy on its own");
-        assert_eq!(o.snapshot()["led"], crate::antigravity_cli::PROVIDER);
+        // agy leads only over ACP: headless, its Orchestrator as any of its models coordinates as Claude Code does.
+        assert_eq!(o.agy_led(), !crate::antigravity_cli::headless());
+        let hydrogen = Pick { provider: crate::antigravity_cli::PROVIDER.into(), model: "gemini-4-hydrogen-medium".into(), effort: String::new() };
+        assert_eq!(Orchestra::new("o2", hydrogen, Pick::default()).agy_led(), !crate::antigravity_cli::headless());
+        assert_eq!(o.snapshot()["led"], if o.agy_led() { crate::antigravity_cli::PROVIDER } else { "" });
         let mut plan = Plan {
             plan: "1. Read the leases.".into(),
             model: "gemini-4-hydrogen-medium".into(),

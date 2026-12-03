@@ -8,7 +8,7 @@ import { MENU_ITEMS, pickedItems, withItem } from "../../core/context-menu";
 import { N_, t } from "../../i18n/i18n";
 import { languageRow } from "./island";
 import { recapRows } from "./shortcuts";
-import { onBattery, save, settings, toggle } from "../store";
+import { power, save, settings, toggle } from "../store";
 
 /** Redraws General → Energy's line about the power source. */
 export let energyRedraw: (() => void) | null = null;
@@ -53,6 +53,7 @@ export function generalSection(): HTMLElement {
 /** What General → Energy says of the power source, with Automatic. */
 const ENERGY_NOW = {
   battery: N_("On battery now: saving energy."),
+  windowsSaver: N_("Windows energy saver is on: saving energy."),
   realtime: N_("Plugged in now: near real time."),
   usual: N_("Plugged in now: as usual."),
 };
@@ -69,13 +70,15 @@ function energyRows(): HTMLElement[] {
   for (const m of ENERGY_ON_POWER) onPower.append(h("option", { value: m.id, text: t(m.label) }));
   onPower.value = parseOnPower(settings.energyOnPower);
   const now = h("span", { class: "hint" });
-  const powerRow = setting(t("On mains power"), t("with Automatic, what Lumo does while the computer is plugged in; on battery it saves energy"), onPower);
+  const powerRow = setting(t("On mains power"), t("with Automatic, how Lumo behaves while the computer is plugged in"), onPower);
   const redraw = () => {
     const auto = mode.value === "auto";
     powerRow.hidden = !auto;
-    const effort = effectiveEffort(mode.value, onPower.value, onBattery);
+    const effort = effectiveEffort(mode.value, onPower.value, power);
     now.textContent = !auto ? ""
-      : t(onBattery ? ENERGY_NOW.battery : effort === "realtime" ? ENERGY_NOW.realtime : ENERGY_NOW.usual);
+      : t(power.onBattery ? ENERGY_NOW.battery
+        : power.windowsSaver ? ENERGY_NOW.windowsSaver
+          : effort === "realtime" ? ENERGY_NOW.realtime : ENERGY_NOW.usual);
   };
   mode.addEventListener("change", () => {
     settings.energyMode = mode.value;
@@ -93,7 +96,7 @@ function energyRows(): HTMLElement[] {
     setting(
       t("Energy saving"),
       h("span", {},
-        t("How often Lumo checks the inbox, the calendar and the services, and how much he moves on the closed island. Automatic saves energy on battery."),
+        t("How often Lumo checks the inbox, the calendar and the services, and how much he moves on the closed island. Automatic saves energy on battery and while Windows' energy saver is on."),
         h("br"), now),
       mode,
     ),
@@ -113,7 +116,7 @@ function contextMenuRows(): HTMLElement[] {
     })));
   // Named like the other settings of General (Weekly recap…), its switches under it.
   return [
-    setting(t("Right-click menu"), t("Pick what the right-click menu on the island offers, besides Refresh (Ctrl+R) and, in a text field, Cut, Copy and Paste.")),
+    setting(t("Right-click menu"), t("Choose what appears when you right-click the island.")),
     h("div", { class: "setting-list" }, ...items),
   ];
 }

@@ -7,6 +7,7 @@ import { h, clear } from "../../views/dom";
 import { accentDot, group, sectionHead, setting, statusDot, wideSetting } from "../parts";
 import { localModelsBlock, type UnslothMemory } from "../local-models";
 import { mayaBlock } from "../maya";
+import { durationText } from "../../core/duration";
 import { N_, t } from "../../i18n/i18n";
 import { CHAT_STRINGS } from "./chat";
 import { save, select, settings, toggle } from "../store";
@@ -56,19 +57,26 @@ function exposureNotice(url: string, withKey: boolean): HTMLElement | null {
 const AUTO_COMPACT = {
   get group() { return t("For all local models"); },
   get label() { return t("Compact by itself when the context is full"); },
-  get hint() { return t("Over 80 %, before the question goes: the model starts again from a summary of the chat."); },
+  get hint() { return t("Above 80 %, the model continues from a summary of the chat."); },
 };
 
 /** The line under a local model's answer with its tokens and how fast (views/chat.ts drawSpeed). */
 const TOKEN_SPEED = {
   get label() { return t("Show tokens per second"); },
-  get hint() { return t("Under each answer: how many tokens the model made and how many a second, live while it writes. Its reasoning counts too."); },
+  get hint() { return t("Shows under each answer how many tokens the model wrote and how fast."); },
+};
+
+/** The rounds of tools one answer of a local model may take (local_chat.rs TOOL_ROUNDS). */
+const TOOL_ROUNDS = [25, 50, 100, 200, 500];
+const TOOL_ROUNDS_STRINGS = {
+  get label() { return t("Rounds of tools per answer"); },
+  get hint() { return t("How many times the model can use its tools in a single answer. Long coding tasks need more."); },
 };
 
 /** Unsloth Studio started and stopped by Lumo (unsloth_studio.rs). */
 const UNSLOTH_START = {
   label: N_("Start and stop it by itself"),
-  hint: N_("When you pick it in the chat, Lumo starts Unsloth Studio in the background, with no window."),
+  hint: N_("Lumo starts Unsloth Studio in the background when you pick it in the chat."),
   notInstalled: N_("Not found on this computer: install Unsloth Studio first."),
   notHere: N_("Only for Unsloth Studio on this computer."),
   stopAfter: N_("Stop after"),
@@ -83,7 +91,6 @@ const UNSLOTH_START = {
   start: N_("Start now"),
   stop: N_("Stop now"),
   starting: N_("Starting Unsloth Studio…"),
-  seconds: N_("{seconds} s"),
   ownedAfter: N_("Started by Lumo: it stops after {minutes} minutes with no question."),
   ownedExit: N_("Started by Lumo: it stops when Lumo quits."),
   ownedNever: N_("Started by Lumo: it stays on."),
@@ -132,7 +139,7 @@ const unslothMemory: UnslothMemory = {
     const s = live ?? (await Bridge.unslothStudioStatus());
     if (!s) return null;
     if (s.state === "starting") {
-      const seconds = s.seconds >= 2 ? t(UNSLOTH_START.seconds, { seconds: s.seconds }) : "";
+      const seconds = s.seconds >= 2 ? durationText(s.seconds * 1000) : "";
       return { starting: t(UNSLOTH_START.starting), seconds };
     }
     if (reachable) {
@@ -166,6 +173,13 @@ export function localSection(keys: Partial<Record<LocalId, boolean>>): HTMLEleme
       ),
       setting(TOKEN_SPEED.label, TOKEN_SPEED.hint,
         toggle(settings.chatTokenSpeed !== false, (on) => { settings.chatTokenSpeed = on; void save(); }),
+      ),
+      setting(TOOL_ROUNDS_STRINGS.label, TOOL_ROUNDS_STRINGS.hint,
+        select(TOOL_ROUNDS.map((n): [string, string] => [String(n), String(n)]),
+          String(TOOL_ROUNDS.includes(settings.localToolRounds) ? settings.localToolRounds : 100), (v) => {
+            settings.localToolRounds = Number(v);
+            void save();
+          }),
       ),
     ),
   );

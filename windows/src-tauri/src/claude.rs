@@ -45,6 +45,10 @@ const MAX_TOOL_ROUNDS: usize = 25;
 /// The answer streams in: no limit on the whole of it, only on this long with
 /// nothing from the API, which sends a `ping` every few seconds while it works.
 const SILENCE: Duration = Duration::from_secs(180);
+/// How long a request whose connection failed (no answer, or an answer cut
+/// off halfway) waits before it is sent again, each time: a Wi-Fi that drops
+/// for a few seconds, or a reset on the way, no longer ends a long answer.
+const NETWORK_RETRIES: [Duration; 4] = [Duration::from_secs(2), Duration::from_secs(4), Duration::from_secs(8), Duration::from_secs(16)];
 /// The text shown while streaming goes out at most this often.
 const DELTA_INTERVAL: Duration = Duration::from_millis(1000 / 15);
 /// Ceilings on one event line and on a whole streamed answer.
@@ -232,6 +236,8 @@ fn tool_activity(name: &str, input: &Value) -> crate::claude_code::Activity {
         crate::browser::activity(input)
     } else if crate::orchestra_reads::NAMES.contains(&name) {
         crate::orchestra_reads::activity(name, input)
+    } else if crate::pc_tools::NAMES.contains(&name) {
+        crate::pc_tools::activity(name, input)
     } else {
         crate::claude_code::Activity::new("tool", crate::claude_code::pretty_tool(name))
     }
@@ -474,7 +480,10 @@ pub async fn send(
     let asking = crate::tools::Asking::for_local(mode);
     let sandbox_high = sandbox != "low";
     let browser = tauri::async_runtime::spawn_blocking(crate::browser::enabled).await.unwrap_or(false);
-    let all = tauri::async_runtime::spawn_blocking(move || crate::tools::chat_tools(mail, false, false, browser)).await.unwrap_or_default();
+    let mut all = tauri::async_runtime::spawn_blocking(move || crate::tools::chat_tools(mail, false, false, browser)).await.unwrap_or_default();
+    // The user's files and commands on this PC, as a CLI has them; this model judges its own commands (pc_tools.rs).
+    all.extend(crate::pc_tools::api_tools());
+    crate::pc_tools::turn_model(chat.id(), chat::ANTHROPIC, model);
     let mut tools = crate::tools::tools_for_mode(all, mode);
     let plan = if mode == "plan" { crate::tools::PLAN_ONLY_NOTE } else { "" };
     let known = model_facts(&endpoint, &key, model).await;
@@ -494,7 +503,7 @@ pub async fn send(
     // A member of an orchestra: its role's tools and words (orchestra.rs).
     crate::orchestra::shape_tools(chat.id(), &mut tools);
     let browsing = if browser && mode != "plan" { crate::browser::note() } else { String::new() };
-    let system = format!("{}{}{browsing}{plan}{}{}", chat::system_prompt_in(chat, true, true), chat::api_tools_note(mail), crate::api_agents::NOTE, crate::orchestra::note(chat.id()));
+    let system = format!("{}{}{browsing}{plan}{}{}", chat::system_prompt_in(chat, true, true), chat::api_tools_note(mail), crate::api_agents::NOTE, crate::orchestra::note(chat.id(), true));
     let mut body = with_user_tools(request_body(model, &system, &turn.history, &user, known.max_tokens), &tools);
     if NO_CACHE.load(Ordering::Relaxed) {
         without_cache(&mut body);
@@ -718,6 +727,8 @@ async fn call(endpoint: &Url, key: &str, body: &Value, usage: &mut Option<ChatUs
 #[derive(Debug)]
 enum Failed {
     Status(u16, String),
+    /// The connection failed: no answer came, or it broke off halfway. Sent again (`NETWORK_RETRIES`).
+    Network(String),
     Other(String),
 }
 
@@ -728,9 +739,24 @@ impl std::fmt::Display for Failed {
                 let status = reqwest::StatusCode::from_u16(*status).map(|s| s.to_string()).unwrap_or_else(|_| status.to_string());
                 write!(f, "Claude API {status}: {detail}")
             }
-            Failed::Other(e) => f.write_str(e),
+            Failed::Network(e) | Failed::Other(e) => f.write_str(e),
         }
     }
+}
+
+/// A failed connection, said with reqwest's causes ("error sending request"
+/// alone doesn't say whether the connection was refused, reset or cut).
+fn network_error(e: &reqwest::Error) -> String {
+    let mut detail = e.to_string();
+    let mut source = std::error::Error::source(e);
+    while let Some(cause) = source {
+        let said = cause.to_string();
+        if !detail.ends_with(&said) {
+            detail = format!("{detail}: {said}");
+        }
+        source = cause.source();
+    }
+    tf("Network error: {error}", &[("error", &detail)])
 }
 
 /// The silence of `SILENCE`, said.
@@ -744,7 +770,34 @@ fn silent() -> String {
 /// `on_chunk`, every piece of the stream that comes, even one that adds
 /// nothing to the text (reasoning, a tool call's input): the chat's sign of
 /// life (chat_agents.rs), so a model that thinks for long isn't taken for stuck.
+/// A connection that fails, before the answer or halfway through it, is
+/// asked again a few times (`NETWORK_RETRIES`): the text then starts over.
 async fn stream_call(
+    endpoint: &Url,
+    key: &str,
+    body: &Value,
+    usage: &mut Option<ChatUsage>,
+    mut on_text: impl FnMut(&str),
+    on_chunk: impl Fn(),
+) -> Result<Value, Failed> {
+    let mut tries = 0;
+    loop {
+        match stream_once(endpoint, key, body, usage, &mut on_text, &on_chunk).await {
+            Err(Failed::Network(e)) if tries < NETWORK_RETRIES.len() => {
+                let wait = NETWORK_RETRIES[tries];
+                tries += 1;
+                crate::log::line(format!("chat: Claude API: {e} (sent again in {} s, {tries}/{})", wait.as_secs(), NETWORK_RETRIES.len()));
+                // Still at work: the wait is no silence.
+                on_chunk();
+                tokio::time::sleep(wait).await;
+            }
+            other => return other,
+        }
+    }
+}
+
+/// One try of `stream_call`.
+async fn stream_once(
     endpoint: &Url,
     key: &str,
     body: &Value,
@@ -764,7 +817,9 @@ async fn stream_call(
         .json(&body)
         .send()
         .await
-        .map_err(|e| Failed::Other(if e.is_timeout() { silent() } else { tf("Network error: {error}", &[("error", &e.to_string())]) }))?;
+        // A connection that could not be made, even in time, is asked again; an
+        // answer that never began in all of SILENCE is not.
+        .map_err(|e| if e.is_timeout() && !e.is_connect() { Failed::Other(silent()) } else { Failed::Network(network_error(&e)) })?;
 
     // Every answer, a 429 too, says what is left: no call of its own for it.
     *usage = chat_usage::from_anthropic(response.headers());
@@ -784,7 +839,7 @@ async fn stream_call(
             Ok(Some(chunk)) => chunk,
             Ok(None) => break,
             Err(e) if e.is_timeout() => return Err(Failed::Other(silent())),
-            Err(e) => return Err(Failed::Other(tf("Network error: {error}", &[("error", &e.to_string())]))),
+            Err(e) => return Err(Failed::Network(network_error(&e))),
         };
         on_chunk();
         total += chunk.len();
@@ -940,7 +995,7 @@ impl Assembly {
     /// The whole message, as the API gives it unstreamed.
     fn finish(mut self) -> Result<Value, Failed> {
         let Some(mut message) = self.message.take().filter(|_| self.over) else {
-            return Err(Failed::Other(tf("Network error: {error}", &[("error", "the answer stopped halfway")])));
+            return Err(Failed::Network(tf("Network error: {error}", &[("error", "the answer stopped halfway")])));
         };
         // Pieces of a tool call whose block never closed.
         for (i, json) in std::mem::take(&mut self.inputs) {
@@ -1337,6 +1392,56 @@ mod tests {
         let answer = rt.block_on(stream_call(&endpoint, "k", &json!({ "model": "m" }), &mut None, |_| {}, || signals.set(signals.get() + 1)));
         assert!(answer.is_ok());
         assert!(signals.get() >= 1);
+    }
+
+    #[test]
+    fn a_connection_dropped_before_the_answer_is_asked_again() {
+        // The first connection is closed as soon as the request is in (a reset
+        // on the way, a Wi-Fi that drops): the request goes again and is answered.
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let body = [
+            r#"data: {"type":"message_start","message":{"content":[]}}"#,
+            r#"data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":"Ok"}}"#,
+            r#"data: {"type":"content_block_stop","index":0}"#,
+            r#"data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}"#,
+            r#"data: {"type":"message_stop"}"#,
+        ]
+        .iter()
+        .map(|l| format!("{l}\n\n"))
+        .collect::<String>();
+        std::thread::spawn(move || {
+            let (mut first, _) = listener.accept().unwrap();
+            let _ = first.set_read_timeout(Some(Duration::from_secs(10)));
+            crate::net::tests::read_request(&mut first);
+            drop(first);
+            let (mut second, _) = listener.accept().unwrap();
+            let _ = second.set_read_timeout(Some(Duration::from_secs(10)));
+            crate::net::tests::read_request(&mut second);
+            let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
+            let _ = second.write_all(head.as_bytes());
+            let _ = second.write_all(body.as_bytes());
+            let _ = second.flush();
+            let _ = second.shutdown(std::net::Shutdown::Write);
+            let mut sink = [0u8; 8192];
+            while matches!(std::io::Read::read(&mut second, &mut sink), Ok(n) if n > 0) {}
+        });
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let mut texts = Vec::new();
+        let answer = rt.block_on(stream_call(&endpoint, "k", &json!({ "model": "m" }), &mut None, |t| texts.push(t.to_string()), || {}));
+        let answer = answer.expect("asked again after the dropped connection");
+        assert_eq!(response_text(answer["content"].as_array().unwrap()).as_deref(), Some("Ok"));
+        assert_eq!(texts.last().map(String::as_str), Some("Ok"));
+    }
+
+    #[test]
+    fn a_stream_cut_halfway_is_a_network_failure_asked_again() {
+        let (message, _) = assemble(&[
+            r#"data: {"type":"message_start","message":{"content":[]}}"#,
+            r#"data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":"Half"}}"#,
+        ]);
+        assert!(matches!(message, Err(Failed::Network(_))));
     }
 
     #[test]

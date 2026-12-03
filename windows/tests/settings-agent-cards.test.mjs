@@ -1,4 +1,4 @@
-// Settings → Agents: Claude Code and Antigravity, one card each
+// Settings → Agents: Claude Code, Antigravity and Codex, one card each
 // (src/settings/sections/agent-cards.ts). What works said in words, with a
 // check; what is missing, a button; and a write to an agent's config still
 // only after its diff is shown.
@@ -9,7 +9,7 @@ import { installFakeDom } from "./fakedom.mjs";
 import { calls, internals, sent } from "./tauri.mjs";
 
 installFakeDom();
-const { antigravityCard, claudeCard } = await import("../src/settings/sections/agent-cards.ts");
+const { antigravityCard, claudeCard, codexCard } = await import("../src/settings/sections/agent-cards.ts");
 const { setClaudeToken } = await import("../src/core/terms.ts");
 
 let answers;
@@ -92,4 +92,31 @@ test("Antigravity: without Lumo's hooks, agy's skipped commands are said, and Co
   await flush();
   assert.deepEqual(sent("agent_hooks_preview"), [{ agent: "antigravity", install: true }]);
   assert.deepEqual(sent("agent_hooks_apply"), []);
+});
+
+test("Codex: installed, sign-in, sessions and plan usage in one card, Connect… through the diff", async () => {
+  answers.cli_info = { installed: true, path: "C:\\Users\\me\\AppData\\Roaming\\npm\\codex.cmd", version: "0.46.0" };
+  answers.agent_hooks_preview = { diff: "+ hook", backup: "", path: "hooks.json", fingerprint: "f" };
+  const hooks = { id: "codex", name: "Codex", installed: false, path: "C:\\Users\\me\\.codex\\hooks.json", hookReady: true, approvals: true, note: "" };
+  const card = codexCard(hooks, {});
+  await flush();
+  assert.deepEqual(sent("cli_info"), [{ provider: "codex" }]);
+  assert.equal(card.find(".agent-card-state")[0].textContent, "One step missing");
+  assert.deepEqual(labels(card).slice(0, 4), ["Installed on this PC", "Sign-in", "Sessions and commands in the island", "Plan usage"]);
+  assert.equal(row(card, "Installed on this PC").find(".setting-hint")[0].textContent, "Version 0.46.0");
+  const sessions = row(card, "Sessions and commands in the island");
+  assert.equal(sessions.find(".setting-hint")[0].textContent, "Connect to follow Codex from the island.");
+  sessions.find("button")[0].fire("click");
+  await flush();
+  assert.deepEqual(sent("agent_hooks_preview"), [{ agent: "codex", install: true }]);
+  assert.deepEqual(sent("agent_hooks_apply"), []);
+});
+
+test("Codex not installed: npm's command to copy, and no sign-in", async () => {
+  answers.cli_info = { installed: false, path: null, version: null };
+  const card = codexCard(null, {});
+  await flush();
+  assert.equal(card.find(".agent-card-state")[0].textContent, "Not installed");
+  assert.equal(row(card, "Installed on this PC").find("code")[0].textContent, "npm install -g @openai/codex");
+  assert.ok(row(card, "Sign-in").find("button")[0].disabled);
 });

@@ -1112,7 +1112,7 @@ pub fn run_in(dir: &Path, m: &Manifest, input: &Value, contain: Contain) -> RunR
         if let Some(reason) = reason {
             if contain == Contain::SandboxOnly {
                 // For the model, as the other answers of a chat's call (serve_call).
-                return done(false, format!("{} didn't run: it can't run in the Windows sandbox ({reason}), and Run automatically runs a tool like it only there. The user can run it with the chat on Ask for approval or Approve for me.", m.name));
+                return done(false, format!("{} didn't run: it can't run in the Windows sandbox ({reason}), and the chat's mode runs a tool like it without a card only there. The user can run it with the chat on Ask for approval, or on Sandbox Low.", m.name));
             }
             crate::log::line(format!("[tools] {} runs under the guard only: {reason}", m.id));
         }
@@ -1383,6 +1383,7 @@ pub fn tools_for_mode(all: Vec<(String, String, Value)>, mode: &str) -> Vec<(Str
             || crate::github_tools::NAMES.contains(&id)
             || crate::web_search::NAMES.contains(&id)
             || crate::workspace::READS.contains(&id)
+            || crate::pc_tools::READS.contains(&id)
     };
     all.into_iter().filter(|(id, _, _)| reads(id)).collect()
 }
@@ -1429,6 +1430,7 @@ pub fn chat_tools(mail: &str, web: bool, workspace: bool, browser: bool) -> Vec<
                     && !crate::web_search::NAMES.contains(&id)
                     && !crate::workspace::NAMES.contains(&id)
                     && !crate::terminal::NAMES.contains(&id)
+                    && !crate::pc_tools::NAMES.contains(&id)
                     && !crate::browser::NAMES.contains(&id)
             })
             .map(|t| {
@@ -1632,6 +1634,10 @@ async fn call_plain(app: &AppHandle, chat_id: &str, provider: &str, id: &str, in
         }
         return (text, failed);
     }
+    // The user's files and commands on this PC, an API provider's: their card as the shield says (pc_tools.rs).
+    if crate::pc_tools::NAMES.contains(&id) {
+        return crate::pc_tools::call(app, chat_id, id, &input, asking).await;
+    }
     // Commands in the chat's folder, in the Windows sandbox: their card as the shield says (terminal.rs).
     if crate::terminal::NAMES.contains(&id) {
         return crate::terminal::call(app, chat_id, provider, &input, asking).await;
@@ -1714,7 +1720,8 @@ pub enum Asking {
     Untrusted,
     /// Approve for me: a trusted tool asks only when it is risky (it reaches
     /// the internet, writes or touches the system, or the supervisor said to
-    /// be careful with it).
+    /// be careful with it). In the Windows sandbox, where it can't write or
+    /// touch the system, only when it reaches the internet.
     Risky,
     /// Run automatically: a trusted tool doesn't ask when it runs in the
     /// Windows sandbox (Sandbox High, and a tool that can run there); outside
@@ -1750,6 +1757,11 @@ pub fn risky(tool: &ToolInfo) -> bool {
     !tool.may_trust || careful || reaches_out
 }
 
+/// Whether `tool` declared the internet.
+fn reaches_internet(tool: &ToolInfo) -> bool {
+    tool.manifest.permissions.iter().any(|p| p == "network")
+}
+
 /// Whether a call of `tool` needs a card, `asking` as it does; `sandboxed`:
 /// it will run in the Windows sandbox (Sandbox High, a tool that can run
 /// there, on a Windows that lets Lumo make it). A tool the user didn't trust
@@ -1760,18 +1772,41 @@ pub fn needs_card(tool: &ToolInfo, asking: Asking, sandboxed: bool) -> bool {
         Asking::Always => true,
         _ if !trusted => true,
         Asking::Untrusted => false,
+        Asking::Risky if sandboxed => reaches_internet(tool),
         Asking::Risky => risky(tool),
         Asking::Sandboxed => !sandboxed && risky(tool),
     }
 }
 
+/// The tools a chat's calls run without a card ("Allow for this session" on
+/// their card): the chat, the tool and the review it had, until Lumo quits.
+static CHAT_ALLOWED: Mutex<Vec<(String, String, String)>> = Mutex::new(Vec::new());
+
+fn chat_allowed(chat: &str, id: &str, review: &str) -> bool {
+    CHAT_ALLOWED.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(c, i, r)| c == chat && i == id && r == review)
+}
+
+/// The chat is gone: the tools it was allowed go with it.
+pub fn forget_chat(chat: &str) {
+    CHAT_ALLOWED.lock().unwrap_or_else(|e| e.into_inner()).retain(|(c, _, _)| c != chat);
+}
+
 /// The user's go-ahead for one call that needs a card: the click on Claude
 /// Code's own card when there was one, else an Allow / Deny card on the island.
+/// In an island chat (pipe.rs CHAT) the card offers "Allow for this session"
+/// for a tool the supervisor didn't find dangerous: the chat's next calls of
+/// it run without one, until Lumo quits, the chat goes or the tool changes.
 async fn approve(app: &AppHandle, tool: &ToolInfo, input: &Value) -> Result<(), String> {
     let m = &tool.manifest;
     if take_allowed(&m.id, input) {
         return Ok(());
     }
+    let chat = crate::pipe::CHAT.try_with(String::clone).unwrap_or_default();
+    let review = m.review.as_ref().map(|r| r.fingerprint.clone()).unwrap_or_default();
+    if !chat.is_empty() && chat_allowed(&chat, &m.id, &review) {
+        return Ok(());
+    }
+    let keep = !chat.is_empty() && m.review.as_ref().is_some_and(|r| r.verdict != "danger");
     let summary = m.review.as_ref().map(|r| r.summary.clone()).unwrap_or_default();
     let payload = json!({
         "hook_event_name": "PermissionRequest",
@@ -1779,9 +1814,16 @@ async fn approve(app: &AppHandle, tool: &ToolInfo, input: &Value) -> Result<(), 
         "tool_name": format!("mcp__{SERVER}__{}", m.id),
         "tool_input": input,
         "lumo_user_tool": { "name": m.name, "summary": summary, "verdict": m.review.as_ref().map(|r| r.verdict.clone()) },
+        "lumo_session_allow": keep,
     });
-    match crate::pipe::ask(app, payload).await.as_deref() {
+    match crate::pipe::ask_keeping(app, payload).await.as_deref() {
         Some("allow") => Ok(()),
+        Some("always") => {
+            if keep {
+                CHAT_ALLOWED.lock().unwrap_or_else(|e| e.into_inner()).push((chat, m.id.clone(), review));
+            }
+            Ok(())
+        }
         Some(_) => Err(format!("The user said no to running {} this time.", m.name)),
         None => Err("Lumo couldn't ask the user (the island is paused or busy). Try again in a moment.".into()),
     }
@@ -2377,8 +2419,11 @@ mod tests {
         assert!(!needs_card(&plain, Asking::Risky, false));
         for tool in [&online, &writes, &system, &careful] {
             assert!(needs_card(tool, Asking::Risky, false), "{:?}", tool.manifest.permissions);
-            assert!(needs_card(tool, Asking::Risky, true), "the sandbox changes nothing for Approve for me");
         }
+        // In the Windows sandbox (where a tool that writes or touches the
+        // system never runs), only what reaches the internet.
+        assert!(needs_card(&online, Asking::Risky, true));
+        assert!(!needs_card(&plain, Asking::Risky, true) && !needs_card(&careful, Asking::Risky, true));
         // Run automatically: nothing in the Windows sandbox, as Approve for me out of it.
         for tool in [&plain, &online, &careful] {
             assert!(!needs_card(tool, Asking::Sandboxed, true));

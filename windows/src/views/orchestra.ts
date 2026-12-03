@@ -53,6 +53,7 @@ import { dropChatFiles } from "../core/chat-files";
 import { takeTimers } from "../core/compact";
 import { takeListens } from "../core/listen";
 import { putPlace, readPlace, type ReadPlace } from "./read-place";
+import { watchEnd } from "./end-follow";
 import { ownMenu } from "./own-menu";
 import { fileMenu } from "./file-links";
 
@@ -505,7 +506,8 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
   // As a chat's (views/chat.ts): scrolled all the way down, the conversation is
   // stuck to its end and follows what is written there (the streamed answer,
   // its ink, a card fitting itself, a picture loading), with no animation; the
-  // slightest scroll up lets go of it. Away from the end, the chat's arrow
+  // slightest scroll up by the user lets go of it, never the conversation
+  // growing (views/end-follow.ts). Away from the end, the chat's arrow
   // over the bottom of the conversation brings it back down.
   const fromEnd = () => log.scrollHeight - log.clientHeight - log.scrollTop;
   /** The arrow shows about a screenful up from the end, at the bottom of the conversation. */
@@ -519,24 +521,34 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
   }
   /** Stuck: down to the end of what is there now. */
   function follow() {
-    if (following && log.clientHeight > 0) log.scrollTop = log.scrollHeight;
+    if (following && log.clientHeight > 0) {
+      log.scrollTop = log.scrollHeight;
+      ends.put();
+    }
     drawToEnd();
   }
+  const ends = watchEnd(log, follow);
   log.addEventListener("scroll", () => {
     if (log.clientHeight === 0) return; // hidden behind a panel
     // The island closing or opening, or a panel leaving the conversation,
     // moves it, not the user: whether it follows its end stays as it was
     // (the place itself is put back by putBackReadAt).
-    if (!readAt) following = stuck();
+    if (!readAt) {
+      if (stuck()) following = true;
+      // Following, and the end moved away while the log stayed where it was put (it grew): back down to it.
+      else if (following && !ends.wentUp()) return follow();
+      else following = false;
+    }
     drawToEnd();
   }, { passive: true });
   // Show more opens a message downwards, from where it is read: it lets go of its end.
   log.addEventListener("click", (e) => {
     if ((e.target as Element | null)?.closest?.(".msg-fold")) following = false;
   }, true);
-  // A turn of the wheel upwards lets go at once, before the scroll it starts.
+  // A turn of the wheel upwards lets go at once, before the scroll it starts,
+  // when it scrolls the conversation (as the chat's).
   log.addEventListener("wheel", (e) => {
-    if (e.deltaY < 0 && !e.ctrlKey && !e.shiftKey) following = false;
+    if (ends.wheelsUp(e)) following = false;
   }, { passive: true });
   // Whatever grows the conversation keeps it at its end while it is stuck there.
   if (typeof MutationObserver !== "undefined") {
@@ -748,8 +760,9 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
 
   function drawRail() {
     clear(rail);
-    // Back to the chat: a chevron before the project's name.
-    const back = h("button", { class: "orc-back", title: t(S.backToChats), "aria-label": t(S.backToChats) }, svg(ICONS.chevronLeft, 10, { stroke: 2.2 }));
+    // Back to the chat: "‹ Chat" before the project's name, as on the projects' list.
+    const back = h("button", { class: "orc-back", title: t(S.backToChats), "aria-label": t(S.backToChats) },
+      svg(ICONS.chevronLeft, 10, { stroke: 2.2 }), h("span", { text: t(S.chat) }));
     back.addEventListener("click", () => toChats());
     const title = snap?.title || t(S.untitled);
     const top = h("button", { class: menuOpen ? "orc-top open" : "orc-top", title: t(S.projects), "aria-expanded": String(menuOpen) },
@@ -1047,6 +1060,7 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
     }
     if (error) log.append(h("div", { class: "orc-error", text: error }));
     log.scrollTop = atEnd ? log.scrollHeight : kept;
+    if (atEnd) ends.put();
     if (readAt?.place && !readAt.stuck && readAt.member === m.id) putPlace(log, readAt.place);
     else if (place) holdPlace(place);
     drawToEnd();
@@ -1445,7 +1459,26 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
     clear(pageEl);
     if (page === "list") {
       form = null;
-      pageEl.append(buildProjectList(listed ? summaries : null, { open: (id) => void openOrchestra(id), create: () => startNew(), back: () => toChats() }));
+      pageEl.append(buildProjectList(listed ? summaries : null, {
+        open: (id) => void openOrchestra(id),
+        create: () => startNew(),
+        back: () => toChats(),
+        settings: (id) => void openOrchestra(id).then(() => openSettings()),
+        rename: async (id, title) => {
+          try {
+            await Orchestra.rename(id, title);
+          } catch (err) {
+            return String(err).replace(/^Error:\s*/, "");
+          }
+          summaries = summaries.map((x) => (x.id === id ? { ...x, title } : x));
+          return null;
+        },
+        remove: (id) => void removeProject(id),
+        reorder: (ids) => {
+          State.settings = { ...State.settings, orchestraOrder: ids };
+          saveSettings();
+        },
+      }));
     } else if (page === "form") {
       form = buildProjectForm({ mode: "new", fields: newFields(), save: create, cancel: () => go(formBack === "project" && snap ? "project" : "list") });
       pageEl.append(form.el);
@@ -1613,9 +1646,11 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
   }
 
   async function removeProject(id: string) {
+    // Deleted from the list, the project may not be the one open: its members are asked for.
+    const gone = snap?.id === id ? snap : await Orchestra.open(id).catch(() => null);
     await Orchestra.remove(id);
     // Its members' files go from the list with it, as a deleted chat's (the files stay where they are).
-    if (snap?.id === id) for (const m of membersOf(snap)) dropChatFiles(m.chat);
+    if (gone) for (const m of membersOf(gone)) dropChatFiles(m.chat);
     summaries = summaries.filter((x) => x.id !== id);
     if (snap?.id === id) {
       snap = null;

@@ -3,9 +3,11 @@
 // setup message, what the page sends (the microphone, a screenshot, text, the
 // tools' answers), what Google sends back, and the PCM helpers.
 //
-// Two models, picked in Settings → Voice: Gemini 3.8 Live, and Gemini 3.8 Live
-// Extended Thinking, which thinks in the background while it talks (at the
-// level picked there) and only takes tool calls that do not block it.
+// Two models of its own, picked in Settings → Voice: Gemini 3.8 Live, and
+// Gemini 3.8 Live Extended Thinking, which thinks in the background while it
+// talks (at the level picked there) and only takes tool calls that do not
+// block it. Newer Live models join them from Google's own list for the
+// user's key (live.rs live_models), by the id and the name Google gives.
 
 import { pcInstructions, pcToolDeclarations } from "./pc-protocol";
 
@@ -13,18 +15,79 @@ import { pcInstructions, pcToolDeclarations } from "./pc-protocol";
 export const LIVE_MODEL = "gemini-3.8-live";
 export const LIVE_EXTENDED = "gemini-3.8-live-extended-thinking";
 export const LIVE_MODELS = [LIVE_MODEL, LIVE_EXTENDED] as const;
+/** What an Extended Thinking model's id ends with, Gemini 3.8's and any newer one's. */
+const EXTENDED_SUFFIX = "-extended-thinking";
 
-export function parseLiveModel(v: unknown): (typeof LIVE_MODELS)[number] {
-  return v === LIVE_EXTENDED ? LIVE_EXTENDED : LIVE_MODEL;
+/** A newer Live model Google lists for the user's key (Settings → Voice). */
+export interface LiveModelInfo {
+  id: string;
+  name: string;
+}
+
+/**
+ * The id of a Live model Google may list: "gemini-", its version, "live"
+ * somewhere after it, nothing but lowercase letters, digits, dots and dashes
+ * (live.rs live_models keeps the same ones).
+ */
+export function isLiveId(v: unknown): v is string {
+  return typeof v === "string" && v.length <= 100 && /^gemini-\d[a-z0-9.-]*\blive\b[a-z0-9.-]*$/.test(v);
+}
+
+/** The saved model: one of Lumo's two, or a newer Live model Google listed; else Gemini 3.8 Live. */
+export function parseLiveModel(v: unknown): string {
+  return isLiveId(v) ? v : LIVE_MODEL;
+}
+
+/** Lumo's own two models: the ones a call falls back on. */
+export function isBuiltIn(model: string): boolean {
+  return (LIVE_MODELS as readonly string[]).includes(model);
 }
 
 export function isExtended(model: string): boolean {
-  return model === LIVE_EXTENDED;
+  return model.endsWith(EXTENDED_SUFFIX);
+}
+
+/**
+ * The model the call view's bulb moves to: the same model with Extended
+ * Thinking, or without it. For a newer model only when Google lists both;
+ * null hides the bulb.
+ */
+export function extendedPair(model: string, listed: readonly LiveModelInfo[] = []): string | null {
+  if (model === LIVE_MODEL) return LIVE_EXTENDED;
+  if (model === LIVE_EXTENDED) return LIVE_MODEL;
+  const other = isExtended(model) ? model.slice(0, -EXTENDED_SUFFIX.length) : model + EXTENDED_SUFFIX;
+  return listed.some((m) => m.id === other) && listed.some((m) => m.id === model) ? other : null;
+}
+
+/**
+ * The model a call moves to when Google refuses a newer one (not out yet for
+ * this key, or gone): Lumo's own, with Extended Thinking if that one had it.
+ */
+export function fallbackModel(model: string): string {
+  return isExtended(model) ? LIVE_EXTENDED : LIVE_MODEL;
 }
 
 /** The model's name, as Google writes it. */
-export function liveModelName(model: string): string {
-  return isExtended(model) ? "Gemini 3.8 Live Extended Thinking" : "Gemini 3.8 Live";
+export function liveModelName(model: string, listed: readonly LiveModelInfo[] = []): string {
+  if (model === LIVE_EXTENDED) return "Gemini 3.8 Live Extended Thinking";
+  if (model === LIVE_MODEL) return "Gemini 3.8 Live";
+  const name = listed.find((m) => m.id === model)?.name.trim();
+  if (name) return name;
+  // Not listed (any more): its id in words, "gemini-4-live" → "Gemini 4 Live".
+  return model.split("-").filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1)).join(" ");
+}
+
+/** The newer models Google listed, as saved in Settings; anything else is left out. */
+export function parseLiveModels(v: unknown): LiveModelInfo[] {
+  if (!Array.isArray(v)) return [];
+  const out: LiveModelInfo[] = [];
+  for (const m of v) {
+    if (!m || typeof m !== "object") continue;
+    const { id, name } = m as { id?: unknown; name?: unknown };
+    if (!isLiveId(id) || isBuiltIn(id) || out.some((o) => o.id === id)) continue;
+    out.push({ id, name: typeof name === "string" && name.trim() ? name.trim().slice(0, 80) : liveModelName(id) });
+  }
+  return out;
 }
 
 /** How hard Extended Thinking thinks (MINIMAL is not offered by Google). */
@@ -283,7 +346,7 @@ export function toolDeclarations(cfg: Pick<LiveConfig, "screen" | "helper" | "co
 export function setupMessage(cfg: LiveConfig, resume: string | null): Record<string, unknown> {
   const generationConfig: Record<string, unknown> = { responseModalities: ["AUDIO"] };
   if (cfg.voice) generationConfig.speechConfig = { voiceConfig: { prebuiltVoiceConfig: { voiceName: cfg.voice } } };
-  // Gemini 3.8 Live takes no thinking settings; Extended Thinking needs its level.
+  // Gemini Live takes no thinking settings; an Extended Thinking model needs its level.
   if (isExtended(cfg.model)) generationConfig.thinkingConfig = { thinkingLevel: cfg.thinking.toUpperCase() };
   return {
     setup: {

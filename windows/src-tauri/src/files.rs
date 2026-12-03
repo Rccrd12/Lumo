@@ -3,7 +3,8 @@
 // The inbox only holds what waits in the field: the question that takes a
 // file moves it into its chat's own folder, inbox\chats\<chat> (`adopt`),
 // the one the chat's CLI reads (`cli_inbox`), and the folder goes with its
-// chat (`forget_chat`). The × of a file waiting deletes it (`release`), and
+// chat, to the Recycle Bin (`delete_chat_folder`), its files kept in the
+// chat's backup (backup.rs). The × of a file waiting deletes it (`release`), and
 // what no field holds when Lumo starts goes (`tidy`).
 
 use std::path::{Path, PathBuf};
@@ -327,7 +328,7 @@ pub fn write_in(name: &str, bytes: &[u8]) -> Result<DroppedFile, String> {
 // on the computer, and from then on it is the chat's: the island, the AI and
 // the CLIs the chat runs (Claude Code, Antigravity CLI) find it there, and
 // the AI writes its own files beside it. Nothing sweeps that folder: it goes
-// with its chat (`forget_chat`), and a file of it with the × of the chat's
+// with its chat (`delete_chat_folder`), and a file of it with the × of the chat's
 // files or an edit that leaves it out (`forget_files`). The CLIs read
 // without asking only their chat's folder, never another chat's; Settings →
 // Security → "Other chats' files" on gives them the whole inbox instead.
@@ -424,13 +425,37 @@ pub fn cli_inbox(chat: &str, others: bool) -> String {
     dir.to_string_lossy().to_string()
 }
 
-/// The chat is deleted: its folder goes with it, the files it was sent and
-/// the ones its AI wrote there.
+/// Chat `chat`'s folder is deleted for good, the files it was sent and the
+/// ones its AI wrote there (the tests' own chats; a user's chat goes with
+/// `delete_chat_folder`).
+#[cfg(test)]
 pub fn forget_chat(chat: &str) {
     let dir = chat_dir(chat);
     // Never the inbox itself, whatever the id.
     if dir.parent() == Some(chats_dir().as_path()) {
         let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// Chat `chat` is deleted, or left Past chats (`reason`): its folder goes to
+/// the Recycle Bin, where the user can still take it back (Settings → Chat →
+/// Deleted chats; off, it is deleted for good). One line in lumo.log says
+/// which folder went, where, and why, so a folder found empty can be told.
+pub fn delete_chat_folder(chat: &str, reason: &str) {
+    let dir = chat_dir(chat);
+    // Never the inbox itself, whatever the id.
+    if dir.parent() != Some(chats_dir().as_path()) || !dir.exists() {
+        return;
+    }
+    let name = dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    if !settings::load().chat_trash_folders {
+        let gone = std::fs::remove_dir_all(&dir);
+        crate::log::line(format!("chat folder {name} ({reason}): deleted{}", if gone.is_ok() { "" } else { ", not all of it" }));
+        return;
+    }
+    match crate::platform::to_recycle_bin(&dir) {
+        Ok(()) => crate::log::line(format!("chat folder {name} ({reason}): moved to the Recycle Bin")),
+        Err(e) => crate::log::line(format!("chat folder {name} ({reason}): could not go to the Recycle Bin, kept ({e})")),
     }
 }
 

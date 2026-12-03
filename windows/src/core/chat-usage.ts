@@ -78,8 +78,6 @@ export const USAGE_TEXT = {
   contextUsed: (used: string) => t("Context: {used} tokens", { used }),
   /** The ring live (concepts/contesto-locale-dal-vivo): under its numbers, and in its menu (views/usage-panel.ts). */
   readingMessage: (read: string, of: string) => t("Reading your message: {read} of {of} tokens", { read, of }),
-  get rising() { return t("Rises as it writes"); },
-  get exactAtEnd() { return t("the exact count when the answer ends"); },
   get context() { return t("Context"); },
   resets: (when: string) => t("Resets {when}", { when }),
   get title() { return t("Usage"); },
@@ -121,7 +119,7 @@ export interface UsageLine {
   note?: string;
   /** The line is the chat's context alone (no limits): its menu is a local model's. */
   context?: boolean;
-  /** Counted live, while the answer runs: what it is counting ("Rises as it writes"). */
+  /** Counted live, while the server reads the message: how much of it it has read. */
   live?: string;
 }
 
@@ -317,16 +315,15 @@ function contextLine(seen: SeenUsage | undefined, provider: string, chatId: stri
 }
 
 /**
- * What a live count is counting: the message as the server reads it
- * (llama.cpp, Maya), else the answer as it comes, with the exact count at
- * its end when the prompt's size is a guess (LM Studio, Ollama). Undefined
- * once the answer's own count came.
+ * A live count's line: how much of the message the server has read
+ * (llama.cpp, Maya). Nothing while the answer comes (the bar rising says it)
+ * nor once the answer's own count came.
  */
 function liveText(c: NonNullable<ChatUsage["context"]>): string | undefined {
   if (!c.live) return undefined;
   const [read, of] = Array.isArray(c.reading) ? c.reading : [];
   if (isNum(read) && isNum(of) && of > 0) return USAGE_TEXT.readingMessage(compact(Math.min(read, of)), compact(of));
-  return c.estimate ? `${USAGE_TEXT.rising} · ${USAGE_TEXT.exactAtEnd}` : USAGE_TEXT.rising;
+  return undefined;
 }
 
 function creditsLine(seen: SeenUsage, now: number): UsageLine | null {

@@ -18,7 +18,7 @@ Approve Claude Code permissions, watch your session work, drop a file, chat with
 <img src="screenshots/home.png" width="760" alt="Lumo's home: a permission waiting with N and Y, two sessions at work, a timer, the music, the next meeting and the newest email as tiles, the services and the field to the chat">
 
 > [!IMPORTANT]
-> **Antigravity CLI now runs over ACP (since 0.24.0).** Google's terms don't let another app use Antigravity with your Google account on its own, and headless mode (`agy -p`) is for your own scripts, not for apps like Lumo. What Google allows is what an editor does: the official `agy acp`, driven by you. So Lumo's chat now talks to Antigravity CLI over ACP: every turn is a message you wrote, agy asks for its commands on Lumo's card, and only Gemini's models are offered. What Lumo used to start with agy on its own (a separate request for the chat's name, a tool's review, `agy -p /usage` for the plan's usage, the voice's helper, agy as another coordinator's thread) no longer uses agy, and the plan's quotas now come from agy's own status line; a project can still be led by agy's own Orchestrator. The old way is kept in the code behind one switch, off, in case Google allows it. [Details](#chat-with-your-google-account-antigravity-cli)
+> **Antigravity CLI is headless again (since 0.24.1).** Since December 1, 2026 Google's terms let apps like Lumo run the official, unmodified Antigravity CLI with your Google account, headless or over ACP. So Lumo runs agy as it did before 0.24.0, with one change kept: agy names the chat in its first answer. The ACP way of 0.24.0 stays in the code behind one switch. [Details](#chat-with-your-google-account-antigravity-cli)
 
 ---
 
@@ -114,7 +114,7 @@ Click the Lumo icon in the system tray → **Settings…**
 |---|---|---|
 | **Claude Code hooks** | live sessions and approvals | Settings → Agents → Claude Code → Terminal sessions in the island → **Connect…** — Lumo backs up `~/.claude/settings.json`, merges its hooks and shows you the diff before writing anything |
 | **Other agents** | their sessions in the island | Settings → Agents, same backup, diff and confirmation |
-| **Plan usage** | Claude, Codex and Antigravity CLI limits in the island's header | Settings → Agents → the Claude Code and Antigravity cards; Codex under Plan usage |
+| **Plan usage** | Claude, Codex and Antigravity CLI limits in the island's header | Settings → Agents → the Claude Code, Antigravity and Codex cards |
 | **Anthropic API key** | chat and questions about files | Settings → Chat → Claude · Windows Credential Manager |
 | **Google AI, OpenAI, OpenRouter keys** | chat with other providers | Settings → Chat → Chat providers · Windows Credential Manager |
 | **Local models** | chat with Ollama, LM Studio or an OpenAI-compatible server | Settings → Chat → Local models |
@@ -159,7 +159,7 @@ Quit. The look of 0.17, with the ring of light and the tabs, is gone since
 | **…** → Hide in the edge of the screen | Hides the island into the edge of the screen nearest to it, wherever it is, as **Hide when unused** does: its two ends close toward each other and toward that edge together and meet as they reach it, leaving nothing on the edge. Bring the mouse to that piece of the edge and it opens back out of it to where it was. A request waiting for your answer is folded instead, never hidden |
 | **…** → Quit | Quits Lumo altogether, tray icon included (open it again from the Start menu) |
 | Drag an edge or a corner of the open island | Resizes it (560–1200 px wide, up to 640 px tall); along the edge it hangs from, both sides move together so it stays in place. A double click on the grip puts the usual size back |
-| Take a screen capture: `Win+Shift+S`, `Print Screen`, or ShareX, Greenshot, Lightshot, Snagit, PicPick, Flameshot, Snipaste, FastStone Capture, Screenpresso, PowerToys' Text Extractor | The island stays under the capture, dimmed with the rest of the screen, so it can be captured where it is; it neither opens under the capture's mouse nor covers its toolbar. An image such a tool pins to the screen is no capture: the island goes on opening under the mouse while it is in front. Once the capture ends, the island is back on top (Windows) |
+| Take a screen capture: `Win+Shift+S`, `Print Screen`, or ShareX, Greenshot, Lightshot, Snagit, PicPick, Flameshot, Snipaste, FastStone Capture, Screenpresso, PowerToys' Text Extractor | The island stays under the capture, dimmed with the rest of the screen, so it can be captured where it is, on any display (with several, under the capture of each); it neither opens under the capture's mouse nor covers its toolbar. An image such a tool pins to the screen is no capture: the island goes on opening under the mouse while it is in front. Once the capture ends, the island is back on top (Windows) |
 | In the open island: `Ctrl +` / `Ctrl −` / `Ctrl 0` | A bigger or smaller island, or the usual size (also **Settings… → Island → Island size**, 80–160 %, 115 % by default). **Icon size** (100–150 %, 125 % by default) sits next to it |
 | `Esc` | Closes the island |
 | Tray icon | A left click hides the island into the edge nearest to it, or brings it back (Windows). A right click: Open, Weekly recap, Wardrobe…, Settings…, Pause (**Resume** while paused), Quit |
@@ -174,7 +174,7 @@ Quit. The look of 0.17, with the ring of light and the tabs, is gone since
 | A chat's name, in **Past chats** | Once the first answer is in, **the chat's own AI names the chat** in a few words, in the language you wrote in (after the second answer when the first question was a word or two, "hi"). Only the chat's provider is asked, which has already read it: with its lightest model (Haiku for Claude and Claude Code, Flash for Gemini and Antigravity CLI, a mini or nano for OpenAI and Codex, the lightest Copilot CLI or Cursor CLI offers), the chat's own for OpenRouter and for a local model (the one already loaded, so nothing leaves the PC). It gets the first two questions and the start of their answers, no files and no tools. A name that doesn't come (no network, no key, no quota, the server off, too slow) changes nothing: the chat keeps the start of its first question, and Lumo asks once more after the next answer. The **pencil** beside the bin renames a chat in its row: `Enter` (or a click away) keeps it, `Esc` cancels, and its AI never renames it again. **Settings → Chat → Chat names** turns it off, or names with the chat's own model. Chats named before keep their names |
 | On a question in the chat | **What went with it**, as small icons in a capsule on its bubble's top right corner: one for each kind (a file, a picture with its own small picture, a screenshot, a window, a web page, a folder, selected text), in the attachments' colours, with how many beside it. A click lists them under the bubble; a click on one opens it: a file in its app, a picture or a screenshot big, the selected text, what a window or a page showed. Kept with the chat |
 | Under a message in the chat | Its actions, as in Claude's app, under the mouse (always under the last answer): under an answer **Copy**, **Retry** and when it came ("2 min ago"); under a question when you sent it, **Retry**, **Edit** and **Copy**. **Copy** takes the text as written, Markdown included. **Edit** puts the question back in the field, and what went with it back in the attachments (its × takes any of it out): sending it replaces it and drops what followed. Over the field, a line says what comes back with it and what leaves the context — what went with the questions after it, and in a chat opened again what can't come back (a window, a tab or a folder showed what it showed then; a file deleted since). **Retry** sends it again with the same. **Retry** is on the last question and its answer only: the question goes again, unchanged, in place of its answer; when an answer failed, it stays in sight under the question. Chats saved before 0.21.0 have no times |
-| Settings: the search field above the list of sections | Shows the matching settings, shortcuts and pills of every section at once ("lingua", "suono", "ctrl+alt"); accents, case and singular or plural aside. `Esc` empties it |
+| Settings: the search field above the list of sections | Shows the matching settings, shortcuts and pills of every section at once ("lingua", "suono", "ctrl+alt"), the best first (a section named so, then a setting named so, then a description that says it), the words found marked; accents, case and singular or plural aside. A word is found where a word starts ("tema" never finds "sistema"), by a setting's English name too and by a few words of its own ("volume" finds Sound, "notifiche" finds Say what's going on); the changelog is never searched. Each section of the list says how many settings it has among those found, and each section found has its page at its right: a click opens it there. `Esc` empties it |
 | In the chat: the screen button → **Folder open in File Explorer** | Shares the folder of the File Explorer window you used last; with several folders open (windows or tabs), **Folders open in File Explorer** lists them, to share one or all. Their files and subfolders (names, sizes, dates) go with your next question, and a file of it you name ("read file.pdf") is attached as if picked with the paperclip (Windows) |
 | `Ctrl+Alt+A` | Jumps to the waiting permission or question |
 | `Ctrl+Alt+T` | Brings the session's window forward ("Open terminal") |
@@ -234,14 +234,21 @@ file dragged near it still opens it for the drop.
 |---|---|
 | **None — near real time** | Everything is asked more often: the inbox looks again every 5 s besides IMAP IDLE, GitHub's pulse every 10 s (5 s while a CI runs) and the contributions every 5 minutes, the calendar every 5 minutes (Google refuses an iCal address read every minute), the other services six times as often (5 s at least), the music every second |
 | **Light** | As Lumo always was |
-| **On — save energy** | The closed island draws 15 frames a second instead of 30; with the mouse far from it Lumo dozes — eyes shut, grey, no motion at all — and with the mouse at rest for a second he stops moving; the cursor far from the island is read 10 times a second instead of 60; everything is asked half as often (the inbox every minute, GitHub every 10 minutes, the calendar every 30). A permission or a question waiting keeps him awake. Opening and closing the island stay smooth |
-| **Automatic** (the default) | On while the computer runs on its battery; plugged in, what **On mains power** says (Light, or None) |
+| **On — save energy** | The closed island draws 15 frames a second instead of 30; with the mouse far from it Lumo dozes — eyes shut, grey, no motion at all — and with the mouse at rest for a second he stops moving; the cursor far from the island is read 10 times a second instead of 60 (the mouse button still 60 times, so a quick click is not missed); everything is asked half as often (the inbox every minute, GitHub every 10 minutes, the calendar every 30). A permission or a question waiting keeps him awake; an agent finished or failed is not slept through either: with the mouse away he shows it in its colour, still. Opening and closing the island stay smooth |
+| **Automatic** (the default) | On while the computer runs on its battery or Windows' own energy saver is on (Settings → System → Power & battery, which can be on while plugged in too); otherwise what **On mains power** says (Light, or None) |
 
 While it saves energy, a green leaf shows at the closed island's right end.
 
-Whether the computer runs on its battery is asked of the system every 20
-seconds (the power status). A desktop has no battery, so Automatic there is
-always the mains-power choice.
+Whether the computer runs on its battery, and whether Windows' energy saver
+is on, is asked of the system every 20 seconds (the power status). A desktop
+has no battery, so Automatic there is the mains-power choice unless Windows'
+energy saver is on. A change of choice, or of power source, reaches every
+service at once: one waiting the 10 minutes of saving energy asks as soon as
+its new, shorter wait is over, not when the old one ends.
+
+Whatever the choice, while the computer is locked nobody sees the island: it
+draws nothing, the mouse is not read and the music is not asked until it is
+unlocked (whether it is locked is looked at about once a second).
 
 ### Live activities
 
@@ -469,8 +476,10 @@ island shows it in Outlook.
 IMAP: Gmail, Outlook, iCloud, Yahoo or any IMAP server, with an **app
 password**. The connection stays open and the server says when an email
 arrives (IMAP IDLE); Lumo also looks every 20 seconds in case the server is
-slow to say, fetching only new emails. A server without IDLE is asked every
-30 seconds. Its card lists the newest unread emails, and a new one
+slow to say, fetching only new emails. An email you read elsewhere (in Gmail,
+on the phone) stops counting as unread at the next look: Gmail doesn't say so
+in IDLE, so each look opens the inbox again to see every email as it is now.
+A server without IDLE is asked every 30 seconds. Its card lists the newest unread emails, and a new one
 shows on the closed island (see [The closed island](#the-closed-island)).
 The pill only reads: the inbox is opened read only, emails stay unread, and
 nothing is ever deleted for good. An email is sent, or one changed, only as
@@ -599,7 +608,7 @@ only when Lumo is first installed.
 
 <img src="screenshots/settings.png" width="640" alt="Settings inside the island: the search and the sections on top, General below">
 
-Open **Settings… → Agents**. Claude Code and Antigravity have a card each that
+Open **Settings… → Agents**. Claude Code, Antigravity and Codex have a card each that
 says in plain words what works: installed (with its version, or the PowerShell
 command that installs it), the sign-in (**Open sign-in…** opens the CLI in a
 window of its own; Lumo never sees or keeps it), the terminal sessions in the
@@ -640,10 +649,10 @@ The island's header can show your plan limits: a small pill
 ("Claude 73%", green below 75 %, orange up to 90 %, red above) for the 5-hour and
 weekly Claude limits, another for Codex and one for Antigravity CLI. Click one for
 the details and the reset times. All are off by default; turn them on in
-**Settings… → Agents**: **Plan usage** on Claude Code's card, Codex's under
-**Plan usage**.
+**Settings… → Agents**: **Plan usage** on the Claude Code, Antigravity and
+Codex cards.
 
-- **Claude** (Pro and Max plans): the numbers come from Claude Code's own status
+- **Claude** (paid plans): the numbers come from Claude Code's own status
   line. **Plan usage** on Claude Code's card first shows you the diff of the `statusLine` change in
   `%USERPROFILE%\.claude\settings.json`, takes a dated backup and writes only
   after your click, with the same writer as the hooks: the status line becomes `lumo-hook --statusline`, which
@@ -684,10 +693,10 @@ the details and the reset times. All are off by default; turn them on in
   while the background option is on. Lumo makes no network call of
   its own and reads no credential.
 
-  Asking agy headless, the way before 0.24.0, stays off, as it would run agy on
-  its own with your Google account, which Google's terms don't allow
-  ([why](#chat-with-your-google-account-antigravity-cli)). With that switch
-  on, nothing is installed. When the
+  Since 0.24.1 Lumo asks agy headless again, the way before 0.24.0, as
+  Google's terms now allow ([why](#chat-with-your-google-account-antigravity-cli)),
+  and nothing is installed (the relay above is for a build with that switch
+  off). When the
   pill shows (or is clicked, at most once a minute) Lumo runs
   `agy -p /usage --output-format json --log-file NUL`, agy's own `/usage` printed
   once, with agy's own sign-in (20 s at most, never while paused). The pill shows
@@ -759,6 +768,31 @@ tools, the email and listening tools and your own tools. With **Lumo's web searc
 search the web (Bing, with Bing News for the latest, and Wikipedia only when neither answers; with Unsloth Studio, its own web search when Lumo has its key) and read a page; it is off
 until you turn it on. `/compact` summarises a long chat into a short one.
 
+**This PC, as a CLI has it**: the API providers (Anthropic, Google AI, OpenAI,
+OpenRouter) work on your computer as Claude Code, Codex and Antigravity CLI do
+(`pc_tools.rs`): `pc_read` reads a file or lists a folder, `pc_write` and
+`pc_edit` write and change your files where they are, and `pc_run` runs a
+command with `cmd.exe` or PowerShell, with your own rights (your programs, the
+graphics card, the internet), stopped with everything it started after 2
+minutes, or up to 10 when the model asks. A server or a long job (`llama-server`,
+a dev server) runs in the background instead: its output goes to a log in
+`%LOCALAPPDATA%\com.rccrd12.lumo\pc-runs` the model reads, and `pc_stop`
+ends it; it also ends when its chat goes or Lumo quits. The commands show under
+the answer and the files in the chat's files, as a CLI's. The chat's shield
+decides the cards, on the island's own Bash, PowerShell, Write and Edit cards:
+**Ask for approval** asks for every change and command, and **Allow for this
+session** lets that chat's next ones of the same kind go until Lumo quits;
+**Approve for me** and **Run automatically** work as Claude Code's Auto: a
+command that only looks (`dir`, `type`, `git status`, a program asked its
+version) runs at once, and any other is first judged by the chat's own model,
+asked apart as in a new chat that never saw this one: what it finds safe runs
+(and isn't judged again in that chat and folder), what it finds risky asks on
+a card with its reason, and so does a check that fails. Changes of files go;
+**Plan only** keeps `pc_read` alone. Reading never asks, but in every mode a file of keys or
+passwords (read, changed or named in a command), Lumo's own data, and a change
+in Windows' and the programs' folders ask each time. Network paths are never opened. A project's coordinator never
+gets them.
+
 With these providers and Anthropic's API the picker has an **Effort** slider
 for the models that reason, with the levels the model list says (Anthropic's,
 low to max, sent as `output_config.effort`; OpenRouter's for the models that
@@ -797,14 +831,17 @@ the server's log beside it (the run before kept as `server.previous.log`), and
 starts and stops it as it does Unsloth Studio, on `127.0.0.1:18000` with
 `--fit-max-tokens`. A change of those settings applies at its next start: one
 Lumo started is started again at the next question, never under an answer.
+In the chat's model picker, **Start Maya** under its model starts it without a
+question to send, and **Stop Maya** stops the one Lumo started.
 The chat reads its real context and offers Inkling's reasoning levels, Off to
-Max. Answers stream in as they are
+Max; on Auto it reasons at Medium. Answers stream in as they are
 written, and the `<think>` blocks of reasoning models stay hidden. Local
 models get the same tools as the API providers, the chat's permission modes
 and `/compact`; the tools not loaded are in a catalog the model loads by name.
 With a local model, or a provider called by its API, the shield offers **Ask for approval** (a card for every
 call of your tools and every web search or page read), **Approve for me** (a
-trusted tool asks only for risky calls), **Run automatically** (a trusted tool
+trusted tool asks only for risky calls; in the Windows sandbox, only for one
+that reaches the internet), **Run automatically** (a trusted tool
 never asks when it can run in the Windows sandbox, and otherwise asks as
 Approve for me does) and **Plan only**. A tool left on **Ask every time** in
 the Tools tab always asks, whatever the mode. The **Sandbox** chip beside the title picks how far your tools are kept
@@ -860,8 +897,9 @@ It has no internet; with **Internet in commands** on **Ask every time** (the
 default), a command that needs it (`pip install --target .libs …`, where
 `.libs` is on `PYTHONPATH`) says so and its card asks, in amber, for that
 command only; on **Never** it runs without. The card says who asks, the command
-and where it runs; **Ask for approval** and **Approve for me** ask for every
-command, **Run automatically** only for one that wants the internet, and
+and where it runs; **Ask for approval** asks for every command, **Approve for
+me** and **Run automatically** only for one that wants the internet (a
+command always runs in the sandbox, in the chat's folder only), and
 **Allow for this chat** lets the chat's next commands run without a card
 until Lumo closes (never one that wants the internet). The terminal is offered
 only with **Sandbox High** and never on **Plan only**. Above the answer, each
@@ -1026,15 +1064,24 @@ PowerShell and run `agy` once in a terminal to sign in. Lumo looks for it on
 `PATH`, then in `%LOCALAPPDATA%\agy\bin`, and never reads, stores or forwards
 any Google credential.
 
-**Within Google's terms (since 0.24.0).** Google's terms don't let another
-app use Antigravity with your Google account on its own: using third-party
-software to access Antigravity is a breach of them
-([terms](https://antigravity.google/terms)), and headless mode (`agy -p`) is
-meant for your own scripts and CI, not to be wrapped inside another app on a
-consumer plan ([FAQ](https://antigravity.google/docs/faq)). What Google allows
-is what an editor does: run the official, unmodified `agy acp` (the Agent
-Client Protocol) for one person who drives each session. So that is how Lumo
-talks to agy now, and only that way:
+**Within Google's terms.** Since December 1, 2026 Google's terms allow
+running the unmodified Antigravity harness through its supported interfaces:
+wrapped in an app's own interface (over the Agent Client Protocol), called as
+a tool or subagent, headless mode, and its own customization (MCP servers,
+skills, rules, hooks, plugins) ([terms](https://antigravity.google/terms)).
+They still forbid using Antigravity's sign-in or entitlements outside agy
+(Lumo never reads them), modifying or bypassing agy or using it as a raw model
+proxy for another agent loop, and sharing an entitlement between people. A
+breach costs Antigravity access, with an appeal, not your Google account. So
+since 0.24.1 Lumo runs agy headless again, as before 0.24.0 (*With the switch
+on*, below), with one change kept: agy names the chat in its first answer,
+never asked for a name apart.
+
+**With the switch off (ACP).** From 0.24.0 to 0.24.1 the terms didn't let an
+app use agy with your Google account on its own, only as an editor does: the
+official `agy acp` driven by you. That way is kept whole behind one switch,
+`HEADLESS_WITH_ACCOUNT` in `src-tauri/src/antigravity_cli.rs` (on), and a
+build with the switch off talks to agy like this:
 
 - **The chat is yours to drive.** Every turn is a message you wrote: Lumo runs
   `agy acp` (one server per chat, kept between messages, one ACP session that
@@ -1057,27 +1104,61 @@ talks to agy now, and only that way:
   email, the agents' browser and computer use, and `/compact`. The context ring
   shows how full agy's session is. agy names the chat itself in its first
   answer.
+- **Its subagents on the Agents card.** agy's ACP stream says nothing of the
+  subagents it starts (`invoke_subagent`), so Lumo reads them where agy keeps
+  them: the session's own folder under `.gemini\antigravity-cli\brain` (named
+  by the ACP session) lists each one (`.system_generated\subagents`), and each
+  one's transcript says what it does, what it wrote and when it is done, with
+  the ones they start in turn under them, as with the other providers. agy
+  keeps your turn open while they work; once its answer is written and only
+  they work, the chat is free again and agy goes on with them in the
+  background, what it writes when they wake it joining the chat. Your next
+  message goes to agy at once; if agy refuses a message while its turn is
+  open, it waits and goes when they are done. A row's **Stop** is ACP's own
+  cancel for that subagent's session (agy stops it and the ones it started;
+  agy can wake it again later), its **Ask** on a subagent at work sends it
+  your text as you typed it, nothing of Lumo's (agy takes it only in a
+  conversation it has open: Lumo opens the subagent's first, once, with
+  `session/resume`, which tells it nothing); its answer is the first
+  message it writes after your text reaches it, as its transcript keeps it
+  (what streams right then may still be its earlier work), shown under the
+  chat's last answer as soon as it is written, the subagent going on with
+  its work after it. If
+  agy refuses a message, the rows stop offering Ask. A subagent's call of Lumo's `update_plan` goes
+  through without a card too, as long as no other MCP server agy knows has a
+  tool of that name. A subagent asks in a
+  session of its own: its request is a card like the chat's, never a refusal
+  (agy stops a subagent whose request is cancelled). Lumo's own `update_plan`,
+  which only draws a plan on the island, goes through without a card, for the
+  chat and its subagents, as it does with Copilot and Cursor.
 - **A project led by agy**: pick Antigravity CLI's **Orchestrator** as a
   project's coordinator and the project is one agy session you write to, its
   plans shown as threads to follow ([Projects](#projects)). Antigravity CLI
   can't be another coordinator's thread, since then the coordinator, not you,
   would write to it.
 
-**What is off, because Lumo would start agy on its own.** agy is no longer
-asked for a chat's name apart, for a tool's review (another chat model reviews
+**With the switch off, what Lumo would start with agy on its own is off
+too.** agy is not asked for a chat's name apart, for a tool's review (another chat model reviews
 it), as Gemini Live's helper (Claude Code takes its place), or for the plan's
 usage with `agy -p /usage`: the plan's quotas now come from agy's own status
 line ([Plan usage](#plan-usage)), and `/usage`, `/credits` and `/skills` are
 gone from the chat (type them in agy, in a terminal). Antigravity's sessions in a terminal or in its
 editor still show on the island through its hooks, as before.
 
-**Kept behind one switch.** The way Lumo ran agy before (headless, with the
-Google sign-in) is kept whole in the code behind one switch,
-`HEADLESS_WITH_ACCOUNT` in `src-tauri/src/antigravity_cli.rs` (off), to turn
-back on if Google allows it one day; the rest of this section describes that
-way, which a build with the switch on brings back as it was.
-
-**With the switch on (headless).**
+**With the switch on (headless, again since 0.24.1).** As before 0.24.0, but
+for the chat's name, which agy gives in its first answer (Lumo's instructions
+ask for it, and Lumo takes it off the answer), never asked apart.
+Lumo's instructions are no longer in the prompt: they are an agy rule, the
+file `.agents/rules/lumo-island.md` that Lumo writes in its work folder
+(`%USERPROFILE%\Lumo`), which agy loads as it loads any rule of a workspace
+(`/context` in agy, started in that folder, lists it). The rule holds only for
+a conversation whose first message starts with `<lumo_island/>`, which Lumo's
+chat puts first: an agy of yours started in that folder ignores it. The first
+message keeps only what is the chat's own (the workshop's note, the request
+for its name). A file of that name that is not Lumo's is never overwritten:
+then the instructions go in the prompt, as before. Lumo's tools reach agy as
+MCP servers (`.agents/mcp_config.json` in the same folder), never as text in
+the prompt.
 Lumo runs the unmodified `agy` in headless mode (prompt on stdin as
 stream-json), in the same folder as Claude Code. Like Claude Code, it reads the files you drop or attach and the folder you
 share, says what it is doing next to the typing dots, stops on **Stop**, and
@@ -1243,9 +1324,9 @@ the chat's Stop stops them all.
 
 ### Projects
 
-For a big job, open **Projects** from the card under the empty chat and make a **New project**: a name and an icon (search, 48 line icons, a colour), what you want to work on (up to 8,000 characters, which every member is told and keeps to), a folder, and a model and an effort for the **Coordinator** and for the **Threads**: any API provider or local model, and the two may differ (a cloud coordinator with local threads, for instance). Claude Code can coordinate too, with its own file, terminal and web tools turned off, and any CLI but Antigravity CLI (Claude Code, Codex, Copilot CLI, Cursor CLI) can be a thread: it works with its own tools and gets the orchestra's through `lumo-hook --mcp`. **Antigravity CLI** leads a project of its own instead, since Google's terms don't let Lumo send it messages: pick its **Orchestrator** as the coordinator (the form offers it alone: no other model of agy's hands plans to an executor) and the project is one agy session you write to, as in the chat. agy plans with its planning model and hands each plan to its execution model itself; Lumo reads the transcript agy keeps of the session (`%USERPROFILE%\.gemini\antigravity-cli\brain`, never written to) while it answers, and shows each plan as a thread with its steps, the files it wrote and its answer. Those threads are to follow only: to change a plan, write to the coordinator. A usage limit waits for your next message. The list of projects says where each stands; the gear beside **Stop all** opens a project's settings in place of its conversation, with **Delete project**. Its **Environment**, optional, holds your GitHub repositories (with GitHub connected in Settings → Pills & integrations): Lumo clones each with your git into the project's folder before the first turn that needs it (the token goes to git only in its environment, for that clone), and the members work in them, on a branch of their own. The model button says the model of the chat on screen and changes it there: a thread's for that thread only, the coordinator's for the project. Each thread's answers reach the coordinator by themselves, and it tells you in a sentence or two when a thread finished, needs you or failed, and otherwise stays quiet. **‹ Chat** on the list, and **‹** beside a project's name, go back to the chats. The model picker has only models: projects are apart from the chats.
+For a big job, open **Projects** from the card under the empty chat and make a **New project**: a name and an icon (search, 48 line icons, a colour), what you want to work on (up to 8,000 characters, which every member is told and keeps to), a folder, and a model and an effort for the **Coordinator** and for the **Threads**: any API provider or local model, and the two may differ (a cloud coordinator with local threads, for instance). Claude Code can coordinate too, with its own file, terminal and web tools turned off, and so can a model of **Antigravity CLI**'s (Gemini 4 Neon, Hydrogen…): agy has no flag for that, so its coordinator runs in a folder of its own (`%LOCALAPPDATA%\com.rccrd12.lumo\coordinators\<project>`) whose `.agents/hooks.json`, agy's own customization, sends each of its tool calls to `lumo-hook --coordinator-gate`, which denies agy's own writing, commands, web and subagents with "give this to a thread" and leaves reading and Lumo's tools to agy's permissions. Any CLI (Claude Code, Antigravity CLI, Codex, Copilot CLI, Cursor CLI) can be a thread: it works with its own tools and gets the orchestra's through `lumo-hook --mcp`. In the project's model menu agy's models are one row each with the effort under the list, as in the chat's picker, and its **Orchestrator** is one more model, as coordinator or thread: a **Planner** and an **Executor**, each with ‹ › and its own effort. In a build with `HEADLESS_WITH_ACCOUNT` off ([why](#chat-with-your-google-account-antigravity-cli)) agy can't be a thread and leads a project of its own instead: the project is one agy session you write to, as in the chat. agy plans with its planning model and hands each plan to its execution model itself; Lumo reads the transcript agy keeps of the session (`%USERPROFILE%\.gemini\antigravity-cli\brain`, never written to) while it answers, and shows each plan as a thread with its steps, the files it wrote and its answer. Those threads are to follow only: to change a plan, write to the coordinator. A usage limit waits for your next message. The list of projects says where each stands; a card's **⋯** (in the date's place while the pointer is on it), or a right click, opens **Open**, **Rename** (the name turns into a field: Enter keeps it, Escape leaves it), **Project settings** and **Delete project** (a second click deletes it); held down and dragged, a card takes another place as the others make room, and the list keeps that order (`orchestraOrder` in the settings), a new project coming first. The gear beside **Stop all** opens a project's settings in place of its conversation, with **Delete project**. Its **Environment**, optional, holds your GitHub repositories (with GitHub connected in Settings → Pills & integrations): Lumo clones each with your git into the project's folder before the first turn that needs it (the token goes to git only in its environment, for that clone), and the members work in them, on a branch of their own. The model button says the model of the chat on screen and changes it there: a thread's for that thread only, the coordinator's for the project. Each thread's answers reach the coordinator by themselves, and it tells you in a sentence or two when a thread finished, needs you or failed, and otherwise stays quiet. **‹ Chat** on the list, and **‹** beside a project's name, go back to the chats. The model picker has only models: projects are apart from the chats.
 
-The project's folder: a CLI thread works on the files there directly (Claude Code gets it with `--add-dir`); an API or local model's thread copies the files it needs from it with `workspace_copy` into the folder all threads share and works on the copies, as the chat's AI does, so Lumo itself never writes your files. Without a folder, the project has only its shared one.
+The project's folder: a CLI thread works on the files there directly (Claude Code gets it with `--add-dir`); an API model's thread works on them directly too, with this PC's tools (`pc_read`, `pc_edit`, `pc_run`…, their cards as the shield says); a local model's thread copies the files it needs from it with `workspace_copy` into the folder all threads share and works on the copies, as the chat's AI does. Without a folder, the project has only its shared one.
 
 With **Continue the threads when the usage limits reset** on, a member stopped by a usage limit is paused until the time the error says (Claude Code's "resets 6:30pm", "try again in 2h"; 15 minutes when it says none), then told to go on from where it stopped; the timer comes back after Lumo restarts. Off, it waits for you.
 
@@ -1377,13 +1458,29 @@ it, and the question that takes it moves it into the chat's folder, under the
 name it had on your computer. From then on it is the chat's: the chat's Claude
 Code and Antigravity CLI read only that folder without asking, never the files
 of another chat, and the AI writes its own files beside it. Nothing sweeps the
-folder: a deleted chat takes it with it, the × of a file in **Chat files**
+folder: a deleted chat (or one that leaves Past chats) puts it in Windows'
+Recycle Bin (**Settings → Chat → Deleted chats** off: deleted for good), a line
+in `lumo.log` saying which folder went and why, the × of a file in **Chat files**
 deletes that file, and editing a question deletes the files it no longer
 sends. An email's file that an agent saves with `mail_attachment` goes in its
 chat's folder too. **Settings → Security → Other chats' files** (off by
 default) gives them the whole inbox instead. A task Gemini Live hands to
 Claude Code or Antigravity CLI gets no inbox folder unless that switch is on;
 Gemini Live itself can read any file of the inbox, switch or not.
+
+Every chat also has a backup (**Settings → Chat → The chats' files**, on by
+default), in `%LOCALAPPDATA%\com.rccrd12.lumo\backup`, one folder per chat:
+`chat.json`, its conversation as Past chats keeps it, written a moment after
+each change, and `files\`, each file of the chat's folder as soon as it comes
+in or changes (Windows tells Lumo, which waits at no CPU in between). What
+leaves the chat's folder never leaves the backup. On the same drive a file of
+the backup is a hard link to the chat's own: it takes no room, a change made in
+the file in place is in both at once, and deleting the file or the chat's whole
+folder leaves the backup's. Moved to another drive with **Change…**, the files
+are copied, in a folder NTFS compresses. A deleted chat's backup goes to the
+Recycle Bin after 7, 30 or 90 days, or never. **Chat backups** lists only the
+chats with something to give back: **Restore** puts back the files their folder
+lost (never over one that is there) and a chat no longer in Past chats.
 
 Claude Code reads the screenshots from their path; Anthropic, Google AI, OpenAI
 and OpenRouter receive them as images; the local model servers take the window
@@ -1620,7 +1717,11 @@ Extended Thinking**, which reasons in the background while it talks (pick it
 and its thinking level in **Settings… → Voice**, with one of Google's 30
 voices). It uses the Google AI key of Settings, from
 [aistudio.google.com](https://aistudio.google.com): Google bills each call
-by the minute.
+by the minute. When Settings… → Voice is first seen, Lumo asks Google which
+Live models the key can use: one newer than Gemini 3.8 (such as Gemini 4
+Live, once Google opens it) joins the Model menu by Google's own name and
+id, and is used only once you pick it. If Google refuses it, the call goes
+on with Gemini 3.8 Live and says so.
 
 Talk as you would to someone at your desk; you can speak over Gemini, and
 it stops. What both of you say is written in the island as you go, there is
@@ -1762,7 +1863,10 @@ together with the review, not a sandbox for code written to escape it.
 island, whoever makes it, with the supervisor's words for what the tool does,
 unless you **Trust it**; a local model's **Approve for me** and **Run
 automatically**, on the chat's shield, then decide which of those calls still
-ask (see the local models above). In a tool's detail, **Trust it** lets agents use it without asking: only
+ask (see the local models above). In the island's chat, the card has **Allow
+for this session** (not for a tool the supervisor found dangerous): that chat's
+next calls of the tool run without a card until Lumo quits, the chat goes or
+the tool changes. In a tool's detail, **Trust it** lets agents use it without asking: only
 offered for a reviewed tool that isn't dangerous, does nothing it didn't
 declare, and that Lumo can hold to what it declared. A change that asks for
 more takes the trust back.

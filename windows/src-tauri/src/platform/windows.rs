@@ -22,6 +22,9 @@ use ::windows::Win32::System::Diagnostics::ToolHelp::{
 use ::windows::Win32::System::Ole::RevokeDragDrop;
 use ::windows::Win32::System::Pipes::GetNamedPipeClientProcessId;
 use ::windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+use ::windows::Win32::System::StationsAndDesktops::{
+    CloseDesktop, GetUserObjectInformationW, OpenInputDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS, UOI_NAME,
+};
 use ::windows::Win32::System::SystemInformation::GetLocalTime;
 use ::windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use ::windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -40,6 +43,8 @@ use ::windows::Win32::UI::WindowsAndMessaging::{
 use ::windows::Win32::UI::WindowsAndMessaging::{GetGUIThreadInfo, WindowFromPoint, GUITHREADINFO, GUI_INMOVESIZE};
 // The windows above the island (overlay_above_island).
 use ::windows::Win32::UI::WindowsAndMessaging::GW_HWNDPREV;
+// The island's window moved and sized at once (set_frame).
+use ::windows::Win32::UI::WindowsAndMessaging::SWP_NOZORDER;
 
 use super::LocalTime;
 use crate::session_window::{self, Proc};
@@ -586,10 +591,41 @@ pub fn msi_installed(upgrade_code: &str) -> bool {
 
 // ── Cursor ────────────────────────────────────────────────────────────────────
 
-/// The computer runs on its battery (energy.rs). Unknown reads as mains power.
-pub fn on_battery() -> bool {
+/// The power source (energy.rs): whether the computer runs on its battery,
+/// and whether Windows' energy saver (battery saver before Windows 11) is on,
+/// which it can be on mains power too. Unknown reads as mains power, saver off.
+pub fn power_status() -> (bool, bool) {
     let mut status = SYSTEM_POWER_STATUS::default();
-    unsafe { GetSystemPowerStatus(&mut status) }.is_ok() && status.ACLineStatus == 0
+    if unsafe { GetSystemPowerStatus(&mut status) }.is_err() {
+        return (false, false);
+    }
+    (status.ACLineStatus == 0, status.SystemStatusFlag == 1)
+}
+
+/// The session is locked (or its secure desktop is up, as for a UAC prompt):
+/// the input desktop is not the user's "Default" one, or cannot even be
+/// opened. Nothing on screen is seen then (island.rs stops drawing).
+pub fn screen_locked() -> bool {
+    let Ok(desk) = (unsafe { OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_READOBJECTS) }) else {
+        return true;
+    };
+    let mut name = [0u16; 64];
+    let mut needed = 0u32;
+    let read = unsafe {
+        GetUserObjectInformationW(
+            HANDLE(desk.0),
+            UOI_NAME,
+            Some(name.as_mut_ptr().cast()),
+            (name.len() * 2) as u32,
+            Some(&mut needed),
+        )
+    };
+    let _ = unsafe { CloseDesktop(desk) };
+    if read.is_err() {
+        return false;
+    }
+    let len = name.iter().position(|&c| c == 0).unwrap_or(name.len());
+    !String::from_utf16_lossy(&name[..len]).eq_ignore_ascii_case("Default")
 }
 
 /// Cursor position in physical screen pixels.
@@ -765,6 +801,20 @@ pub fn raise_topmost(win: &WebviewWindow) {
     }
 }
 
+/// Moves and sizes the window in one change (x, y, width, height, physical
+/// pixels), where set_size then set_position show it for a moment at its new
+/// size in its old place.
+pub fn set_frame(win: &WebviewWindow, (x, y, w, h): (i32, i32, u32, u32)) {
+    let Some(hwnd) = hwnd_of(win) else {
+        let _ = win.set_size(tauri::PhysicalSize::new(w, h));
+        let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
+        return;
+    };
+    unsafe {
+        let _ = SetWindowPos(hwnd, None, x, y, w as i32, h as i32, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    }
+}
+
 static FOREGROUND_APP: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
 
 /// The overlay of a screen capture tool (Win+Shift+S, ShareX…) that came to
@@ -781,9 +831,10 @@ unsafe extern "system" fn foreground_changed(_: HWINEVENTHOOK, _: u32, hwnd: HWN
         }
         // Not climbing is not enough: an island that climbed a moment before
         // (the tool's own window came first, or that event came late) goes
-        // under it now.
+        // under it now, and under the tool's other windows on top as well
+        // (`capture_floor`: the overlay of each display, not only this one's).
         if let Some(app) = FOREGROUND_APP.get() {
-            crate::island::stay_under(app, hwnd.0 as isize);
+            crate::island::stay_under(app, capture_floor(hwnd.0 as isize));
         }
         return;
     }
@@ -884,15 +935,92 @@ fn covers_with_another(pid: u32) -> bool {
 /// front (Lumo's own Settings did) never leaves it set; and an overlay the
 /// tool only hid is no capture either.
 pub fn capturing() -> bool {
+    capture_window().is_some()
+}
+
+/// The capture's window `capturing` found: the overlay in front, or the one
+/// above the island.
+pub fn capture_window() -> Option<isize> {
     let overlay = CAPTURE_WINDOW.load(Ordering::Relaxed);
     if overlay != 0
         && unsafe { GetForegroundWindow() }.0 as isize == overlay
         && unsafe { IsWindowVisible(HWND(overlay as *mut _)) }.as_bool()
     {
-        return true;
+        return Some(overlay);
     }
-    overlay_above_island().is_some()
+    overlay_above_island()
 }
+
+/// The always-on-top windows, front to back (they all come before the
+/// others in the windows' order): a few dozen at most, most of them hidden.
+/// Whether one covers a whole display is asked of process `pid`'s alone.
+fn topmost_band(pid_of_capture: u32) -> Vec<crate::island::TopWindow> {
+    use ::windows::Win32::UI::WindowsAndMessaging::{GetTopWindow, GW_HWNDNEXT};
+    let mut band = Vec::new();
+    let mut next = unsafe { GetTopWindow(None) };
+    while let Ok(hwnd) = next {
+        if hwnd.0.is_null() || band.len() >= 256 || !unsafe { is_topmost(hwnd) } {
+            break;
+        }
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+        let on_screen = unsafe { IsWindowVisible(hwnd).as_bool() && !is_cloaked(hwnd) };
+        band.push(crate::island::TopWindow {
+            hwnd: hwnd.0 as isize,
+            pid,
+            on_screen,
+            whole_display: on_screen && pid == pid_of_capture && unsafe { covers_a_display(hwnd) },
+        });
+        next = unsafe { GetWindow(hwnd, GW_HWNDNEXT) };
+    }
+    band
+}
+
+/// The window the island goes right under while `overlay`'s capture is open:
+/// the lowest of the capture's windows on top (`island::capture_floor`).
+fn capture_floor(overlay: isize) -> isize {
+    let pid = pid_of(overlay);
+    floor_in(&topmost_band(pid), overlay, pid)
+}
+
+fn floor_in(band: &[crate::island::TopWindow], overlay: isize, pid: u32) -> isize {
+    if pid == 0 {
+        return overlay;
+    }
+    let any = crate::island::capture_is_any_window(&exe_name_cached(pid));
+    crate::island::capture_floor(band, overlay, any)
+}
+
+fn pid_of(hwnd: isize) -> u32 {
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(HWND(hwnd as *mut _), Some(&mut pid)) };
+    pid
+}
+
+/// While `overlay`'s capture is open: the window the island must go right
+/// under, when it is above one of the capture's windows (a display's overlay
+/// that is not in front, a toolbar's overlay), or None when it is under all of
+/// them already. Asked by the cursor poll during a capture, so an island put
+/// in between by an event, or left there by a late one, never stays there.
+pub fn under_capture(overlay: isize) -> Option<isize> {
+    let island = island_hwnd()?.0 as isize;
+    let pid = pid_of(overlay);
+    let band = topmost_band(pid);
+    let floor = floor_in(&band, overlay, pid);
+    let at = |hwnd: isize| band.iter().position(|w| w.hwnd == hwnd);
+    match (at(island), at(floor)) {
+        (Some(i), Some(f)) if i < f => {
+            if UNDER_LOGGED.swap(floor, Ordering::Relaxed) != floor {
+                crate::log::line("screen capture: the island was above one of its windows, it goes under them all");
+            }
+            Some(floor)
+        }
+        _ => None,
+    }
+}
+
+/// The last window `under_capture` put the island under, written in the log once.
+static UNDER_LOGGED: AtomicIsize = AtomicIsize::new(0);
 
 /// The island's own window, from the app the foreground watch was given.
 fn island_hwnd() -> Option<HWND> {
@@ -1212,3 +1340,184 @@ pub fn ctrl_alt_types(vk: u16, shift: bool) -> Option<String> {
     None
 }
 
+
+// ── Chat backups (backup.rs) ──────────────────────────────────────────────────
+
+fn wide_path(path: &std::path::Path) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    path.as_os_str().encode_wide().chain(std::iter::once(0)).collect()
+}
+
+/// NTFS compresses the folder: what is written in it from then on is
+/// compressed, and read back as it was. Nothing when it already is, or the
+/// drive can't (FAT, exFAT, a network share that refuses).
+pub fn compress_folder(dir: &std::path::Path) {
+    use std::os::windows::fs::MetadataExt;
+    use ::windows::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        OPEN_EXISTING,
+    };
+    use ::windows::Win32::System::Ioctl::FSCTL_SET_COMPRESSION;
+    use ::windows::Win32::System::IO::DeviceIoControl;
+    const FILE_ATTRIBUTE_COMPRESSED: u32 = 0x800;
+    const COMPRESSION_FORMAT_DEFAULT: u16 = 1;
+    if std::fs::metadata(dir).is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_COMPRESSED != 0) {
+        return;
+    }
+    let wide = wide_path(dir);
+    unsafe {
+        let Ok(handle) = CreateFileW(
+            PCWSTR(wide.as_ptr()),
+            (FILE_GENERIC_READ | FILE_GENERIC_WRITE).0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            None,
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS,
+            None,
+        ) else {
+            return;
+        };
+        let format = COMPRESSION_FORMAT_DEFAULT;
+        let mut returned = 0u32;
+        let _ = DeviceIoControl(
+            handle,
+            FSCTL_SET_COMPRESSION,
+            Some(&format as *const u16 as *const core::ffi::c_void),
+            2,
+            None,
+            0,
+            Some(&mut returned),
+            None,
+        );
+        let _ = CloseHandle(handle);
+    }
+}
+
+/// The file or folder goes to the Recycle Bin, where the user can put it
+/// back; never deleted for good by this. Err when Windows did not move it.
+pub fn to_recycle_bin(path: &std::path::Path) -> Result<(), String> {
+    use ::windows::Win32::UI::Shell::{
+        SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FO_DELETE, SHFILEOPSTRUCTW,
+    };
+    if !path.exists() {
+        return Ok(());
+    }
+    // A full path, ended by two nulls (a list of one); no \\?\ prefix, which it refuses.
+    let full = std::path::absolute(path).map_err(|e| e.to_string())?;
+    let shown = full.to_string_lossy();
+    let plain = shown.strip_prefix(r"\\?\").unwrap_or(&shown);
+    let from: Vec<u16> = plain.encode_utf16().chain([0, 0]).collect();
+    let mut op = SHFILEOPSTRUCTW {
+        hwnd: HWND::default(),
+        wFunc: FO_DELETE,
+        pFrom: PCWSTR(from.as_ptr()),
+        pTo: PCWSTR::null(),
+        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI).0 as u16,
+        ..Default::default()
+    };
+    let code = unsafe { SHFileOperationW(&mut op) };
+    if code != 0 {
+        return Err(format!("error {code:#x}"));
+    }
+    if op.fAnyOperationsAborted.as_bool() || path.exists() {
+        return Err("not moved".into());
+    }
+    Ok(())
+}
+
+/// Watches `dir` and what is in it, at any depth, until it can't: `changed`
+/// hears the first part of each path that changed under it (a file come,
+/// gone, renamed or written), or None when too much changed at once to say.
+/// Blocks in the system between changes (no CPU): run it on a thread of its own.
+pub fn watch_folder(dir: &std::path::Path, mut changed: impl FnMut(Option<String>)) -> Result<(), String> {
+    use ::windows::Win32::Storage::FileSystem::{
+        CreateFileW, ReadDirectoryChangesW, FILE_FLAG_BACKUP_SEMANTICS, FILE_LIST_DIRECTORY, FILE_NOTIFY_CHANGE_DIR_NAME,
+        FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SIZE, FILE_NOTIFY_INFORMATION,
+        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+    };
+    let wide = wide_path(dir);
+    let handle = unsafe {
+        CreateFileW(
+            PCWSTR(wide.as_ptr()),
+            FILE_LIST_DIRECTORY.0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            None,
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS,
+            None,
+        )
+    }
+    .map_err(|e| e.to_string())?;
+    // Aligned on 4 bytes, as the system writes its records.
+    let mut buffer = vec![0u32; 16 * 1024];
+    let result = loop {
+        let mut got = 0u32;
+        let read = unsafe {
+            ReadDirectoryChangesW(
+                handle,
+                buffer.as_mut_ptr().cast(),
+                (buffer.len() * 4) as u32,
+                true,
+                FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE,
+                Some(&mut got),
+                None,
+                None,
+            )
+        };
+        if let Err(e) = read {
+            break Err(e.to_string());
+        }
+        if got == 0 {
+            changed(None);
+            continue;
+        }
+        let base = buffer.as_ptr().cast::<u8>();
+        let mut offset = 0usize;
+        loop {
+            if offset + std::mem::size_of::<FILE_NOTIFY_INFORMATION>() > got as usize {
+                break;
+            }
+            let info = unsafe { &*base.add(offset).cast::<FILE_NOTIFY_INFORMATION>() };
+            let chars = (info.FileNameLength / 2) as usize;
+            let name = unsafe { std::slice::from_raw_parts(info.FileName.as_ptr(), chars) };
+            let name = String::from_utf16_lossy(name);
+            if let Some(first) = name.split('\\').next().filter(|f| !f.is_empty()) {
+                changed(Some(first.to_string()));
+            }
+            if info.NextEntryOffset == 0 {
+                break;
+            }
+            offset += info.NextEntryOffset as usize;
+        }
+    };
+    unsafe {
+        let _ = CloseHandle(handle);
+    }
+    result
+}
+
+/// What the files take on the disk that nothing else takes: compressed as
+/// they are, and none of a file that has another name too (a hard link, the
+/// chat's own file), which costs nothing more.
+pub fn disk_usage(files: &[std::path::PathBuf]) -> u64 {
+    use std::os::windows::io::AsRawHandle;
+    use ::windows::Win32::Storage::FileSystem::{GetCompressedFileSizeW, GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION};
+    let mut total = 0u64;
+    for path in files {
+        if let Ok(file) = std::fs::File::open(path) {
+            let mut info = BY_HANDLE_FILE_INFORMATION::default();
+            if unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut info) }.is_ok() && info.nNumberOfLinks > 1 {
+                continue;
+            }
+        }
+        let wide = wide_path(path);
+        let mut high = 0u32;
+        let low = unsafe { GetCompressedFileSizeW(PCWSTR(wide.as_ptr()), Some(&mut high)) };
+        if low == u32::MAX {
+            total += std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+        } else {
+            total += (u64::from(high) << 32) | u64::from(low);
+        }
+    }
+    total
+}

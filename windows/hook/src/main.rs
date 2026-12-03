@@ -145,7 +145,7 @@ fn args() -> Args {
     while let Some(arg) = it.next() {
         if arg == "--chat-guard" {
             chat_guard = true;
-        } else if arg == "--computer-turn" || arg == "--browser-claim" || arg == "--step-mail" {
+        } else if arg == "--computer-turn" || arg == "--browser-claim" || arg == "--step-mail" || arg == "--coordinator-gate" {
             // Read on its own (main): not the event's name.
         } else if arg == "--agent" {
             agent = it.next().unwrap_or_default();
@@ -190,6 +190,11 @@ fn main() {
     // Lumo's computer use for the island's Claude Code chat (mcp.rs).
     if std::env::args().skip(1).any(|a| a == "--mcp") {
         mcp::run();
+    }
+    // A project's coordinator in Antigravity CLI: its own tools that do the work are denied (reply.rs).
+    if all.iter().any(|a| a == "--coordinator-gate") {
+        print(Some(reply::coordinator_gate(&read_stdin())));
+        std::process::exit(0);
     }
     let args = args();
     let raw = read_stdin();

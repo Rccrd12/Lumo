@@ -301,7 +301,8 @@ export class CompactStrip {
     this.draw(now);
     this.fit = this.measured;
     this.schedule();
-    this.pollMedia(mediaWanted && (show.media || !visible));
+    // Not while the session is locked: nobody sees what plays.
+    this.pollMedia(mediaWanted && !State.screenLocked && (show.media || !visible));
     return !sameSize(this.fit, before);
   }
 

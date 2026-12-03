@@ -2,7 +2,7 @@
 // menus and notes say, the effort and permission names, and the limits it
 // keeps to.
 
-import { usesLumoTools, type PermissionMode, type ProviderDef, type SandboxLevel } from "../core/providers";
+import { isApiProvider, usesLumoTools, type PermissionMode, type ProviderDef, type SandboxLevel } from "../core/providers";
 import { N_, t } from "../i18n/i18n";
 
 /** At most this many watches wait for the user's word in one chat: the latest are kept. */
@@ -149,6 +149,14 @@ export const LOAD_STRINGS = {
   eject: N_("Eject from memory"),
   loading: N_("Loading the model…"),
 };
+
+/** Maya's server, under its model in the picker (chat-models.ts paintServer). */
+export const MAYA_SERVER_STRINGS = {
+  start: N_("Start Maya"),
+  stop: N_("Stop Maya"),
+  starting: N_("Starting Maya…"),
+  seconds: N_("{seconds} s"),
+};
 const LOAD_RING = "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17z";
 export const LOAD_MINUS = `${LOAD_RING}M8.5 12h7`;
 export const LOAD_PLUS = `${LOAD_RING}M8.5 12h7M12 8.5v7`;
@@ -187,8 +195,15 @@ const LOCAL_TEXT: Record<PermissionMode, { name: string; note: string }> = {
   plan: { name: PERMISSION_TEXT.plan.name, note: N_("Gets none of your tools: it only answers and plans.") },
 };
 
+/**
+ * Run automatically with a provider called by its API: its commands on this PC
+ * run outside the sandbox, and the risky ones still ask (pc_tools.rs).
+ */
+const API_OFF_NOTE = N_("Asks only for risky commands. Your tools run in the sandbox without asking.");
+
 /** A mode's name and note with `provider`. */
 export function modeText(provider: ProviderDef, mode: PermissionMode): { name: string; note: string } {
+  if (mode === "off" && isApiProvider(provider.id)) return { ...LOCAL_TEXT.off, note: API_OFF_NOTE };
   if (usesLumoTools(provider.id) || mode === "off") return LOCAL_TEXT[mode];
   const text = PERMISSION_TEXT[mode];
   if (mode === "auto" && provider.id === "antigravity-cli") return { ...text, note: AGY_AUTO_NOTE };

@@ -145,9 +145,30 @@ test("a star between numbers or letters is a multiplication, not italics", () =>
   for (const s of ["cancella i file *.tmp e *.log", "def f(*args, **kwargs)", "x ** 2 + y ** 2"]) {
     assert.deepEqual(parseInline(s), [{ kind: "text", text: s }], s);
   }
-  // Italics inside bold, both at once, and stars written escaped.
+  // Italics inside bold, bold inside italics, both at once, and stars written escaped.
   assert.deepEqual(parseInline("**Nota: usa *sempre* il backup**"), [
     { kind: "strong", children: [{ kind: "text", text: "Nota: usa " }, { kind: "em", children: [{ kind: "text", text: "sempre" }] }, { kind: "text", text: " il backup" }] },
+  ]);
+  assert.deepEqual(parseInline("*(Per il futuro: il `403` dipende da **Lumo GitHub Vault**.)*"), [
+    {
+      kind: "em",
+      children: [
+        { kind: "text", text: "(Per il futuro: il " },
+        { kind: "code", text: "403" },
+        { kind: "text", text: " dipende da " },
+        { kind: "strong", children: [{ kind: "text", text: "Lumo GitHub Vault" }] },
+        { kind: "text", text: ".)" },
+      ],
+    },
+  ]);
+  assert.deepEqual(parseInline("***Nota** importante* e *molto **importante***"), [
+    { kind: "em", children: [{ kind: "strong", children: [{ kind: "text", text: "Nota" }] }, { kind: "text", text: " importante" }] },
+    { kind: "text", text: " e " },
+    { kind: "em", children: [{ kind: "text", text: "molto " }, { kind: "strong", children: [{ kind: "text", text: "importante" }] }] },
+  ]);
+  assert.deepEqual(parseInline("*aperto e **chiuso**"), [
+    { kind: "text", text: "*aperto e " },
+    { kind: "strong", children: [{ kind: "text", text: "chiuso" }] },
   ]);
   assert.deepEqual(parseInline("***molto importante***"), [
     { kind: "strong", children: [{ kind: "em", children: [{ kind: "text", text: "molto importante" }] }] },
@@ -396,6 +417,38 @@ test("a task list is a checklist; a list mixing task and plain items stays a lis
   renderMarkdown(root, "- [ ] a\n- [x] b");
   assert.ok(root.querySelector(".rc-check"));
   assert.equal(root.find(".rc-check-row").length, 2);
+});
+
+test("a rich block's name written as an alert's: alone it is not shown, with quote lines it is the block", async () => {
+  const { checklistsIn } = await import("../src/views/markdown.ts");
+  // As a model wrote it once: the mark on its own, the real block after it.
+  const answer =
+    "Prima di inviarla:\n\n> [!lumo-checklist]\n\n```lumo-checklist Prima di premere Invia\n- [ ] Sostituire [NUMERO ORDINE]\n- [ ] Allegare il video\n```\n\nIn bocca al lupo";
+  assert.deepEqual(parseMarkdown(answer), [
+    { kind: "paragraph", text: "Prima di inviarla:" },
+    { kind: "rich", type: "checklist", title: "Prima di premere Invia", body: "- [ ] Sostituire [NUMERO ORDINE]\n- [ ] Allegare il video", open: false },
+    { kind: "paragraph", text: "In bocca al lupo" },
+  ]);
+  assert.equal(checklistsIn(answer).length, 1);
+  const root = dom.root();
+  renderMarkdown(root, answer);
+  assert.equal(root.find(".md-quote").length, 0);
+  assert.equal(root.find(".rc-check").length, 1);
+  assert.doesNotMatch(root.textContent, /lumo-checklist/);
+  // Without the >, or in bold, alone on its line: not shown either.
+  assert.deepEqual(parseMarkdown("[!lumo-checklist]\n\nText"), [{ kind: "paragraph", text: "Text" }]);
+  assert.deepEqual(parseMarkdown("> **[!LUMO-CHECKLIST]**"), []);
+  // The block written as the alert: its quote lines are the block.
+  assert.deepEqual(parseMarkdown("> [!lumo-checklist] Release\n> - [ ] a\n> - [x] b\n>\nAfter"), [
+    { kind: "rich", type: "checklist", title: "Release", body: "- [ ] a\n- [x] b", open: false },
+    { kind: "paragraph", text: "After" },
+  ]);
+  assert.deepEqual(parseMarkdown("> [!lumo-checklist] Release\n> - [ ] a", true)[0].open, true);
+  // A title and nothing under it: the title stays, as text.
+  assert.deepEqual(parseMarkdown("> [!lumo-checklist] Release"), [{ kind: "paragraph", text: "Release" }]);
+  // Text after a mark with no >, or a name that is no rich block: left as written.
+  assert.deepEqual(parseMarkdown("[!lumo-checklist] in a sentence"), [{ kind: "paragraph", text: "[!lumo-checklist] in a sentence" }]);
+  assert.deepEqual(parseMarkdown("> [!lumo-recipe]"), [{ kind: "quote", text: "[!lumo-recipe]" }]);
 });
 
 test("a task list followed by a numbered list is still a checklist, the numbered list a list", () => {

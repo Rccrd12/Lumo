@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { CHAT_LISTENING, CHAT_PANEL_OPEN, CORNER_OFFSET, DEFAULT_SHAPE, chatHeight, cornerOf, gripFactors, islandSize, parseDock } from "../src/core/layout.ts";
+import { CHAT_LISTENING, CHAT_PANEL_OPEN, CORNER_OFFSET, DEFAULT_SHAPE, chatHeight, cornerOf, gripFactors, islandSize, parseDock, pinnedRect } from "../src/core/layout.ts";
 
 test("the default shape gives the island its usual sizes", () => {
   assert.deepEqual(islandSize("expanded", "overview", 0, DEFAULT_SHAPE), { w: 640, h: 160 });
@@ -132,4 +132,21 @@ test("a dragged file opens the island at the same distance in the page and in Ru
   const page = readFileSync(new URL("../src/island/island.ts", import.meta.url), "utf8");
   const near = (source, pattern) => Number(source.match(pattern)[1]);
   assert.equal(near(rust, /const DRAG_NEAR: f64 = ([0-9.]+);/), near(page, /const DRAG_NEAR = ([0-9.]+);/));
+});
+
+test("while a grip is dragged the island stays where it was on the screen", () => {
+  const from = { x: 340, y: 10, w: 640, h: 300 };
+  const pin = (fx, fy, dock = "top", moved = { x: 0, y: 0 }) => ({ fx, fy, dock, from, moved });
+  // At the top, a side grip keeps its middle (660), whatever the window's width does.
+  assert.deepEqual(pinnedRect(pin(2, 0), 840, 300), { x: 240, y: 10, w: 840, h: 300 });
+  // The bottom grip keeps its top; the width it leaves alone keeps its middle.
+  assert.deepEqual(pinnedRect(pin(0, 1), 640, 400), { x: 340, y: 10, w: 640, h: 400 });
+  // In the right corner the left edge moves alone (fx −1): its right side stays.
+  assert.deepEqual(pinnedRect(pin(-1, 0), 740, 300), { x: 240, y: 10, w: 740, h: 300 });
+  // At the bottom the top grip pulls upwards: its bottom stays (310).
+  assert.deepEqual(pinnedRect(pin(0, -1, "bottom"), 640, 350), { x: 340, y: -40, w: 640, h: 350 });
+  // A view whose height follows its width, dragged by a side: hanging from the top, its top stays.
+  assert.equal(pinnedRect(pin(2, 0), 840, 260).y, 10);
+  // The window's corner moved 50 px left against the end of the display: drawn 50 px further right in it.
+  assert.deepEqual(pinnedRect(pin(2, 0, "top", { x: -50, y: 0 }), 840, 300), { x: 290, y: 10, w: 840, h: 300 });
 });

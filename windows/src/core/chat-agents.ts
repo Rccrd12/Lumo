@@ -192,10 +192,10 @@ function sameActivity(a: ChatActivity | undefined, b: ChatActivity | undefined):
  * (asked only then, when a function): agents started together, or between
  * two turns under the same answer, share a card; one a later answer started
  * has a card of its own under that answer, even while an earlier answer's
- * agents still work. Its talk (a message its CLI
- * sent it) joins the chat's talks. True when something changed.
+ * agents still work. Its talk (a message its CLI, or the user, sent it)
+ * joins the chat's talks, under `talkAnchor` when given. True when something changed.
  */
-export function applyAgent(store: AgentStore, ev: ChatAgentEvent, anchor: number | (() => number)): boolean {
+export function applyAgent(store: AgentStore, ev: ChatAgentEvent, anchor: number | (() => number), talkAnchor?: () => number): boolean {
   const agent = ev?.agent;
   if (!ev?.chat || !agent?.id || isDeleted(store, ev.chat)) return false;
   const c = chatAgentsOf(store, ev.chat);
@@ -207,7 +207,7 @@ export function applyAgent(store: AgentStore, ev: ChatAgentEvent, anchor: number
   const entry: AgentEntry = known ?? { row: agent, steps: [] };
   // Worked out only when needed: the chat may have to be read from Past chats.
   const at = () => (typeof anchor === "function" ? (anchor = anchor()) : anchor);
-  if (agent.talk) noteTalk(c, agent, at);
+  if (agent.talk) noteTalk(c, agent, talkAnchor ?? at);
   if (!known) {
     const anchor = at();
     // Started by one of the chat's agents: on its starter's card, wherever that is.
@@ -776,27 +776,17 @@ export function setIslandAgents(peek: AgentsPeek | null) {
 // ── Words ─────────────────────────────────────────────────────────────────────
 
 export const AGENT_TEXT = {
-  seconds: N_("{seconds} s"),
-  minutes: N_("{minutes} min"),
-  hours: N_("{hours} h"),
-  hoursMinutes: N_("{hours} h {minutes} min"),
   /** The closed island and the home: a chat whose agents work after its answer. */
   islandWorking: N_("{count} agents working"),
   islandStalled: N_("{count} agents with no signal for {time}"),
   /** Some need a look (concepts/segnale-agenti): said in amber. */
   islandToCheck: N_("{count} agents to check"),
+  /** Only tasks on a timer are left (Antigravity CLI's `schedule`): none works, each waits for its next time. */
+  islandNextRun: N_("Waiting for the next scheduled run"),
 };
 
-/** A length of time in a few words: "45 s", "14 min", "1 h 20 min". */
-export function durationText(ms: number): string {
-  const seconds = Math.max(0, Math.floor(ms / 1000));
-  if (seconds < 60) return t(AGENT_TEXT.seconds, { seconds });
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return t(AGENT_TEXT.minutes, { minutes });
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
-  return rest ? t(AGENT_TEXT.hoursMinutes, { hours, minutes: rest }) : t(AGENT_TEXT.hours, { hours });
-}
+/** A length of time, as every timer says it (core/duration.ts): "45 s", "14 min 07 s", "1 h 20 min 05 s". */
+export { durationText } from "./duration";
 
 /**
  * What the closed island and the home say of a chat whose agents work with
@@ -808,5 +798,7 @@ export function islandAgentsLine(entries: AgentEntry[], now = Date.now(), permis
   const n = countAgents(entries, now, permission);
   if (n.open === 0) return null;
   if (n.stalled) return { text: tn("{count} agent to check", AGENT_TEXT.islandToCheck, n.stalled), stalled: true };
+  const open = entries.filter((e) => !isFinal(e.row.state));
+  if (open.every((e) => e.row.state === "waiting" && e.row.waitingFor === "schedule")) return { text: t(AGENT_TEXT.islandNextRun), stalled: false };
   return { text: tn("{count} agent working", AGENT_TEXT.islandWorking, n.open), stalled: false };
 }

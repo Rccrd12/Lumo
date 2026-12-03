@@ -40,10 +40,10 @@
 // not): everything runs without asking, and the island lets its cards
 // through (src/island/hooks.ts).
 //
-// Google's terms don't let another app run agy this way with the user's own
-// Google sign-in (HEADLESS_WITH_ACCOUNT below): the island's chat talks to agy
-// over ACP instead (`agy acp`, acp_chat.rs), as an editor does. This file's
-// headless way is kept whole, behind that one switch.
+// Google's terms let another app run agy this way with the user's own
+// Google sign-in since December 1, 2026 (HEADLESS_WITH_ACCOUNT below). Off,
+// the island's chat talks to agy over ACP (`agy acp`, acp_chat.rs), as an
+// editor does.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -66,20 +66,19 @@ pub const PROVIDER: &str = "antigravity-cli";
 // ── Google's terms ────────────────────────────────────────────────────────────
 
 /// Whether Lumo may run agy headless (`--input-format stream-json`, `agy -p`)
-/// with the user's own Google sign-in. Google's terms say no: using
-/// third-party software to access Antigravity is a breach
-/// (antigravity.google/terms), and its FAQ says headless mode is for the
-/// user's own scripts and CI, not to be wrapped inside third-party
-/// applications on consumer plans (antigravity.google/docs/faq). What Google
-/// allows is an ACP client that runs the official `agy acp` for one person
-/// who drives each session (discuss.ai.google.dev/t/198889).
+/// with the user's own Google sign-in. Google's terms allow it since
+/// December 1, 2026: "running the unmodified Antigravity harness through its
+/// supported interfaces", headless mode and being called as a tool or
+/// subagent among them, is permitted (antigravity.google/terms). Still not:
+/// its sign-in used outside agy (Lumo never reads it), agy modified or
+/// bypassed, or it shared between people.
 ///
-/// So it is off: the island's chat talks to agy over ACP (acp_chat.rs), and
-/// what Lumo would start on its own, without the user writing to agy (a
-/// chat's name, the tool review, the voice's helper, the plan's usage), does
-/// not use agy. Everything headless in this file stays whole: should Google
-/// allow it one day, turning this on brings it all back as it was.
-pub const HEADLESS_WITH_ACCOUNT: bool = false;
+/// On: the island's chat runs agy headless, as do the chat's name only in
+/// its first answer (TITLE_NOTE, never asked on its own), the tool review,
+/// the voice's helper and the plan's usage. Off: the chat talks to agy over
+/// ACP (acp_chat.rs) and Lumo starts nothing with agy on its own; that way
+/// stays whole, should Google's terms change again.
+pub const HEADLESS_WITH_ACCOUNT: bool = true;
 
 /// Whether this file's headless way is the one the chat uses (HEADLESS_WITH_ACCOUNT).
 pub fn headless() -> bool {
@@ -280,13 +279,77 @@ fn args_with_cards(
 }
 
 /// The first prompt of a conversation, with Lumo's instructions in front.
-fn with_instructions(text: &str) -> String {
-    format!("<lumo_instructions>\n{INSTRUCTIONS}\n</lumo_instructions>\n\n{text}")
+fn with_instructions(text: &str, title: bool, ruled: bool) -> String {
+    opening_prompt(text, "", title, ruled)
 }
 
 /// The same in the tool workshop, with its instructions after Lumo's.
-fn with_workshop_instructions(text: &str) -> String {
-    format!("<lumo_instructions>\n{INSTRUCTIONS}{}\n</lumo_instructions>\n\n{text}", crate::chat::workshop_note!())
+fn with_workshop_instructions(text: &str, title: bool, ruled: bool) -> String {
+    opening_prompt(text, crate::chat::workshop_note!(), title, ruled)
+}
+
+/// A conversation's first prompt: Lumo's instructions in front of it, unless
+/// agy has them as a rule of Lumo's folder (`ruled`, ISLAND_RULE); then what
+/// goes for this chat only (`extra`, the chat's name asked with `title`). The
+/// mark that turns the rule on goes in front of it all (`island_marked`).
+fn opening_prompt(text: &str, extra: &str, title: bool, ruled: bool) -> String {
+    let title = if title { TITLE_NOTE } else { "" };
+    let lumo = if ruled { "" } else { INSTRUCTIONS };
+    let notes = format!("{lumo}{extra}{title}");
+    if notes.trim().is_empty() {
+        return text.to_string();
+    }
+    format!("<lumo_instructions>\n{}\n</lumo_instructions>\n\n{text}", notes.trim_end())
+}
+
+/// The first prompt with the mark of Lumo's chat at its very start, in front
+/// of the computer's note too: the rule holds for a first message starting with it.
+fn island_marked(text: &str) -> String {
+    format!("{ISLAND_MARK}\n{text}")
+}
+
+// ── Lumo's instructions as agy's rule ─────────────────────────────────────────
+//
+// agy loads the rules of the folder it starts in (`.agents/rules/*.md`, its
+// own customization: antigravity.google/docs/rules) before each turn, headless
+// too. Lumo's instructions are one there, in Lumo's folder, so the island's
+// chat sends agy only the user's words and a mark: the rule holds only in a
+// conversation whose first message starts with that mark, and agy ignores it
+// in any other started in that folder (a session the user opens there, the
+// voice's helper, a tool's review).
+
+/// What turns the rule on, at the very start of a conversation's first message.
+const ISLAND_MARK: &str = "<lumo_island/>";
+/// The rule's file in `.agents/rules`, and what it starts with: Lumo's own,
+/// rewritten when its text changes; a file of that name without it is the user's.
+const ISLAND_RULE: &str = "lumo-island.md";
+const ISLAND_RULE_HEAD: &str = "---\ntrigger: always_on\ndescription: \"Lumo's island chat: only for a conversation whose first message starts with <lumo_island/>\"\n---\n";
+
+/// The rule's whole text.
+fn island_rule() -> String {
+    format!(
+        "{ISLAND_RULE_HEAD}These rules apply only to a conversation whose first message starts with {ISLAND_MARK} (the chat of the Lumo island). In any other conversation, ignore them completely.\n\n{}\n",
+        INSTRUCTIONS.trim_end()
+    )
+}
+
+/// Lumo's instructions as a rule of agy's in `work`, written when missing or
+/// changed. Whether agy finds them there: never over a file of the user's.
+fn write_island_rule(work: &Path) -> bool {
+    let path = work.join(".agents").join("rules").join(ISLAND_RULE);
+    let rule = island_rule();
+    match std::fs::read_to_string(&path) {
+        Ok(text) if text == rule => return true,
+        Ok(text) if !text.starts_with(ISLAND_RULE_HEAD) => return false,
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return false,
+    }
+    let written = path.parent().is_some_and(|dir| std::fs::create_dir_all(dir).is_ok()) && std::fs::write(&path, &rule).is_ok();
+    if !written {
+        crate::log::line("antigravity: Lumo's rule not written, its instructions go in the prompt");
+    }
+    written
 }
 
 /// What goes in on stdin: one `user` event of agy's stream-json input.
@@ -719,6 +782,26 @@ struct Subagents {
     main_plans: Vec<Vec<PlanStep>>,
     /// Every plan a subagent gave, each version: never the chat's.
     their_plans: Vec<Vec<PlanStep>>,
+    /// The tasks agy's `schedule` runs on a timer (`Scheduled`).
+    scheduled: Vec<Scheduled>,
+}
+
+/// A task agy runs again and again on a timer: its `schedule` tool starts it
+/// in the background ("Tool is running as a background task with task id
+/// <conversation>/task-<step>"), its step stays RUNNING until the task is
+/// killed (`manage_task`), and each time comes, it wakes agy with a message
+/// from the task. agy never ends its turn while one runs: the answer ends
+/// once written, as with subagents (`Run::answered_with_agents`), agy goes
+/// on with the task (`keep_going`), and the task is a row of the Agents
+/// card, with Stop, waiting for its next time.
+#[derive(Debug)]
+struct Scheduled {
+    /// The step that started it.
+    step: u64,
+    /// Its row's id.
+    row: String,
+    /// agy's id of the task (`manage_task`'s TaskId).
+    task: String,
 }
 
 /// A subagent `invoke_subagent` started. agy's stream says nothing of its
@@ -1625,6 +1708,9 @@ impl Subagents {
         if !self.agents.get(id).is_some_and(|r| !r.state.is_final() && r.can_stop) {
             return None;
         }
+        if self.scheduled.iter().any(|s| s.row == id) {
+            return self.stop_task(id);
+        }
         let spawn = self.spawns.iter_mut().rev().find(|s| s.row == id)?;
         let swarm_name = spawn.name.as_deref().filter(|_| spawn.row.starts_with("swarm-"));
         let target = spawn.conversation.as_deref().unwrap_or(id);
@@ -1655,6 +1741,128 @@ impl Subagents {
                 }
             }
         }
+    }
+
+    /// Whether a task of agy's `schedule` still runs.
+    fn scheduled_open(&self) -> bool {
+        self.scheduled.iter().any(|s| self.agents.get(&s.row).is_some_and(|r| !r.state.is_final()))
+    }
+
+    /// Whether agy waits for something of its own after its answer: a
+    /// subagent at work, or a task on a timer.
+    fn waits_open(&self) -> bool {
+        self.spawns_open() || self.scheduled_open()
+    }
+
+    /// agy's `schedule` step `index` began (or says more about itself): a row
+    /// for its task, waiting for its first time, the first time.
+    fn schedule_started(&mut self, index: u64, params: &Value) {
+        if self.scheduled.iter().any(|s| s.step == index) {
+            return;
+        }
+        let params = params_of(params);
+        let field = |keys: &[&str]| {
+            keys.iter()
+                .filter_map(|k| params[*k].as_str())
+                .map(|v| chat_agents::unquoted(v).trim().to_string())
+                .find(|v| !v.is_empty())
+        };
+        let cron = field(&["CronExpression", "cronExpression", "cron_expression", "Cron", "cron", "Schedule", "schedule"]);
+        let title = field(&["Prompt", "prompt", "Description", "description", "Task", "task"]).unwrap_or_else(|| t("Scheduled task"));
+        // agy names the task after its conversation and the step that started it.
+        let task = match &self.main {
+            Some(main) => format!("{main}/task-{index}"),
+            None => format!("task-{index}"),
+        };
+        let row = format!("agy-{}-task-{index}", self.mark());
+        let made = self.agents.upsert(&row, || AgentRow::new(row.as_str(), PROVIDER, &title));
+        made.state = AgentState::Waiting;
+        made.waiting_for = Some("schedule");
+        made.schedule = cron;
+        made.background = true;
+        made.can_stop = true;
+        self.scheduled.push(Scheduled { step: index, row, task });
+    }
+
+    /// agy's `schedule` step `index` ended: its task does not run any more
+    /// (killed, or a task that ran once). `failed`: as ERROR, with why.
+    fn schedule_ended(&mut self, index: u64, failed: Option<Option<String>>) {
+        let Some(row) = self.scheduled.iter().find(|s| s.step == index).map(|s| s.row.clone()) else { return };
+        let Some(r) = self.agents.touch(&row) else { return };
+        // Killed (by the user's Stop, or by agy): stopped; an error of its own: failed.
+        match failed {
+            _ if r.stopping => r.end(AgentState::Stopped, None),
+            Some(error) => r.end(AgentState::Failed, error),
+            None => r.end(AgentState::Done, None),
+        }
+        r.can_stop = false;
+    }
+
+    /// agy killed one of its tasks (`manage_task`, `Action: kill`).
+    fn task_killed(&mut self, params: &Value) {
+        let params = params_of(params);
+        let field = |keys: &[&str]| keys.iter().filter_map(|k| params[*k].as_str()).map(|v| chat_agents::unquoted(v).trim().to_string()).find(|v| !v.is_empty());
+        if !field(&["Action", "action"]).is_some_and(|a| a.eq_ignore_ascii_case("kill") || a.eq_ignore_ascii_case("cancel") || a.eq_ignore_ascii_case("stop")) {
+            return;
+        }
+        let Some(id) = field(&["TaskId", "taskId", "task_id", "Id", "id"]) else { return };
+        let rows: Vec<String> = self.scheduled.iter().filter(|s| same_task(&s.task, &id)).map(|s| s.row.clone()).collect();
+        for row in rows {
+            if let Some(r) = self.agents.touch(&row) {
+                r.end(AgentState::Stopped, None);
+                r.can_stop = false;
+            }
+        }
+    }
+
+    /// A message from task `sender` woke agy (its time came): its row is at
+    /// work until agy is done with it (`schedules_wait`). False when the
+    /// sender is no task of ours.
+    fn schedule_woke(&mut self, sender: &str) -> bool {
+        let Some(row) = self.scheduled.iter().find(|s| same_task(&s.task, sender)).map(|s| s.row.clone()) else { return false };
+        if let Some(r) = self.agents.touch(&row).filter(|r| !r.state.is_final()) {
+            r.back_at_work();
+            r.now = Some(Activity::thinking());
+            r.heard();
+            r.steps += 1;
+        }
+        true
+    }
+
+    /// agy is done with what its tasks woke it for: each waits for its next time.
+    fn schedules_wait(&mut self) {
+        let rows: Vec<String> = self.scheduled.iter().map(|s| s.row.clone()).collect();
+        for row in rows {
+            if self.agents.get(&row).is_some_and(|r| r.state == AgentState::Working) {
+                if let Some(r) = self.agents.touch(&row) {
+                    r.state = AgentState::Waiting;
+                    r.waiting_for = Some("schedule");
+                    r.now = None;
+                }
+            }
+        }
+    }
+
+    /// What agy does now, for the row of a task that woke it.
+    fn schedule_doing(&mut self, activity: &Activity) {
+        let rows: Vec<String> = self.scheduled.iter().map(|s| s.row.clone()).collect();
+        for row in rows {
+            if self.agents.get(&row).is_some_and(|r| r.state == AgentState::Working) {
+                if let Some(r) = self.agents.touch(&row) {
+                    r.now = Some(activity.clone());
+                    r.heard();
+                }
+            }
+        }
+    }
+
+    /// The user asked to stop task row `id`: the stream-json message that
+    /// asks agy to kill it, to write on its input. None for no task of ours.
+    fn stop_task(&mut self, id: &str) -> Option<String> {
+        let task = self.scheduled.iter().find(|s| s.row == id)?.task.clone();
+        let row = self.agents.touch(id).filter(|r| !r.state.is_final())?;
+        row.stopping = true;
+        Some(stop_task_event(&task))
     }
 
     /// Whether a subagent `invoke_subagent` started is still at work.
@@ -2184,6 +2392,14 @@ impl Subagents {
     /// still at work was cut off, never done: it failed, and the island
     /// offers Resume (`ended_by`); stopped with the user's Stop.
     fn run_ended(&mut self, state: AgentState) {
+        // Its tasks on a timer end with it: stopped, nothing to resume.
+        let tasks: Vec<String> = self.scheduled.iter().map(|s| s.row.clone()).collect();
+        for row in tasks {
+            if let Some(r) = self.agents.touch(&row).filter(|r| !r.state.is_final()) {
+                r.end(AgentState::Stopped, None);
+                r.can_stop = false;
+            }
+        }
         let (state, error) = match state {
             AgentState::Stopped => (AgentState::Stopped, String::new()),
             _ => (AgentState::Failed, tf("{agent} ended", &[("agent", "Antigravity CLI")])),
@@ -2258,6 +2474,31 @@ fn system_message_reply(v: &Value) -> Option<(String, String)> {
         return None;
     }
     Some((sender.to_string(), content.to_string()))
+}
+
+/// The stream-json user event that asks agy to kill its task `task` (one its
+/// `schedule` started).
+fn stop_task_event(task: &str) -> String {
+    user_event(&format!("Stop your scheduled task \"{task}\" now with manage_task (Action: \"kill\", TaskId: \"{task}\"), then say in one short sentence that it is stopped."))
+}
+
+/// Whether agy's task id `id` (as a tool or a message names it: whole, or
+/// only `task-N`) is task `task` (`<conversation>/task-N`).
+fn same_task(task: &str, id: &str) -> bool {
+    let id = id.trim().trim_matches('"');
+    let tail = |s: &str| s.rsplit('/').next().unwrap_or(s).to_string();
+    match (task.contains('/'), id.contains('/')) {
+        _ if id.is_empty() => false,
+        (true, true) => task == id,
+        _ => tail(task) == tail(id),
+    }
+}
+
+/// Whether a step's tool `name` is agy's tool `tool`, by its own name or
+/// with a prefix (`default_api:schedule`).
+fn is_tool(name: &str, tool: &str) -> bool {
+    let n = name.trim().to_ascii_lowercase();
+    n == tool || n.ends_with(&format!("/{tool}")) || n.ends_with(&format!(":{tool}"))
 }
 
 /// Builds the stream-json user event instructing `agy` to stop a single swarm worker or subagent.
@@ -2508,7 +2749,7 @@ impl Run {
             && !self.shown.trim().is_empty()
             && !self.writing()
             && self.last_main.is_some_and(|at| at.elapsed() >= quiet)
-            && self.subagents.spawns_open()
+            && self.subagents.waits_open()
     }
 
     /// Takes one line; true when the visible text changed.
@@ -2610,6 +2851,24 @@ impl Run {
             }
             return false;
         }
+        // A task on a timer (agy's `schedule`): its step runs as long as the
+        // task does, and is no step of the answer still being written.
+        if v["step_type"] == "tool" {
+            let info = &v["tool_info"];
+            let name = info["name"].as_str().filter(|s| !s.is_empty()).or_else(|| v["tool_name"].as_str()).unwrap_or("");
+            if is_tool(name, "schedule") {
+                self.main_step(index, true);
+                if done {
+                    let failed = v["state"] == "ERROR" || error_text(&info["error"]).is_some();
+                    self.subagents.schedule_ended(index, failed.then(|| error_text(&info["error"])));
+                    self.finished_tool(MAIN, index);
+                } else {
+                    self.subagents.schedule_started(index, &info["parameters"]);
+                    self.set_activity(activity_for(name, &info["parameters"]));
+                }
+                return false;
+            }
+        }
         self.main_step(index, done);
         match v["step_type"].as_str() {
             Some("agent_response") => {
@@ -2652,6 +2911,8 @@ impl Run {
                         self.subagents.workflow_step(index, true, failed.then(|| error_text(&info["error"])), info);
                     } else if name == "manage_subagents" && !failed {
                         self.subagents.manage_step(info);
+                    } else if is_tool(name, "manage_task") && !failed {
+                        self.subagents.task_killed(&info["parameters"]);
                     }
                     if is_denial(&info["error"]) {
                         self.denied += 1;
@@ -2694,6 +2955,10 @@ impl Run {
             Some("user_input" | "checkpoint") => false,
             // A subagent's message woke the answer: it coordinates them.
             Some("system_message") => {
+                // Or a task on a timer: its time came.
+                if let Some((sender, _)) = system_message_reply(v) {
+                    self.subagents.schedule_woke(&sender);
+                }
                 self.subagents.system_reply(v);
                 if self.subagents.spawns_open() {
                     self.set_activity(Activity::new("agents", ""));
@@ -2722,6 +2987,10 @@ impl Run {
         match self.pending.iter_mut().find(|(w, i, _)| w == whose && *i == index) {
             Some(entry) => entry.2 = activity.clone(),
             None => self.pending.push((whose.to_string(), index, activity.clone())),
+        }
+        // A task on a timer woke agy: this is its work.
+        if whose == MAIN {
+            self.subagents.schedule_doing(&activity);
         }
         self.set_activity(activity);
     }
@@ -3236,7 +3505,14 @@ fn drive(agy: &mut Agy, state: &mut Run, stop: &Stop, may_linger: bool, sink: &m
         }
         match agy.rx.recv_timeout(STOP_POLL) {
             Ok(line) => {
+                let known = state.conversation.is_some();
                 unsent |= state.feed(&line);
+                // A project led by agy follows its plans in this conversation's transcript while the turn runs.
+                if !known {
+                    if let Some(id) = &state.conversation {
+                        crate::acp_chat::note_turn_session(&agy.chat, id);
+                    }
+                }
                 // The result of a turn that ended before it: in a turn of the
                 // user's, none of its own (lingering, it ends what agy wrote by itself).
                 if state.result.is_some() && agy.owed > 0 {
@@ -3266,7 +3542,7 @@ fn drive(agy: &mut Agy, state: &mut Run, stop: &Stop, may_linger: bool, sink: &m
                 }
                 if state.result.is_some() && agy.closed_at.is_none() {
                     // Its subagents work on: agy too, its input open for what comes next.
-                    if may_linger && state.subagents.spawns_open() {
+                    if may_linger && state.subagents.waits_open() {
                         return Ended::Result;
                     }
                     // The turn is over: agy may end.
@@ -3562,7 +3838,7 @@ fn linger(
     let mut busy_seen: Option<Instant> = None;
     loop {
         let mut leave = |run: &Run| {
-            let open = run.subagents.spawns_open();
+            let open = run.subagents.waits_open();
             count.store(run.subagents.agents.open(), Ordering::SeqCst);
             if open || !run.idle() {
                 quiet = Instant::now();
@@ -3600,6 +3876,9 @@ fn linger(
                 if ended == Ended::Early {
                     agy.owed += 1;
                 }
+                // What its tasks woke it for is done: they wait for their next time.
+                state.subagents.schedules_wait();
+                tell(&mut state.subagents.agents, false);
                 state = state.next_turn();
             }
             Ended::Left if want.load(Ordering::SeqCst) && agy.stdin.is_some() => {
@@ -3657,13 +3936,15 @@ fn own_text(state: &mut Run, said: &mut String) -> Option<String> {
 /// What agy wrote by itself in the chat `chat_id`, woken by its subagents:
 /// it joins the chat's last answer, here (chat.rs `add_own`) and on the
 /// island (`chat-own-answer`), as Claude Code's do.
-fn own_answer(app: &AppHandle, chat_id: &str, conversation: &str, text: &str) {
+pub(crate) fn own_answer(app: &AppHandle, chat_id: &str, conversation: &str, text: &str) {
     let mut cli = None;
     if let Some(chat) = tauri::Manager::try_state::<chat::Chats>(app).and_then(|c| c.find(chat_id)) {
         chat.add_own(PROVIDER, Some(conversation), text);
         cli = chat.cli_state();
     }
-    let _ = app.emit_to(crate::island::WINDOW_LABEL, "chat-own-answer", json!({ "chat": chat_id, "text": text, "session": conversation, "cli": cli }));
+    // The island knows the chat's session as `chat.cli_session()` gives it: with its CLI's name.
+    let session = format!("{PROVIDER}:{conversation}");
+    let _ = app.emit_to(crate::island::WINDOW_LABEL, "chat-own-answer", json!({ "chat": chat_id, "text": text, "session": session, "cli": cli }));
 }
 
 /// Whether a turn whose result came at `result_at` waited long enough for agy
@@ -3777,6 +4058,52 @@ fn list_models(exe: PathBuf) -> Vec<String> {
     parse_models(&text)
 }
 
+// ── agy as a project's coordinator ───────────────────────────────────────────
+//
+// A coordinator plans and hands the work to threads; it never does it itself.
+// Claude Code's own tools are taken away by its flags (orchestra.rs); agy has
+// none for that, so its coordinator runs in a folder of its own whose
+// `.agents/hooks.json` (agy's own customization, read from the workspace)
+// sends each of its tool calls to `lumo-hook --coordinator-gate`, which denies
+// agy's own writing, commands, web and subagents, and leaves reading and
+// Lumo's tools (MCP) as agy's permissions say. Its Orchestrator is one model
+// as any other there: gated too, its executor hands the work to the threads.
+
+/// The hook group Lumo writes in the coordinator's folder.
+const COORDINATOR_GATE_GROUP: &str = "lumo_coordinator";
+
+/// Whether chat `chat_id` is a project's coordinator, to gate.
+fn coordinator_gated(chat_id: &str) -> bool {
+    crate::orchestra::parse_chat(chat_id).is_some_and(|(_, member)| member == crate::orchestra::COORDINATOR)
+}
+
+/// The coordinator's own folder, apart from Lumo's (where agy finds the
+/// user's own customizations) and from the folder its threads share.
+fn coordinator_dir(chat_id: &str) -> PathBuf {
+    crate::platform::local_dir().join("coordinators").join(crate::workspace::safe_id(chat_id))
+}
+
+/// `work/.agents/hooks.json` with the gate, written when it differs: the
+/// folder is Lumo's alone. Whether it is there.
+fn write_coordinator_gate(work: &Path) -> bool {
+    let command = crate::agents::relay_command(crate::agents::Shell::Cmd, "--coordinator-gate");
+    write_gate_file(work, &command)
+}
+
+fn write_gate_file(work: &Path, command: &str) -> bool {
+    let hook = json!({ "type": "command", "command": command, "timeout": 10 });
+    let text = serde_json::to_string_pretty(&json!({ COORDINATOR_GATE_GROUP: { "PreToolUse": [{ "matcher": "*", "hooks": [hook] }] } })).unwrap_or_default();
+    let path = work.join(".agents").join("hooks.json");
+    if std::fs::read_to_string(&path).is_ok_and(|old| old == text) {
+        return true;
+    }
+    let written = std::fs::create_dir_all(work.join(".agents")).is_ok() && std::fs::write(&path, &text).is_ok();
+    if !written {
+        crate::log::line(format!("antigravity: {} not written", path.display()));
+    }
+    written
+}
+
 // ── Orchestrator ──────────────────────────────────────────────────────────────
 
 /// One of agy's Orchestrator rows (`gemini-pro-orchestrator-neon`): one per
@@ -3883,6 +4210,233 @@ pub async fn models() -> Result<Vec<ModelInfo>, String> {
 }
 
 // ── Over ACP (acp_chat.rs) ────────────────────────────────────────────────────
+
+/// Whether the last whole line of a transcript's `tail` is an answer: the
+/// model's, done, calling no tool.
+fn last_step_answers(tail: &[u8]) -> bool {
+    let Some(line) = tail.split(|b| *b == b'\n').rev().find(|l| !l.iter().all(u8::is_ascii_whitespace)) else { return false };
+    let Ok(v) = serde_json::from_slice::<Value>(line) else { return false };
+    v["type"] == "PLANNER_RESPONSE" && v["status"] == "DONE" && v["tool_calls"].as_array().is_none_or(|c| c.is_empty())
+}
+
+/// The last TRANSCRIPT_CHUNK bytes of the file at `path` (nothing when it can't be read).
+fn tail_of(path: &Path) -> Vec<u8> {
+    use std::io::{Seek, SeekFrom};
+    let mut tail = Vec::new();
+    let Ok(mut file) = std::fs::File::open(path) else { return tail };
+    let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+    if file.seek(SeekFrom::Start(len.saturating_sub(TRANSCRIPT_CHUNK))).is_ok() {
+        let _ = (&mut file).take(TRANSCRIPT_CHUNK).read_to_end(&mut tail);
+    }
+    tail
+}
+
+/// The first message of the model's, done, after the user's last input
+/// `text` in a transcript's `tail`: its answer to it. What it wrote before
+/// (its work, a message to agy) is not.
+fn first_answer_after(tail: &[u8], text: &str) -> Option<String> {
+    let text = text.trim();
+    let steps: Vec<Value> = tail.split(|b| *b == b'\n').filter_map(|l| serde_json::from_slice(l).ok()).collect();
+    let asked = steps.iter().rposition(|v| v["type"] == "USER_INPUT" && v["content"].as_str().is_some_and(|c| !text.is_empty() && c.contains(text)))?;
+    steps[asked + 1..]
+        .iter()
+        .filter(|v| v["type"] == "PLANNER_RESPONSE" && v["status"] == "DONE")
+        .find_map(|v| v["content"].as_str().map(str::trim).filter(|c| !c.is_empty()))
+        .map(str::to_string)
+}
+
+/// Subagent `conversation`'s transcript in `brain`.
+fn child_log(brain: &Path, conversation: &str) -> PathBuf {
+    brain.join(conversation).join(".system_generated").join("logs").join("transcript.jsonl")
+}
+
+/// `path` as a `file:///` address, as agy writes its `log_uri`s.
+fn file_uri(path: &Path) -> String {
+    let text = path.to_string_lossy().replace('\\', "/");
+    format!("file:///{}", text.trim_start_matches('/'))
+}
+
+/// The subagents of a chat's turn over ACP. agy's ACP stream says nothing of
+/// them, its folder of conversations does: the session's own folder in
+/// `brain` (the ACP session id is its name) lists each subagent it started
+/// (`children_of`), and each one's transcript says what it does, what it
+/// found and when it is done, read as the headless way reads them
+/// (`Subagents`). agy keeps the turn open while they work, so they are
+/// followed for as long as it lasts, and after it while the chat waits for
+/// them (acp_chat.rs `keep_going`). Lumo writes to them only what the user
+/// asks on their rows (Stop, Ask: acp_chat.rs `side_controls`).
+pub(crate) struct AcpSubagents {
+    inner: Subagents,
+    /// The session's subagents of its earlier turns, with how long each one's
+    /// transcript was as this turn began: one shows once agy wakes it again
+    /// (its transcript grows), read from there.
+    earlier: HashMap<String, u64>,
+    /// The ones of this turn already shown.
+    shown: HashSet<String>,
+    /// When it last looked.
+    looked: Option<Instant>,
+    /// What their rows offer: Stop, Ask (agy hasn't refused it, and the chat's agy can be reached).
+    can_stop: bool,
+    can_ask: bool,
+}
+
+impl AcpSubagents {
+    /// Session `session`'s subagents, as `brain` (agy's folder of conversations) keeps them.
+    pub(crate) fn new(session: &str) -> Option<AcpSubagents> {
+        let brain = platform::home_dir().join(".gemini").join("antigravity-cli").join("brain");
+        AcpSubagents::in_brain(brain, session)
+    }
+
+    fn in_brain(brain: PathBuf, session: &str) -> Option<AcpSubagents> {
+        let main = safe_id(session)?.to_string();
+        let earlier = children_of(&brain, &main)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|c| {
+                let len = std::fs::metadata(child_log(&brain, &c.conversation)).map(|m| m.len()).unwrap_or(0);
+                (c.conversation, len)
+            })
+            .collect();
+        let inner = Subagents { brain: Some(brain), main: Some(main), child_files: true, ..Subagents::default() };
+        Some(AcpSubagents { inner, earlier, shown: HashSet::new(), looked: None, can_stop: false, can_ask: false })
+    }
+
+    /// Looks again, at most every TRANSCRIPT_POLL (`now`: at once): the
+    /// subagents the session started since, and what they all did. Whether a
+    /// row changed.
+    pub(crate) fn look(&mut self, now: bool) -> bool {
+        if !now && self.looked.is_some_and(|at| at.elapsed() < TRANSCRIPT_POLL) {
+            return false;
+        }
+        self.looked = Some(Instant::now());
+        let mut changed = false;
+        let (Some(brain), Some(main)) = (self.inner.brain.clone(), self.inner.main.clone()) else { return false };
+        for child in children_of(&brain, &main).unwrap_or_default() {
+            if self.shown.contains(&child.conversation) {
+                continue;
+            }
+            let log = child_log(&brain, &child.conversation);
+            // An earlier turn's: only once agy woke it again, from where it was.
+            let from = match self.earlier.get(&child.conversation) {
+                Some(&len) if std::fs::metadata(&log).map(|m| m.len()).unwrap_or(0) <= len => continue,
+                Some(&len) => len,
+                None => 0,
+            };
+            self.shown.insert(child.conversation.clone());
+            let entry = json!({
+                "conversation_id": child.conversation,
+                "role": child.role.clone().unwrap_or_default(),
+                "log_uri": file_uri(&log),
+            });
+            // One step each: the order agy started them in, never two on one row.
+            let index = self.shown.len() as u64;
+            self.inner.spawned(index, &[entry]);
+            if from > 0 {
+                if let Some(spawn) = self.inner.spawns.last_mut().filter(|s| s.conversation.as_deref() == Some(child.conversation.as_str())) {
+                    spawn.read = from;
+                    // Its first line (who started it) was read long ago: the chat's conversation did.
+                    spawn.began = true;
+                }
+            }
+            changed = true;
+        }
+        let (more, _) = self.inner.read_transcripts();
+        changed |= more;
+        changed |= self.offer();
+        changed
+    }
+
+    /// Stop and Ask on their rows from now on (`stop`, `ask`): only on those at work.
+    pub(crate) fn controls(&mut self, stop: bool, ask: bool) -> bool {
+        self.can_stop = stop;
+        self.can_ask = ask;
+        self.offer()
+    }
+
+    /// Each row offers what agy may be asked for it now. Whether one changed.
+    fn offer(&mut self) -> bool {
+        let mut changed = false;
+        let reachable: HashSet<String> = self.conversations().into_iter().map(|(row, _)| row).collect();
+        for id in self.inner.agents.ids().collect::<Vec<_>>() {
+            let Some(r) = self.inner.agents.get(&id) else { continue };
+            let open = !r.state.is_final() && reachable.contains(&id);
+            let (stop, ask) = (open && self.can_stop && !r.stopping, open && self.can_ask);
+            if (r.can_stop, r.can_ask, r.ask_direct) != (stop, ask, ask) {
+                if let Some(row) = self.inner.agents.touch(&id) {
+                    row.can_stop = stop;
+                    row.can_ask = ask;
+                    row.ask_direct = ask;
+                }
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Each row at work, with its conversation (the ACP session its Stop and Ask go to).
+    pub(crate) fn conversations(&self) -> Vec<(String, String)> {
+        self.inner
+            .spawns
+            .iter()
+            .filter(|s| self.inner.agents.get(&s.row).is_some_and(|r| !r.state.is_final()))
+            .filter_map(|s| Some((s.row.clone(), s.conversation.clone()?)))
+            .collect()
+    }
+
+    /// What subagent `conversation` wrote first once the user's `text` reached
+    /// it, as its transcript keeps it; None until it has.
+    pub(crate) fn answer_to(&self, conversation: &str, text: &str) -> Option<String> {
+        let log = self.inner.spawns.iter().find(|s| s.conversation.as_deref() == Some(conversation)).and_then(|s| s.log.clone());
+        let log = log.or_else(|| Some(child_log(self.inner.brain.as_ref()?, safe_id(conversation)?)))?;
+        first_answer_after(&tail_of(&log), text)
+    }
+
+    /// Row `row` was stopped (its Stop: agy cancels its session, and those it started with it).
+    pub(crate) fn stopped(&mut self, row: &str) {
+        self.inner.stopped(row);
+    }
+
+    /// The turn ended (`state`: as it did, with `error`): what they did last,
+    /// then those still open end with it, as agy waits for them before it ends.
+    pub(crate) fn turn_ended(&mut self, state: AgentState, error: &str) {
+        self.look(true);
+        if self.inner.agents.open() > 0 {
+            self.inner.agents.end_open(state, error);
+        }
+        // Ended: nothing to stop or ask any more.
+        self.offer();
+    }
+
+    pub(crate) fn agents(&mut self) -> &mut Agents {
+        &mut self.inner.agents
+    }
+
+    /// How many are at work.
+    pub(crate) fn open(&self) -> usize {
+        self.inner.agents.open()
+    }
+
+    /// The chat's answer is over and they go on in the background.
+    pub(crate) fn go_background(&mut self) {
+        for id in self.inner.agents.open_ids() {
+            if let Some(row) = self.inner.agents.touch(&id) {
+                row.background = true;
+            }
+        }
+    }
+
+    /// Whether the chat's own conversation has answered and waits: the last
+    /// step of its transcript is an answer that calls no tool.
+    pub(crate) fn main_answered(&self) -> bool {
+        let (Some(brain), Some(main)) = (&self.inner.brain, &self.inner.main) else { return false };
+        last_step_answers(&tail_of(&child_log(brain, main)))
+    }
+
+    /// The files they wrote, not passed on yet.
+    pub(crate) fn take_files(&mut self) -> Vec<FileTouch> {
+        std::mem::take(&mut self.inner.files)
+    }
+}
 
 /// What Lumo says when something it would start by itself, with nobody
 /// writing to agy (a chat's name, the tool review, the voice's helper), would
@@ -4070,10 +4624,21 @@ pub async fn send(
     // they go in front of the question, and the conversation goes on.
     let unseen = chat.cli_unseen(PROVIDER);
     let text = format!("{}{}", claude_code::catch_up(&unseen), claude_code::prompt(context.as_ref(), &carried, &chat.files(), &query));
+    // agy names the chat in its first answer (TITLE_NOTE): Lumo doesn't ask it on its own.
+    let ai_titles = conversation.is_none() && crate::settings::load().chat_ai_titles;
+    // A project's coordinator (not agy's Orchestrator leading one) works in a
+    // folder of its own, where a hook takes its own tools away.
+    let gated = coordinator_gated(chat.id());
+    let work = if gated { coordinator_dir(chat.id()) } else { claude_code::work_dir() };
+    if gated && !write_coordinator_gate(&work) {
+        return Err(t("Lumo couldn't prepare the coordinator's folder for Antigravity CLI."));
+    }
+    // Lumo's instructions, a rule of agy's in Lumo's folder (agy reads it each turn).
+    let ruled = write_island_rule(&work);
     let text = match conversation {
         Some(_) => text,
-        None if chat.is_workshop() => with_workshop_instructions(&text),
-        None => with_instructions(&text),
+        None if chat.is_workshop() => with_workshop_instructions(&text, ai_titles, ruled),
+        None => with_instructions(&text, ai_titles, ruled),
     };
     // Computer use: the note in front of the question, whole the first time
     // this conversation hears it, then a short reminder.
@@ -4084,9 +4649,9 @@ pub async fn send(
     } else {
         text
     };
+    let text = if conversation.is_none() && ruled { island_marked(&text) } else { text };
     // This chat's folder of the inbox, or all of it with "Other chats' files" on.
     let inbox = crate::files::cli_inbox(chat.id(), crate::settings::load().chat_other_files);
-    let work = claude_code::work_dir();
     let picked = model.to_string();
     let _ = tauri::async_runtime::spawn_blocking(move || orchestrator_labels(&picked)).await;
     let args = args(model, mode, conversation.as_deref(), &work.to_string_lossy(), &inbox, &chat.cli_dirs(folder));
@@ -4141,7 +4706,7 @@ pub async fn send(
         // Ask on a row names it by its row: agy knows it by its conversation.
         let input = user_event(&rewrite_ask_ids(&text, seeded.as_ref()));
         let mut on_text = |text: &str| {
-            events.delta(&app2, text);
+            events.delta(&app2, &split_title(text, true).1);
             if let Some(list) = checklist(text).filter(|_| !by_tool.get()) {
                 if list != plan_sent {
                     emit("Checklist", json!({ "text": list }));
@@ -4247,7 +4812,7 @@ pub async fn send(
         }
     }
     if state.stopped {
-        let shown = state.shown.trim().to_string();
+        let shown = split_title(state.shown.trim(), false).1;
         if !shown.is_empty() {
             chat.commit(&turn, json!({ "role": "user", "content": plain }), json!({ "role": "assistant", "content": shown }), &plain, &shown);
         } else if recap.is_some() {
@@ -4276,6 +4841,9 @@ pub async fn send(
         None => unreachable!("run() returns an error without a result"),
     };
     let answer = chat::keep_lumo_lines(answer, &state.said);
+    // The chat's name, off the answer, for the island (acp_chat.rs take_given_title).
+    let (title, answer) = split_title(&answer, false);
+    crate::acp_chat::give_title(chat.id(), title.filter(|_| ai_titles));
     let answer = if answer.trim().is_empty() {
         crate::log::line(format!("antigravity: empty answer; {} denied; stderr: {}", state.denied, state.stderr_tail));
         empty_answer(state.denied, &state.stderr_tail)
@@ -4871,7 +5439,7 @@ mod tests {
 
     #[test]
     fn the_prompt_goes_in_as_one_user_event_with_the_instructions_first() {
-        let line = user_event(&with_instructions("hello \"you\"\nthere"));
+        let line = user_event(&with_instructions("hello \"you\"\nthere", false, false));
         assert!(line.ends_with('\n') && !line.trim_end().contains('\n'), "one line");
         let v: Value = serde_json::from_str(line.trim_end()).unwrap();
         assert_eq!(v["event"], "user");
@@ -4883,7 +5451,67 @@ mod tests {
         assert!(INSTRUCTIONS.contains("never claim it ran"), "a soft-denied action is said, not hidden");
         // The chat's rich blocks, in the workshop too.
         assert!(content.contains(crate::chat::rich_note!()));
-        assert!(with_workshop_instructions("hi").contains(crate::chat::rich_note!()));
+        assert!(with_workshop_instructions("hi", true, false).contains(crate::chat::rich_note!()));
+        // The chat's name asked in the first answer only when the island names chats by AI.
+        assert!(with_workshop_instructions("hi", true, false).contains(TITLE_OPEN));
+        assert!(with_instructions("hi", true, false).contains(TITLE_OPEN));
+        assert!(!with_instructions("hi", false, false).contains(TITLE_OPEN));
+    }
+
+    #[test]
+    fn with_lumos_rule_in_its_folder_the_first_prompt_carries_only_the_mark_and_what_is_the_chats() {
+        // The rule: agy's own frontmatter, what it holds for, Lumo's instructions whole.
+        let rule = island_rule();
+        assert!(rule.starts_with("---\ntrigger: always_on\n"));
+        assert!(rule.contains(&format!("first message starts with {ISLAND_MARK}")) && rule.contains("ignore them completely"));
+        assert!(rule.contains(INSTRUCTIONS.trim_end()));
+        assert!(rule.len() < 24_000, "agy cuts a rule past 24,000 bytes");
+        // The prompt: the chat's name asked, no instructions.
+        let first = with_instructions("Ciao", true, true);
+        assert!(first.starts_with("<lumo_instructions>\n"));
+        assert!(first.contains(TITLE_OPEN) && !first.contains("You are Lumo") && first.ends_with("\n\nCiao"));
+        assert_eq!(with_instructions("Ciao", false, true), "Ciao");
+        // The workshop's note goes with its chat.
+        let workshop = with_workshop_instructions("Ciao", false, true);
+        assert!(workshop.contains(crate::chat::workshop_note!().trim()) && !workshop.contains("You are Lumo"));
+        // The mark first, in front of the computer's note too.
+        let marked = island_marked(&crate::computer::with_note(&first, true, true));
+        assert!(marked.starts_with(&format!("{ISLAND_MARK}\n<lumo_computer>\n")) && marked.ends_with("\n\nCiao"));
+
+        // Written in `.agents/rules`, once; changed, written again; never over the user's own file.
+        let work = std::env::temp_dir().join(format!("lumo-rule-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&work);
+        let path = work.join(".agents").join("rules").join(ISLAND_RULE);
+        assert!(write_island_rule(&work));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), rule);
+        assert!(write_island_rule(&work), "the same rule: nothing to write");
+        std::fs::write(&path, format!("{ISLAND_RULE_HEAD}an older text")).unwrap();
+        assert!(write_island_rule(&work));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), rule, "Lumo's own, brought up to date");
+        std::fs::write(&path, "my own rule").unwrap();
+        assert!(!write_island_rule(&work), "the user's file: the instructions go in the prompt");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "my own rule");
+        let _ = std::fs::remove_dir_all(&work);
+    }
+
+    #[test]
+    fn a_projects_coordinator_runs_in_its_own_folder_whose_hook_takes_its_tools_away() {
+        let chat = crate::orchestra::member_chat("p1", crate::orchestra::COORDINATOR);
+        // Whatever its model, the Orchestrator too; never a thread or a chat.
+        assert!(coordinator_gated(&chat));
+        assert!(!coordinator_gated(&crate::orchestra::member_chat("p1", "t1")));
+        assert!(!coordinator_gated("chat-1"));
+        assert_ne!(coordinator_dir(&chat), claude_code::work_dir());
+
+        let work = std::env::temp_dir().join(format!("lumo-gate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&work);
+        assert!(write_gate_file(&work, "C:\\Lumo\\lumo-hook.exe --coordinator-gate"));
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(work.join(".agents").join("hooks.json")).unwrap()).unwrap();
+        let hook = &v[COORDINATOR_GATE_GROUP]["PreToolUse"][0];
+        assert_eq!(hook["matcher"], "*");
+        assert_eq!(hook["hooks"][0]["command"], "C:\\Lumo\\lumo-hook.exe --coordinator-gate");
+        assert!(write_gate_file(&work, "C:\\Lumo\\lumo-hook.exe --coordinator-gate"), "the same file: nothing to write");
+        let _ = std::fs::remove_dir_all(&work);
     }
 
     #[test]
@@ -5596,6 +6224,31 @@ claude-sonnet-5-5-medium       Claude Sonnet 5.5 (Medium)
     }
 
     #[test]
+    fn a_report_a_model_encoded_as_a_json_string_reads_as_its_text() {
+        // The model passed send_message a Message already JSON-encoded, and agy
+        // wrote it as JSON text once more: a "Talking to …" box showed it raw.
+        let mut row = AgentRow::new("r", PROVIDER, "Lettore B");
+        row.talk = Some(AgentTalk::new("c", "Cosa stai facendo?"));
+        let (mut reading, mut files) = (Reading::default(), Vec::new());
+        let message = serde_json::to_string(&serde_json::to_string("Ecco i file in `C:\\src`:\n1. `a.rs` — chat.").unwrap()).unwrap();
+        let line = json!({"step_index": 3, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+            "tool_calls": [{"name": "send_message", "args": {"Message": message, "Recipient": "\"main-1\""}}]});
+        transcript_line(&mut row, &mut reading, &mut files, &line, &|_: &str| true);
+        let reply = row.talk.as_ref().and_then(|t| t.reply.as_deref());
+        assert_eq!(reply, Some("Ecco i file in `C:\\src`:\n1. `a.rs` — chat."));
+        assert_eq!(row.summary.as_deref(), Some("Ecco i file in `C:\\src`: 1. `a.rs` — chat."));
+
+        // The same reply as the main stream's system message carries it.
+        let mut run = Run::default();
+        run.subagents.agents.upsert("sub-b", || AgentRow::new("sub-b", PROVIDER, "Lettore B"));
+        run.subagents.agents.touch("sub-b").unwrap().talk = Some(AgentTalk::new("c", "Cosa stai facendo?"));
+        let quoted = serde_json::to_string("Ecco:\n1. `C:\\a.rs`").unwrap();
+        run.subagents.system_reply(&json!({"content": format!("[Message] sender=sub-b content={quoted}")}));
+        let reply = run.subagents.agents.get("sub-b").and_then(|r| r.talk.as_ref()).and_then(|t| t.reply.clone());
+        assert_eq!(reply.as_deref(), Some("Ecco:\n1. `C:\\a.rs`"));
+    }
+
+    #[test]
     fn a_subagents_transcript_gives_its_steps_its_files_and_its_report() {
         let mut row = AgentRow::new("r", PROVIDER, "Writer A");
         let (mut reading, mut files) = (Reading::default(), Vec::new());
@@ -6160,6 +6813,129 @@ claude-sonnet-5-5-medium       Claude Sonnet 5.5 (Medium)
         assert!(!quiet.answered_with_agents(Duration::ZERO));
     }
 
+    /// The steps of agy 1.5.21's stream when its `schedule` tool starts a
+    /// task on a timer (a chat of 1 Dec 2026): the step stays RUNNING while
+    /// the task runs, the answer comes after it, and agy never ends its turn.
+    const SCHEDULE: &str = r#"{"event":"step_update","step_update":{"conversation_id":"conv-1","step_index":20,"state":"ACTIVE","step_type":"tool","tool_info":{"name":"schedule","parameters":{"CronExpression":"\"*/2 * * * *\"","Prompt":"\"Check both Colab notebooks\""}}}}"#;
+
+    #[test]
+    fn a_task_on_a_timer_ends_the_answer_once_written_and_waits_on_the_agents_card() {
+        let mut run = Run::default();
+        run.feed(SCHEDULE.as_bytes());
+        // It shows while it starts, but is no step still being written.
+        assert!(run.take_activity().is_some());
+        assert!(!run.writing(), "the task runs, the answer does not");
+        let row = run.subagents.scheduled[0].row.clone();
+        assert_eq!(run.subagents.scheduled[0].task, "conv-1/task-20", "agy names it after its conversation and step");
+        let r = run.subagents.agents.get(&row).unwrap();
+        assert_eq!((r.state, r.waiting_for, r.schedule.as_deref()), (AgentState::Waiting, Some("schedule"), Some("*/2 * * * *")));
+        assert_eq!(r.title, "Check both Colab notebooks");
+        assert!(r.background && r.can_stop);
+        assert!(!run.answered_with_agents(Duration::ZERO), "nothing written yet");
+        run.feed(br#"{"event":"step_update","step_update":{"conversation_id":"conv-1","step_index":21,"state":"ACTIVE","step_type":"agent_response","text_delta":"I'll check every 2 minutes."}}"#);
+        assert!(!run.answered_with_agents(Duration::ZERO), "still writing");
+        run.feed(br#"{"event":"step_update","step_update":{"conversation_id":"conv-1","step_index":21,"state":"DONE","step_type":"agent_response","text_delta":""}}"#);
+        // agy waits for its task for ever: the answer is over all the same.
+        assert!(run.answered_with_agents(Duration::ZERO));
+        assert!(run.subagents.waits_open());
+        assert!(!run.subagents.spawns_open(), "no subagent");
+        // Again, the same step: still one row.
+        run.feed(SCHEDULE.as_bytes());
+        assert_eq!(run.subagents.scheduled.len(), 1);
+    }
+
+    #[test]
+    fn a_task_on_a_timer_is_at_work_when_it_wakes_agy_and_waits_again_after() {
+        let mut run = Run::default();
+        run.feed(SCHEDULE.as_bytes());
+        let row = run.subagents.scheduled[0].row.clone();
+        run.feed(br#"{"event":"step_update","step_update":{"conversation_id":"conv-1","step_index":23,"state":"DONE","step_type":"system_message","content":"<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-01T20:33:41Z sender=conv-1/task-20 priority=MESSAGE_PRIORITY_HIGH content=Check both Colab notebooks\n</SYSTEM_MESSAGE>"}}"#);
+        assert_eq!(run.subagents.agents.get(&row).unwrap().state, AgentState::Working);
+        run.feed(br#"{"event":"step_update","step_update":{"conversation_id":"conv-1","step_index":24,"state":"ACTIVE","step_type":"tool","tool_info":{"name":"call_mcp_tool","parameters":{"ServerName":"lumo","ToolName":"screenshot","Arguments":"{}"}}}}"#);
+        assert!(run.subagents.agents.get(&row).unwrap().now.is_some(), "what it does shows on its row");
+        run.subagents.schedules_wait();
+        let r = run.subagents.agents.get(&row).unwrap();
+        assert_eq!((r.state, r.waiting_for), (AgentState::Waiting, Some("schedule")));
+        // A message from anyone else wakes no task.
+        assert!(!run.subagents.schedule_woke("conv-1/task-77"));
+    }
+
+    #[test]
+    fn stop_on_a_task_on_a_timer_asks_agy_to_kill_it_and_its_end_stops_the_row() {
+        let mut run = Run::default();
+        run.feed(SCHEDULE.as_bytes());
+        let row = run.subagents.scheduled[0].row.clone();
+        let line = run.subagents.stop_one(&row).expect("a line for agy");
+        let v: Value = serde_json::from_str(line.trim()).unwrap();
+        assert_eq!(v["event"], "user");
+        let ask = v["message"]["content"].as_str().unwrap();
+        assert!(ask.contains("manage_task") && ask.contains("\"conv-1/task-20\""), "{ask}");
+        assert!(run.subagents.agents.get(&row).unwrap().stopping);
+        // agy kills it: the row is stopped, and agy waits for nothing more.
+        run.feed(br#"{"event":"step_update","step_update":{"conversation_id":"conv-1","step_index":30,"state":"DONE","step_type":"tool","tool_info":{"name":"manage_task","parameters":{"Action":"\"kill\"","TaskId":"\"conv-1/task-20\""}}}}"#);
+        assert_eq!(run.subagents.agents.get(&row).unwrap().state, AgentState::Stopped);
+        assert!(!run.subagents.waits_open());
+        assert!(run.subagents.stop_one(&row).is_none(), "nothing more to stop");
+    }
+
+    #[test]
+    fn a_task_on_a_timer_ends_with_its_step_and_with_agy() {
+        // Its step ends after the user's Stop: stopped.
+        let mut run = Run::default();
+        run.feed(SCHEDULE.as_bytes());
+        let row = run.subagents.scheduled[0].row.clone();
+        run.subagents.stop_one(&row);
+        run.feed(br#"{"event":"step_update","step_update":{"conversation_id":"conv-1","step_index":20,"state":"ERROR","step_type":"tool","tool_info":{"name":"schedule","error":"cancelled"}}}"#);
+        assert_eq!(run.subagents.agents.get(&row).unwrap().state, AgentState::Stopped);
+        // With an error of its own: failed, with why.
+        let mut run = Run::default();
+        run.feed(SCHEDULE.as_bytes());
+        let row = run.subagents.scheduled[0].row.clone();
+        run.feed(br#"{"event":"step_update","step_update":{"conversation_id":"conv-1","step_index":20,"state":"ERROR","step_type":"tool","tool_info":{"name":"schedule","error":"bad cron"}}}"#);
+        let r = run.subagents.agents.get(&row).unwrap();
+        assert_eq!((r.state, r.error.as_deref()), (AgentState::Failed, Some("bad cron")));
+        // agy ends: its timer with it, stopped, with nothing to resume.
+        let mut run = Run::default();
+        run.feed(SCHEDULE.as_bytes());
+        let row = run.subagents.scheduled[0].row.clone();
+        run.subagents.run_ended(AgentState::Done);
+        let r = run.subagents.agents.get(&row).unwrap();
+        assert_eq!((r.state, r.ended_by, r.can_stop), (AgentState::Stopped, None, false));
+    }
+
+    #[test]
+    fn a_result_while_a_task_on_a_timer_runs_keeps_its_row_open() {
+        // agy 1.5's own lines: the turn's result comes right after the task
+        // starts, and the task runs on (its wakes wait for agy's next input).
+        let lines = [
+            r#"{"event":"step_update","step_update":{"conversation_id":"0d36","step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"schedule","tool_info":{"name":"schedule","parameters":{"CronExpression":"*/1 * * * *","Prompt":"Reply with only the word tick."}}}}"#,
+            r#"{"event":"step_update","step_update":{"conversation_id":"0d36","step_index":3,"state":"DONE","step_type":"agent_response","text_delta":"The recurring task is scheduled."}}"#,
+            r#"{"event":"result","result":{"conversation_id":"0d36","status":"SUCCESS","response":"The recurring task is scheduled.","num_turns":1}}"#,
+        ];
+        let mut run = Run::default();
+        for line in lines {
+            run.feed(line.as_bytes());
+        }
+        let s = &run.subagents.scheduled[0];
+        assert_eq!(s.task, "0d36/task-2");
+        let r = run.subagents.agents.get(&s.row).unwrap();
+        assert_eq!((r.state, r.schedule.as_deref()), (AgentState::Waiting, Some("*/1 * * * *")));
+        assert_eq!(r.title, "Reply with only the word tick.");
+        assert!(run.subagents.waits_open(), "agy stays, or its task dies with it");
+    }
+
+    #[test]
+    fn a_task_id_is_known_whole_or_by_its_step() {
+        assert!(same_task("conv-1/task-20", "conv-1/task-20"));
+        assert!(same_task("conv-1/task-20", "\"task-20\""));
+        assert!(same_task("task-20", "conv-1/task-20"));
+        assert!(!same_task("conv-1/task-20", "conv-2/task-20"));
+        assert!(!same_task("conv-1/task-20", "conv-1/task-2"));
+        assert!(!same_task("conv-1/task-20", ""));
+        assert!(is_tool("schedule", "schedule") && is_tool("default_api:schedule", "schedule"));
+        assert!(!is_tool("cancel_schedule", "schedule"));
+    }
+
     #[test]
     fn another_message_goes_to_agy_still_at_work_only_with_the_same_settings() {
         let exe = std::path::Path::new("agy");
@@ -6354,6 +7130,103 @@ claude-sonnet-5-5-medium       Claude Sonnet 5.5 (Medium)
 
     fn calls(calls: Value) -> String {
         json!({ "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "tool_calls": calls }).to_string()
+    }
+
+    /// Over ACP agy's stream names no subagent: they are read from the
+    /// session's folder in agy's `brain`, as it was on Riccardo's PC (agy
+    /// 1.5.20): a file per subagent in `subagents`, its transcript in its own
+    /// folder. Those of earlier turns are not this turn's, and Lumo neither
+    /// stops them nor writes to them.
+    #[test]
+    fn a_subagents_answer_is_what_it_wrote_first_after_the_users_text() {
+        let line = |v: Value| format!("{v}\n");
+        let mut tail = String::new();
+        tail += &line(json!({ "step_index": 23, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "content": "" }));
+        // Its message to agy, written as the user's text came: not its answer.
+        tail += &line(json!({ "step_index": 24, "source": "MODEL", "type": "GENERIC", "status": "DONE", "content": "Message: \"Ecco i 10 file\"" }));
+        assert_eq!(first_answer_after(tail.as_bytes(), "Cosa stai facendo?"), None, "not asked yet");
+        tail += &line(json!({ "step_index": 25, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "content": "<USER_REQUEST>\nCosa stai facendo?\n</USER_REQUEST>" }));
+        assert_eq!(first_answer_after(tail.as_bytes(), "Cosa stai facendo?"), None, "not answered yet");
+        tail += &line(json!({ "step_index": 26, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "RUNNING", "content": "Ho app" }));
+        assert_eq!(first_answer_after(tail.as_bytes(), "Cosa stai facendo?"), None, "still being written");
+        tail += &line(json!({ "step_index": 26, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "content": " Ho appena finito i 10 file. " }));
+        tail += &line(json!({ "step_index": 27, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "content": "Continuo." }));
+        assert_eq!(first_answer_after(tail.as_bytes(), "  Cosa stai facendo?\n").as_deref(), Some("Ho appena finito i 10 file."));
+        assert_eq!(first_answer_after(tail.as_bytes(), "Altro?"), None, "another text was never asked");
+        assert_eq!(first_answer_after(tail.as_bytes(), " "), None);
+    }
+
+    #[test]
+    fn acp_subagents_are_read_from_the_session_folder() {
+        let brain = std::env::temp_dir().join(format!("lumo-acp-sub-{}", chat_agents::run_mark())).join(".gemini").join("antigravity-cli").join("brain");
+        let kids = brain.join("sess-1").join(".system_generated").join("subagents");
+        std::fs::create_dir_all(&kids).unwrap();
+        let child = |id: &str, role: &str, step: u64| {
+            let v = json!({ "conversationId": id, "subagentDescriptor": { "typeName": "research", "role": role }, "state": "SUBAGENT_STATE_ALIVE", "spawnStepIndex": step });
+            std::fs::write(kids.join(format!("{id}.json")), v.to_string()).unwrap();
+        };
+        child("old-1", "Earlier one", 1);
+        let (old, _) = transcript(&brain, "old-1");
+        append(&old, &[started_by("sess-1", "Shard 060"), json!({ "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "content": "Fatto." }).to_string()]);
+        let mut sub = AcpSubagents::in_brain(brain.clone(), "sess-1").unwrap();
+        assert!(!sub.look(true), "an earlier turn's subagent is not shown while agy leaves it be");
+        // Two started by one call (one step), as agy wrote them.
+        child("md-1", "Lettore file Markdown", 3);
+        child("count-1", "Contatore file", 3);
+        let (md, _) = transcript(&brain, "md-1");
+        let (count, _) = transcript(&brain, "count-1");
+        append(&md, &[started_by("sess-1", "Riassumi un .md"), calls(json!([{ "name": "read_file", "args": { "Path": "README.md" } }]))]);
+        append(&count, &[started_by("sess-1", "Conta i file")]);
+        assert!(sub.look(true));
+        let agents = sub.agents();
+        let rows: Vec<AgentRow> = agents.ids().filter_map(|id| agents.get(&id).cloned()).collect();
+        let mut titles: Vec<&str> = rows.iter().map(|r| r.title.as_str()).collect();
+        titles.sort();
+        assert_eq!(titles, ["Contatore file", "Lettore file Markdown"]);
+        // agy wakes the earlier one again (send_message): it shows, at work, read from there.
+        append(&old, &[json!({ "source": "SYSTEM", "type": "SYSTEM_MESSAGE", "status": "DONE", "content": "riprendi" }).to_string(), calls(json!([{ "name": "run_command", "args": { "CommandLine": "python build.py" } }]))]);
+        assert!(sub.look(true));
+        let agents = sub.agents();
+        let woken = agents.ids().filter_map(|id| agents.get(&id).cloned()).find(|r| r.title == "Earlier one").expect("woken again, it shows");
+        assert!(!woken.state.is_final(), "at work, not the answer it gave before");
+        assert_eq!(sub.agents().open(), 3);
+        append(&old, &[json!({ "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "content": "Ora sì." }).to_string()]);
+        sub.look(true);
+        assert!(rows.iter().all(|r| !r.can_stop && !r.can_ask), "no Stop nor Ask until the chat's agy can be reached");
+        assert_eq!(sub.agents().open(), 2, "the woken one answered");
+        // Stop and Ask on those at work, each with its own session; none on the one done.
+        sub.controls(true, true);
+        let mut reachable: Vec<String> = sub.conversations().into_iter().map(|(_, c)| c).collect();
+        reachable.sort();
+        assert_eq!(reachable, ["count-1", "md-1"]);
+        let agents = sub.agents();
+        let rows: Vec<AgentRow> = agents.ids().filter_map(|id| agents.get(&id).cloned()).collect();
+        for r in &rows {
+            let open = !r.state.is_final();
+            assert_eq!((r.can_stop, r.can_ask, r.ask_direct), (open, open, open), "{}", r.title);
+        }
+        // Stop on one: stopped, nothing more offered on it.
+        let count_row = rows.iter().find(|r| r.title == "Contatore file").unwrap().id.clone();
+        sub.stopped(&count_row);
+        sub.controls(true, true);
+        let stopped = sub.agents().get(&count_row).cloned().unwrap();
+        assert_eq!(stopped.state, AgentState::Stopped);
+        assert!(!stopped.can_stop && !stopped.can_ask && !stopped.ask_direct);
+        // agy refused Ask: none offers it any more.
+        sub.controls(true, false);
+        let agents = sub.agents();
+        assert!(agents.ids().filter_map(|id| agents.get(&id)).all(|r| !r.can_ask && !r.ask_direct));
+        // The turn ends: the one still at work with it, as it ended; nothing offered any more.
+        assert_eq!(sub.agents().open(), 1);
+        sub.controls(true, true);
+        sub.turn_ended(AgentState::Done, "");
+        assert_eq!(sub.agents().open(), 0);
+        let agents = sub.agents();
+        assert!(agents.ids().filter_map(|id| agents.get(&id)).all(|r| !r.can_stop && !r.can_ask && !r.ask_direct));
+        assert_eq!(agents.get(&count_row).unwrap().state, AgentState::Stopped, "stopped stays stopped");
+        // A session id that is not a plain one is no folder of agy's.
+        assert!(AcpSubagents::in_brain(brain.clone(), "../x").is_none());
+        let _ = std::fs::remove_dir_all(brain.parent().unwrap().parent().unwrap().parent().unwrap());
     }
 
     fn result(content: &str) -> String {

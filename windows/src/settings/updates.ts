@@ -18,6 +18,7 @@ import { foundFor, rememberFound } from "../core/update-check";
 import { clear, h } from "../views/dom";
 import { errorText, sectionHead, setting } from "./parts";
 import { changelogList, parseChangelog } from "./changelog";
+import { NO_SEARCH } from "./search";
 import { t } from "../i18n/i18n";
 
 const TEXT = {
@@ -273,7 +274,8 @@ export function updatesSection(
 /** The changelog built into the app, the installed version marked. */
 export function changelogSection(version: string): HTMLElement {
   const entries = parseChangelog(CHANGELOG);
-  return h("section", {},
+  // The history of every version, not settings: the search never looks here.
+  return h("section", { [NO_SEARCH]: "" },
     ...sectionHead(TEXT.changelog, TEXT.changelogIntro),
     changelogList(entries, version, TEXT.installed),
   );

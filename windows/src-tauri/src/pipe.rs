@@ -41,6 +41,11 @@ use crate::session_window;
 
 /// Slightly under lumo-hook's own 110 s wait, so we always answer first.
 pub(crate) const DECISION_TIMEOUT: Duration = Duration::from_secs(108);
+/// A chat CLI's own question over ACP (acp_chat.rs card, `lumo_acp`): no
+/// relay counts the seconds, the CLI waits for the click as long as it takes,
+/// so the card stays until the user answers, an hour at most. At 108 s, a
+/// request asked while the user was elsewhere was denied before they saw it.
+pub const ACP_CARD_TIMEOUT: Duration = Duration::from_secs(3600);
 /// An email's card waits longer: its fields can be changed before Send
 /// (mail_send.rs deliver). lumo-hook's MAIL_SEND_BUDGET counts on it.
 pub const MAIL_CARD_TIMEOUT: Duration = Duration::from_secs(300);
@@ -584,9 +589,12 @@ pub async fn ask_keeping(app: &AppHandle, mut payload: Value) -> Option<String> 
     let (id, mut rx) = pending_request(app);
     payload["request_id"] = json!(id);
     let mail = payload.get("lumo_mail_send").is_some_and(Value::is_object);
-    let wait = if mail { MAIL_CARD_TIMEOUT } else { DECISION_TIMEOUT };
+    let wait = card_wait(&payload);
+    if wait != DECISION_TIMEOUT {
+        // The island keeps the card as long (hooks.ts).
+        payload["lumo_card_secs"] = json!(wait.as_secs());
+    }
     if mail {
-        payload["lumo_card_secs"] = json!(MAIL_CARD_TIMEOUT.as_secs());
         with_mail_cards(|set| set.insert(id.clone()));
     }
     log::line(format!("tool card id={id}"));
@@ -623,6 +631,18 @@ pub async fn ask_keeping(app: &AppHandle, mut payload: Value) -> Option<String> 
     )
     .await;
     decision
+}
+
+/// How long a card of Lumo's own waits for its click: an email's and a chat
+/// CLI's question over ACP longer than the rest.
+fn card_wait(payload: &Value) -> Duration {
+    if payload.get("lumo_mail_send").is_some_and(Value::is_object) {
+        MAIL_CARD_TIMEOUT
+    } else if payload.get("lumo_acp").and_then(Value::as_bool) == Some(true) {
+        ACP_CARD_TIMEOUT
+    } else {
+        DECISION_TIMEOUT
+    }
 }
 
 /// Waits for `decision` with a card up: `up` first, then `end(answered)`
@@ -811,6 +831,15 @@ pub fn answer_question(app: &AppHandle, request_id: &str, answers: &HashMap<Stri
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_chat_clis_question_over_acp_waits_for_the_click_an_hour_not_108_s() {
+        use serde_json::json;
+        assert_eq!(super::card_wait(&json!({ "lumo_acp": true, "tool_name": "Bash" })), super::ACP_CARD_TIMEOUT);
+        assert_eq!(super::card_wait(&json!({ "lumo_mail_send": {} })), super::MAIL_CARD_TIMEOUT);
+        assert_eq!(super::card_wait(&json!({ "tool_name": "Bash" })), super::DECISION_TIMEOUT);
+        assert_eq!(super::card_wait(&json!({ "lumo_acp": "yes" })), super::DECISION_TIMEOUT);
+    }
+
     use super::*;
 
     impl Relay for tokio::io::DuplexStream {}

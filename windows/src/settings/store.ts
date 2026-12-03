@@ -6,14 +6,12 @@ import { Bridge } from "../core/bridge";
 import { DEFAULT_SETTINGS, type Settings } from "../core/state";
 import { h } from "../views/dom";
 import { resolveLanguage, setLanguage, systemLanguages } from "../i18n/i18n";
-
-/** Where secrets.rs keeps the keys. */
-export const KEY_STORE = "Windows Credential Manager";
+import { MAINS, type Power } from "../core/energy";
 
 export let settings: Settings = { ...DEFAULT_SETTINGS };
 export let version = "";
-/** The computer runs on its battery (energy.rs), for General → Energy. */
-export let onBattery = false;
+/** The power source (energy.rs), for General → Energy. */
+export let power: Power = MAINS;
 
 /** The settings as main.ts read them, from Lumo and from each change. */
 export function setSettings(next: Settings) {
@@ -24,8 +22,8 @@ export function setVersion(next: string) {
   version = next;
 }
 
-export function setOnBattery(next: boolean) {
-  onBattery = next;
+export function setPower(next: Power) {
+  power = next;
 }
 
 export async function save() {

@@ -6,6 +6,7 @@ import "./look-new.css";
 import { Bridge, IS_TAURI, lendTauri, onEvent, type IslandShift, type MailMessage } from "./core/bridge";
 import { Sound } from "./core/sound";
 import { State, type Settings } from "./core/state";
+import { parsePower } from "./core/energy";
 import { Island } from "./island/island";
 import { registerHookHandlers, releaseAllApprovals } from "./island/hooks";
 import { registerIntegrationHandlers, refreshConfigured } from "./island/integrations";
@@ -39,7 +40,7 @@ async function main() {
   await loadTerms();
   if (boot) {
     State.settings = { ...State.settings, ...boot.settings };
-    State.onBattery = boot.onBattery === true;
+    State.power = parsePower(boot.power);
   }
   // A language change redraws the island in place: the texts given as tl(…)
   // relabel themselves (views/dom.ts) and the views redraw the rest on this
@@ -77,9 +78,12 @@ async function main() {
     if (s && typeof s === "object") island.onComputerState(s);
   });
   await onEvent<MailMessage[]>("mail-new", (messages) => island.newMail(messages));
-  // Unplugged or plugged in: Settings → General → Energy on "Automatic" follows.
-  await onEvent<boolean>("energy-power", (onBattery) => {
-    State.onBattery = onBattery === true;
+  // The session locked or unlocked (island.rs): nothing is drawn while locked.
+  await onEvent<boolean>("screen-locked", (locked) => island.onScreenLocked(locked === true));
+  // Unplugged or plugged in, Windows' energy saver on or off: Settings →
+  // General → Energy on "Automatic" follows.
+  await onEvent<unknown>("energy-power", (power) => {
+    State.power = parsePower(power);
     State.notify();
   });
 
@@ -133,7 +137,9 @@ async function main() {
 
   await onEvent<null>("screen-changed", () => void Bridge.reposition());
   // An edge of the island being dragged: island.rs sends each new size.
-  await onEvent<{ width: number; height: number; slot?: string | null }>("island-resize", (size) => island.onResize(size));
+  await onEvent<{ width: number; height: number; slot?: string | null; movedX?: number; movedY?: number }>("island-resize", (size) => island.onResize(size));
+  // The grip let go: where the island is drawn in the window, which kept the room the drag gave it.
+  await onEvent<IslandShift>("island-resize-end", (shift) => island.onResizeEnd(shift));
   // A moved island was let go: island.rs says which edge it is heading for.
   await onEvent<{ dock: string; offset: number; float: number; shiftX: number; shiftY: number; edge: string; startAt: number }>(
     "island-dock", (place) => island.onDock(place));
