@@ -270,9 +270,9 @@ async fn find(asked: &str, query: &str, range: &str) -> Result<(&'static str, Ve
 /// robot (202, 429) or gave nothing, every time.
 ///
 /// Bing at times answers a question with ten pages about one of its words
-/// ("scooter" for "\"Scooter Bros\" Elara Craft"), on a page like any other:
-/// then it is asked once more, after a moment (a question in words as its
-/// words alone), and the answer more about the question is kept
+/// ("scooter" for "\"Scooter Bros\" Elara Craft", the Korean won for "who won
+/// the 2026 World Cup") or about something else, on a page like any other:
+/// then it is asked once more, after a moment, and the answer more about the question is kept
 /// (the first when they are as good), so no result is ever lost to the check.
 async fn find_web(asked: &str, query: &str, range: &str) -> (Vec<Hit>, Vec<String>, bool) {
     let first = match bing(asked, range, false).await {
@@ -285,19 +285,11 @@ async fn find_web(asked: &str, query: &str, range: &str) -> (Vec<Hit>, Vec<Strin
     if topic.enough(found, first.len()) {
         return (first, Vec::new(), false);
     }
-    // A question in words goes again as its words alone: Bing answers
-    // "quanto costa un biglietto del treno da Roma a Milano" with what
-    // "quanto" means, and "costa biglietto treno roma milano" with the
-    // trains. A quoted one goes again as it was, a moment later: Bing's bad
-    // answers come in spells.
-    let retry = match (topic.phrases.is_empty(), asked.strip_prefix(query)) {
-        (true, Some(sites)) => format!("{}{sites}", topic.words.join(" ")),
-        _ => asked.to_string(),
-    };
-    if retry == asked {
-        tokio::time::sleep(RETRY_AFTER).await;
-    }
-    let again = bing(&retry, range, true).await.unwrap_or_default();
+    // Bing's bad answers come in spells of a few minutes, whatever the
+    // request's headers, cookies, language or format: a moment's wait, then
+    // once more.
+    tokio::time::sleep(RETRY_AFTER).await;
+    let again = bing(asked, range, true).await.unwrap_or_default();
     let found_again = topic.count(&again);
     crate::log::line(format!(
         "[web] Bing's results missed the question ({found} of {} about it), asked again: {found_again} of {}",
@@ -393,10 +385,10 @@ impl Topic {
     }
 
     /// Whether enough results are about the question: two (or all, when
-    /// fewer came). A question too short to tell (one word, nothing quoted)
-    /// always has enough.
+    /// fewer came). A question with nothing to tell it by (only common
+    /// words) always has enough.
     fn enough(&self, found: usize, of: usize) -> bool {
-        (self.phrases.is_empty() && self.words.len() < 2) || found >= of.min(2)
+        (self.phrases.is_empty() && self.words.is_empty()) || found >= of.min(2)
     }
 
     /// The question's subject, as the model is told it.
@@ -1368,9 +1360,15 @@ mod tests {
         let quanto = hits(&[("Quanto - Treccani", "quanto agg. e pron. interrog."), ("Quanto (fisica) - Wikipedia", "In fisica, un quanto è…")]);
         assert_eq!(train.count(&quanto), 0);
 
-        // Too short to tell, an unclosed quote, a site: limit.
-        let one = Topic::of("carbonara");
-        assert!(one.enough(0, 10));
+        // One word is enough to tell: "come si fa la carbonara" answered with
+        // the spelling of "fa". Only common words, nothing to tell.
+        let carbonara = Topic::of("come si fa la carbonara");
+        assert_eq!(carbonara.words, ["carbonara"]);
+        let fa = hits(&[("Si scrive fa o fà? Qual è la forma corretta?", ""), ("Facebook - log in or sign up", "")]);
+        assert_eq!(carbonara.count(&fa), 0);
+        assert_eq!(carbonara.count(&hits(&[("Spaghetti alla Carbonara: la ricetta originale romana", "")])), 1);
+        assert!(Topic::of("come si fa").enough(0, 10));
+        // An unclosed quote, a site: limit.
         assert_eq!(Topic::of("\"carbonara ricetta").phrases, Vec::<String>::new());
         assert_eq!(Topic::of("ricetta carbonara site:giallozafferano.it").words, ["ricetta", "carbonara"]);
         assert_eq!(Topic::of("«Scooter Bros» premium").phrases, ["scooter bros"]);
