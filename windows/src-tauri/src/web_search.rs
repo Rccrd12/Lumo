@@ -5,7 +5,10 @@
 // No key, no account, nothing to pay. The question goes to Bing, with Bing
 // News' latest next to it; Wikipedia only when neither answers, and said so
 // to the model (a page asking to prove one isn't a robot is an error, in the
-// log, not an empty search). A chat with Unsloth Studio searches with Unsloth
+// log, not an empty search). Bing at times answers with results that ignore
+// most of the question (generic pages on one of its words, no notice on the
+// page): Lumo then asks once more, keeps the answer more about the question,
+// and tells the model when neither is (on_topic). A chat with Unsloth Studio searches with Unsloth
 // Studio's own web search instead, when it can (unsloth_search). The pages
 // found are read from this computer, their text pulled out of the HTML, cut into passages and ranked
 // against the question here (BM25, and the embedding model of the chat's
@@ -32,6 +35,8 @@ pub const NAMES: [&str; 2] = [SEARCH, FETCH];
 
 /// How long a search engine may take.
 const TIMEOUT: Duration = Duration::from_secs(6);
+/// How long to wait before asking Bing again, when its results missed the question.
+const RETRY_AFTER: Duration = Duration::from_millis(1_500);
 /// How long a page may take, redirects and all: the search goes on with the
 /// pages that came, and a slow one's snippet stands for it.
 const PAGE_TIMEOUT: Duration = Duration::from_millis(3_500);
@@ -93,7 +98,7 @@ pub fn api_tools() -> Vec<(String, String, Value)> {
 }
 
 /// What the system prompt says of the two tools.
-pub const NOTE: &str = " Web search: web_search searches the web and gives you the best passages of the top pages with their links; web_fetch reads a page. Search whenever the answer depends on current or specific facts, instead of guessing, and search again with other words when the first results don't answer. Base the answer on what you found and cite the pages you used as Markdown links.";
+pub const NOTE: &str = " Web search: web_search searches the web and gives you the best passages of the top pages with their links; web_fetch reads a page. Search whenever the answer depends on current or specific facts, instead of guessing, and search again with other words when the first results don't answer. Base the answer on what you found and cite the pages you used as Markdown links. If the user shows a link or a web address (also in an image) and the answer depends on it, open it with web_fetch before concluding.";
 
 /// What the island shows while the tool runs.
 pub fn activity(id: &str) -> Activity {
@@ -164,7 +169,7 @@ async fn search(query: &str, range: &str, sites: &[String], provider: &str) -> R
             Err(e) => crate::log::line(format!("[web] Unsloth Studio's search: {e}; Lumo's own instead")),
         }
     }
-    let (engine, hits, failed) = find(&asked, &query, range).await?;
+    let (engine, hits, failed, off_topic) = find(&asked, &query, range).await?;
     let hits: Vec<Hit> = dedupe(hits).into_iter().take(10).collect();
     if hits.is_empty() {
         return Ok(format!("No web results for \"{query}\". Try other words."));
@@ -193,6 +198,14 @@ async fn search(query: &str, range: &str, sites: &[String], provider: &str) -> R
     }
     let picked = rank(&query, &chunks, provider).await;
     let mut text = format_search(&query, engine, &hits, &pages, &chunks, &picked);
+    if off_topic {
+        // Still the results, all of them: the model judges, and isn't left to
+        // say nothing exists when the engine only answered something else.
+        text = format!(
+            "Few of these results are about {}: the search engine seems to have ignored part of the question, even when asked twice. Use what answers it; otherwise search again with other words, or read with web_fetch a page you already know of. Don't conclude it doesn't exist: if nothing answers, tell the user the web search didn't find it this time.\n\n{text}",
+            Topic::of(&query).said()
+        );
+    }
     if engine == "Wikipedia" {
         // Not the web: the model is told, so it says the search didn't work
         // rather than that nothing happened.
@@ -200,7 +213,9 @@ async fn search(query: &str, range: &str, sites: &[String], provider: &str) -> R
             "Only Wikipedia answered: the web search engines gave nothing ({}). These are encyclopedia articles, not the web or the news: if they don't answer, tell the user the web search didn't work this time, and don't say nothing exists.\n\n{text}",
             failed.join("; ")
         );
-    } else {
+    } else if !off_topic {
+        // An answer that missed the question isn't kept: the same question
+        // asks Bing again.
         remember(key, &text);
     }
     Ok(text)
@@ -210,12 +225,12 @@ async fn search(query: &str, range: &str, sites: &[String], provider: &str) -> R
 /// last days next to them (Bing News, read at the same time). Why each engine
 /// gave nothing goes to the log, and the reasons come back too, for when only
 /// Wikipedia answered.
-async fn find(asked: &str, query: &str, range: &str) -> Result<(&'static str, Vec<Hit>, Vec<String>), String> {
+async fn find(asked: &str, query: &str, range: &str) -> Result<(&'static str, Vec<Hit>, Vec<String>, bool), String> {
     let news = {
         let (asked, range) = (asked.to_string(), range.to_string());
         tauri::async_runtime::spawn(async move { bing_news(&asked, &range).await })
     };
-    let (web, mut failed) = find_web(asked, range).await;
+    let (web, mut failed, off_topic) = find_web(asked, query, range).await;
     let news = match news.await.map_err(|e| e.to_string()).and_then(|r| r) {
         Ok(news) => news,
         Err(e) => {
@@ -233,12 +248,12 @@ async fn find(asked: &str, query: &str, range: &str) -> Result<(&'static str, Ve
             (false, true) => "Bing",
             (false, false) => "Bing and Bing News",
         };
-        return Ok((engine, merge(web, news, recent), failed));
+        return Ok((engine, merge(web, news, recent), failed, off_topic));
     }
     // Wikipedia knows nothing of the last days: no use for news.
     if !matches!(range, "day" | "week") {
         match wikipedia(query).await {
-            Ok(hits) if !hits.is_empty() => return Ok(("Wikipedia", hits, failed)),
+            Ok(hits) if !hits.is_empty() => return Ok(("Wikipedia", hits, failed, false)),
             Ok(_) => {}
             Err(e) => failed.push(e),
         }
@@ -247,17 +262,130 @@ async fn find(asked: &str, query: &str, range: &str) -> Result<(&'static str, Ve
     if !failed.is_empty() && !failed.iter().any(|e| e.ends_with("gave no results")) {
         return Err(format!("The web search engines gave no results ({}). Tell the user the web search didn't work this time, not that nothing exists.", failed.join("; ")));
     }
-    Ok(("", Vec::new(), failed))
+    Ok(("", Vec::new(), failed, false))
 }
 
-/// The web results (Bing's), and why it gave none. DuckDuckGo, Brave and
-/// Mojeek were tried too: they took Lumo for a robot (202, 429) or gave
-/// nothing, every time.
-async fn find_web(asked: &str, range: &str) -> (Vec<Hit>, Vec<String>) {
-    match bing(asked, range).await {
-        Ok(hits) if !hits.is_empty() => (hits, Vec::new()),
-        Ok(_) => (Vec::new(), vec!["Bing gave no results".to_string()]),
-        Err(e) => (Vec::new(), vec![e]),
+/// The web results (Bing's), why it gave none, and whether they are off the
+/// question. DuckDuckGo, Brave and Mojeek were tried too: they took Lumo for a
+/// robot (202, 429) or gave nothing, every time.
+///
+/// Bing at times answers a question with ten pages about one of its words
+/// ("scooter" for "\"Scooter Bros\" Elara Craft"), on a page like any other:
+/// then it is asked once more, after a moment, and the answer more about the question is kept
+/// (the first when they are as good), so no result is ever lost to the check.
+async fn find_web(asked: &str, query: &str, range: &str) -> (Vec<Hit>, Vec<String>, bool) {
+    let first = match bing(asked, range, false).await {
+        Ok(hits) if !hits.is_empty() => hits,
+        Ok(_) => return (Vec::new(), vec!["Bing gave no results".to_string()], false),
+        Err(e) => return (Vec::new(), vec![e], false),
+    };
+    let topic = Topic::of(query);
+    let found = topic.count(&first);
+    if topic.enough(found, first.len()) {
+        return (first, Vec::new(), false);
+    }
+    // Bing's bad answers come in spells: a moment's wait, then once more.
+    tokio::time::sleep(RETRY_AFTER).await;
+    let again = bing(asked, range, true).await.unwrap_or_default();
+    let found_again = topic.count(&again);
+    crate::log::line(format!(
+        "[web] Bing's results missed the question ({found} of {} about it), asked again: {found_again} of {}",
+        first.len(),
+        again.len()
+    ));
+    let (hits, found) = if found_again > found { (again, found_again) } else { (first, found) };
+    let off = !topic.enough(found, hits.len());
+    (hits, Vec::new(), off)
+}
+
+/// What a question is about, to tell results about it from results that
+/// ignore it: the phrases it quotes, else its words (the common ones left
+/// out), each matched by its stem so "treno" finds "treni".
+#[derive(Debug, PartialEq)]
+struct Topic {
+    phrases: Vec<String>,
+    words: Vec<String>,
+}
+
+/// Words too common to say what a question is about, in the app's languages.
+const COMMON: &[&str] = &[
+    "the", "and", "for", "with", "what", "who", "how", "why", "when", "where", "which", "are", "was", "were", "does", "did", "from", "that", "this", "about", "into", "than", "then", "there",
+    "their", "have", "has", "can", "you", "your", "not", "but", "all", "any", "its", "che", "chi", "per", "con", "del", "della", "delle", "dei", "degli", "dello", "nel", "nella", "nei",
+    "una", "uno", "gli", "come", "cosa", "quando", "dove", "perché", "quale", "quali", "sono", "alla", "alle", "allo", "agli", "dal", "dalla", "sul", "sulla", "tra", "fra", "non",
+    "più", "anche", "questo", "questa", "los", "las", "por", "para", "como", "que", "qué", "une", "des", "les", "pour", "avec", "dans", "est", "qui", "quoi", "comment", "sur", "uma",
+    "com", "não", "der", "die", "das", "und", "mit", "für", "wie", "ist", "ein", "eine",
+];
+
+impl Topic {
+    fn of(query: &str) -> Topic {
+        let query = query.replace(['“', '”', '«', '»'], "\"");
+        let parts: Vec<&str> = query.split('"').collect();
+        let mut phrases = Vec::new();
+        let mut rest = String::new();
+        for (i, part) in parts.iter().enumerate() {
+            // Odd parts are between quotes (an unclosed quote quotes nothing);
+            // one with a minus before it is what the results must not hold.
+            if i % 2 == 1 && parts.len() > i + 1 {
+                let phrase = words(part).join(" ");
+                if !phrase.is_empty() && !parts[i - 1].ends_with('-') {
+                    phrases.push(phrase);
+                }
+            } else {
+                rest.push_str(part);
+                rest.push(' ');
+            }
+        }
+        // The engine's operators are no words of the question: site:,
+        // intitle:, filetype:…, OR and AND, and a word with a minus before it,
+        // which the results are not to hold.
+        let rest: Vec<&str> = rest.split_whitespace().filter(|t| !t.contains(':') && !t.starts_with('-') && *t != "OR" && *t != "AND").collect();
+        let mut seen = HashSet::new();
+        let words = words(&rest.join(" "))
+            .into_iter()
+            .filter(|w| (w.chars().count() >= 3 || w.chars().any(is_cjk)) && !COMMON.contains(&w.as_str()))
+            .filter(|w| seen.insert(w.clone()))
+            .collect();
+        Topic { phrases, words }
+    }
+
+    /// The stem a word is matched by: all of a short one, all but the last
+    /// two letters of a long one (never fewer than four).
+    fn stem(word: &str) -> String {
+        let n = word.chars().count();
+        word.chars().take(n.min(4.max(n.saturating_sub(2)))).collect()
+    }
+
+    /// Whether a result is about the question: every phrase it quotes is in
+    /// the result's title or snippet, or, with none quoted, half its words.
+    fn about(&self, hit: &Hit) -> bool {
+        let text = format!("{} {}", hit.title, hit.snippet);
+        let found = words(&text);
+        if !self.phrases.is_empty() {
+            let joined = format!(" {} ", found.join(" "));
+            return self.phrases.iter().all(|p| joined.contains(&format!(" {p} ")));
+        }
+        let matched = self.words.iter().filter(|w| {
+            let stem = Topic::stem(w);
+            found.iter().any(|f| f.starts_with(&stem))
+        });
+        matched.count() * 2 >= self.words.len()
+    }
+
+    fn count(&self, hits: &[Hit]) -> usize {
+        hits.iter().filter(|h| self.about(h)).count()
+    }
+
+    /// Whether enough results are about the question: two (or all, when
+    /// fewer came). A question too short to tell (one word, nothing quoted)
+    /// always has enough.
+    fn enough(&self, found: usize, of: usize) -> bool {
+        (self.phrases.is_empty() && self.words.len() < 2) || found >= of.min(2)
+    }
+
+    /// The question's subject, as the model is told it.
+    fn said(&self) -> String {
+        let parts: Vec<String> = if self.phrases.is_empty() { self.words.clone() } else { self.phrases.clone() };
+        parts.iter().map(|p| format!("\"{p}\"")).collect::<Vec<_>>().join(", ")
     }
 }
 
@@ -343,9 +471,14 @@ fn is_challenge(page: &str) -> bool {
     .any(|m| head.contains(m))
 }
 
-async fn bing(query: &str, range: &str) -> Result<Vec<Hit>, String> {
+/// `again`: the second time a question is asked, said as Bing's own search
+/// box says it, so the answer isn't the first one again from a cache.
+async fn bing(query: &str, range: &str, again: bool) -> Result<Vec<Hit>, String> {
     let lang = crate::i18n::current().split('-').next().unwrap_or("en").to_lowercase();
     let mut params = vec![("q", query.to_string()), ("setlang", lang)];
+    if again {
+        params.push(("form", "QBLH".to_string()));
+    }
     // Bing's own filter for a recent period.
     let filter = match range {
         "day" => "ex1:\"ez1\"",
@@ -1158,6 +1291,94 @@ mod tests {
         assert!(none.starts_with("No passage of this long page matched the focus"));
         assert!(none.len() <= FETCH_MAX + 200);
         assert!(none.contains("aaaa"));
+    }
+
+    #[test]
+    fn results_that_ignore_the_question_are_told_from_results_about_it() {
+        let hits = |list: &[(&str, &str)]| list.iter().map(|(t, s)| Hit { title: t.to_string(), snippet: s.to_string(), url: format!("https://{}.example/", t.len()), ..Default::default() }).collect::<Vec<_>>();
+        // The titles Bing gave Lumo for "\"Scooter Bros\" Elara Craft", on 3 Dec 2026: most times…
+        let good = hits(&[
+            ("Scooter Bros for Android - Free App - AppBrain", "Scooter Bros is a free entertainment app developed by Elara Craft that has 100+ downloads."),
+            ("Scooter Bros - YouTube", "@scooterbros3840 • 120 subscribers Join the official Scooter Bros Discord here"),
+            ("GTA 6: How Scooter Bros Works", "29 ott 2026 · Scooter Bros is a phone app in GTA 6 that delivers any of your registered cars"),
+            ("GTA 6 Scooter Bros App: How to Request Your Car (and the $12,500 …", "Quick answer: Launch Scooter Bros from your phone."),
+            ("Scooter Brothers - Y8 Games", "Gather the keys of the scooter with your friend"),
+        ]);
+        // …and at times, on a page like any other.
+        let ignored = hits(&[
+            ("Listino scooter, listino prezzi scooter nuovi - Moto.it", "Tutti i modelli di scooter in vendita in Italia"),
+            ("Scooter - Gamma - Moto - Honda", "Scopri la gamma di scooter Honda"),
+            ("I 12 migliori scooter da comprare adesso, dai 125 ai maxi", "La nostra selezione"),
+            ("Scooter elettrici: i migliori modelli oggi e i prezzi - AutoScout24", "31 ago 2026 · Quanto costa uno scooter elettrico?"),
+        ]);
+        let quoted = Topic::of("\"Scooter Bros\" Elara Craft");
+        assert_eq!(quoted, Topic { phrases: vec!["scooter bros".into()], words: vec!["elara".into(), "craft".into()] });
+        assert_eq!(quoted.count(&good), 4);
+        assert_eq!(quoted.count(&ignored), 0);
+        assert!(quoted.enough(4, 5) && !quoted.enough(0, 4));
+        assert_eq!(quoted.said(), "\"scooter bros\"");
+
+        // Nothing quoted: half the words, by their stems.
+        let plain = Topic::of("Scooter Bros Elara Craft Google Play app");
+        let play = hits(&[
+            ("Scooter Bros for Android - Free App - AppBrain", "Scooter Bros is made and published by Elara Craft."),
+            ("CRAFT - App su Google Play", "Gioca a CRAFT, un gioco sandbox gratuito"),
+            ("Scooter X - Apps on Google Play", "the ultimate in skate park scooter simulation"),
+        ]);
+        assert_eq!(plain.count(&play), 3);
+        assert_eq!(plain.count(&ignored), 0);
+
+        // A question in words, answered in others of the same stems: about it.
+        let train = Topic::of("quanto costa un biglietto del treno da Roma a Milano");
+        assert_eq!(train.words, ["quanto", "costa", "biglietto", "treno", "roma", "milano"]);
+        let trains = hits(&[
+            ("Treni Roma Milano: orari e biglietti da 19,90 €", "Prenota il tuo viaggio in treno"),
+            ("Roma - Milano in treno: quanto costa il biglietto", "Prezzi aggiornati"),
+        ]);
+        assert_eq!(train.count(&trains), 2);
+        let cup = Topic::of("who won the 2026 World Cup");
+        assert_eq!(cup.words, ["won", "2026", "world", "cup"]);
+        assert!(cup.about(&hits(&[("2026 FIFA World Cup final: report", "")])[0]));
+
+        // Too short to tell, an unclosed quote, a site: limit.
+        let one = Topic::of("carbonara");
+        assert!(one.enough(0, 10));
+        assert_eq!(Topic::of("\"carbonara ricetta").phrases, Vec::<String>::new());
+        assert_eq!(Topic::of("ricetta carbonara site:giallozafferano.it").words, ["ricetta", "carbonara"]);
+        assert_eq!(Topic::of("«Scooter Bros» premium").phrases, ["scooter bros"]);
+        assert_eq!(Topic::of("“Scooter Bros” premium").phrases, ["scooter bros"]);
+        let ops = Topic::of("carbonara -panna intitle:ricetta filetype:pdf OR guanciale -\"con panna\"");
+        assert_eq!(ops, Topic { phrases: vec![], words: vec!["carbonara".into(), "guanciale".into()] });
+        // A phrase counts however the result writes it.
+        assert!(quoted.about(&hits(&[("Scooter-Bros: the GTA 6 app", "")])[0]));
+        // An English question, Italian results: about it all the same.
+        let english = Topic::of("Scooter Bros premium price GTA 6");
+        let italian = hits(&[
+            ("GTA 6, Scooter Bros: quanto costa il Premium", "Il Premium di Scooter Bros costa 12.500 $ nel gioco"),
+            ("Scooter Bros in GTA 6: guida completa", "Prezzo della consegna e del premium"),
+        ]);
+        assert_eq!(english.count(&italian), 2);
+    }
+
+    #[test]
+    fn bings_answer_that_ignored_the_question_is_seen_as_such() {
+        // The first results of an answer Bing gave Lumo's request for
+        // "\"Scooter Bros\" Elara Craft" on 3 Dec 2026 (it-IT): their titles and
+        // links as Bing wrote them (the links' p shortened), no notice on the page.
+        let page = r#"<ol id="b_results">
+<li class="b_algo" data-id=""><h2><a href="https://www.bing.com/ck/a?!&amp;&amp;p=6feda5e522261d0e&amp;ptn=3&amp;ver=2&amp;hsh=4&amp;u=a1aHR0cHM6Ly93d3cubW90by5pdC9jbHVzdGVyL3Njb290ZXI&amp;ntb=1">Listino scooter, listino prezzi scooter nuovi - Moto.it</a></h2><div class="b_caption"><p class="b_lineclamp2">Listino prezzi degli scooter nuovi in vendita in Italia.</p></div></li>
+<li class="b_algo" data-id=""><h2><a href="https://www.bing.com/ck/a?!&amp;&amp;p=1bab304e4548e0c1&amp;ptn=3&amp;ver=2&amp;hsh=4&amp;u=a1aHR0cHM6Ly93d3cuaG9uZGEuaXQvbW90b3JjeWNsZXMvcmFuZ2Uvc2Nvb3Rlci5odG1s&amp;ntb=1">Scooter - Gamma - Moto - Honda</a></h2><div class="b_caption"><p class="b_lineclamp2">Scopri la gamma degli scooter Honda.</p></div></li>
+<li class="b_algo" data-id=""><h2><a href="https://www.bing.com/ck/a?!&amp;&amp;p=51298b3f8ed4f2ff&amp;ptn=3&amp;ver=2&amp;hsh=4&amp;u=a1aHR0cHM6Ly93d3cuZ3FpdGFsaWEuaXQvYXJ0aWNsZS9taWdsaW9yaS1zY29vdGVy&amp;ntb=1">I 12 migliori scooter da comprare adesso, dai 125 ai maxi con cui ...</a></h2><div class="b_caption"><p class="b_lineclamp2">Dai 125 ai maxi: la nostra selezione.</p></div></li>
+</ol>"#;
+        let hits = parse_bing(page);
+        assert_eq!(hits.iter().map(|h| h.url.as_str()).collect::<Vec<_>>(), [
+            "https://www.moto.it/cluster/scooter",
+            "https://www.honda.it/motorcycles/range/scooter.html",
+            "https://www.gqitalia.it/article/migliori-scooter",
+        ]);
+        let topic = Topic::of("\"Scooter Bros\" Elara Craft");
+        assert_eq!(topic.count(&hits), 0);
+        assert!(!topic.enough(0, hits.len()));
     }
 
     #[test]

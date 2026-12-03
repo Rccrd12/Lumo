@@ -765,7 +765,7 @@ opened again from Past chats too. With an Anthropic API key, Lumo's
 instructions, its tools and the conversation so far are read from Claude's
 prompt cache when the next request comes within five minutes. These providers get the island's
 tools, the email and listening tools and your own tools. With **Lumo's web search** turned on they can also
-search the web (Bing, with Bing News for the latest, and Wikipedia only when neither answers; with Unsloth Studio, its own web search when Lumo has its key) and read a page; it is off
+search the web (Bing, with Bing News for the latest, and Wikipedia only when neither answers; Bing is asked once more when its results ignore the question, and the model is told when they still do; with Unsloth Studio, its own web search when Lumo has its key) and read a page; it is off
 until you turn it on. `/compact` summarises a long chat into a short one.
 
 **This PC, as a CLI has it**: the API providers (Anthropic, Google AI, OpenAI,
