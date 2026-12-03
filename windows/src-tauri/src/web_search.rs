@@ -271,7 +271,8 @@ async fn find(asked: &str, query: &str, range: &str) -> Result<(&'static str, Ve
 ///
 /// Bing at times answers a question with ten pages about one of its words
 /// ("scooter" for "\"Scooter Bros\" Elara Craft"), on a page like any other:
-/// then it is asked once more, after a moment, and the answer more about the question is kept
+/// then it is asked once more, after a moment (a question in words as its
+/// words alone), and the answer more about the question is kept
 /// (the first when they are as good), so no result is ever lost to the check.
 async fn find_web(asked: &str, query: &str, range: &str) -> (Vec<Hit>, Vec<String>, bool) {
     let first = match bing(asked, range, false).await {
@@ -284,9 +285,19 @@ async fn find_web(asked: &str, query: &str, range: &str) -> (Vec<Hit>, Vec<Strin
     if topic.enough(found, first.len()) {
         return (first, Vec::new(), false);
     }
-    // Bing's bad answers come in spells: a moment's wait, then once more.
-    tokio::time::sleep(RETRY_AFTER).await;
-    let again = bing(asked, range, true).await.unwrap_or_default();
+    // A question in words goes again as its words alone: Bing answers
+    // "quanto costa un biglietto del treno da Roma a Milano" with what
+    // "quanto" means, and "costa biglietto treno roma milano" with the
+    // trains. A quoted one goes again as it was, a moment later: Bing's bad
+    // answers come in spells.
+    let retry = match (topic.phrases.is_empty(), asked.strip_prefix(query)) {
+        (true, Some(sites)) => format!("{}{sites}", topic.words.join(" ")),
+        _ => asked.to_string(),
+    };
+    if retry == asked {
+        tokio::time::sleep(RETRY_AFTER).await;
+    }
+    let again = bing(&retry, range, true).await.unwrap_or_default();
     let found_again = topic.count(&again);
     crate::log::line(format!(
         "[web] Bing's results missed the question ({found} of {} about it), asked again: {found_again} of {}",
@@ -312,7 +323,7 @@ const COMMON: &[&str] = &[
     "the", "and", "for", "with", "what", "who", "how", "why", "when", "where", "which", "are", "was", "were", "does", "did", "from", "that", "this", "about", "into", "than", "then", "there",
     "their", "have", "has", "can", "you", "your", "not", "but", "all", "any", "its", "che", "chi", "per", "con", "del", "della", "delle", "dei", "degli", "dello", "nel", "nella", "nei",
     "una", "uno", "gli", "come", "cosa", "quando", "dove", "perché", "quale", "quali", "sono", "alla", "alle", "allo", "agli", "dal", "dalla", "sul", "sulla", "tra", "fra", "non",
-    "più", "anche", "questo", "questa", "los", "las", "por", "para", "como", "que", "qué", "une", "des", "les", "pour", "avec", "dans", "est", "qui", "quoi", "comment", "sur", "uma",
+    "più", "anche", "questo", "questa", "quanto", "quanta", "quanti", "quante", "much", "many", "los", "las", "por", "para", "como", "que", "qué", "une", "des", "les", "pour", "avec", "dans", "est", "qui", "quoi", "comment", "sur", "uma",
     "com", "não", "der", "die", "das", "und", "mit", "für", "wie", "ist", "ein", "eine",
 ];
 
@@ -358,7 +369,13 @@ impl Topic {
     /// Whether a result is about the question: every phrase it quotes is in
     /// the result's title or snippet, or, with none quoted, half its words.
     fn about(&self, hit: &Hit) -> bool {
-        let text = format!("{} {}", hit.title, hit.snippet);
+        // Bing's snippets start with the page's date ("3 dic 2026 · "): no
+        // word of the page, and a year would answer any question with one.
+        let snippet = match hit.snippet.split_once(" · ") {
+            Some((date, rest)) if date.len() <= 24 && date.chars().any(|c| c.is_ascii_digit()) => rest,
+            _ => hit.snippet.as_str(),
+        };
+        let text = format!("{} {}", hit.title, snippet);
         let found = words(&text);
         if !self.phrases.is_empty() {
             let joined = format!(" {} ", found.join(" "));
@@ -1330,7 +1347,7 @@ mod tests {
 
         // A question in words, answered in others of the same stems: about it.
         let train = Topic::of("quanto costa un biglietto del treno da Roma a Milano");
-        assert_eq!(train.words, ["quanto", "costa", "biglietto", "treno", "roma", "milano"]);
+        assert_eq!(train.words, ["costa", "biglietto", "treno", "roma", "milano"]);
         let trains = hits(&[
             ("Treni Roma Milano: orari e biglietti da 19,90 €", "Prenota il tuo viaggio in treno"),
             ("Roma - Milano in treno: quanto costa il biglietto", "Prezzi aggiornati"),
@@ -1339,6 +1356,17 @@ mod tests {
         let cup = Topic::of("who won the 2026 World Cup");
         assert_eq!(cup.words, ["won", "2026", "world", "cup"]);
         assert!(cup.about(&hits(&[("2026 FIFA World Cup final: report", "")])[0]));
+        // What Bing answered it with, the Korean won, isn't about it: the
+        // year in a snippet's date counts for nothing.
+        let won = hits(&[
+            ("Won sudcoreano - Wikipedia", "Il won sudcoreano è la valuta della Corea del Sud"),
+            ("Convertitore EUR/KRW", "3 dic 2026 · Cambio euro won sudcoreano oggi"),
+            ("WON | English meaning - Cambridge Dictionary", "won definition: past simple and past participle of win"),
+        ]);
+        assert_eq!(cup.count(&won), 0);
+        // Nor does a question word: "quanto" alone, as Bing answered it.
+        let quanto = hits(&[("Quanto - Treccani", "quanto agg. e pron. interrog."), ("Quanto (fisica) - Wikipedia", "In fisica, un quanto è…")]);
+        assert_eq!(train.count(&quanto), 0);
 
         // Too short to tell, an unclosed quote, a site: limit.
         let one = Topic::of("carbonara");
