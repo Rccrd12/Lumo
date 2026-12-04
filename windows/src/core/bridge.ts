@@ -449,6 +449,10 @@ export const Bridge = {
   toolsTerminalSet: (on: boolean) => callOrThrow<boolean>("tools_terminal_set", { on }),
   /** The Stop button of one chat: its `chatSend` then returns what was written so far, `stopped`. */
   chatStop: (chatId: string) => call<void>("chat_stop", { chatId }),
+  /** Queues a message typed while `chatId` is answering so it enters at the next step (chat.rs). */
+  chatQueueAdd: (chatId: string, id: string, text: string) => call<boolean>("chat_queue_add", { chatId, id, text }),
+  /** Removes a queued mid-turn message (Edit / Cancel) if not yet delivered; false once already read. */
+  chatQueueTake: (chatId: string, id: string) => call<boolean>("chat_queue_take", { chatId, id }),
   /** The commands Claude Code's last chat turn said it has (claude_code.rs); null before one. */
   chatCommands: () => call<string[] | null>("chat_commands"),
   /** The chat's /context, asked of its Claude Code with no line in the chat (claude_code.rs `context_report`); null when it can't be now. */
@@ -1125,6 +1129,8 @@ export interface ChatReply {
   warning?: ChatWarning;
   /** What would have let the CLI do more (chat.rs `fix`): a card under the answer (views/chat-fix.ts). */
   fix?: ChatFix;
+  /** Ids of queued mid-turn messages delivered while this turn ran (chat.rs). */
+  deliveredMidTurn?: string[];
 }
 
 /** What a card in the chat puts right (chat.rs FIX_*, views/chat-fix.ts). */

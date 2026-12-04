@@ -32,6 +32,8 @@ export interface SavedTurn {
   talks?: SavedTalk[];
   /** A question's: the agent it was asked of (Ask, the quote above the field). */
   ask?: AskQuote;
+  /** A question's: delivered mid-turn while the assistant worked. */
+  midTurn?: boolean;
   /** An answer's: the files of the computer it made or changed (ChatMessage.files). */
   files?: ReplyFile[];
   /** A local model's answer: the tokens it made and their seconds (ChatMessage.speed). */
@@ -128,7 +130,7 @@ export function cleanRecap(raw: unknown): ComputerRecap | undefined {
  */
 export function toSavedTurn(m: {
   role: "user" | "assistant"; content: string; at?: number; kept?: string; computer?: ComputerRecap;
-  warning?: AnswerWarning; ask?: AskQuote; commands?: RanCommand[]; files?: ReplyFile[]; speed?: TokenSpeed;
+  warning?: AnswerWarning; ask?: AskQuote; midTurn?: boolean; commands?: RanCommand[]; files?: ReplyFile[]; speed?: TokenSpeed;
 }): SavedTurn {
   return {
     role: m.role,
@@ -139,6 +141,7 @@ export function toSavedTurn(m: {
     ...(m.role === "assistant" && m.commands?.length ? { commands: m.commands } : {}),
     ...(m.warning ? { warning: m.warning } : {}),
     ...(m.ask ? { ask: m.ask } : {}),
+    ...(m.role === "user" && m.midTurn ? { midTurn: true } : {}),
     ...(m.role === "assistant" && m.files?.length ? { files: m.files } : {}),
     ...(m.role === "assistant" && m.speed ? { speed: cleanSpeed(m.speed) } : {}),
   };
@@ -160,7 +163,7 @@ export function cleanSpeed(raw: unknown): TokenSpeed | undefined {
 
 /** What a saved turn gives back to the chat's message (chat.ts openChat), checked: storage holds anything. */
 export function fromSavedTurn(turn: SavedTurn): {
-  at?: number; kept?: string; computer?: ComputerRecap; warning?: AnswerWarning; ask?: AskQuote; commands?: RanCommand[]; files?: ReplyFile[]; speed?: TokenSpeed;
+  at?: number; kept?: string; computer?: ComputerRecap; warning?: AnswerWarning; ask?: AskQuote; midTurn?: boolean; commands?: RanCommand[]; files?: ReplyFile[]; speed?: TokenSpeed;
 } {
   const computer = turn.role === "assistant" ? cleanRecap(turn.computer) : undefined;
   const commands = turn.role === "assistant" ? cleanCommands(turn.commands) : undefined;
@@ -175,6 +178,7 @@ export function fromSavedTurn(turn: SavedTurn): {
     ...(commands ? { commands } : {}),
     ...(warning ? { warning } : {}),
     ...(ask ? { ask } : {}),
+    ...(turn.role === "user" && turn.midTurn === true ? { midTurn: true } : {}),
     ...(files ? { files } : {}),
     ...(speed ? { speed } : {}),
   };

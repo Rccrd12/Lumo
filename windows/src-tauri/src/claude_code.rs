@@ -496,14 +496,14 @@ pub fn is_computer_tool(name: &str) -> bool {
 }
 
 /// `args`, plus the chat's own hooks (`chat_settings`), when the file could be
-/// written where Claude Code can be pointed at it. With the browser, or for a
-/// project's member (`project`), in a file of its own: one name, one configuration.
+/// written where Claude Code can be pointed at it. Every island chat gets the
+/// PostToolUse `--step-mail` hook so messages typed mid-turn enter at the next step.
 fn with_cards(mut args: Vec<String>, browser: bool, project: bool) -> Vec<String> {
     let guard = crate::agents::relay_command(crate::agents::Shell::Sh, "--chat-guard PreToolUse");
-    let step_mail = project.then(|| crate::agents::relay_command(crate::agents::Shell::Sh, "--chat-guard PostToolUse --step-mail"));
+    let step_mail = crate::agents::relay_command(crate::agents::Shell::Sh, "--chat-guard PostToolUse --step-mail");
     let name = format!("chat-hooks{}{}.json", if browser { "-browser" } else { "" }, if project { "-project" } else { "" });
     let path = crate::platform::local_dir().join(name);
-    let text = chat_settings(crate::hooks::chat_permission_entry(), &guard, browser, step_mail.as_deref()).to_string();
+    let text = chat_settings(crate::hooks::chat_permission_entry(), &guard, browser, Some(&step_mail)).to_string();
     let written = write_config(&path, &text);
     let path = path.to_string_lossy().to_string();
     if written && safe_dir(&path).is_some() {

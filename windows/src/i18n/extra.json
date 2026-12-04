@@ -10609,6 +10609,18 @@
    "id": "Dikirim begitu jawaban ini selesai",
    "it": "Inviato appena finisce questa risposta"
   },
+  "Enters at the next step, or as soon as this answer ends": {
+   "zh-Hans": "将在下一步进入，或在此回答结束后立即发送",
+   "hi": "अगले चरण में जाएगा, या इस जवाब के पूरा होते ही भेजा जाएगा",
+   "es": "Entra en el siguiente paso o en cuanto termine esta respuesta",
+   "ar": "يدخل في الخطوة التالية أو فور انتهاء هذه الإجابة",
+   "fr": "Arrive à l'étape suivante, ou dès que cette réponse se termine",
+   "bn": "পরের ধাপে ঢুকবে, অথবা এই উত্তর শেষ হলেই পাঠানো হবে",
+   "pt-BR": "Entra no próximo passo, ou assim que esta resposta terminar",
+   "ru": "Попадёт на следующем шаге или сразу после окончания этого ответа",
+   "id": "Masuk di langkah berikutnya, atau segera setelah jawaban ini selesai",
+   "it": "Entra al prossimo passo, oppure appena finisce questa risposta"
+  },
   "Runs every command and changes any file without asking.": {
    "zh-Hans": "无需询问即可运行所有命令并修改任何文件。",
    "hi": "बिना पूछे हर कमांड चलाता है और कोई भी फ़ाइल बदलता है।",

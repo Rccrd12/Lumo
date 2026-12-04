@@ -185,7 +185,11 @@ export function bubble(message: ChatMessage, opts: BubbleOptions = {}): HTMLElem
     // Asked of an agent: that agent on top of the question, as WhatsApp's quoted Reply.
     if (message.ask) sent.insertBefore(askQuote(message.ask), sent.firstChild);
     foldLong(sent, message.content);
-    row = h("div", { class: `chat-row user${state}` }, sent, bar);
+    // Delivered mid-turn while the assistant worked: subtle note under the bubble, as in Projects.
+    const seen = message.midTurn
+      ? h("div", { class: "chat-seen", text: message.at != null ? `${t(STRINGS.readMidTurn)} · ${sentAgo(message.at)}` : t(STRINGS.readMidTurn) })
+      : null;
+    row = h("div", { class: `chat-row user${state}` }, sent, seen, bar);
     const went = message.sent?.length ? message.sent : null;
     if (went) {
       // What went with it: its icons on the bubble's top right corner, and their list under it on a click.
@@ -204,7 +208,7 @@ export function bubble(message: ChatMessage, opts: BubbleOptions = {}): HTMLElem
         if (!list.hidden) list.scrollIntoView?.({ block: "nearest" });
       });
       badges.setAttribute("aria-expanded", String(!list.hidden));
-      row.replaceChildren(h("div", { class: "bubble-wrap" }, sent, badges), list, bar);
+      row.replaceChildren(...[h("div", { class: "bubble-wrap" }, sent, badges), list, seen, bar].filter((x): x is HTMLElement => x != null));
     }
   } else {
     const reply = h("div", { class: "reply" });
@@ -931,6 +935,10 @@ export interface Run {
   timer?: ReturnType<typeof setTimeout>;
   /** Stop was pressed: the answer is being ended. */
   stopping: boolean;
+  /** How many pre-step assistant segments were split out by mid-turn messages during this run. */
+  midTurnSplits?: number;
+  /** How many queued user messages were delivered mid-turn during this run. */
+  midTurnDelivered?: number;
   /** Deleted from Past chats meanwhile: its answer is stopped, and the chat is not saved again. */
   forgotten?: boolean;
   /** The commands the answer's local model ran in its terminal (terminal.rs), in order. */

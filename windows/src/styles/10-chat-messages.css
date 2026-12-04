@@ -11,9 +11,40 @@
   animation: queue-in 0.18s ease-out;
 }
 
+/* Stacked mid-turn messages above the field in normal chats (each row uses .chat-queue-row). */
+.chat-queue.chat-queue-stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  animation: none;
+}
+
+.chat-queue-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 6px 5px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px dashed rgba(255, 255, 255, 0.14);
+  animation: queue-in 0.18s ease-out;
+}
+
 .chat-queue[hidden],
 .chat-body:is(.metering, .picking, .browsing, .filing, .hearing, .authorizing, .screening) .chat-queue {
   display: none;
+}
+
+/* Subtle note under a user bubble delivered mid-turn while the assistant worked. */
+.chat-seen {
+  align-self: flex-end;
+  margin: 2px 4px -2px 0;
+  font: 400 10.5px var(--font);
+  color: #6b717c;
 }
 
 @keyframes queue-in {

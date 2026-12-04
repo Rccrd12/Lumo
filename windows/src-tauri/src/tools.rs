@@ -1541,6 +1541,9 @@ pub async fn call_for_chat(
     }
     let answer = Box::pin(call_in_chat_alive(app, chat_id, provider, agent, id, input, asking, sandbox_high)).await;
     crate::chat_agents::signal(app, chat_id);
+    if agent.is_none() && !chat_id.is_empty() {
+        return (crate::chat::with_mid_turn_mail(app, chat_id, answer.0), answer.1, answer.2);
+    }
     answer
 }
 

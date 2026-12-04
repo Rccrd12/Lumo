@@ -210,6 +210,8 @@ export interface ChatMessage {
   kept?: string;
   /** A question's: the agent it was asked of (Ask), shown as a quote over it. */
   ask?: AskQuote;
+  /** A user message delivered mid-turn at the next step while the assistant worked. */
+  midTurn?: boolean;
   /** The commands a local model ran in its terminal while answering (terminal.rs), shown above the answer; saved with the chat. */
   commands?: import("./terminal").RanCommand[];
   /** The files the answer made or changed (`chat-file` events), on the computer or, a local model's, in its folder of copies (workspace.rs): cards under it (views/file-links.ts); saved with the chat. */

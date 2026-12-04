@@ -1315,6 +1315,7 @@ fn live_turn(
     mut on_activity: impl FnMut(&Activity),
     mut on_file: impl FnMut(&FileTouch),
     mut on_plan: impl FnMut(&Value),
+    mut on_steer: impl FnMut(&[String]),
     tell: Tell,
 ) -> Result<(Run, Option<String>), String> {
     let key = format!("{}\n{}", spec.exe.to_string_lossy(), spec.config);
@@ -1373,6 +1374,8 @@ fn live_turn(
     let mut turn_id: Option<String> = None;
     let mut interrupted: Option<Instant> = None;
     let mut asked_interrupt = false;
+    let mut steer_inflight: Option<(u64, Vec<String>)> = None;
+    let mut steer_unsupported = false;
     let mut last_emit = Instant::now() - DELTA_INTERVAL;
     let mut unsent = false;
     let started = Instant::now();
@@ -1389,6 +1392,33 @@ fn live_turn(
                 live.next_id += 1;
                 if !write_line(&live.stdin, &json!({ "id": id, "method": "turn/interrupt", "params": { "threadId": thread, "turnId": turn } })) {
                     break Ended::Stopped;
+                }
+            }
+        }
+        // Mid-turn user messages: try Codex's native `turn/steer` (falls back
+        // cleanly to the next turn if this Codex version does not support it).
+        if !steer_unsupported && steer_inflight.is_none() && interrupted.is_none() && !state.stopped {
+            if let Some(turn) = &turn_id {
+                let pending = crate::chat::peek_mid_turn(&spec.chat_id);
+                if !pending.is_empty() {
+                    let ids: Vec<String> = pending.iter().map(|m| m.id.clone()).collect();
+                    let body = pending.iter().map(|m| m.text.as_str()).collect::<Vec<_>>().join("\n\n");
+                    let id = live.next_id;
+                    live.next_id += 1;
+                    let req = json!({
+                        "id": id,
+                        "method": "turn/steer",
+                        "params": {
+                            "threadId": thread,
+                            "expectedTurnId": turn,
+                            "input": [{ "type": "text", "text": body }],
+                        }
+                    });
+                    if write_line(&live.stdin, &req) {
+                        steer_inflight = Some((id, ids));
+                    } else {
+                        steer_unsupported = true;
+                    }
                 }
             }
         }
@@ -1409,7 +1439,7 @@ fn live_turn(
         // Every line is a sign of life; a subagent's tells its row too.
         live.agents.feed(&thread, method, params);
         (live.tell)(&mut live.agents.agents, true);
-        // An answer to Lumo: the turn's id, or why it could not start.
+        // An answer to Lumo: the turn's id, a mid-turn steer result, or why it could not start.
         if method.is_empty() {
             if message["id"].as_u64() == Some(start_id) {
                 if let Some(e) = message.get("error") {
@@ -1420,6 +1450,14 @@ fn live_turn(
                     return Err(codex_error(e["message"].as_str().unwrap_or("error")));
                 }
                 turn_id = message["result"]["turn"]["id"].as_str().map(str::to_string);
+            } else if let Some((sid, ids)) = steer_inflight.as_ref().filter(|(sid, _)| message["id"].as_u64() == Some(*sid)).cloned() {
+                let _ = sid;
+                steer_inflight = None;
+                if message.get("error").is_some() {
+                    steer_unsupported = true;
+                } else {
+                    on_steer(&ids);
+                }
             }
             continue;
         }
@@ -1651,6 +1689,9 @@ pub async fn send(
                 crate::orchestra::cli_plan(&app2, &plan_chat, "update_plan", plan);
                 let _ = app2.emit_to(crate::island::WINDOW_LABEL, "chat-plan", json!({ "chat": plan_chat, "tool": "update_plan", "input": plan, "agent": "Codex", "color": COLOR }));
             },
+            |ids| {
+                crate::chat::confirm_mid_turn(&app2, &plan_chat, ids);
+            },
             tell,
         )
     })
@@ -1715,7 +1756,7 @@ pub(crate) fn complete_in(work: &str, model: &str, prompt: &str, stop: Arc<Stop>
         mode: "plan".into(),
     };
     let prompt = prompt.to_string();
-    let result = live_turn(spec, move |_| prompt, stop, declines(), |_| {}, |_| {}, |_| {}, |_| {}, chat_agents::silent());
+    let result = live_turn(spec, move |_| prompt, stop, declines(), |_| {}, |_| {}, |_| {}, |_| {}, |_| {}, chat_agents::silent());
     close(&id);
     let (state, _) = result?;
     if let Some(Err(e)) = &state.done {

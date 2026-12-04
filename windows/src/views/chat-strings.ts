@@ -97,6 +97,9 @@ export const STRINGS = {
   comeBackHint: N_("What comes back waits in the attachments: take anything out with its ×."),
   queued: N_("Queued"),
   queuedHint: N_("Sent as soon as this answer ends"),
+  nextStep: N_("At the next step"),
+  nextStepHint: N_("Enters at the next step, or as soon as this answer ends"),
+  readMidTurn: N_("Read while it worked"),
 };
 
 /**

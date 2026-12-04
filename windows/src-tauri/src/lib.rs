@@ -1092,6 +1092,7 @@ fn chat_reset(chats: State<Chats>, chat_id: String) {
 /// agents it started with it (each provider tells the island they ended).
 #[tauri::command]
 fn chat_close(chat_id: String) {
+    chat::clear_mid_turn(&chat_id);
     chat::set_chat_permissions(&chat_id, None);
     claude_code::close(&chat_id);
     codex_chat::close(&chat_id);
@@ -1110,7 +1111,22 @@ fn chat_permissions(chat_id: String, permission_mode: Option<String>, permission
 /// returns what was written so far, marked stopped.
 #[tauri::command]
 fn chat_stop(chats: State<Chats>, chat_id: String) {
+    chat::clear_mid_turn(&chat_id);
     chats.stop(&chat_id);
+}
+
+/// Queues a user message typed while `chat_id` is answering, to be delivered
+/// at its next step/tool (or as the next turn if no more steps run).
+#[tauri::command]
+fn chat_queue_add(chat_id: String, id: String, text: String) -> bool {
+    chat::queue_mid_turn(&chat_id, &id, &text)
+}
+
+/// Removes a queued mid-turn message of `chat_id` (Edit / Cancel) if it has
+/// not been delivered yet.
+#[tauri::command]
+fn chat_queue_take(chat_id: String, id: String) -> bool {
+    chat::unqueue_mid_turn(&chat_id, &id)
 }
 
 /// "Stop this agent" on the chat's Agents card: stops that one agent the
@@ -1825,6 +1841,8 @@ pub fn run() {
             chat_commands,
             chat_context_report,
             chat_stop,
+            chat_queue_add,
+            chat_queue_take,
             chat_stop_agent,
             chat_write_agent,
             chat_computer_first,

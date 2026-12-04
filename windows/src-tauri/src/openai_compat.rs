@@ -529,6 +529,11 @@ pub async fn send(
                     let turn: crate::api_agents::Turn = Box::new(move |task, sink| Box::pin(agent_turn(app, chat.id(), launch, task, sink)));
                     let run = Box::pin(crate::api_agents::run(app, chat.id(), p.id, &input, crate::api_agents::MAX_AGENTS, &launch.budget, turn));
                     let (text, _) = crate::chat_agents::alive_while(app, chat.id(), run).await;
+                    let text = if crate::orchestra::is_member_chat(chat.id()) {
+                        crate::orchestra::with_mail(app, chat.id(), text)
+                    } else {
+                        crate::chat::with_mid_turn_mail(app, chat.id(), text)
+                    };
                     turn_messages.push(json!({ "role": "tool", "tool_call_id": call["id"], "content": text }));
                     continue;
                 }
