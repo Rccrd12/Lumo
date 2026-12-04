@@ -11,7 +11,7 @@ import { planAskSteps } from "./plan-ask";
 import { buildPrompt } from "./chat";
 import { buildUpload, buildUploading } from "./upload";
 import { idleCardKey, renderIntegrationCard, type IntegrationCardHooks } from "./integrations";
-import { pillDefinition, sessionSubtitle } from "../core/pills";
+import { pillDefinition, sessionAside } from "../core/pills";
 import {
   PlanCard, buildPlanPill, openPlanCard, claudePillVisible, codexPillVisible, antigravityPillVisible, planCardOpen, refreshCodexPlanUsage,
   refreshAntigravityPlanUsage,
@@ -524,7 +524,7 @@ function buildOverview(actions: ViewActions): ViewHost {
           dot(task.color, 7),
           // A titled session goes by its title, with the pill's name (its folder) beside it.
           h("span", { class: "name", text: task.sessionTitle || task.name }),
-          h("span", { class: "tool", text: task.sessionTitle ? task.name : t(sessionSubtitle(task.id)) }),
+          h("span", { class: "tool", text: task.sessionTitle ? task.name : sessionAside(task) }),
         );
         if (task.steps.length > 1) {
           who.append(h("span", {

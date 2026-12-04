@@ -8,7 +8,7 @@ import { computerPoint, describeComputerAction } from "../core/computer";
 import { BROWSER_TEXT, describeBrowserAction, isLocalOpen } from "../core/agent-browser";
 import { currentStep } from "../core/computer-use";
 import { userToolTarget } from "../core/tools";
-import { clipUnits } from "../core/clip";
+import { clipped, commandShown, lastPathComponent, stepLabel } from "../core/step-label";
 import { readPrompt, type TaskNote } from "../core/injected";
 import { COMPACT_TEXT, compactNotice } from "../core/compact";
 import { Bridge, onEvent } from "../core/bridge";
@@ -531,54 +531,6 @@ export function mailCardMs(secs: unknown): number {
   return Math.max(500, Math.min(300, Math.max(1, secs)) * 1000 - 1000);
 }
 
-function lastPathComponent(p: string): string {
-  const cleaned = p.replace(/[\\/]+$/, "");
-  const idx = Math.max(cleaned.lastIndexOf("\\"), cleaned.lastIndexOf("/"));
-  return idx >= 0 ? cleaned.slice(idx + 1) : cleaned;
-}
-
-/**
- * The step each tool shows in the ticker, in English and shown in the
- * interface language (src/i18n) when the step is recorded.
- */
-const TOOL_LABELS: Record<string, string> = {
-  Bash: N_("Runs"),
-  Read: N_("Reads"),
-  Write: N_("Writes"),
-  Edit: N_("Edits"),
-  Glob: N_("Searches"),
-  Grep: N_("Searches"),
-  WebSearch: N_("Searches the web"),
-  WebFetch: N_("Fetches"),
-  TodoWrite: N_("Tasks"),
-  Task: N_("Agent"),
-  LS: N_("Lists"),
-  MultiEdit: N_("Edits"),
-  NotebookEdit: N_("Notebook"),
-  PowerShell: N_("Runs"),
-  // Antigravity's tools (#298).
-  run_command: N_("Runs"),
-  view_file: N_("Reads"),
-  write_to_file: N_("Writes"),
-  replace_file_content: N_("Edits"),
-  read_url_content: N_("Fetches"),
-  search_web: N_("Searches the web"),
-};
-
-function stepLabel(tool: string, input: Record<string, unknown>): string {
-  const label = TOOL_LABELS[tool] ? t(TOOL_LABELS[tool]) : tool;
-  const str = (k: string) => (typeof input[k] === "string" ? (input[k] as string) : null);
-  const cmd = str("command");
-  if (cmd) return `${label} · ${clipUnits(cmd, 40)}`;
-  const path = str("path");
-  if (path) return `${label} · ${lastPathComponent(path)}`;
-  const file = str("file_path");
-  if (file) return `${label} · ${lastPathComponent(file)}`;
-  const query = str("query");
-  if (query) return `${label} · ${clipUnits(query, 40)}`;
-  return label;
-}
-
 /**
  * What the Allow button actually authorises. Approving "Write" tells you nothing
  * — approving `Write · C:\…\.env` tells you everything, and the difference is
@@ -925,7 +877,7 @@ function handleHook(island: Island, payload: HookPayload) {
       // reminders for the model) is no prompt: never its tags on the island.
       const read = asked ? readPrompt(asked) : null;
       if (read?.kind === "user") {
-        const line = clipUnits(read.text.replace(/\s+/g, " ").trim(), 60);
+        const line = promptStep(read);
         State.appendStep(agentId, line, fullTextDetail(read.text, line));
       } else if (read?.kind === "task") {
         const line = taskNoteStep(read.note);
@@ -1323,8 +1275,24 @@ export function taskNoteStep(note: TaskNote): string {
   const words = note.status === "failed" ? TASK_NOTE_TEXT.failed
     : note.status === "killed" || note.status === "stopped" ? TASK_NOTE_TEXT.stopped
     : TASK_NOTE_TEXT.finished;
-  const name = note.name.replace(/\s+/g, " ").trim();
-  return name ? `${t(words)} · ${clipUnits(name, 40)}` : t(words);
+  const name = commandShown(note.name);
+  return name ? `${t(words)} · ${clipped(name, 60)}` : t(words);
+}
+
+/** Who sent a message to a session of the Claude app, when it was not the person at the keyboard. */
+const PROMPT_FROM = {
+  coordinator: N_("Coordinator"),
+  thread: N_("Another session"),
+};
+
+/**
+ * A prompt as a step: what was asked, on one line. A message the Claude app
+ * brought to the session says who wrote it ("Riccardo: …", "Coordinator: …").
+ */
+export function promptStep(read: { text: string; author?: string; relay?: "coordinator" | "thread" }): string {
+  const text = read.text.replace(/\s+/g, " ").trim();
+  const from = read.author || (read.relay ? t(PROMPT_FROM[read.relay]) : "");
+  return from ? clipped(`${from}: ${text}`, 80) : clipped(text, 60);
 }
 
 /** A prompt's words the user typed ("" for what Claude Code wrote in their place). */

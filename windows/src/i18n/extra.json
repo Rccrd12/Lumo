@@ -26976,6 +26976,30 @@
    "ru": "Менее надёжен: иногда не работает или даёт неверные результаты.",
    "id": "Kurang andal: terkadang tidak berfungsi atau memberi hasil yang salah.",
    "it": "Meno affidabile: a volte non funziona o dà risultati sbagliati."
+  },
+  "Another session": {
+   "it": "Un'altra sessione",
+   "es": "Otra sesión",
+   "fr": "Une autre session",
+   "pt-BR": "Outra sessão",
+   "ru": "Другой сеанс",
+   "zh-Hans": "另一个会话",
+   "hi": "दूसरा सत्र",
+   "ar": "جلسة أخرى",
+   "bn": "অন্য একটি সেশন",
+   "id": "Sesi lain"
+  },
+  "Uses {server}": {
+   "it": "Usa {server}",
+   "es": "Usa {server}",
+   "fr": "Utilise {server}",
+   "pt-BR": "Usa {server}",
+   "ru": "Использует {server}",
+   "zh-Hans": "使用 {server}",
+   "hi": "{server} का उपयोग करता है",
+   "ar": "يستخدم {server}",
+   "bn": "{server} ব্যবহার করে",
+   "id": "Memakai {server}"
   }
  }
 }
