@@ -296,6 +296,7 @@ pub async fn music_apps() -> Vec<MusicApp> {
 pub async fn music_open(id: String) -> bool {
     tauri::async_runtime::spawn_blocking(move || {
         if !imp::music_apps(false).iter().any(|a| a.id == id) {
+            crate::log::line(format!("music: {id} is not one of the music apps"));
             return false;
         }
         let ok = imp::launch(&id);
@@ -571,12 +572,15 @@ mod imp {
     pub fn launch(id: &str) -> bool {
         let target = wide(&format!("shell:AppsFolder\\{id}"));
         let verb = wide("open");
-        // SAFETY: both strings are NUL-terminated and outlive the call.
-        let code = unsafe {
-            ShellExecuteW(None, PCWSTR(verb.as_ptr()), PCWSTR(target.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL)
-        };
-        // Above 32 is success.
-        code.0 as isize > 32
+        // A shell: address needs COM on the calling thread.
+        with_com(|| {
+            // SAFETY: both strings are NUL-terminated and outlive the call.
+            let code = unsafe {
+                ShellExecuteW(None, PCWSTR(verb.as_ptr()), PCWSTR(target.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL)
+            };
+            // Above 32 is success.
+            code.0 as isize > 32
+        })
     }
 }
 
