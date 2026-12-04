@@ -868,13 +868,34 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
     }
   }
 
+  /** Last rendered signatures: skip rebuilding unchanged DOM on background threads' snapshots. */
+  let lastHeadKey: string | null = null;
+  let lastPlanKey: string | null = null;
+  let lastLogKey: string | null = null;
+  let lastLocksKey = "";
+  let locksEl: HTMLElement | null = null;
+  let lastQueueKey: string | null = null;
+  let lastDocKey: string | null = null;
+
   function drawHead() {
-    clear(head);
     const m = current() ?? null;
     const coord = selected === COORDINATOR;
     const pick = pickOf(m);
     const p = providerDef(pick.provider);
     const model = modelName(pick.provider, pick.model);
+    const plan = coord ? snap?.plan : m?.plan;
+    const { done, total } = planProgress(plan);
+    const going = (x: OrchestraMember) => x.state === "working" || x.state === "waiting" || x.state === "paused";
+    const busy = snap && m ? (coord ? membersOf(snap).some(going) : going(m)) : false;
+    const settings = page === "settings";
+    const key = [
+      snap?.id ?? "", selected, m ? nameOf(m) : "", m?.state ?? "", m?.resolved?.by ?? "", m?.resumeAt ?? "",
+      pick.provider, pick.model, pick.effort ?? "", done, total, planOpen ? 1 : 0,
+      busy ? 1 : 0, actionsOpen ? 1 : 0, deleteArmed ? 1 : 0, settings ? 1 : 0, language(),
+    ].join("\0");
+    if (key === lastHeadKey) return;
+    lastHeadKey = key;
+    clear(head);
     const modelPill = h("span", { class: "orc-pill orc-model-pill", title: `${t(p.name)} · ${pick.model}` },
       h("i", { class: "orc-dot", style: `background:${p.accent}` }),
       h("span", { text: pick.effort ? `${model} · ${effortLabel(pick.effort)}` : model }));
@@ -884,8 +905,6 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
     if (coord) head.append(modelPill, state ?? "");
     else head.append(state ?? "", modelPill);
     head.append(h("span", { class: "orc-head-gap" }));
-    const plan = coord ? snap?.plan : m?.plan;
-    const { done, total } = planProgress(plan);
     if (total > 0) {
       const planBtn = h("button", {
         class: `orc-pill orc-plan-btn${done === total ? " green" : ""}${planOpen ? " open" : ""}`,
@@ -899,18 +918,14 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
       });
       head.append(planBtn);
     }
-    if (snap && m) {
-      const going = (x: OrchestraMember) => x.state === "working" || x.state === "waiting" || x.state === "paused";
-      const busy = coord ? membersOf(snap).some(going) : going(m);
-      if (busy) {
-        const stop = h("button", { class: "orc-stop", text: t(coord ? S.stopAll : S.stopOne) });
-        stop.addEventListener("click", () => {
-          if (!snap) return;
-          Sound.play("pop");
-          void Orchestra.stop(snap.id, coord ? undefined : m.id);
-        });
-        head.append(stop);
-      }
+    if (snap && m && busy) {
+      const stop = h("button", { class: "orc-stop", text: t(coord ? S.stopAll : S.stopOne) });
+      stop.addEventListener("click", () => {
+        if (!snap) return;
+        Sound.play("pop");
+        void Orchestra.stop(snap.id, coord ? undefined : m.id);
+      });
+      head.append(stop);
     }
     // A thread's menu: Resolve or Reopen it, Delete it (the user only: the coordinator can never delete a thread).
     if (snap && m && !coord) {
@@ -926,7 +941,6 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
       if (actionsOpen) head.append(actionsMenu(m));
     }
     if (snap) {
-      const settings = page === "settings";
       const gear = h("button", { class: settings ? "pj-gear on" : "pj-gear", title: t(S.projectSettings), "aria-label": t(S.projectSettings), "aria-pressed": String(settings) },
         svg(GEAR_LINE, 14, { stroke: 1.8 }));
       gear.addEventListener("click", () => (page === "settings" ? closeSettings() : openSettings()));
@@ -986,7 +1000,78 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
   const stuck = () => log.scrollHeight - log.clientHeight - log.scrollTop <= STUCK_PX;
   const scope = (m: OrchestraMember, id: string) => `orc:${snap?.id ?? ""}:${m.id}:${id}`;
 
-  function drawLog(toEnd = false) {
+  /**
+   * Signature of what `.orc-log` draws for the member on screen: changes when
+   * its messages, working status, referenced thread titles/done states, error,
+   * editing state or open doc change, never on background threads' activity or
+   * file locks (drawn in-place by `drawLocks`).
+   */
+  function logKey(m: OrchestraMember | undefined): string {
+    if (!snap || !m) return `empty\0${language()}`;
+    const refs = snap.threads.map((x) => `${x.id}\0${x.title}\0${x.state === "done" ? 1 : 0}`).join("\u0001");
+    const msgs: string[] = [];
+    for (const msg of m.messages) {
+      if (msg.kind === "user" && msg.delivered === "queued") continue;
+      msgs.push([
+        msg.id, msg.kind, msg.from, msg.to ?? "", msg.delivered ?? "", msg.note ?? "",
+        msg.holder ?? "", msg.until ?? "", msg.text,
+        msg.card ? `${msg.card.chose ?? ""}:${msg.card.words ? 1 : 0}:${msg.card.question}:${msg.card.options.length}` : "",
+        msg.file ? `${msg.file.path}:${msg.file.name}:${msg.file.markdown ? 1 : 0}` : "",
+        msg.sent?.length ?? 0,
+        msg.answer ? JSON.stringify(msg.answer) : "",
+      ].join("\u0002"));
+    }
+    return [
+      snap.id, m.id, m.state === "working" ? 1 : 0, language(),
+      error, editing ? `${editing.member}\0${editing.message}` : "", reading?.path ?? "",
+      refs, msgs.join("\u0001"),
+    ].join("\0");
+  }
+
+  /** Updates the coordinator's active file locks box in-place without rebuilding `.orc-log`. */
+  function drawLocks() {
+    const m = current();
+    const showLocks = Boolean(snap && m && m.id === COORDINATOR && snap.locks.length > 0);
+    const key = showLocks && snap
+      ? `${language()}\n${snap.locks.map((l) => `${l.path}\0${l.member}\0${titleOf(l.member)}\0${providerDef(pickOf(memberOf(snap!, l.member) ?? null).provider).accent}`).join("\n")}`
+      : "";
+    if (key === lastLocksKey && (!showLocks || locksEl?.parentElement === log)) return;
+    lastLocksKey = key;
+    if (!showLocks || !snap) {
+      locksEl?.remove();
+      locksEl = null;
+      return;
+    }
+    const next = locksCard(snap);
+    if (locksEl && locksEl.parentElement === log) {
+      log.insertBefore(next, locksEl);
+      locksEl.remove();
+    } else {
+      log.insertBefore(next, log.firstChild);
+    }
+    locksEl = next;
+  }
+
+  function drawLog(toEnd = false, force = false) {
+    const m = current();
+    const key = logKey(m);
+    if (!force && key === lastLogKey) {
+      drawLocks();
+      if (m && m.state === "working") {
+        const label = nowEl?.querySelector(".typing-label");
+        const said = timedStep(m);
+        if (label && label.textContent !== said) label.textContent = said;
+        drawLiveSpeed(m);
+        tickSeconds();
+      }
+      if (toEnd) {
+        readAt = null;
+        following = true;
+        follow();
+      }
+      return;
+    }
+    lastLogKey = key;
     // Away or opening (readAt): where it was read, not where the narrowed log happens to be.
     if (toEnd) {
       readAt = null;
@@ -998,16 +1083,16 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
     const place = !atEnd && !readAt && drawnMember === selected && log.clientHeight > 0 ? readPlace(log) : null;
     drawnMember = selected;
     clear(log);
+    locksEl = null;
+    lastLocksKey = "";
     liveEl = null;
     nowEl = null;
-    const m = current();
     if (!snap || !m) {
       log.append(h("div", { class: "orc-empty", text: t(S.pickerNote) }));
       drawToEnd();
       return;
     }
-    const coord = m.id === COORDINATOR;
-    if (coord && snap.locks.length > 0) log.append(locksCard(snap));
+    drawLocks();
     let files: HTMLElement | null = null;
     const under = sharedUnder(m);
     // The agents its answers started, as a chat draws them: its messages to them before each answer, their card after it.
@@ -1113,10 +1198,14 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
    * the place in it; its steps scroll in it when they are many.
    */
   function drawPlan() {
-    clear(planBox);
     const m = current();
     const plan = !snap || !m || page !== "project" ? [] : m.id === COORDINATOR ? snap.plan : m.plan ?? [];
-    planBox.hidden = !planOpen || plan.length === 0;
+    const hidden = !planOpen || plan.length === 0;
+    const key = hidden ? "hidden" : `${language()}\0${plan.map((s) => `${s.status}\u0001${s.step}`).join("\n")}`;
+    if (key === lastPlanKey) return;
+    lastPlanKey = key;
+    clear(planBox);
+    planBox.hidden = hidden;
     if (!planBox.hidden) planBox.append(planCard(plan));
   }
 
@@ -1351,10 +1440,17 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
   }
 
   function drawQueue() {
-    clear(queue);
     const m = current();
     const waiting = m?.messages.filter((x) => x.kind === "user" && x.delivered === "queued" && x.note !== "answer") ?? [];
     const resolved = m && m.id !== COORDINATOR && m.resolved && m.state !== "working" && m.state !== "waiting" ? m.resolved : null;
+    const key = [
+      m?.id ?? "", language(),
+      resolved ? `${resolved.by}\0${resolved.at}` : "",
+      waiting.map((x) => `${x.id}\0${x.text}`).join("\u0001"),
+    ].join("\0");
+    if (key === lastQueueKey) return;
+    lastQueueKey = key;
+    clear(queue);
     queue.hidden = waiting.length === 0 && !resolved;
     if (m && resolved) {
       const reopen = h("button", { class: "orc-resolved-btn", text: t(S.reopen) });
@@ -1406,6 +1502,9 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
   }
 
   function drawDoc() {
+    const key = reading ? `${language()}\0${reading.path}\0${reading.name}\0${reading.loading ? 1 : 0}\0${reading.text}` : "";
+    if (key === lastDocKey) return;
+    lastDocKey = key;
     clear(doc);
     if (!reading) return;
     const file = reading;
@@ -2021,7 +2120,7 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
       return m.state === "working" ? answers : Math.max(0, answers - 1);
     },
     redraw() {
-      if (on() && page === "project") drawLog();
+      if (on() && page === "project") drawLog(false, true);
     },
     compactMember() {
       const m = current();

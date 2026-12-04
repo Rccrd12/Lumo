@@ -970,3 +970,61 @@ test("resolved threads fold under Resolved; the … menu resolves, reopens and d
   await flush();
   assert.deepEqual(sent("orchestra_delete_thread"), [{ id: "o1", member: "t2" }]);
 });
+
+test("background thread updates and lock changes keep the visible log, dots, header and open doc intact", async () => {
+  answers.orchestra_read_file = { name: "report.md", path: "Leases/report.md", text: "# Report\n\nAll clauses checked." };
+  await flush();
+  // Open the shared Markdown file beside the coordinator's log.
+  $(".orc-fcard").fire("click");
+  await flush();
+  const replyBefore = $(".orc-log").querySelector(".reply");
+  const nowBefore = $(".orc-log").querySelector(".orc-now");
+  const headMarkBefore = $(".orc-head").querySelector(".orc-mk");
+  const queueBefore = $(".orc-queue").firstChild;
+  const docBodyBefore = $(".orc-doc").querySelector(".orc-doc-body");
+  assert.ok(replyBefore && nowBefore && headMarkBefore && queueBefore && docBodyBefore);
+
+  // Another thread updates its activity, messages, plan and acquires a new file lock.
+  const next = structuredClone(SNAP);
+  next.threads[0].activity = { kind: "edit", detail: "notes.md" };
+  next.threads[0].messages.push({ id: "a2", at: 10, kind: "assistant", from: "t1", text: "Reading clause 4." });
+  next.threads[0].plan = [{ step: "Read", status: "completed" }];
+  next.locks.push({ path: "Leases/notes.md", member: "t1" });
+  emit("orchestra-update", next);
+
+  // The visible conversation DOM, typing dots, header mark, queue and Markdown reader stay the exact same nodes.
+  assert.strictEqual($(".orc-log").querySelector(".reply"), replyBefore);
+  assert.strictEqual($(".orc-log").querySelector(".orc-now"), nowBefore);
+  assert.strictEqual($(".orc-head").querySelector(".orc-mk"), headMarkBefore);
+  assert.strictEqual($(".orc-queue").firstChild, queueBefore);
+  assert.strictEqual($(".orc-doc").querySelector(".orc-doc-body"), docBodyBefore);
+  // The locks box updated in-place at the top of the log.
+  assert.equal($(".orc-log").firstChild.classList.contains("orc-locks"), true);
+  assert.deepEqual($(".orc-locks").find(".orc-path").map((e) => e.textContent), ["Leases/summary.csv", "Leases/notes.md"]);
+  // The rail still shows the background thread's new step.
+  assert.match(item("t1").querySelector(".orc-item-step").textContent, /notes\.md/);
+
+  // The selected member changing only its activity updates the typing label in-place without rebuilding the log.
+  const activityOnly = structuredClone(next);
+  activityOnly.coordinator.activity = { kind: "thinking", detail: "" };
+  emit("orchestra-update", activityOnly);
+  assert.strictEqual($(".orc-log").querySelector(".reply"), replyBefore);
+  assert.strictEqual($(".orc-log").querySelector(".orc-now"), nowBefore);
+  assert.match(nowBefore.querySelector(".typing-label").textContent, /Thinking/);
+
+  // Removing all locks drops only the locks box without touching the messages.
+  const unlocked = structuredClone(activityOnly);
+  unlocked.locks = [];
+  emit("orchestra-update", unlocked);
+  assert.equal($(".orc-locks"), null);
+  assert.strictEqual($(".orc-log").querySelector(".reply"), replyBefore);
+  assert.strictEqual($(".orc-log").querySelector(".orc-now"), nowBefore);
+
+  // A real new message for the selected member still redraws the log.
+  const replied = structuredClone(unlocked);
+  replied.coordinator.state = "idle";
+  replied.coordinator.messages.push({ id: "c10", at: 12, kind: "assistant", from: "coordinator", text: "All done." });
+  emit("orchestra-update", replied);
+  assert.equal($(".orc-log").querySelector(".orc-now"), null);
+  assert.ok($(".orc-log").find(".reply").some((el) => el.textContent.includes("All done.")));
+});
