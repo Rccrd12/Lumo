@@ -248,7 +248,7 @@ pub fn rfc3339_ms(s: &str) -> Option<i64> {
     Some(secs * 1000 + ms)
 }
 
-/// A Go-style duration as OpenAI writes it ("6m0s", "1h2m3.5s", "20ms") in ms.
+/// A Go-style duration as OpenAI or Antigravity CLI writes it ("6m0s", "1h2m3.5s", "1d2h", "20ms") in ms.
 pub fn duration_ms(s: &str) -> Option<i64> {
     let mut rest = s.trim();
     if rest.is_empty() {
@@ -262,8 +262,8 @@ pub fn duration_ms(s: &str) -> Option<i64> {
         }
         let value: f64 = rest[..n].parse().ok()?;
         rest = &rest[n..];
-        let units: [(&str, f64); 7] =
-            [("ms", 1.0), ("us", 0.001), ("µs", 0.001), ("ns", 0.000_001), ("h", 3_600_000.0), ("m", 60_000.0), ("s", 1000.0)];
+        let units: [(&str, f64); 8] =
+            [("ms", 1.0), ("us", 0.001), ("µs", 0.001), ("ns", 0.000_001), ("d", 86_400_000.0), ("h", 3_600_000.0), ("m", 60_000.0), ("s", 1000.0)];
         let (unit, scale) = units.iter().find(|(u, _)| rest.starts_with(u))?;
         total += value * scale;
         rest = &rest[unit.len()..];
@@ -305,6 +305,8 @@ mod tests {
         assert_eq!(duration_ms("20ms"), Some(20));
         assert_eq!(duration_ms("17.28s"), Some(17_280));
         assert_eq!(duration_ms("1h2m3.5s"), Some(3_723_500));
+        assert_eq!(duration_ms("1h58m35s"), Some(7_115_000));
+        assert_eq!(duration_ms("1d2h"), Some(93_600_000));
         assert_eq!(duration_ms("0s"), Some(0));
         for bad in ["", "s", "5", "5x", "1.2.3s"] {
             assert_eq!(duration_ms(bad), None, "{bad}");

@@ -804,6 +804,19 @@ test("a member Lumo let go on says why, in a grey line", async () => {
   assert.ok(notes.includes("It reached the limit of 25 tool rounds of one turn: Lumo lets it go on."), notes.join(" | "));
 });
 
+test("a member resumed after a usage limit shows a localized note (including legacy relays)", async () => {
+  await flush();
+  const next = structuredClone(SNAP);
+  next.threads[0].messages.push(
+    { id: "r1", at: 10, kind: "note", from: "lumo", text: "", note: "resumed" },
+    { id: "r2", at: 11, kind: "relay", from: "lumo", text: "The usage limits have reset: go on with your task from where you stopped." },
+  );
+  emit("orchestra-update", next);
+  item("t1").fire("click");
+  const notes = [...view.el.querySelectorAll(".orc-note")].map((n) => n.textContent);
+  assert.equal(notes.filter((x) => x === "Usage limits reset: resumed automatically.").length, 2, notes.join(" | "));
+});
+
 test("the normal chat is untouched with the projects off; its empty chat leads to them", async () => {
   await flush();
   calls.length = 0;
