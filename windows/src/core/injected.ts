@@ -16,8 +16,13 @@ export interface TaskNote {
 }
 
 export type PromptKind =
-  /** Typed by the user (a slash command or a `!` command as typed): `text` is what to show. */
-  | { kind: "user"; text: string }
+  /**
+   * Typed by the user (a slash command or a `!` command as typed): `text` is
+   * what to show. A message that reached a session of the Claude app through
+   * its envelope (`<wake>`, `<relay>`) says who wrote it: `author` for a
+   * person, `relay` for another Claude session.
+   */
+  | { kind: "user"; text: string; author?: string; relay?: "coordinator" | "thread" }
   /** A background task is over. */
   | { kind: "task"; note: TaskNote }
   /** Only words for the model: nothing to show. */
@@ -63,8 +68,59 @@ function taskNote(body: string): TaskNote {
   };
 }
 
+/**
+ * The envelopes the Claude app (its projects and Remote Control) wraps each
+ * prompt of a session in: what wakes the session, a note another session
+ * relays, the project's context. Tags with attributes, so OWN_TAG below never
+ * took them off, and the island showed `<wake reason="mention" …>` as if typed.
+ */
+const ENVELOPES = ["wake", "coordinator-relay", "relay", "session-context", "untrusted-uploads"];
+
+/** A prompt that starts with one of ENVELOPES. */
+const ENVELOPE_START = new RegExp(`^<(${ENVELOPES.join("|")})(\\s[^>]*)?>`);
+
+/** XML's escapes as the envelope writes them (`&quot;`, `&lt;`, `&#39;`…), back to the characters. */
+function unescapeXml(text: string): string {
+  return text.replace(/&(lt|gt|quot|apos|amp|#(\d+)|#x([0-9a-f]+));/gi, (all, name: string, dec?: string, hex?: string) => {
+    const code = dec ? Number(dec) : hex ? parseInt(hex, 16) : -1;
+    if (code >= 0) return code <= 0x10ffff ? String.fromCodePoint(code) : all;
+    return ({ lt: "<", gt: ">", quot: '"', apos: "'", amp: "&" } as Record<string, string>)[name.toLowerCase()] ?? all;
+  });
+}
+
+/** An attribute of an opening tag (`author="Riccardo"`), or "". */
+function attribute(tag: string, name: string): string {
+  const m = new RegExp(`\\s${name}="([^"]*)"`).exec(tag);
+  return m ? unescapeXml(m[1]).trim() : "";
+}
+
+/**
+ * What an envelope carries for the island: the last message a person wrote
+ * (the one that woke the session when one says `trigger="true"`), else the
+ * note another session relayed, else nothing (a wake for a status, a timer,
+ * a pull request's activity: only words for the model).
+ */
+function readEnvelope(prompt: string): PromptKind {
+  const messages = [...prompt.matchAll(/<message(\s[^>]*)?>([\s\S]*?)(?:<\/message>|$)/g)]
+    .map((m) => ({ tag: m[1] ?? "", text: unescapeXml(m[2]).trim() }))
+    .filter((m) => m.text && (attribute(m.tag, "from") || "human") === "human");
+  const message = messages.filter((m) => attribute(m.tag, "trigger") === "true").pop() ?? messages.pop();
+  if (message) {
+    const author = attribute(message.tag, "author");
+    return author ? { kind: "user", text: message.text, author } : { kind: "user", text: message.text };
+  }
+  const relay = /<relay(\s[^>]*)?>/.exec(prompt);
+  const note = relay ? inner(prompt.slice(relay.index), "note") : null;
+  if (relay && note) {
+    const text = unescapeXml(note).trim();
+    if (text) return { kind: "user", text, relay: attribute(relay[0], "from") === "coordinator" ? "coordinator" : "thread" };
+  }
+  return { kind: "hidden" };
+}
+
 /** What a session's prompt is: the user's words, a background task's note, or nothing to show. */
 export function readPrompt(prompt: string): PromptKind {
+  if (ENVELOPE_START.test(prompt.trimStart())) return readEnvelope(prompt);
   const note = inner(prompt, "task-notification");
   if (note != null && prompt.trimStart().startsWith("<task-notification>")) return { kind: "task", note: taskNote(note) };
   // A slash command as typed: `/name args`.

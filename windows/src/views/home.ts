@@ -8,7 +8,7 @@
 import { h, svg, clear, dot } from "./dom";
 import { ICONS } from "./icons";
 import { State, type ActiveChatRun, type AgentTask } from "../core/state";
-import { sessionSubtitle } from "../core/pills";
+import { sessionAside, sessionSubtitle } from "../core/pills";
 import { lastTextStep } from "../core/diff";
 import { BACKGROUND_TEXT, backgroundLine, type BackgroundCounts } from "../core/background";
 import { lanes, progressBar } from "./background";
@@ -501,7 +501,7 @@ export function buildHome(actions: HomeActions, active: (t: AgentTask) => boolea
           h("span", { class: "n", text: task.sessionTitle || task.name }),
           task.sessionTitle ? h("span", { class: "s", text: `· ${task.name}` })
             // An agent's pill is named after it: no need to say it twice.
-            : t(sessionSubtitle(task.id)) !== task.name ? h("span", { class: "s", text: `· ${t(sessionSubtitle(task.id))}` }) : null),
+            : sessionAside(task) !== task.name ? h("span", { class: "s", text: `· ${sessionAside(task)}` }) : null),
         h("div", { class: `home-line${done ? " ok" : failed ? " err" : ""}`, text: line })),
       ...(plan ? planEnds(plan) : [count ? h("span", { class: "home-count", text: count }) : null]));
   }

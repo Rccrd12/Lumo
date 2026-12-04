@@ -9,7 +9,8 @@
 // nothing at all.
 
 import type { AgentSource } from "./state";
-import { N_ } from "../i18n/i18n";
+import { N_, t } from "../i18n/i18n";
+import { lastPathComponent } from "./step-label";
 import { BACKGROUND_TEXT, isBackgroundGroup } from "./background";
 
 export type PillCategory = "workspace" | "agent" | "ai" | "service";
@@ -178,6 +179,19 @@ export function sessionSubtitle(id: string): string {
     case "agent_claude-desktop": return "Claude Desktop";
     default: return N_("Agent");
   }
+}
+
+/**
+ * What a live session's card and its row on the home say next to the pill's
+ * name: the session's folder when the pill is named after its agent (Claude
+ * Desktop, Codex, Antigravity…), where "Claude Desktop · Claude Desktop" said
+ * nothing; else the kind of pill (sessionSubtitle), in the interface language.
+ * A pill named after its project (Claude Code's) keeps "Claude Code".
+ */
+export function sessionAside(task: { id: string; name: string; sessionCwd?: string | null; background?: unknown }): string {
+  const folder = task.sessionCwd && !task.background ? lastPathComponent(task.sessionCwd) : "";
+  if (folder && folder !== task.name) return folder;
+  return t(sessionSubtitle(task.id));
 }
 
 export interface Declared {

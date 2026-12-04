@@ -132,7 +132,7 @@ test("a work event leaves an island that is already showing where it is", () => 
 test("a submitted prompt shows as thinking, with the prompt as the step", () => {
   hook({ hook_event_name: "UserPromptSubmit", cwd: "/p", prompt: "x".repeat(80) });
   assert.equal(task().state, "thinking");
-  assert.deepEqual(task().steps, ["x".repeat(60)]);
+  assert.deepEqual(task().steps, [`${"x".repeat(59)}…`]);
   hook({ hook_event_name: "UserPromptSubmit", cwd: "/p", message: "older field" });
   assert.equal(task().steps.at(-1), "older field");
 });
@@ -162,7 +162,8 @@ test("a tool call shows as working, labelled with what it acts on", () => {
   };
   assert.equal(step("Bash", { command: "npm run build" }), "Runs · npm run build");
   assert.equal(task().state, "working");
-  assert.equal(step("Bash", { command: "c".repeat(50) }), `Runs · ${"c".repeat(40)}`);
+  assert.equal(step("Bash", { command: "c".repeat(50) }), `Runs · ${"c".repeat(50)}`);
+  assert.equal(step("Bash", { command: "c".repeat(70) }), `Runs · ${"c".repeat(59)}…`);
   assert.equal(step("Read", { file_path: "C:\\Users\\me\\proj\\.env" }), "Reads · .env");
   assert.equal(step("Grep", { pattern: "x", path: "src/island/" }), "Searches · island");
   assert.equal(step("WebSearch", { query: "tauri" }), "Searches the web · tauri");
@@ -1740,4 +1741,16 @@ test("a file to write keeps Allow and says how much it writes; a plan cut short 
   assert.equal(State.pendingApproval.cut, true);
   assert.equal(State.pendingApproval.plan.length, 2);
   assert.equal(State.pendingApproval.edit, undefined);
+});
+
+test("a session of the Claude app shows who wrote to it and what its tools do, never its envelope", () => {
+  const D = "agent_claude-desktop";
+  const desk = (p) => hook({ lumo_agent: "claude-desktop", cwd: "C:\\Users\\me\\Lumo-src", session_id: "d1", ...p });
+  desk({ hook_event_name: "UserPromptSubmit", prompt: '<wake reason="mention" current-time="t"><project name="Lumo"><thread ts="1"><message trigger="true" from="human" author="Riccardo">Look at the agents</message></thread></project></wake>' });
+  assert.equal(task(D).steps.at(-1), "Riccardo: Look at the agents");
+  desk({ hook_event_name: "PreToolUse", tool_name: "mcp__claude-code-remote__send_message", tool_input: { message: "go" } });
+  assert.equal(task(D).steps.at(-1), "Uses claude-code-remote · send message");
+  desk({ hook_event_name: "UserPromptSubmit", prompt: '<task-notification>\n<status>completed</status>\n<summary>Background command "cd /c/Users/me/scripts; cat setup5.log | tail -40" completed (exit code 0)</summary>\n</task-notification>' });
+  assert.equal(task(D).steps.at(-1), "Background task finished · cat setup5.log | tail -40");
+  assert.ok(task(D).steps.every((s) => !s.includes("<") && !s.includes("mcp__")));
 });

@@ -52,3 +52,36 @@ test("another tag of Claude Code's own at the start is not the user's; HTML and 
   assert.deepEqual(readPrompt("what does <task-notification> mean?"), { kind: "user", text: "what does <task-notification> mean?" });
   assert.deepEqual(readPrompt("plain words"), { kind: "user", text: "plain words" });
 });
+
+// The envelopes of a session of the Claude app (its projects, Remote Control).
+const WAKE = `<wake reason="mention" current-time="2026-12-04T14:19:55Z">
+  <project id="chan_1" name="Lumo" type="project">
+    <thread ts="cmsg_1">
+      <message from="human" trust="peer" author="Ada" id="cmsg_0">earlier, for context</message>
+      <message trigger="true" from="human" trust="principal" author="Riccardo" id="cmsg_1">Fix the &quot;Export&quot; button &amp; the &lt;tag&gt;</message>
+    </thread>
+  </project>
+  <system-note>Thread state: the user last wrote 0m ago.</system-note>
+</wake>`;
+
+test("a message the Claude app brings to a session: its words and who wrote them, never the envelope", () => {
+  assert.deepEqual(readPrompt(WAKE), { kind: "user", text: 'Fix the "Export" button & the <tag>', author: "Riccardo" });
+  // The context block in front of the first one counts for nothing.
+  assert.deepEqual(readPrompt(`<session-context nonce="ab">Project: x</session-context nonce="ab">\n${WAKE}`).author, "Riccardo");
+  // No trigger: the last message a person wrote.
+  assert.equal(readPrompt('<wake reason="x"><message from="human" author="A">one</message><message from="human" author="B">two</message></wake>').text, "two");
+});
+
+test("a note another session relays says it comes from it; a wake with nothing written shows nothing", () => {
+  const relay = `<coordinator-relay>\n<relay from="coordinator" session="s1">\n<note>Look at the hooks, &#39;please&#39;</note>\n</relay>\n</coordinator-relay>`;
+  assert.deepEqual(readPrompt(relay), { kind: "user", text: "Look at the hooks, 'please'", relay: "coordinator" });
+  assert.equal(readPrompt('<relay from="thread" session="s2"><note>Done</note></relay>').relay, "thread");
+  assert.deepEqual(readPrompt('<wake reason="thread-computer-status" current-time="t">\n<system-note>status=linked</system-note>\n</wake>'), { kind: "hidden" });
+  // A message of another Claude is no person's.
+  assert.deepEqual(readPrompt('<wake reason="x"><message from="claude" author="bot">hi</message></wake>'), { kind: "hidden" });
+});
+
+test("a prompt the user typed with tags of their own is still theirs", () => {
+  assert.deepEqual(readPrompt('<div class="card">make this blue</div>'), { kind: "user", text: '<div class="card">make this blue</div>' });
+  assert.equal(readPrompt("<wakeup> is a word too").kind, "user");
+});
