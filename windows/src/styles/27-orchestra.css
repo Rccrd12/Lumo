@@ -510,7 +510,7 @@
 
 .orc-step {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
   padding: 2px 0;
 }
@@ -518,6 +518,7 @@
 .orc-step-text {
   flex: 1;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .orc-step.completed .orc-step-text {
@@ -528,6 +529,7 @@
   flex: 0 0 12px;
   width: 12px;
   height: 12px;
+  margin-top: 3px;
   border-radius: 50%;
   box-sizing: border-box;
   display: grid;
@@ -555,6 +557,7 @@
   align-items: center;
   gap: 5px;
   flex: 0 0 auto;
+  margin-top: 1px;
   font-size: 10.5px;
   white-space: nowrap;
   color: #8b929e;
@@ -1084,6 +1087,7 @@
   align-items: center;
   gap: 7px;
   align-self: flex-start;
+  max-width: 100%;
   padding: 0 2px;
   border: 0;
   background: transparent;
@@ -1091,6 +1095,11 @@
   text-align: left;
   color: #8b929e;
   cursor: default;
+}
+
+.orc-act > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .orc-act::before {
