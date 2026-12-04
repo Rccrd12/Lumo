@@ -429,6 +429,8 @@ Lumo may give you the windows and documents open on the user's computer: use the
     // A small model follows an example better than a description: one of
     // each block, as Lumo reads it (tests/rich-prompt.test.mjs draws them all).
     out.push_str(LOCAL_RICH_EXAMPLE);
+    // The language to write in, named (chat.rs language_note).
+    out.push_str(&crate::chat::language_note());
     // A local model knows only up to its training: "yesterday" means nothing to it otherwise.
     if !p.today.is_empty() {
         out.push_str(&format!(" Today is {}.", p.today));

@@ -1066,7 +1066,7 @@ impl Live {
         if wanted.is_some() && self.thread.as_deref() == wanted {
             return Ok(false);
         }
-        let base = json!({ "cwd": cwd.to_string_lossy(), "developerInstructions": INSTRUCTIONS, "config": config });
+        let base = json!({ "cwd": cwd.to_string_lossy(), "developerInstructions": format!("{INSTRUCTIONS}{}", crate::chat::language_note()), "config": config });
         if let Some(id) = wanted {
             let mut params = base.clone();
             params["threadId"] = json!(id);
