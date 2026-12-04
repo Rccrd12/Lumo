@@ -4,9 +4,10 @@ import { Bridge } from "../../core/bridge";
 import { parsePermissionMode, permissionModesFor } from "../../core/providers";
 import { aiReads } from "../../core/state";
 import { h } from "../../views/dom";
-import { group, sectionHead, setting } from "../parts";
+import { group, sectionHead, setting, statusDot } from "../parts";
 import { N_, t } from "../../i18n/i18n";
 import { declaredViews, save, select, settings, toggle, whileShown } from "../store";
+import { CHAT_STRINGS } from "./chat";
 
 // ── Security ─────────────────────────────────────────────────────────────────
 
@@ -54,7 +55,94 @@ const PERMISSION_NAMES: Record<string, string> = {
 /** Lumo's own web search (web_search.rs), for the providers that have none. */
 const WEB_SETTINGS = {
   get label() { return t("Search the web for the AI"); },
+  get service() { return t("Search service"); },
+  get free() { return t("Free"); },
+  get key() { return t("API key"); },
+  get saved() { return t("Key saved"); },
+  get enter() { return t("Enter an API key"); },
+  get freeHint() { return t("Less reliable: at times it doesn't work or gives wrong results."); },
 };
+
+/** The search services with the user's own key (web_search.rs Service): id, name, Credential Manager entry. */
+const SEARCH_SERVICES: [string, string, string][] = [
+  ["tavily", "Tavily", "tavily-api-key"],
+  ["brave", "Brave Search", "brave-search-api-key"],
+  ["exa", "Exa", "exa-api-key"],
+];
+
+/**
+ * Under "Search the web for the AI": the service with a key that the search
+ * always asks first, the free search staying the last resort, and its key,
+ * kept in the Credential Manager. Shown only while the search is on.
+ */
+function searchServiceBlock(): HTMLElement {
+  const known = SEARCH_SERVICES.some(([id]) => id === settings.webSearchService);
+  const input = h("input", { type: "password", autocomplete: "off", spellcheck: "false" }) as HTMLInputElement;
+  const saveBtn = h("button", { text: t("Save") });
+  const removeBtn = h("button", { class: "danger", text: CHAT_STRINGS.remove });
+  const dot = statusDot(false);
+  const keyRow = h("div", { class: "field-row" }, h("label", { text: WEB_SETTINGS.key }), input, saveBtn, removeBtn, dot);
+  const keyRows = h("div", { class: "field-rows" }, keyRow);
+  let present = false;
+  const entry = () => SEARCH_SERVICES.find(([id]) => id === settings.webSearchService)?.[2];
+  const refresh = () => {
+    keyRows.hidden = !entry();
+    input.placeholder = present ? WEB_SETTINGS.saved : WEB_SETTINGS.enter;
+    dot.style.background = present ? "#22c55e" : "#f4505e";
+    removeBtn.style.display = present ? "" : "none";
+  };
+  const check = async () => {
+    const key = entry();
+    present = key ? (await Bridge.secretPresent(key)) === true : false;
+    refresh();
+  };
+  const menu = select(
+    [["", WEB_SETTINGS.free], ...SEARCH_SERVICES.map(([id, name]): [string, string] => [id, name])],
+    known ? settings.webSearchService : "",
+    (v) => {
+      settings.webSearchService = v;
+      input.value = "";
+      void save();
+      void check();
+    },
+  );
+  menu.classList.add("security-select");
+  // An empty field saves nothing: what is stored goes only with Remove.
+  saveBtn.addEventListener("click", async () => {
+    const key = entry();
+    const value = input.value.trim();
+    if (!key || !value) return;
+    try {
+      await Bridge.secretSet(key, value);
+      input.value = "";
+      present = true;
+      refresh();
+    } catch {
+      dot.style.background = "#f5a524";
+    }
+  });
+  removeBtn.addEventListener("click", async () => {
+    const key = entry();
+    if (!key) return;
+    try {
+      await Bridge.secretClear(key);
+      present = false;
+      refresh();
+    } catch {
+      dot.style.background = "#f5a524";
+    }
+  });
+  refresh();
+  void check();
+  // Only with the free search: what to expect of it.
+  const freeHint = h("span", { class: "setting-hint", text: WEB_SETTINGS.freeHint });
+  const row = setting(WEB_SETTINGS.service, null, menu);
+  row.querySelector(".setting-text")?.append(freeHint);
+  const showHint = () => { freeHint.hidden = !!entry(); };
+  showHint();
+  menu.addEventListener("change", showHint);
+  return h("div", { class: "setting-block engine search-service" }, row, keyRows);
+}
 
 /** The images in the chat's answers (views/rich/image.ts, web_image.rs). */
 const WEB_IMAGES = {
@@ -179,6 +267,8 @@ export function securitySection(): HTMLElement {
     terminalTimeout.hidden = !settings.localTerminal;
   };
   showTerminal();
+  const searchService = searchServiceBlock();
+  searchService.hidden = settings.chatWebSearch !== true;
   return h(
     "section",
     {},
@@ -209,8 +299,13 @@ export function securitySection(): HTMLElement {
     terminalNetwork,
     terminalTimeout,
     setting(WEB_SETTINGS.label, SECURITY.webHint,
-      toggle(settings.chatWebSearch === true, (on) => { settings.chatWebSearch = on; void save(); }),
+      toggle(settings.chatWebSearch === true, (on) => {
+        settings.chatWebSearch = on;
+        searchService.hidden = !on;
+        void save();
+      }),
     ),
+    searchService,
     setting(WEB_IMAGES.label, WEB_IMAGES.hint,
       toggle(settings.webImages === true, (on) => {
         settings.webImages = on;

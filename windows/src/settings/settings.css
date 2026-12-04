@@ -1380,6 +1380,17 @@ html.look-new:has(body.embedded)::-webkit-scrollbar-corner {
   margin-bottom: 12px;
 }
 
+/* Security → the web search's service and its key, under its switch: the
+   key's row has its status dot too. */
+.setting-block.search-service[hidden],
+.search-service .field-rows[hidden] {
+  display: none;
+}
+
+.search-service .field-row {
+  grid-template-columns: 120px minmax(0, 1fr) auto auto auto;
+}
+
 /* A setting that belongs to the one above it (Security → the terminal's internet and time). */
 .setting.setting-under {
   padding-left: 18px;
