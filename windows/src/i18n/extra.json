@@ -26844,6 +26844,54 @@
    "it": "Google ha aggiunto {model} per la tua chiave. Se non risponde, la chiamata continua con {fallback}.",
    "pt-BR": "O Google adicionou {model} para a sua chave. Se ele não responder, a chamada continua com {fallback}.",
    "ru": "Google добавил {model} для вашего ключа. Если он не ответит, звонок продолжится с {fallback}."
+  },
+  "Search service": {
+   "zh-Hans": "搜索服务",
+   "hi": "सर्च सेवा",
+   "es": "Servicio de búsqueda",
+   "ar": "خدمة البحث",
+   "fr": "Service de recherche",
+   "bn": "সার্চ সেবা",
+   "pt-BR": "Serviço de busca",
+   "ru": "Поисковый сервис",
+   "id": "Layanan pencarian",
+   "it": "Servizio di ricerca"
+  },
+  "Free": {
+   "zh-Hans": "免费",
+   "hi": "मुफ़्त",
+   "es": "Gratuita",
+   "ar": "مجاني",
+   "fr": "Gratuite",
+   "bn": "ফ্রি",
+   "pt-BR": "Gratuita",
+   "ru": "Бесплатный",
+   "id": "Gratis",
+   "it": "Gratuita"
+  },
+  "Key saved": {
+   "zh-Hans": "已保存",
+   "hi": "सहेजी गई",
+   "es": "Guardada",
+   "ar": "محفوظ",
+   "fr": "Enregistrée",
+   "bn": "সেভ হয়েছে",
+   "pt-BR": "Salva",
+   "ru": "Сохранён",
+   "id": "Tersimpan",
+   "it": "Salvata"
+  },
+  "Enter an API key": {
+   "zh-Hans": "输入 API 密钥",
+   "hi": "API कुंजी डालें",
+   "es": "Introduce una clave de API",
+   "ar": "أدخل مفتاح API",
+   "fr": "Saisissez une clé d'API",
+   "bn": "একটি API কী দিন",
+   "pt-BR": "Insira uma chave de API",
+   "ru": "Введите API-ключ",
+   "id": "Masukkan kunci API",
+   "it": "Inserisci una chiave API"
   }
  }
 }

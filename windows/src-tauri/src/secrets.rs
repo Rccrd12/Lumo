@@ -23,6 +23,10 @@ pub const KNOWN_KEYS: &[&str] = &[
     "resend-api-key",
     "notion-api-key",
     "calcom-api-key",
+    // The web search's services with the user's own key (web_search.rs Service).
+    "tavily-api-key",
+    "brave-search-api-key",
+    "exa-api-key",
     // The Email pill (mail.rs): the inbox's address, its IMAP server and an app password.
     "mail-address",
     "mail-imap-server",
@@ -107,6 +111,13 @@ mod tests {
     #[test]
     fn the_webhooks_secrets_can_be_stored() {
         assert!(super::KNOWN_KEYS.contains(&crate::listen_events::SECRETS_KEY));
+    }
+
+    #[test]
+    fn every_search_services_key_can_be_stored() {
+        for key in crate::web_search::SERVICE_KEYS {
+            assert!(super::KNOWN_KEYS.contains(&key), "{key}");
+        }
     }
 
     #[test]

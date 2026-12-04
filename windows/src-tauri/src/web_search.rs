@@ -2,7 +2,13 @@
 // own (the local servers, OpenAI, Google, OpenRouter): Settings → General →
 // Security → Web search, off until the user turns it on.
 //
-// No key, no account, nothing to pay. The question goes to Bing, with Bing
+// With a search service chosen in Settings → Security and its key saved
+// (Tavily, Brave Search or Exa: Service), the question always goes there
+// first, and the free search below is only the last resort, when the service
+// gives nothing (no answer, a refused key, no credits left): the model is
+// told so. The key stays in the Credential Manager.
+//
+// Without one: no key, no account, nothing to pay. The question goes to Bing, with Bing
 // News' latest next to it; Wikipedia only when neither answers, and said so
 // to the model (a page asking to prove one isn't a robot is an error, in the
 // log, not an empty search). Bing at times answers with results that ignore
@@ -149,7 +155,8 @@ async fn search(query: &str, range: &str, sites: &[String], provider: &str) -> R
         "day" | "week" | "month" | "year" => range,
         _ => "",
     };
-    let key = format!("{query}\u{1}{range}\u{1}{}", sites.join(","));
+    let service = Service::chosen();
+    let key = format!("{query}\u{1}{range}\u{1}{}\u{1}{}", sites.join(","), service.as_ref().map_or("", |(s, _)| s.id()));
     if let Some(found) = cached(&key) {
         return Ok(found);
     }
@@ -158,21 +165,40 @@ async fn search(query: &str, range: &str, sites: &[String], provider: &str) -> R
     } else {
         format!("{query} {}", sites.iter().map(|s| format!("site:{s}")).collect::<Vec<_>>().join(" OR "))
     };
-    // A chat with Unsloth Studio: its own search first, Lumo's if it can't.
-    if provider == "unsloth" {
-        match crate::local_chat::unsloth_search(&asked, range).await {
-            Ok(text) => {
-                crate::log::line("[web] searched by Unsloth Studio");
-                remember(key, &text);
-                return Ok(text);
-            }
-            Err(e) => crate::log::line(format!("[web] Unsloth Studio's search: {e}; Lumo's own instead")),
+    // The service the user chose, with their key: always first.
+    let mut fell_back = None;
+    let mut found = None;
+    if let Some((service, secret)) = &service {
+        match service.search(secret, &query, &asked, range, sites).await {
+            Ok(hits) if !hits.is_empty() => found = Some((service.name(), hits, Vec::new(), false)),
+            Ok(_) => fell_back = Some(format!("{} found nothing", service.name())),
+            Err(e) => fell_back = Some(e),
+        }
+        if let Some(why) = &fell_back {
+            crate::log::line(format!("[web] {why}; the free search instead"));
         }
     }
-    let (engine, hits, failed, off_topic) = find(&asked, &query, range).await?;
+    let (engine, hits, failed, off_topic) = match found {
+        Some(found) => found,
+        None => {
+            // A chat with Unsloth Studio: its own search first, Lumo's if it can't.
+            if provider == "unsloth" {
+                match crate::local_chat::unsloth_search(&asked, range).await {
+                    Ok(text) => {
+                        crate::log::line("[web] searched by Unsloth Studio");
+                        let text = fell_back_note(fell_back.as_deref(), text);
+                        remember(key, &text);
+                        return Ok(text);
+                    }
+                    Err(e) => crate::log::line(format!("[web] Unsloth Studio's search: {e}; Lumo's own instead")),
+                }
+            }
+            find(&asked, &query, range).await.map_err(|e| fell_back_note(fell_back.as_deref(), e))?
+        }
+    };
     let hits: Vec<Hit> = dedupe(hits).into_iter().take(10).collect();
     if hits.is_empty() {
-        return Ok(format!("No web results for \"{query}\". Try other words."));
+        return Ok(fell_back_note(fell_back.as_deref(), format!("No web results for \"{query}\". Try other words.")));
     }
     // The top pages, read at once.
     let mut jobs = Vec::new();
@@ -213,12 +239,23 @@ async fn search(query: &str, range: &str, sites: &[String], provider: &str) -> R
             "Only Wikipedia answered: the web search engines gave nothing ({}). These are encyclopedia articles, not the web or the news: if they don't answer, tell the user the web search didn't work this time, and don't say nothing exists.\n\n{text}",
             failed.join("; ")
         );
-    } else if !off_topic {
+    } else if !off_topic && fell_back.is_none() {
         // An answer that missed the question isn't kept: the same question
-        // asks Bing again.
+        // asks Bing again. Nor one the chosen service didn't give: it is asked
+        // again next time.
         remember(key, &text);
     }
-    Ok(text)
+    Ok(fell_back_note(fell_back.as_deref(), text))
+}
+
+/// The answer, with a word first for the model when the chosen service gave
+/// nothing and the free search answered instead, so it can tell the user
+/// (a key refused, no credits left).
+fn fell_back_note(why: Option<&str>, text: String) -> String {
+    match why {
+        Some(why) => format!("The search service chosen in Lumo's settings gave nothing ({why}): these come from the free search instead. If it says the key was refused or the credits ran out, tell the user.\n\n{text}"),
+        None => text,
+    }
 }
 
 /// The results, from the first engine that gives any, with the news of the
@@ -299,6 +336,177 @@ async fn find_web(asked: &str, query: &str, range: &str) -> (Vec<Hit>, Vec<Strin
     let (hits, found) = if found_again > found { (again, found_again) } else { (first, found) };
     let off = !topic.enough(found, hits.len());
     (hits, Vec::new(), off)
+}
+
+// ── The services with the user's key ──────────────────────────────────────
+
+/// The keys of the services, in the Credential Manager (secrets.rs).
+pub const SERVICE_KEYS: [&str; 3] = [Service::Tavily.key(), Service::Brave.key(), Service::Exa.key()];
+
+/// A search service the user pays for or signed up to, with their own key:
+/// Settings → Security → Search service. Its answers are a list of pages,
+/// read and ranked here like the free search's.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Service {
+    Tavily,
+    Brave,
+    Exa,
+}
+
+impl Service {
+    fn of(id: &str) -> Option<Service> {
+        match id {
+            "tavily" => Some(Service::Tavily),
+            "brave" => Some(Service::Brave),
+            "exa" => Some(Service::Exa),
+            _ => None,
+        }
+    }
+
+    fn id(self) -> &'static str {
+        match self {
+            Service::Tavily => "tavily",
+            Service::Brave => "brave",
+            Service::Exa => "exa",
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Service::Tavily => "Tavily",
+            Service::Brave => "Brave Search",
+            Service::Exa => "Exa",
+        }
+    }
+
+    const fn key(self) -> &'static str {
+        match self {
+            Service::Tavily => "tavily-api-key",
+            Service::Brave => "brave-search-api-key",
+            Service::Exa => "exa-api-key",
+        }
+    }
+
+    /// The service chosen in Settings, with its key: none without either.
+    fn chosen() -> Option<(Service, String)> {
+        let service = Service::of(&crate::settings::load().web_search_service)?;
+        Some((service, crate::secrets::get(service.key())?))
+    }
+
+    /// Its results for the question. `asked` is the question with its sites as
+    /// `site:` words (Brave takes them so), `query` and `sites` apart for the
+    /// others.
+    async fn search(self, secret: &str, query: &str, asked: &str, range: &str, sites: &[String]) -> Result<Vec<Hit>, String> {
+        let client = client(true)?;
+        let request = match self {
+            Service::Tavily => {
+                let mut body = json!({ "query": query, "max_results": 10, "search_depth": "basic" });
+                if !range.is_empty() {
+                    body["time_range"] = json!(range);
+                }
+                if !sites.is_empty() {
+                    body["include_domains"] = json!(sites);
+                }
+                client.post("https://api.tavily.com/search").bearer_auth(secret).json(&body)
+            }
+            Service::Brave => {
+                let mut params = vec![("q", asked.to_string()), ("count", "10".to_string())];
+                let freshness = match range {
+                    "day" => "pd",
+                    "week" => "pw",
+                    "month" => "pm",
+                    "year" => "py",
+                    _ => "",
+                };
+                if !freshness.is_empty() {
+                    params.push(("freshness", freshness.to_string()));
+                }
+                let url = Url::parse_with_params("https://api.search.brave.com/res/v1/web/search", &params).map_err(|e| e.to_string())?;
+                client.get(url).header("Accept", "application/json").header("X-Subscription-Token", secret)
+            }
+            Service::Exa => {
+                // The passages about the question, not each page's whole text.
+                let mut body = json!({ "query": query, "numResults": 10, "type": "auto", "contents": { "highlights": true } });
+                if let Some(since) = since(range) {
+                    body["startPublishedDate"] = json!(since);
+                }
+                if !sites.is_empty() {
+                    body["includeDomains"] = json!(sites);
+                }
+                client.post("https://api.exa.ai/search").header("x-api-key", secret).json(&body)
+            }
+        };
+        let response = request.timeout(SERVICE_TIMEOUT).send().await.map_err(|_| format!("{} didn't answer", self.name()))?;
+        let status = response.status().as_u16();
+        if status != 200 {
+            return Err(self.refusal(status));
+        }
+        let body: Value = serde_json::from_slice(&read_some(response, MAX_PAGE).await).map_err(|_| format!("{} gave an answer Lumo can't read", self.name()))?;
+        Ok(match self {
+            Service::Tavily => parse_tavily(&body),
+            Service::Brave => parse_brave(&body),
+            Service::Exa => parse_exa(&body),
+        })
+    }
+
+    /// Why it said no, in words the model can pass on.
+    fn refusal(self, status: u16) -> String {
+        let name = self.name();
+        match status {
+            401 | 403 => format!("{name} refused the key ({status})"),
+            402 | 429 | 432 | 433 => format!("{name} is out of credits or over its limit ({status})"),
+            _ => format!("{name} answered {status}"),
+        }
+    }
+}
+
+/// How long a service may take: they search and answer in one go.
+const SERVICE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The first day of a recent period, as Exa takes it (2026-12-01).
+fn since(range: &str) -> Option<String> {
+    let days = match range {
+        "day" => 1,
+        "week" => 7,
+        "month" => 31,
+        "year" => 365,
+        _ => return None,
+    };
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64 / 86_400;
+    let (y, m, d) = crate::explorer::civil_from_days(now - days);
+    Some(format!("{y:04}-{m:02}-{d:02}"))
+}
+
+/// A service's result, its fields as the service names them.
+fn service_hit(r: &Value, title: &str, snippet: &str, date: &str) -> Option<Hit> {
+    let url = page_url(r.get("url")?.as_str()?)?;
+    let field = |name: &str| r.get(name).and_then(Value::as_str).map(inline_text).unwrap_or_default();
+    Some(Hit { title: field(title), url, snippet: field(snippet).chars().take(600).collect(), date: field(date) })
+}
+
+fn results<'a>(body: &'a Value, pointer: &str) -> impl Iterator<Item = &'a Value> {
+    body.pointer(pointer).and_then(Value::as_array).into_iter().flatten()
+}
+
+fn parse_tavily(body: &Value) -> Vec<Hit> {
+    results(body, "/results").filter_map(|r| service_hit(r, "title", "content", "published_date")).collect()
+}
+
+fn parse_brave(body: &Value) -> Vec<Hit> {
+    results(body, "/web/results").filter_map(|r| service_hit(r, "title", "description", "page_age")).collect()
+}
+
+fn parse_exa(body: &Value) -> Vec<Hit> {
+    results(body, "/results")
+        .filter_map(|r| {
+            let mut hit = service_hit(r, "title", "text", "publishedDate")?;
+            let highlights: Vec<&str> = r.get("highlights").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
+            if !highlights.is_empty() {
+                hit.snippet = inline_text(&highlights.join(" … ")).chars().take(600).collect();
+            }
+            Some(hit)
+        })
+        .collect()
 }
 
 /// What a question is about, to tell results about it from results that
@@ -1511,4 +1719,73 @@ mod tests {
         assert!(parts.len() >= 3, "{}", parts.len());
         assert!(parts.iter().all(|p| p.len() <= CHUNK * 2 + 60), "{:?}", parts.iter().map(String::len).collect::<Vec<_>>());
     }
+
+    #[test]
+    fn a_services_answer_becomes_the_same_results_as_the_free_searchs() {
+        let tavily = json!({ "query": "q", "results": [
+            { "title": "Scooter Bros – GTA VI", "url": "https://example.com/gta#news", "content": "The <b>phone app</b> in GTA 6.", "score": 0.9, "published_date": "Wed, 03 Dec 2026 10:00:00 GMT" },
+            { "title": "No address" },
+            { "title": "Local", "url": "file:///C:/secret.txt", "content": "never" },
+        ] });
+        let hits = parse_tavily(&tavily);
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert_eq!(hits[0].url, "https://example.com/gta");
+        assert_eq!(hits[0].snippet, "The phone app in GTA 6.");
+        assert_eq!(hits[0].date, "Wed, 03 Dec 2026 10:00:00 GMT");
+
+        let brave = json!({ "type": "search", "web": { "type": "search", "results": [
+            { "title": "Scooter Bros &amp; friends", "url": "https://brave.example/a", "description": "An <strong>app</strong> on Google Play.", "page_age": "2026-11-30T08:00:00" },
+        ] } });
+        let hits = parse_brave(&brave);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].title, "Scooter Bros & friends");
+        assert_eq!(hits[0].snippet, "An app on Google Play.");
+        assert_eq!(hits[0].date, "2026-11-30T08:00:00");
+        assert!(parse_brave(&json!({ "type": "search" })).is_empty());
+
+        let exa = json!({ "requestId": "r", "results": [
+            { "title": "Elara Craft", "url": "https://exa.example/b", "publishedDate": "2026-11-01T00:00:00.000Z", "highlights": ["First passage.", "Second one."] },
+            { "title": "Plain", "url": "https://exa.example/c" },
+        ] });
+        let hits = parse_exa(&exa);
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].snippet, "First passage. … Second one.");
+        assert_eq!(hits[0].date, "2026-11-01T00:00:00.000Z");
+        assert_eq!(hits[1].snippet, "");
+    }
+
+    #[test]
+    fn a_services_refusal_says_whether_the_key_or_the_credits_are_the_reason() {
+        assert_eq!(Service::Tavily.refusal(401), "Tavily refused the key (401)");
+        assert_eq!(Service::Brave.refusal(429), "Brave Search is out of credits or over its limit (429)");
+        assert_eq!(Service::Tavily.refusal(432), "Tavily is out of credits or over its limit (432)");
+        assert_eq!(Service::Exa.refusal(500), "Exa answered 500");
+    }
+
+    #[test]
+    fn only_the_three_services_are_known_each_with_its_own_key() {
+        for service in [Service::Tavily, Service::Brave, Service::Exa] {
+            assert_eq!(Service::of(service.id()), Some(service));
+            assert!(SERVICE_KEYS.contains(&service.key()));
+        }
+        assert_eq!(Service::of(""), None);
+        assert_eq!(Service::of("google"), None);
+    }
+
+    #[test]
+    fn the_model_is_told_when_the_free_search_answered_instead() {
+        assert_eq!(fell_back_note(None, "results".into()), "results");
+        let told = fell_back_note(Some("Tavily is out of credits or over its limit (432)"), "results".into());
+        assert!(told.starts_with("The search service chosen in Lumo's settings gave nothing (Tavily is out of credits"), "{told}");
+        assert!(told.ends_with("\n\nresults"));
+    }
+
+    #[test]
+    fn a_recent_period_starts_on_a_day_exa_can_read() {
+        let day = since("week").unwrap();
+        assert_eq!(day.len(), 10, "{day}");
+        assert!(day.chars().enumerate().all(|(i, c)| if i == 4 || i == 7 { c == '-' } else { c.is_ascii_digit() }), "{day}");
+        assert_eq!(since(""), None);
+    }
+
 }

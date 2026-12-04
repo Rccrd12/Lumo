@@ -431,6 +431,8 @@ export interface Settings {
   chatBrowser: boolean;
   /** Lumo's own web search for the providers without one (web_search.rs). Off until turned on. */
   chatWebSearch: boolean;
+  /** The search service with the user's own key that the web search always asks first: "tavily", "brave", "exa", or "" for the free search alone (web_search.rs Service). */
+  webSearchService: string;
   /** Settings → Security: a local model may run commands in its chat's folder, in the Windows sandbox (terminal.rs). Off by default. */
   localTerminal: boolean;
   /** Whether one of those commands may ask for the internet on its card: "ask" or "never". */
@@ -620,6 +622,7 @@ export const DEFAULT_SETTINGS: Settings = {
   chatComputerUse: false,
   chatBrowser: false,
   chatWebSearch: false,
+  webSearchService: "",
   localTerminal: false,
   localTerminalNetwork: "ask",
   localTerminalTimeout: 120,

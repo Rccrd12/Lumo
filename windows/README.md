@@ -766,7 +766,7 @@ instructions, its tools and the conversation so far are read from Claude's
 prompt cache when the next request comes within five minutes. These providers get the island's
 tools, the email and listening tools and your own tools. With **Lumo's web search** turned on they can also
 search the web (Bing, with Bing News for the latest, and Wikipedia only when neither answers; Bing is asked once more when its results ignore the question, and the model is told when they still do; with Unsloth Studio, its own web search when Lumo has its key) and read a page; it is off
-until you turn it on. `/compact` summarises a long chat into a short one.
+until you turn it on. Under it, **Search service** picks Tavily, Brave Search or Exa with your own API key (kept in Windows Credential Manager): Lumo then always asks that service first, and the free search answers only when the service gives nothing (no answer, the key refused, no credits left), the model being told so. `/compact` summarises a long chat into a short one.
 
 **This PC, as a CLI has it**: the API providers (Anthropic, Google AI, OpenAI,
 OpenRouter) work on your computer as Claude Code, Codex and Antigravity CLI do
