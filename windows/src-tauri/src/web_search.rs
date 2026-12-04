@@ -340,7 +340,8 @@ async fn find_web(asked: &str, query: &str, range: &str) -> (Vec<Hit>, Vec<Strin
 
 // ── The services with the user's key ──────────────────────────────────────
 
-/// The keys of the services, in the Credential Manager (secrets.rs).
+/// The keys of the services, in the Credential Manager (secrets.rs checks it knows them).
+#[cfg(test)]
 pub const SERVICE_KEYS: [&str; 3] = [Service::Tavily.key(), Service::Brave.key(), Service::Exa.key()];
 
 /// A search service the user pays for or signed up to, with their own key:
