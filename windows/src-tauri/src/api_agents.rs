@@ -168,15 +168,52 @@ impl Sink {
         (self.tell)(&mut agents, alive);
     }
 
+    /// Its row went more than a second ago: news of time alone may go again.
+    fn due(&self) -> bool {
+        let agents = self.agents.lock().unwrap_or_else(|e| e.into_inner());
+        agents.get(&self.id).is_some_and(|r| crate::chat_agents::now_ms().saturating_sub(r.last_signal_at) >= 1000)
+    }
+
     /// A piece of its stream came: it is alive. Its row goes once a second at most.
     pub fn chunk(&self) {
-        let due = {
-            let agents = self.agents.lock().unwrap_or_else(|e| e.into_inner());
-            agents.get(&self.id).is_some_and(|r| crate::chat_agents::now_ms().saturating_sub(r.last_signal_at) >= 1000)
-        };
-        if due {
+        if self.due() {
             self.with(true, |_| {});
         }
+    }
+
+    /// What its model does between two steps (a local model's agent: it
+    /// reads the prompt, reasons, writes a call): said on its row in place of
+    /// its last step, without being one. Goes at once when it changes, else
+    /// it is a sign of life like a chunk.
+    pub fn doing(&self, now: Activity) {
+        let changed = {
+            let agents = self.agents.lock().unwrap_or_else(|e| e.into_inner());
+            agents.get(&self.id).is_some_and(|r| r.now.as_ref() != Some(&now))
+        };
+        if changed {
+            self.with(true, |row| row.now = Some(now));
+        } else {
+            self.chunk();
+        }
+    }
+
+    /// Its context while a request streams (a local model's agent: the
+    /// prompt, then what the model makes on top of it), live: its row goes
+    /// once a second at most, as a sign of life; in between the count waits
+    /// on the row for the next news of it (a chunk may come first). The
+    /// server's word at the request's end (`settled`) replaces it.
+    pub fn filling(&self, tokens: u64) {
+        if self.due() {
+            self.with(true, |row| row.tokens = Some(tokens));
+        } else if let Some(row) = self.agents.lock().unwrap_or_else(|e| e.into_inner()).mark(&self.id) {
+            row.tokens = Some(tokens);
+        }
+    }
+
+    /// The tokens its requests took, as the server said at their end: what
+    /// its row says, even below a live guess that went over.
+    pub fn settled(&self, tokens: u64) {
+        self.with(false, |row| row.tokens = Some(tokens));
     }
 
     /// It calls a tool: what it does now, one step more.
@@ -592,6 +629,33 @@ mod tests {
         // Each started as a row of its own, at work, before any ended.
         let first = seen.iter().take(3).map(|r| (r.title.as_str(), r.state)).collect::<Vec<_>>();
         assert_eq!(first, [("A", AgentState::Working), ("B", AgentState::Working), ("C", AgentState::Working)]);
+    }
+
+    #[test]
+    fn between_steps_its_row_says_what_the_model_does_and_its_tokens_rise_live() {
+        let (tell, seen) = quiet();
+        let tasks = vec![Task { title: "A".into(), task: "a".into() }];
+        let turn: Turn = Box::new(|_, sink: Sink| Box::pin(async move {
+            sink.step(Activity::new("command", "List the folder"));
+            sink.settled(5_900);
+            // Reasoning: said once, at once; the same again is only a sign of life.
+            sink.doing(Activity::new("reasoning", ""));
+            sink.doing(Activity::new("reasoning", ""));
+            // Its row just went: the live count waits on it for the next news.
+            sink.filling(9_000);
+            sink.doing(Activity::new("calling", "Write file"));
+            // The server's word at the end wins over the live count.
+            sink.settled(8_800);
+            Ok("done".to_string())
+        }));
+        block_on(run_with("c", "maya", tasks, 6, turn, tell, false));
+        let seen = seen.lock().unwrap();
+        let nows: Vec<_> = seen.iter().filter_map(|r| r.now.as_ref().map(|a| a.kind)).collect();
+        assert_eq!(nows.iter().filter(|k| **k == "reasoning").count(), 1, "{nows:?}");
+        let calling = seen.iter().find(|r| r.now.as_ref().is_some_and(|a| a.kind == "calling")).unwrap();
+        assert_eq!(calling.tokens, Some(9_000), "the live count went with the next news");
+        assert_eq!(calling.steps, 1, "none of these is a step");
+        assert_eq!(seen.last().unwrap().tokens, Some(8_800));
     }
 
     #[test]

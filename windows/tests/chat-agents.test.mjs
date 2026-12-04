@@ -64,6 +64,18 @@ test("an agent keeps its last steps, newest first, each once", () => {
   assert.equal(steps[0].at, T0 + 7 * S, "when it began");
 });
 
+test("a local model's agent says it reads the prompt, reasons or writes a call, but none of those is a step", () => {
+  const store = newAgentStore();
+  const command = { kind: "command", detail: "List the folder" };
+  send(store, "c", agent("a", { source: "maya", now: command, lastSignalAt: T0 }));
+  for (const [i, now] of [{ kind: "prompt", detail: "" }, { kind: "reasoning", detail: "" }, { kind: "calling", detail: "Write file" }].entries()) {
+    send(store, "c", agent("a", { source: "maya", now, lastSignalAt: T0 + (i + 1) * S }));
+  }
+  const e = store.get("c").rows.get("a");
+  assert.equal(e.row.now.kind, "calling", "its row says what it does now");
+  assert.deepEqual(e.steps.map((s) => s.now), [command], "its steps stay its tool calls");
+});
+
 test("agents started together share a card; a later answer's agents have a card of their own under it", () => {
   const store = newAgentStore();
   send(store, "c", agent("a1"), 1);
