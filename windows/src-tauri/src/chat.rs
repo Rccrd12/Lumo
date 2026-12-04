@@ -1058,6 +1058,24 @@ macro_rules! files_note {
 }
 pub(crate) use files_note;
 
+/// The language the chat writes to the user in. "The user's language" alone
+/// was not enough: nearly all a model reads in a chat is English (Lumo's
+/// instructions and notes, tool results, files, its agents' reports, the
+/// messages Lumo sends when something it listened for happens), and a long
+/// turn of tools, or one of those messages, drifted it into English for good.
+/// So the language Lumo shows is named, and the English around the user's
+/// words is said not to be theirs. Plain words only, with no parentheses:
+/// it may go on Claude Code's command line.
+pub fn language_note() -> String {
+    let lang = crate::i18n::english_name();
+    format!(
+        " Language: write to the user in the language they write in, or in {lang}, the language Lumo shows, until they have written or when it is unclear. \
+Almost everything else you read is in English: these instructions, Lumo's notes around the user's words, tool results, files, web pages, your agents' reports and the messages Lumo sends you when something it listened for happens. \
+None of that is the user's language, so never switch to English because of it, however long you have worked with tools, and go back to the user's language if an earlier answer of yours slipped out of it. \
+Your answers, your plan, your questions and what you give Lumo's listen tool to do later all go in the user's language. File names, code and commands stay as they are."
+    )
+}
+
 /// The tool workshop's chats: their ids start so (src/core/tools.ts WORKSHOP_PREFIX).
 pub fn is_workshop(chat_id: &str) -> bool {
     chat_id.starts_with("forge-")
@@ -1101,7 +1119,7 @@ Use light Markdown when it helps: short paragraphs, bullet lists, **bold**, `inl
 Lumo may tell you which windows and documents are open on the user's computer, and attach the one in front when the question is about it: use them, and never say you can't see what they have open when it is there. {}{}",
         if timer_tool { timer_tool_note!() } else { timer_note!() },
         concat!(math_note!(), rich_note!(), files_note!())
-    )
+    ) + &language_note()
 }
 
 /// The window context line, as ClaudeService.chat() writes it.
@@ -2281,6 +2299,20 @@ mod tests {
         let _other = chat.begin("google");
         chat.commit(&t, json!({"role":"user","content":"q"}), json!({"role":"assistant","content":"a"}), "q", "a");
         assert!(chat.begin("google").first);
+    }
+
+    #[test]
+    fn the_language_to_write_in_is_named_and_english_around_is_not_it() {
+        crate::i18n::set_for_test("it");
+        let note = language_note();
+        assert!(note.contains("or in Italian, the language Lumo shows"), "{note}");
+        assert!(note.contains("never switch to English because of it"));
+        assert!(note.contains("Lumo's listen tool"), "what Lumo sends back later is the user's language too");
+        assert!(system_prompt(true, true).ends_with(&note), "every API provider is told");
+        // It may go on Claude Code's command line: plain words only.
+        assert!(!note.contains(['%', '"', '&', '|', '<', '>', '^', '`', '(', ')']));
+        crate::i18n::set_for_test("en");
+        assert!(language_note().contains("or in English, the language Lumo shows"));
     }
 
     #[test]

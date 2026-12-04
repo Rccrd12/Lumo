@@ -3133,6 +3133,8 @@ pub async fn send(
     let base = if computer { COMPUTER_PROMPT } else { APPEND_PROMPT };
     // The tool workshop: what a tool is and how to hand one over, too.
     let append = if chat.is_workshop() { format!("{base}{}{WORKSHOP_TRY}", crate::chat::workshop_note!()) } else { base.to_string() };
+    // The language to write in, named (chat.rs language_note).
+    let append = format!("{append}{}", crate::chat::language_note());
     let project = crate::orchestra::is_member_chat(chat.id());
     let mut args = with_cards(args_with(&append, model, effort, mode, session.as_deref(), &inbox, &chat.cli_dirs(folder)), browser, project);
     // The user's tools that are on, for Claude to use (each call asks on the island).

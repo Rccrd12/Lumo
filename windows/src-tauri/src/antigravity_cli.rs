@@ -294,7 +294,7 @@ fn with_workshop_instructions(text: &str, title: bool, ruled: bool) -> String {
 /// mark that turns the rule on goes in front of it all (`island_marked`).
 fn opening_prompt(text: &str, extra: &str, title: bool, ruled: bool) -> String {
     let title = if title { TITLE_NOTE } else { "" };
-    let lumo = if ruled { "" } else { INSTRUCTIONS };
+    let lumo = if ruled { String::new() } else { format!("{}{} ", INSTRUCTIONS.trim_end(), crate::chat::language_note()) };
     let notes = format!("{lumo}{extra}{title}");
     if notes.trim().is_empty() {
         return text.to_string();
@@ -328,8 +328,9 @@ const ISLAND_RULE_HEAD: &str = "---\ntrigger: always_on\ndescription: \"Lumo's i
 /// The rule's whole text.
 fn island_rule() -> String {
     format!(
-        "{ISLAND_RULE_HEAD}These rules apply only to a conversation whose first message starts with {ISLAND_MARK} (the chat of the Lumo island). In any other conversation, ignore them completely.\n\n{}\n",
-        INSTRUCTIONS.trim_end()
+        "{ISLAND_RULE_HEAD}These rules apply only to a conversation whose first message starts with {ISLAND_MARK} (the chat of the Lumo island). In any other conversation, ignore them completely.\n\n{}{}\n",
+        INSTRUCTIONS.trim_end(),
+        crate::chat::language_note()
     )
 }
 
@@ -4461,7 +4462,7 @@ const MAX_TITLE: usize = 120;
 /// ACP, the tool workshop's when it is one (`workshop`), and the chat's name
 /// asked for when the AI names the chats (`title`).
 pub(crate) fn acp_prompt(text: &str, workshop: bool, title: bool) -> String {
-    let mut lumo = INSTRUCTIONS.replace(headless_approval!(), ACP_APPROVAL);
+    let mut lumo = format!("{}{} ", INSTRUCTIONS.replace(headless_approval!(), ACP_APPROVAL).trim_end(), crate::chat::language_note());
     if workshop {
         lumo.push_str(crate::chat::workshop_note!());
     }
