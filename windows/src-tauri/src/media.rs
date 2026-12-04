@@ -65,7 +65,8 @@ pub fn app_name(id: &str) -> String {
 // ── Which apps play music ─────────────────────────────────────────────────────
 
 /// Music apps by their Start menu name, lowercase: the name itself, or the
-/// name followed by more words ("VLC media player", "AIMP 5").
+/// name and only a version or an edition ("AIMP 5", "foobar2000 (x64)"),
+/// never more words ("Strawberry Perl" is no music player).
 const MUSIC_NAMES: &[&str] = &[
     "spotify", "apple music", "itunes", "amazon music", "deezer", "tidal", "youtube music", "soundcloud",
     "pandora", "qobuz", "napster", "audiomack", "plexamp", "cider", "musicbee", "foobar2000", "aimp",
@@ -110,10 +111,26 @@ pub fn music_kind(name: &str, id: &str) -> Option<MusicKind> {
     if MUSIC_PACKAGES.iter().any(|p| id.starts_with(p)) {
         return Some(MusicKind::Music);
     }
-    let named = MUSIC_NAMES
-        .iter()
-        .any(|m| name == *m || (name.starts_with(m) && name[m.len()..].starts_with([' ', '('])));
+    // A shortcut to a document or a site ("… README", "… Website") is no app.
+    if [".url", ".txt", ".htm", ".html", ".pdf", ".chm", ".rtf", ".md"].iter().any(|ext| id.ends_with(ext)) {
+        return None;
+    }
+    let named = MUSIC_NAMES.iter().any(|m| name.strip_prefix(m).is_some_and(only_a_version));
     named.then_some(MusicKind::Music)
+}
+
+/// What may follow a music app's name: nothing, a version ("5", "2.1"), an
+/// edition in brackets ("(x64)") or a bitness.
+fn only_a_version(rest: &str) -> bool {
+    if rest.is_empty() {
+        return true;
+    }
+    // The name ends where a word does ("Spotifyx" is not Spotify).
+    let Some(rest) = rest.strip_prefix(' ') else { return false };
+    let rest = rest.trim();
+    (rest.starts_with('(') && rest.ends_with(')'))
+        || matches!(rest, "x64" | "x86" | "64-bit" | "32-bit")
+        || (!rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit() || c == '.'))
 }
 
 /// From every app of the Apps folder (name, id), the music apps to offer: by
@@ -591,6 +608,14 @@ mod tests {
             Some(MusicKind::System)
         );
         // Not music: an uninstaller, a name that only starts the same, the old Media Player.
+        assert_eq!(music_kind("AIMP 5", "AIMP"), Some(MusicKind::Music));
+        assert_eq!(music_kind("foobar2000 (x64)", "foobar2000.exe"), Some(MusicKind::Music));
+        assert_eq!(music_kind("Strawberry", r"C:\Program Files\Strawberry Music Player\strawberry.exe"), Some(MusicKind::Music));
+        // Another program of the same name, and its documents.
+        assert_eq!(music_kind("Strawberry Perl README", r"C:\Strawberry\README.txt"), None);
+        assert_eq!(music_kind("Strawberry Perl Website", r"C:\Strawberry\perl\Website.url"), None);
+        assert_eq!(music_kind("Strawberry Perl Release Notes", "https://strawberryperl.com/release-notes/"), None);
+        assert_eq!(music_kind("Spotify Website", "Spotify.url"), None);
         assert_eq!(music_kind("Uninstall Spotify", "x"), None);
         assert_eq!(music_kind("Spotifyx", "x"), None);
         assert_eq!(music_kind("Roonserver", "x"), None);
