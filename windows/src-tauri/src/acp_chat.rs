@@ -2654,7 +2654,7 @@ pub async fn send(
             return crate::antigravity_cli::acp_prompt(&text, workshop, ai_titles);
         }
         let workshop = if workshop { format!("\n\n{}", crate::chat::workshop_note!().trim()) } else { String::new() };
-        format!("<lumo_instructions>\n{}{workshop}\n</lumo_instructions>\n\n{text}", INSTRUCTIONS.trim())
+        format!("<lumo_instructions>\n{}{}{workshop}\n</lumo_instructions>\n\n{text}", INSTRUCTIONS.trim(), crate::chat::language_note())
     };
     // The computer usable while this turn runs, each action asked for by Lumo.
     let computer_turn = computer.then(|| crate::computer::OtherTurn::begin(app, agent.provider(), chat.id(), agent.tag(), mode, grid));

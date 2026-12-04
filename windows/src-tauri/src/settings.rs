@@ -208,9 +208,14 @@ pub struct Settings {
     /// user's browser. Off until the user turns it on.
     pub chat_browser: bool,
     /// Lumo's own web search (web_search.rs) for the chat's providers that
-    /// have none of their own: DuckDuckGo, else Mojeek or Wikipedia, and the
-    /// pages read from this computer. Off until the user turns it on.
+    /// have none of their own: Bing, else Wikipedia, and the pages read from
+    /// this computer. Off until the user turns it on.
     pub chat_web_search: bool,
+    /// Settings → Security → "Search service": the service with the user's
+    /// own key that the web search always asks first ("tavily", "brave",
+    /// "exa"; web_search.rs Service), the free search only when it gives
+    /// nothing. Empty: the free search alone.
+    pub web_search_service: String,
     /// Settings → Security → "Let local models use a terminal": a local
     /// model's chat may run commands in its folder of copies, in the Windows
     /// sandbox (terminal.rs). Off until the user turns it on.
@@ -477,6 +482,7 @@ impl Default for Settings {
             chat_computer_use: false,
             chat_browser: false,
             chat_web_search: false,
+            web_search_service: String::new(),
             local_terminal: false,
             local_terminal_network: "ask".into(),
             local_terminal_timeout: 120,
@@ -913,6 +919,7 @@ mod tests {
   "chatComputerUse": true,
   "chatBrowser": true,
   "chatWebSearch": true,
+  "webSearchService": "brave",
   "localTerminal": true,
   "localTerminalNetwork": "never",
   "localTerminalTimeout": 600,
@@ -1553,6 +1560,7 @@ mod tests {
                 "chatComputerUse",
                 "chatBrowser",
                 "chatWebSearch",
+                "webSearchService",
                 "localTerminal",
                 "localTerminalNetwork",
                 "localTerminalTimeout",
