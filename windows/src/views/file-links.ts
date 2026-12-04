@@ -21,7 +21,7 @@ import { N_, t } from "../i18n/i18n";
 import { STRINGS } from "./chat-strings";
 import { CHAT_FILE_KINDS, PICTURE_FILE } from "./chat-attach";
 import {
-  MAX_CARDS, MAX_NAMES, baseName, changedCopy, folderOf, inWorkspace, mainFolder, namesIn, replyCounts, wholeName,
+  MAX_CARDS, MAX_NAMES, baseName, changedCopy, folderOf, inProjectWorkspace, inWorkspace, mainFolder, namesIn, replyCounts, wholeName,
   type ReplyFile, type ReplyFileKind,
 } from "../core/file-names";
 
@@ -42,16 +42,20 @@ export const FILE_LINK_STRINGS = {
   copies: N_("In Lumo's copies"),
   /** A copy of a file of the computer the model changed: the original wasn't touched. */
   copyChanged: N_("In Lumo's copies: your file is as it was"),
+  /** A file in a project's shared folder (orchestra.rs), where the card names the folder. */
+  projectFolder: N_("In the project's shared folder"),
 };
 
-/** Where a file is, under its name: its folder, or for a local model's copy the words that say so. */
+/** Where a file is, under its name: its folder, or for a project's shared folder or a local model's copy the words that say so. */
 function whereOf(file: ReplyFile): string {
+  if (inProjectWorkspace(file.path)) return t(FILE_LINK_STRINGS.projectFolder);
   if (!inWorkspace(file.path)) return folderOf(file.path);
   return t(changedCopy(file) ? FILE_LINK_STRINGS.copyChanged : FILE_LINK_STRINGS.copies);
 }
 
-/** A folder's short name, a chat's folder of copies said so. */
+/** A folder's short name, a project's shared folder or a chat's folder of copies said so. */
 function folderName(path: string): string {
+  if (inProjectWorkspace(path)) return t(FILE_LINK_STRINGS.projectFolder);
   return inWorkspace(path) ? t(FILE_LINK_STRINGS.copies) : baseName(folderOf(path));
 }
 

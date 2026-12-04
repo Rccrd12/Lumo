@@ -18,9 +18,14 @@ export interface ReplyFile {
   kind: ReplyFileKind;
 }
 
+/** A path in a project's shared folder (orchestra.rs): not a local model's sandbox copy. */
+export function inProjectWorkspace(path: string): boolean {
+  return /[\\/]com\.rccrd12\.lumo[\\/]workspaces[\\/]orch-/i.test(path);
+}
+
 /** A path in a chat's folder of copies (workspace.rs): a local model's copy. */
 export function inWorkspace(path: string): boolean {
-  return /[\\/]com\.rccrd12\.lumo[\\/]workspaces[\\/]/i.test(path);
+  return /[\\/]com\.rccrd12\.lumo[\\/]workspaces[\\/](?!orch-)/i.test(path);
 }
 
 /** A copy of a file of the computer that the model changed: what changed can be seen, and written over the original. */
