@@ -1242,17 +1242,60 @@ pub fn join_shown<'a>(messages: impl IntoIterator<Item = &'a str>) -> String {
     messages.into_iter().map(str::trim).filter(|m| !m.is_empty()).collect::<Vec<_>>().join("\n\n")
 }
 
+/// If `text` starts with the same non-empty lines as `prefix` (ignoring blank
+/// lines and leading/trailing spaces on each line), returns the trimmed tail
+/// of `text` after those lines (`""` when nothing follows).
+fn strip_prefix_lines<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+    let mut want = prefix.lines().map(str::trim).filter(|l| !l.is_empty()).peekable();
+    want.peek()?;
+    let mut rest = text;
+    for expected in want {
+        loop {
+            if rest.is_empty() {
+                return None;
+            }
+            let (line, after) = match rest.find('\n') {
+                Some(i) => (&rest[..i], &rest[i + 1..]),
+                None => (rest, ""),
+            };
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                rest = after;
+                continue;
+            }
+            if trimmed != expected {
+                return None;
+            }
+            rest = after;
+            break;
+        }
+    }
+    Some(rest.trim())
+}
+
 /// The answer of a CLI's turn: everything it wrote (`shown`), its last
 /// message as the CLI gave it at the end (`last`, its `result`) in place of
-/// the one streamed (`writing`). The CLIs give only their last message: the
-/// sentences written before the tools would go once the answer is saved.
+/// the one streamed (`writing`). Claude Code gives only its last message,
+/// whereas Antigravity CLI (`agy`) can join every step in `result.response`
+/// with a single `\n`: `strip_prefix_lines` avoids duplicating earlier steps
+/// and keeps the `\n\n` paragraph breaks from `shown`.
 pub fn turn_answer(shown: &str, writing: &str, last: &str) -> String {
     let (shown, last) = (shown.trim(), last.trim());
     if last.is_empty() || shown.ends_with(last) {
         return shown.to_string();
     }
+    if let Some(extra) = strip_prefix_lines(last, shown) {
+        return if extra.is_empty() { shown.to_string() } else { format!("{shown}\n\n{extra}") };
+    }
     let earlier = shown.strip_suffix(writing.trim()).unwrap_or(shown).trim_end();
-    if earlier.is_empty() { last.to_string() } else { format!("{earlier}\n\n{last}") }
+    if earlier.is_empty() {
+        return last.to_string();
+    }
+    match strip_prefix_lines(last, earlier) {
+        Some("") => shown.to_string(),
+        Some(tail) => format!("{earlier}\n\n{tail}"),
+        None => format!("{earlier}\n\n{last}"),
+    }
 }
 
 /// `answer`, with the lines for Lumo (`[[timer …]]`, `[[listen …]]`,
@@ -2015,6 +2058,36 @@ mod tests {
         assert_eq!(turn_answer(&shown, "The PDF says hi.", ""), shown);
         assert_eq!(turn_answer("", "", "Compacted."), "Compacted.");
         assert_eq!(join_shown(["Let me check. ", "", "  Done."]), "Let me check.\n\nDone.");
+    }
+
+    #[test]
+    fn turn_answer_does_not_duplicate_earlier_steps_joined_with_single_newline() {
+        // Antigravity CLI (2 steps): `shown` has `\n\n`, `result.response` has `\n`.
+        let step1 = "Ho applicato la modifica a 28-projects.css; ora stanno girando i test.";
+        let step2 = "Modifica applicata esclusivamente su 28-projects.css.\n\nEsito: tutto ok.";
+        let shown = format!("{step1}\n\n{step2}");
+        let last = format!("{step1}\n{step2}");
+        assert_eq!(turn_answer(&shown, step2, &last), shown);
+
+        // 3+ steps joined with `\n` or `\r\n`, both identical and with a refined final step.
+        let shown3 = "Step 1.\n\nStep 2.\n\nStep 3.";
+        assert_eq!(turn_answer(shown3, "Step 3.", "Step 1.\nStep 2.\nStep 3."), shown3);
+        assert_eq!(turn_answer(shown3, "Step 3.", "Step 1. \r\nStep 2.\r\nStep 3."), shown3);
+        assert_eq!(turn_answer(shown3, "Step 3.", "Step 1.\nStep 2.\nStep 3 refined."), "Step 1.\n\nStep 2.\n\nStep 3 refined.");
+
+        // Unstreamed extra step appended in `last`: keeps `\n\n` everywhere.
+        assert_eq!(turn_answer("Step 1.\n\nStep 2.", "Step 2.", "Step 1.\nStep 2.\nStep 3."), "Step 1.\n\nStep 2.\n\nStep 3.");
+
+        // `<lumo_title>` in the first step is never duplicated.
+        let titled_shown = "<lumo_title>Fix CSS</lumo_title>\nSto verificando.\n\nFatto.";
+        let titled_last = "<lumo_title>Fix CSS</lumo_title>\nSto verificando.\nFatto.";
+        assert_eq!(turn_answer(titled_shown, "Fatto.", titled_last), titled_shown);
+
+        // Partial same-line prefix must NOT be stripped (Claude Code refined last step).
+        assert_eq!(turn_answer("Ok\n\nBozza", "Bozza", "Ok, fatto."), "Ok\n\nOk, fatto.");
+
+        // Stale `last` containing only `earlier` must keep all of `shown`.
+        assert_eq!(turn_answer("Step 1.\n\nStep 2.", "Step 2.", "Step 1."), "Step 1.\n\nStep 2.");
     }
 
     #[test]

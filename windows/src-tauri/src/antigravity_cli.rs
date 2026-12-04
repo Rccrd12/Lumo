@@ -5556,6 +5556,28 @@ mod tests {
     }
 
     #[test]
+    fn multistep_result_joined_with_single_newline_does_not_duplicate_or_leak_title() {
+        let mut run = Run::default();
+        let lines = [
+            format!(r#"{{"event":"step_update","conversation_id":"{CID}","step_index":1,"state":"ACTIVE","step_type":"agent_response","text_delta":"<lumo_title>Fix CSS</lumo_title>\nHo applicato la modifica; ora girano i test."}}"#),
+            format!(r#"{{"event":"step_update","conversation_id":"{CID}","step_index":1,"state":"DONE","step_type":"agent_response"}}"#),
+            format!(r#"{{"event":"step_update","conversation_id":"{CID}","step_index":3,"state":"ACTIVE","step_type":"agent_response","text_delta":"Modifica applicata e test passati."}}"#),
+            format!(r#"{{"event":"step_update","conversation_id":"{CID}","step_index":3,"state":"DONE","step_type":"agent_response"}}"#),
+            format!(
+                r#"{{"event":"result","conversation_id":"{CID}","status":"SUCCESS","response":"<lumo_title>Fix CSS</lumo_title>\nHo applicato la modifica; ora girano i test.\nModifica applicata e test passati."}}"#
+            ),
+        ];
+        for l in &lines {
+            run.feed(l.as_bytes());
+        }
+        let result = run.result.unwrap().unwrap();
+        let raw = chat::turn_answer(&run.shown, &run.visible, &result);
+        let (title, answer) = split_title(&raw, false);
+        assert_eq!(title.as_deref(), Some("Fix CSS"));
+        assert_eq!(answer, "Ho applicato la modifica; ora girano i test.\n\nModifica applicata e test passati.");
+    }
+
+    #[test]
     fn the_result_says_about_how_many_tokens_the_conversation_holds() {
         let mut run = Run::default();
         run.feed(br#"{"event":"result","result":{"status":"SUCCESS","response":"ok","usage":{"input_tokens":10050,"output_tokens":120,"thinking_tokens":30,"cache_read_tokens":9000,"total_tokens":10200}}}"#);
