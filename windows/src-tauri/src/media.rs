@@ -169,9 +169,10 @@ pub fn player_entry<'a>(all: &'a [(String, String)], source: &str) -> Option<&'a
 /// Premultiplied BGRA rows (as the shell draws icons) as straight RGBA; an
 /// icon with no alpha at all (an old one) as opaque.
 pub fn rgba_of_premultiplied_bgra(bgra: &[u8]) -> Vec<u8> {
-    let no_alpha = bgra.chunks_exact(4).all(|p| p[3] == 0);
+    let pixels = bgra.as_chunks::<4>().0;
+    let no_alpha = pixels.iter().all(|p| p[3] == 0);
     let mut out = Vec::with_capacity(bgra.len());
-    for p in bgra.chunks_exact(4) {
+    for p in pixels {
         let (b, g, r, a) = (p[0] as u32, p[1] as u32, p[2] as u32, p[3] as u32);
         if no_alpha {
             out.extend_from_slice(&[r as u8, g as u8, b as u8, 255]);
