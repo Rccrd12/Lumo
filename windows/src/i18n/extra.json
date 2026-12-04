@@ -26917,6 +26917,18 @@
    "pt-BR": "O Google adicionou {model} para a sua chave. Se ele não responder, a chamada continua com {fallback}.",
    "ru": "Google добавил {model} для вашего ключа. Если он не ответит, звонок продолжится с {fallback}."
   },
+  "Choose a music app": {
+   "zh-Hans": "选择音乐应用",
+   "hi": "संगीत ऐप चुनें",
+   "es": "Elige una app de música",
+   "ar": "اختر تطبيق موسيقى",
+   "fr": "Choisir une app de musique",
+   "bn": "একটি গানের অ্যাপ বেছে নিন",
+   "pt-BR": "Escolha um app de música",
+   "ru": "Выберите музыкальное приложение",
+   "id": "Pilih aplikasi musik",
+   "it": "Scegli un'app per la musica"
+  },
   "Search service": {
    "zh-Hans": "搜索服务",
    "hi": "सर्च सेवा",

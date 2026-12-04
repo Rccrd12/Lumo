@@ -23,10 +23,11 @@
 import { Bridge, onEvent } from "../core/bridge";
 import { calendarRetryIn, calendarWebLink, parseIcs, showsCalendarError, type CalEvent } from "../core/calendar";
 import { GoogleSync, mergeEvents } from "../core/google-calendar";
-import { Feed, compactTimer } from "../core/compact";
+import { Feed, compactTimer, type MusicApp } from "../core/compact";
 import { Sound } from "../core/sound";
 import { State } from "../core/state";
-import type { ActivitiesAction, ActivitiesData, MailRow } from "../views/activities-view";
+import { ACTIVITIES_TEXT, type ActivitiesAction, type ActivitiesData, type MailRow } from "../views/activities-view";
+import type { MenuEntry } from "../views/context-menu";
 import { language, t } from "../i18n/i18n";
 import { byEffort } from "../core/energy";
 
@@ -368,6 +369,33 @@ export function visibleMail(messages: MailRow[], skip: ReadonlySet<string> = ign
 export interface IslandActivitiesHost {
   openSettings(): void;
   changed(): void;
+  /** Lumo's menu at (x, y), page pixels: the Music tile's choice of app. */
+  openMenu(x: number, y: number, entries: MenuEntry[]): void;
+}
+
+/**
+ * The music apps installed (media.rs music_apps), as last listed: listed once
+ * when the island starts, and again at each click on the Music tile, so an
+ * app installed since is there. Nothing is asked while the island is hidden.
+ */
+export const MusicApps = {
+  list: [] as MusicApp[],
+  async load(): Promise<MusicApp[]> {
+    const apps = await Bridge.musicApps();
+    if (apps) this.list = apps;
+    return this.list;
+  },
+};
+
+/**
+ * What a click on the Music tile with nothing playing does: the one app
+ * there is opens; several, a menu to pick one; none found, the last player
+ * is asked to go on (as before there was a list).
+ */
+export function musicChoice(apps: MusicApp[]): { kind: "open"; app: MusicApp } | { kind: "menu"; apps: MusicApp[] } | { kind: "toggle" } {
+  if (apps.length === 1) return { kind: "open", app: apps[0] };
+  if (apps.length > 1) return { kind: "menu", apps };
+  return { kind: "toggle" };
 }
 
 /** Holds the live activities' data, for the home's tiles, and does what they ask. */
@@ -377,6 +405,7 @@ export class IslandActivities {
   constructor(host: IslandActivitiesHost) {
     this.host = host;
     Calendar.start();
+    void MusicApps.load().then(() => host.changed());
   }
 
   /** What the home's tiles draw. */
@@ -393,6 +422,7 @@ export class IslandActivities {
       lang: language(),
       timers: Feed.timers,
       media: Feed.media,
+      musicApps: MusicApps.list,
       calendar: { configured: Calendar.configured, error: Calendar.error, events: Calendar.events, link: Calendar.link ?? undefined },
       mail: {
         on, error: info?.error ?? null, messages: visibleMail(messages),
@@ -417,6 +447,9 @@ export class IslandActivities {
         void Bridge.mediaControl(a.action);
         if (a.action === "toggle" && Feed.media) Feed.media = { ...Feed.media, playing: !Feed.media.playing };
         break;
+      case "musicApp":
+        void this.openMusic(a.x, a.y);
+        break;
       case "inbox": {
         const inbox = this.data().mail.inbox;
         if (inbox) void Bridge.openUrl(inbox);
@@ -427,6 +460,26 @@ export class IslandActivities {
         break;
       case "settings":
         this.host.openSettings();
+        break;
+    }
+    this.host.changed();
+  }
+
+  /** The Music tile with nothing playing: its app, or the menu of them under the tile. */
+  private async openMusic(x: number, y: number) {
+    const choice = musicChoice(await MusicApps.load());
+    switch (choice.kind) {
+      case "open":
+        void Bridge.musicOpen(choice.app.id);
+        break;
+      case "menu":
+        this.host.openMenu(x, y, choice.apps.map((app): MenuEntry => ({
+          kind: "item", label: app.name, icon: app.icon || undefined, title: t(ACTIVITIES_TEXT.openApp, { name: app.name }),
+          run: () => void Bridge.musicOpen(app.id),
+        })));
+        break;
+      case "toggle":
+        void Bridge.mediaControl("toggle");
         break;
     }
     this.host.changed();

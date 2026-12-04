@@ -606,14 +606,28 @@ export function buildHome(actions: HomeActions, active: (t: AgentTask) => boolea
           return tileEl;
         };
         if (!media) {
-          return playPause(h("div", { class: "home-tile link", title: t(ACTIVITIES_TEXT.play) },
+          // Nothing playing: the music app installed, or a menu of them
+          // under the tile (island/activities.ts); with none found, as
+          // before, the last player is asked to go on.
+          const apps = data.musicApps ?? [];
+          const title = apps.length === 1 ? t(ACTIVITIES_TEXT.openApp, { name: apps[0].name })
+            : apps.length > 1 ? t(ACTIVITIES_TEXT.chooseMusicApp) : t(ACTIVITIES_TEXT.play);
+          const idle = h("div", { class: "home-tile link", title },
             h("div", { class: "tile-kick" }, svg(ICONS.play, 10), h("span", { text: t(ACTIVITIES_TEXT.music) })),
-            h("div", { class: "tile-sub", text: t(ACTIVITIES_TEXT.nothingPlaying) })));
+            h("div", { class: "tile-sub", text: t(ACTIVITIES_TEXT.nothingPlaying) }));
+          idle.addEventListener("click", () => {
+            const r = idle.getBoundingClientRect();
+            actions.activity({ kind: "musicApp", x: r.left, y: r.bottom + 4 });
+          });
+          return idle;
         }
         const ctl = (icon: string, title: string, action: "toggle" | "next") =>
           h("button", { class: "tile-ctl", title: t(title), onclick: () => actions.activity({ kind: "media", action }) }, svg(icon, 11));
         return playPause(h("div", { class: "home-tile link", title: t(media.playing ? ACTIVITIES_TEXT.pause : ACTIVITIES_TEXT.play) },
-          h("div", { class: "tile-kick" }, dot("#22c55e", 6), h("span", { text: media.app || t(ACTIVITIES_TEXT.music) })),
+          // The player's own icon, as Windows draws it; the green dot where it has none.
+          h("div", { class: "tile-kick" },
+            media.icon ? h("img", { class: "tile-app-icon", src: media.icon, alt: "" }) : dot("#22c55e", 6),
+            h("span", { text: media.app || t(ACTIVITIES_TEXT.music) })),
           h("div", { class: "tile-title", text: media.title }),
           h("div", { class: "tile-ctls" },
             ctl(media.playing ? ICONS.pause : ICONS.play, media.playing ? ACTIVITIES_TEXT.pause : ACTIVITIES_TEXT.play, "toggle"),
@@ -765,7 +779,8 @@ export function buildHome(actions: HomeActions, active: (t: AgentTask) => boolea
         language(), ...tiles,
         // (A paused timer's endsAt moves with the clock: what is left says it.)
         ...data.timers.map((x) => `${x.id}:${x.label}:${x.pausedLeft != null ? `p${x.pausedLeft}` : x.endsAt}`),
-        data.media ? `${data.media.app}:${data.media.title}:${data.media.artist}:${data.media.playing}` : "",
+        data.media ? `${data.media.app}:${data.media.title}:${data.media.artist}:${data.media.playing}:${data.media.icon ? 1 : 0}` : "",
+        (data.musicApps ?? []).map((a) => a.id).join(","),
         ...coming.slice(0, 2).map((e) => `${e.title}:${e.start}:${e.end}`), data.calendar.error ?? "",
         // The tile's click opens the calendar's page, or Settings when it has none.
         data.calendar.link ?? "", coming.length ? new Date(now).toDateString() : "",

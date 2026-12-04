@@ -254,7 +254,11 @@ unlocked (whether it is locked is looked at about once a second).
 
 They are tiles on the home: **Timer** (the running ones, with their ring
 round the tile's edge, or 1, 5, 10 or 25 minutes in one click, or type
-`15m pasta`), **Music** (what plays, with previous, play/pause and next),
+`15m pasta`), **Music** (what plays, with the player's own icon and name,
+and previous, play/pause and next; with nothing playing, a click opens the
+music app installed, or a menu of them when there are several: Spotify,
+Apple Music, Amazon Music, Deezer, TIDAL, VLC, foobar2000 and others the
+Start menu lists, Windows' Media Player only when there is no other),
 **Calendar** (the next events) and **Email** (the newest unread; a click opens
 the inbox in Gmail or Outlook). **Live Activities** in the **…** menu and in
 the right-click menu puts them away, and brings them back.

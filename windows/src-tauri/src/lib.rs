@@ -1919,6 +1919,8 @@ pub fn run() {
             google_calendar::google_calendar_sign_out,
             google_calendar::google_calendar_get,
             media::media_control,
+            media::music_apps,
+            media::music_open,
             ingest_file,
             inbox_release,
             inbox_tidy,
