@@ -562,6 +562,7 @@ export class Island {
     this.activities = new IslandActivities({
       openSettings: () => this.openSettingsAt(null),
       changed: () => State.notify(),
+      openMenu: (x, y, entries) => this.menu.open(x, y, entries),
     });
     this.plan = new IslandPlan({ changed: () => State.notify() });
 

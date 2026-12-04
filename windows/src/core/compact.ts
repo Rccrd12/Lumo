@@ -154,6 +154,17 @@ export interface MediaActivity {
   artist: string;
   app: string;
   playing: boolean;
+  /** The player's own icon, as Windows draws it (a PNG data: URL); "" when none was found. */
+  icon?: string;
+}
+
+/** A music app installed on the computer (media.rs music_apps): the home's Music tile opens it. */
+export interface MusicApp {
+  /** Its id in the Start menu's app list (an AppUserModelID or a path). */
+  id: string;
+  name: string;
+  /** Its icon, a PNG data: URL, or "". */
+  icon: string;
 }
 
 /** A dropped file on its way into the chat (island/island.ts swallow). */

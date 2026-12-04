@@ -440,6 +440,14 @@ html.look-new .tile-kick {
   overflow: hidden;
 }
 
+/* The Music tile: the player's own icon (media.rs), where the green dot was. */
+html.look-new .tile-kick .tile-app-icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  object-fit: contain;
+}
+
 html.look-new .tile-big {
   margin-top: 2px;
   font: 700 24px var(--font);

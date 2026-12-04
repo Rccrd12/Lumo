@@ -3,7 +3,7 @@
 // what they show and does what they ask.
 
 import type { CalEvent } from "../core/calendar";
-import type { MailPeek, MediaActivity, TimerActivity } from "../core/compact";
+import type { MailPeek, MediaActivity, MusicApp, TimerActivity } from "../core/compact";
 import { N_, language, t } from "../i18n/i18n";
 
 export const ACTIVITIES_TEXT = {
@@ -23,6 +23,8 @@ export const ACTIVITIES_TEXT = {
   next: N_("Next"),
   play: N_("Play"),
   pause: N_("Pause"),
+  openApp: N_("Open {name}"),
+  chooseMusicApp: N_("Choose a music app"),
 };
 
 const DAY = 86_400_000;
@@ -37,6 +39,8 @@ export interface ActivitiesData {
   lang: string;
   timers: TimerActivity[];
   media: MediaActivity | null;
+  /** The music apps installed, as last listed: what the Music tile opens with nothing playing. */
+  musicApps?: MusicApp[];
   calendar: { configured: boolean; error: string | null; events: CalEvent[]; link?: string };
   mail: { on: boolean; error: string | null; messages: MailRow[]; inbox?: string };
 }
@@ -46,6 +50,8 @@ export type ActivitiesAction =
   | { kind: "cancelTimer"; id: number }
   | { kind: "pauseTimer"; id: number }
   | { kind: "media"; action: "toggle" | "next" | "previous" }
+  /** The Music tile with nothing playing: the one music app, or a menu of them at (x, y). */
+  | { kind: "musicApp"; x: number; y: number }
   | { kind: "inbox" }
   | { kind: "calendarWeb" }
   | { kind: "settings" };

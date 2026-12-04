@@ -10,7 +10,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { Settings } from "./state";
-import type { MailPeek, MediaActivity } from "./compact";
+import type { MailPeek, MediaActivity, MusicApp } from "./compact";
 import type { ChatUsage } from "./chat-usage";
 import type { ListenPast, ListenWatch } from "./listen";
 import { readMailHtml } from "./mail-html";
@@ -742,6 +742,10 @@ export const Bridge = {
   mediaNow: () => call<MediaActivity | null>("media_now"),
   /** Play/pause, next or previous on that player. */
   mediaControl: (action: "toggle" | "next" | "previous") => call<boolean>("media_control", { action }),
+  /** The music apps installed (Spotify, Apple Music, Media Player…), for the home's Music tile. */
+  musicApps: () => call<MusicApp[]>("music_apps"),
+  /** Starts one of them, by its id from musicApps. */
+  musicOpen: (id: string) => call<boolean>("music_open", { id }),
   /** The live activities' calendar file (calendar.rs), or null when no address is set. */
   calendarFetch: () => callOrThrow<string | null>("calendar_fetch"),
   /** The Google calendar the iCal address reads, when it is one of Google Calendar's (never the address). */

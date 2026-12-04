@@ -23,6 +23,8 @@ export type MenuEntry =
     checked?: boolean;
     /** The key that does the same, shown on the right. */
     shortcut?: string;
+    /** A picture before the label, in the tick's place (an app's icon, as a data: URL). */
+    icon?: string;
     title?: string;
   }
   | { kind: "sep" };
@@ -112,7 +114,9 @@ export class ContextMenu {
   private draw(e: MenuEntry, i: number): HTMLElement {
     if (e.kind === "sep") return h("div", { class: "ctx-sep", role: "separator" });
     const item = h("button", { class: "ctx-item", role: e.checked == null ? "menuitem" : "menuitemcheckbox", title: e.title ?? "" },
-      h("span", { class: "ctx-check" }, e.checked ? svg(ICONS.check, 11, { stroke: 2.2 }) : null),
+      e.icon
+        ? h("span", { class: "ctx-check ctx-has-icon" }, h("img", { class: "ctx-icon", src: e.icon, alt: "" }))
+        : h("span", { class: "ctx-check" }, e.checked ? svg(ICONS.check, 11, { stroke: 2.2 }) : null),
       h("span", { class: "ctx-label", text: e.label }),
       e.shortcut ? h("span", { class: "ctx-key", text: e.shortcut }) : null,
     );
