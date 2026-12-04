@@ -934,6 +934,8 @@ export interface ChatAgent {
   endedBy?: "cli" | "lumo";
   /** A task its CLI runs on a timer (Antigravity CLI's `schedule`), not an agent: its cron expression, said in words (scheduleText). */
   schedule?: string;
+  /** A task on a timer that runs once (Claude Code's one-time CronCreate, /loop's ScheduleWakeup): when, epoch ms. */
+  nextAt?: number;
   /** The agent that started this one (an Antigravity CLI subagent's own): its row shows under that one's. */
   parent?: string;
   /** Its own plan, when it wrote one (its TodoWrite, its update_plan): its row shows how far along it is. */

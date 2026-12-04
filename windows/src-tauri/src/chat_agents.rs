@@ -174,6 +174,11 @@ pub struct AgentRow {
     /// "schedule") between two.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub schedule: Option<String>,
+    /// A task on a timer that runs once (Claude Code's one-time CronCreate,
+    /// /loop's ScheduleWakeup): when, in epoch ms, as its CLI said. The island
+    /// says that time; a recurring one's next time it reads off `schedule`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_at: Option<u64>,
 }
 
 /// An agent's request tried again after an API error, as its CLI says.
@@ -358,6 +363,7 @@ impl AgentRow {
             in_call: None,
             heartbeat: false,
             schedule: None,
+            next_at: None,
         }
     }
 

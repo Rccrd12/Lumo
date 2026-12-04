@@ -508,3 +508,26 @@ math.mx .mx-cancel.mx-sout {
   0%, 60%, 100% { transform: translateY(0); opacity: 0.4; }
   30% { transform: translateY(-3px); opacity: 1; }
 }
+
+/* Over the answer of a task the chat's CLI runs on a timer (Claude Code's
+   CronCreate, /loop): when it ran, a quiet line across the answer
+   (markdown.ts scheduledCheck), so each check reads as its own. */
+.md-scheduled {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  font: 400 11px var(--font);
+  color: rgba(255, 255, 255, 0.42);
+}
+
+.md-scheduled svg {
+  flex: none;
+}
+
+.md-scheduled::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.08);
+}

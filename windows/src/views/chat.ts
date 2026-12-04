@@ -77,7 +77,7 @@ import { h, svg, clear, gentleWheel } from "./dom";
 import { readPlace, putPlace, type ReadPlace } from "./read-place";
 import { watchEnd } from "./end-follow";
 import { ICONS } from "./icons";
-import { writeClipboard } from "./markdown";
+import { scheduledLine, writeClipboard } from "./markdown";
 import { forgetCardsFrom } from "./rich/index";
 import { Ink, inkWorks } from "./ink";
 import { agyContextWindow, drawNewUsage, lastContextReport } from "./usage-panel";
@@ -4928,9 +4928,11 @@ export function buildPrompt(
    * `add_own`), whether the chat is on screen, being answered or only in Past
    * chats, and the closed island says so. Not in a chat that left that session.
    */
-  async function ownAnswer(chatId: string, text: string, session: string | null) {
-    const content = await lumoLines(chatId, text);
-    if (!content) return;
+  async function ownAnswer(chatId: string, text: string, session: string | null, scheduled = false) {
+    const said = await lumoLines(chatId, text);
+    if (!said) return;
+    // A task on a timer at work (Claude Code's CronCreate, /loop): its own line, with when, over it.
+    const content = scheduled ? `${scheduledLine(Date.now())}\n\n${said}` : said;
     const saved = loadChats().find((c) => c.id === chatId);
     const run = runs.get(chatId);
     const onScreen = chatId === State.chatId;
@@ -4954,15 +4956,15 @@ export function buildPrompt(
       if (body.classList.contains("browsing")) drawHistory();
     }
     // Written while another chat was on screen: Past chats say so until it is opened.
-    markAway(chatId, "unread", content);
+    markAway(chatId, "unread", said);
     Sound.play("finish");
     noticeAway(COMPACT_TEXT.answered, run ? runSpeaker(run) : chatSpeaker());
     State.notify();
   }
 
-  void onEvent<{ chat: string; text: string; session: string | null; cli?: string | null }>("chat-own-answer", (own) => {
+  void onEvent<{ chat: string; text: string; session: string | null; cli?: string | null; scheduled?: boolean }>("chat-own-answer", (own) => {
     if (own?.chat && typeof own.cli === "string") setChatCli(own.chat, own.cli);
-    if (own?.chat && own.text) void ownAnswer(own.chat, own.text, own.session ?? null);
+    if (own?.chat && own.text) void ownAnswer(own.chat, own.text, own.session ?? null, own.scheduled === true);
   });
 
   // ── Listening to GitHub ───────────────────────────────────────────────────

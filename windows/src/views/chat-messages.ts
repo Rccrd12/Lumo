@@ -5,7 +5,7 @@
 
 import { h, svg, clear } from "./dom";
 import { ICONS } from "./icons";
-import { checklistsIn, copyButton, renderMarkdown } from "./markdown";
+import { checklistsIn, copyButton, renderMarkdown, withoutScheduledLines } from "./markdown";
 import { renderAnswer } from "./context-card";
 import { Bridge, type ChatActivity, type ChatContext, type ScreenContext } from "../core/bridge";
 import { activeModel, isCliProvider, providerDef } from "../core/providers";
@@ -156,7 +156,7 @@ export function bubble(message: ChatMessage, opts: BubbleOptions = {}): HTMLElem
     const detail = words ? h("div", { class: "msg-warning-detail", text: words }) : null;
     return h("div", { class: `chat-row${state}` }, h("div", { class: "reply-wrap" }, h("div", { class: "msg-failed", text: said }), detail));
   }
-  const copy = copyButton(message.content, "msg-action msg-copy", 12);
+  const copy = copyButton(withoutScheduledLines(message.content), "msg-action msg-copy", 12);
   const retry = opts.onRetry ? msgAction("msg-retry", STRINGS.retry, svg(ICONS.arrowClockwise, 12, { stroke: 1.9 }), opts.onRetry) : null;
   const times: typeof sentTimes = [];
   let when: HTMLElement | null = null;
