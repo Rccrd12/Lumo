@@ -60,6 +60,7 @@ const WEB_SETTINGS = {
   get key() { return t("API key"); },
   get saved() { return t("Key saved"); },
   get enter() { return t("Enter an API key"); },
+  get freeHint() { return t("Less reliable: at times it doesn't work or gives wrong results."); },
 };
 
 /** The search services with the user's own key (web_search.rs Service): id, name, Credential Manager entry. */
@@ -133,10 +134,14 @@ function searchServiceBlock(): HTMLElement {
   });
   refresh();
   void check();
-  return h("div", { class: "setting-block engine search-service" },
-    setting(WEB_SETTINGS.service, null, menu),
-    keyRows,
-  );
+  // Only with the free search: what to expect of it.
+  const freeHint = h("span", { class: "setting-hint", text: WEB_SETTINGS.freeHint });
+  const row = setting(WEB_SETTINGS.service, null, menu);
+  row.querySelector(".setting-text")?.append(freeHint);
+  const showHint = () => { freeHint.hidden = !!entry(); };
+  showHint();
+  menu.addEventListener("change", showHint);
+  return h("div", { class: "setting-block engine search-service" }, row, keyRows);
 }
 
 /** The images in the chat's answers (views/rich/image.ts, web_image.rs). */

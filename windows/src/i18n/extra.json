@@ -26892,6 +26892,18 @@
    "ru": "Введите API-ключ",
    "id": "Masukkan kunci API",
    "it": "Inserisci una chiave API"
+  },
+  "Less reliable: at times it doesn't work or gives wrong results.": {
+   "zh-Hans": "可靠性较低：有时无法使用，或给出错误的结果。",
+   "hi": "कम भरोसेमंद: कभी-कभी काम नहीं करती या गलत नतीजे देती है।",
+   "es": "Menos fiable: a veces no funciona o da resultados equivocados.",
+   "ar": "أقل موثوقية: أحيانًا لا تعمل أو تعطي نتائج خاطئة.",
+   "fr": "Moins fiable : parfois elle ne marche pas ou donne de mauvais résultats.",
+   "bn": "কম নির্ভরযোগ্য: কখনো কাজ করে না বা ভুল ফলাফল দেয়।",
+   "pt-BR": "Menos confiável: às vezes não funciona ou dá resultados errados.",
+   "ru": "Менее надёжен: иногда не работает или даёт неверные результаты.",
+   "id": "Kurang andal: terkadang tidak berfungsi atau memberi hasil yang salah.",
+   "it": "Meno affidabile: a volte non funziona o dà risultati sbagliati."
   }
  }
 }
