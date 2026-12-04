@@ -26857,6 +26857,42 @@
    "id": "Berulang sesuai jadwal ({cron})",
    "it": "Si ripete a orari fissi ({cron})"
   },
+  "{schedule} · next around {time}": {
+   "zh-Hans": "{schedule} · 下次约 {time}",
+   "hi": "{schedule} · अगली बार लगभग {time}",
+   "es": "{schedule} · próxima hacia las {time}",
+   "ar": "{schedule} · التالي نحو {time}",
+   "fr": "{schedule} · prochaine vers {time}",
+   "bn": "{schedule} · পরেরটি প্রায় {time}",
+   "pt-BR": "{schedule} · próxima por volta das {time}",
+   "ru": "{schedule} · следующий около {time}",
+   "id": "{schedule} · berikutnya sekitar {time}",
+   "it": "{schedule} · prossimo verso le {time}"
+  },
+  "Runs once around {time}": {
+   "zh-Hans": "运行一次，约 {time}",
+   "hi": "एक बार चलेगा, लगभग {time}",
+   "es": "Se ejecuta una vez, hacia las {time}",
+   "ar": "يعمل مرة واحدة، نحو {time}",
+   "fr": "S'exécute une fois, vers {time}",
+   "bn": "একবার চলবে, প্রায় {time}",
+   "pt-BR": "Executa uma vez, por volta das {time}",
+   "ru": "Один раз, около {time}",
+   "id": "Berjalan sekali, sekitar {time}",
+   "it": "Una volta sola, verso le {time}"
+  },
+  "Scheduled check · {time}": {
+   "zh-Hans": "定时检查 · {time}",
+   "hi": "निर्धारित जाँच · {time}",
+   "es": "Comprobación programada · {time}",
+   "ar": "فحص مجدول · {time}",
+   "fr": "Vérification programmée · {time}",
+   "bn": "নির্ধারিত যাচাই · {time}",
+   "pt-BR": "Verificação agendada · {time}",
+   "ru": "Проверка по расписанию · {time}",
+   "id": "Pemeriksaan terjadwal · {time}",
+   "it": "Controllo automatico · {time}"
+  },
   "Waiting for the next scheduled run": {
    "zh-Hans": "等待下一次计划运行",
    "hi": "अगली निर्धारित बारी का इंतज़ार",

@@ -37,7 +37,8 @@ import {
 } from "../core/chat-agents";
 import type { AskQuote } from "../core/chats";
 import { providerDef } from "../core/providers";
-import { N_, t, tn } from "../i18n/i18n";
+import { language, N_, t, tn } from "../i18n/i18n";
+import { everyMinutes, nextRun } from "../core/cron";
 
 export const AGENTS_CARD_TEXT = {
   title: N_("Agents"),
@@ -98,6 +99,10 @@ export const AGENTS_CARD_TEXT = {
   everyHour: N_("Repeats every hour"),
   everyHours: N_("Repeats every {count} h"),
   onTimer: N_("Repeats on a timer ({cron})"),
+  /** After how often it runs: when it runs next, in the computer's time (core/cron.ts nextRun; the CLI may run it a few minutes late). */
+  nextAround: N_("{schedule} · next around {time}"),
+  /** A task on a timer that runs once: when (Claude Code's one-time CronCreate, /loop's ScheduleWakeup). */
+  onceAround: N_("Runs once around {time}"),
   /** Over the card when the only ones left are tasks on a timer. */
   nextRun: N_("Waiting for the next scheduled run"),
   usesComputer: N_("uses the computer"),
@@ -658,7 +663,8 @@ function rowLine(e: AgentEntry, look: AgentLook, host: AgentsCardHost, now: numb
       if (r.waitingFor === "queue") return t(AGENTS_CARD_TEXT.queued, { place: r.queue ?? 1 });
       if (r.waitingFor === "retry" && r.retry) return retryLine(r.retry, now);
       if (r.waitingFor === "paused") return t(AGENTS_CARD_TEXT.paused);
-      if (r.waitingFor === "schedule") return scheduleText(r.schedule);
+      // Claude Code's (CronCreate, /loop) say when they run next too; Antigravity's stay as they ship.
+      if (r.waitingFor === "schedule") return r.source === "claude-code" ? scheduleText(r.schedule, now, r.nextAt) : scheduleText(r.schedule);
       const pc = computerOf(r.id);
       if (pc?.waits && r.state !== "waiting") {
         return t(AGENTS_CARD_TEXT.waitingComputer, { place: pc.place, total: pc.of, time: durationText(now - pc.since) });
@@ -690,16 +696,23 @@ function rowLine(e: AgentEntry, look: AgentLook, host: AgentsCardHost, now: numb
  * day, month, weekday): every N minutes or hours in words, any other the
  * expression itself.
  */
-export function scheduleText(cron: string | undefined): string {
+export function scheduleText(cron: string | undefined, now?: number, nextAt?: number): string {
+  const clock = (ms: number) => new Date(ms).toLocaleTimeString(language(), { hour: "2-digit", minute: "2-digit" });
+  // Once, at the time its CLI said.
+  if (!cron && nextAt) return t(AGENTS_CARD_TEXT.onceAround, { time: clock(nextAt) });
   const f = (cron ?? "").trim().split(/\s+/);
   const every = (field: string) => (field === "*" ? 1 : /^\*\/(\d+)$/.test(field) ? Number(field.slice(2)) : 0);
+  let text: string | null = null;
   if (f.length === 5 && f.slice(2).every((x) => x === "*")) {
-    const minutes = every(f[0]);
-    if (minutes && f[1] === "*") return minutes === 1 ? t(AGENTS_CARD_TEXT.everyMinute) : t(AGENTS_CARD_TEXT.everyMinutes, { count: minutes });
+    // "*/15", or the same minutes written out ("7,22,37,52", as Claude Code's /loop writes them).
+    const minutes = f[1] === "*" ? every(f[0]) || everyMinutes(f[0]) : null;
+    if (minutes) text = minutes === 1 ? t(AGENTS_CARD_TEXT.everyMinute) : t(AGENTS_CARD_TEXT.everyMinutes, { count: minutes });
     const hours = every(f[1]);
-    if (hours && /^\d+$/.test(f[0])) return hours === 1 ? t(AGENTS_CARD_TEXT.everyHour) : t(AGENTS_CARD_TEXT.everyHours, { count: hours });
+    if (!text && hours && /^\d+$/.test(f[0])) text = hours === 1 ? t(AGENTS_CARD_TEXT.everyHour) : t(AGENTS_CARD_TEXT.everyHours, { count: hours });
   }
-  return t(AGENTS_CARD_TEXT.onTimer, { cron: (cron ?? "").trim() || "?" });
+  text ??= t(AGENTS_CARD_TEXT.onTimer, { cron: (cron ?? "").trim() || "?" });
+  const next = now == null ? null : nextRun(cron, now);
+  return next == null ? text : t(AGENTS_CARD_TEXT.nextAround, { schedule: text, time: clock(next) });
 }
 
 /** A working agent's silence said for what it is: the command it waits on, or its writing (concepts/segnale-agenti). */

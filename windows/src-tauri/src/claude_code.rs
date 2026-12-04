@@ -65,6 +65,15 @@ const MAX_TOTAL: usize = 64 * 1024 * 1024;
 /// Earlier turns from another provider, carried over as text, are cut to this.
 const MAX_CARRIED_CHARS: usize = 24_000;
 
+/// What the model is told of its tasks on a timer (CronCreate, /loop's
+/// ScheduleWakeup): they live in this chat's Claude Code, which Lumo keeps
+/// open for them up to LIVE_SCHEDULED with no message (`Live::done`).
+macro_rules! schedule_note {
+    () => {
+        "When you set a task on a timer (CronCreate, /loop, ScheduleWakeup), it runs in this chat: Lumo keeps you running for it while Lumo is open, for up to 24 hours without a message from the user, shows it on the chat's Agents card with its next time, and shows each run's answer in the chat with its time. It stops if Lumo closes or the user stops it there: say that, not that it works while this session is open. Say the next time only as CronCreate's or CronList's answer gives it, never from memory: what you said earlier may be out of date. "
+    };
+}
+
 /// Added to Claude Code's own instructions. Plain words only: it is an argument.
 const APPEND_PROMPT: &str = concat!(
     "You are Lumo, the user's personal assistant, answering from the Lumo island at the top of their screen. \
@@ -74,6 +83,7 @@ When the user shares the folder open in File Explorer, its path and listing are 
 You cannot see the user's screen, their open windows or the folder open in File Explorer unless they share them. If you need to, ask them to press the screen button next to the paperclip in the chat; for the folder in File Explorer, they can also turn on Always share the folder open in File Explorer in Lumo's Settings, under Chat. Never take a screenshot or list their windows yourself. \
 Every action that needs a permission is approved by the user in the island, so ask for it normally. Lumo may also list the windows and the documents open on the user's computer, with their paths: when a question is about one of them, such as the PDF they have open, read it from its path yourself instead of asking them to share it. \
 Lumo shows the user your plan on its Plan island. So whenever the user gives you a job that takes more than one step (writing code, creating or changing files, running several commands), your very first tool call must be TaskCreate, once for each step of your plan (or TodoWrite with the whole list, when that is the tool you have; load them with ToolSearch first if they are deferred), before any other tool. Then, as you work, mark each step in_progress when you start it and completed when it is done (TaskUpdate). Do this even for small jobs, and never write the plan as text instead. When you start agents (the Agent or Task tool), tell each one in its prompt to begin with a plan of its own in the same way (TaskCreate once per step, or TodoWrite) and to mark its steps as it works: Lumo shows each agent's plan on its row. ",
+    schedule_note!(),
     crate::chat::timer_tool_note!(),
     crate::chat::listen_tool_note!(),
     crate::chat::math_note!(),
@@ -91,6 +101,7 @@ When the user shares the folder open in File Explorer, its path and listing are 
     crate::computer::computer_note!(),
     "Every action that needs a permission is approved by the user in the island, so ask for it normally. Lumo may also list the windows and the documents open on the user's computer, with their paths: when a question is about one of them, such as the PDF they have open, read it from its path yourself instead of asking them to share it. \
 Lumo shows the user your plan on its Plan island. When the job uses the computer, its plan goes in Lumo's update_plan tool, as said above, not in TaskCreate or TodoWrite. Whenever the user gives you another job that takes more than one step (writing code, creating or changing files, running several commands), your very first tool call must be TaskCreate, once for each step of your plan (or TodoWrite with the whole list, when that is the tool you have; load them with ToolSearch first if they are deferred), before any other tool. Then, as you work, mark each step in_progress when you start it and completed when it is done (TaskUpdate). Do this even for small jobs, and never write the plan as text instead. When you start agents (the Agent or Task tool), tell each one in its prompt to begin with a plan of its own in the same way (TaskCreate once per step, or TodoWrite) and to mark its steps as it works: Lumo shows each agent's plan on its row. ",
+    schedule_note!(),
     crate::chat::timer_tool_note!(),
     crate::chat::listen_tool_note!(),
     crate::chat::math_note!(),
@@ -989,6 +1000,43 @@ struct Subagents {
     /// Claude Code said it is alive apart from its agents (`keep_alive`, an
     /// Agent call's heartbeat): its rows say so, for the island's "not answering".
     beats: bool,
+    /// The CronCreate and ScheduleWakeup calls not answered yet → what each asked.
+    timers: HashMap<String, Timer>,
+    /// The CronDelete calls not answered yet → the row of the task each ends.
+    cancels: HashMap<String, String>,
+    /// The rows of the tasks Claude Code runs on a timer, while they wait →
+    /// when a one-time one is due (epoch ms); None for a recurring one.
+    scheduled: HashMap<String, Option<u64>>,
+    /// A one-time task on a timer came due (its turn ended): the turn was it.
+    fired: bool,
+    /// Lumo asked Claude Code to end one of them (the user's Stop): the turn
+    /// that answers is that, not a scheduled check.
+    asked_cancel: bool,
+}
+
+/// A task Claude Code was asked to run on a timer, before its answer says it is set.
+#[derive(Debug, Clone)]
+struct Timer {
+    /// What it does: its prompt, or the reason ScheduleWakeup gave.
+    title: String,
+    /// CronCreate's cron expression, and whether it runs again and again.
+    cron: Option<(String, bool)>,
+    /// ScheduleWakeup's wait, in seconds.
+    delay: Option<u64>,
+}
+
+/// The row of /loop's wake-ups (ScheduleWakeup): one, each wake-up it sets
+/// taking the place of the last.
+const WAKEUP_ROW: &str = "wakeup";
+
+/// The id CronCreate gave its job: its structured answer's, else the one its
+/// text names ("Scheduled recurring job 0f381c87 (…)").
+fn cron_job_id(v: &Value, text: &str) -> Option<String> {
+    let id = text_of(&v["tool_use_result"], "id").map(str::to_string).or_else(|| {
+        let rest = text.split_once(" job ").or_else(|| text.split_once(" task "))?.1;
+        Some(rest.split(|c: char| c.is_whitespace() || c == '(' || c == '.').next()?.to_string())
+    })?;
+    (!id.is_empty() && id.len() <= 40 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')).then_some(id)
 }
 
 /// A field's text, when there is some.
@@ -1108,6 +1156,7 @@ impl Subagents {
             Some("control_response") => self.stop_answered(&v["response"]),
             Some("tool_progress") => self.progress(v),
             Some("keep_alive") => self.beat(),
+            Some("result") => self.due(),
             _ => {}
         }
     }
@@ -1185,6 +1234,19 @@ impl Subagents {
         let launched = v["tool_use_result"]["status"] == "async_launched" || v["tool_use_result"]["isAsync"] == true;
         for block in v["message"]["content"].as_array().into_iter().flatten().filter(|b| b["type"] == "tool_result") {
             if let Some(call) = block["tool_use_id"].as_str() {
+                let failed = block["is_error"] == true || refused(&block["content"]);
+                if let Some(timer) = self.timers.remove(call) {
+                    if !failed {
+                        self.scheduled_set(v, block, timer);
+                    }
+                    continue;
+                }
+                if let Some(row) = self.cancels.remove(call) {
+                    if !failed {
+                        self.unschedule(&row, AgentState::Stopped);
+                    }
+                    continue;
+                }
                 if let Some(id) = self.talks.remove(call) {
                     if block["is_error"] == true || refused(&block["content"]) {
                         let why = result_text(&block["content"]).map(refusal).map(|t| chat_agents::summary_of(&t)).unwrap_or_default();
@@ -1269,6 +1331,26 @@ impl Subagents {
                         self.names.insert(call.to_string(), name.to_string());
                     }
                 }
+                Some("CronCreate") if !call.is_empty() => {
+                    let Some(cron) = text_of(input, "cron") else { continue };
+                    let title = text_of(input, "prompt").unwrap_or(cron);
+                    let recurring = input["recurring"] != false;
+                    self.timers.insert(call.to_string(), Timer { title: title.to_string(), cron: Some((cron.to_string(), recurring)), delay: None });
+                }
+                Some("ScheduleWakeup") if !call.is_empty() => {
+                    if input["stop"] == true {
+                        self.unschedule(WAKEUP_ROW, AgentState::Stopped);
+                        continue;
+                    }
+                    let title = text_of(input, "reason").or_else(|| text_of(input, "prompt")).unwrap_or("/loop");
+                    let delay = input["delaySeconds"].as_u64().unwrap_or(60);
+                    self.timers.insert(call.to_string(), Timer { title: title.to_string(), cron: None, delay: Some(delay) });
+                }
+                Some("CronDelete") if !call.is_empty() => {
+                    if let Some(id) = text_of(input, "id") {
+                        self.cancels.insert(call.to_string(), format!("cron:{id}"));
+                    }
+                }
                 Some("SendMessage") if !call.is_empty() => {
                     let Some(id) = text_of(input, "to").or_else(|| text_of(input, "recipient")).and_then(|to| self.resolve(to)) else { continue };
                     let message = text_of(input, "message").or_else(|| text_of(input, "content")).unwrap_or("");
@@ -1282,6 +1364,91 @@ impl Subagents {
                 _ => {}
             }
         }
+    }
+
+    /// A task on a timer is set, as CronCreate's or ScheduleWakeup's answer
+    /// says: its row waits for its time, on the Agents card, and the chat's
+    /// Claude Code stays open for it (`Live::done`).
+    fn scheduled_set(&mut self, v: &Value, block: &Value, timer: Timer) {
+        let text = result_text(&block["content"]).unwrap_or("");
+        let answer = &v["tool_use_result"];
+        let (id, cron, next_at) = match &timer.cron {
+            Some((cron, recurring)) => {
+                let Some(job) = cron_job_id(v, text) else { return };
+                let at = answer["nextFireAt"].as_u64();
+                // A one-time job says its time; a recurring one, how often.
+                if *recurring { (format!("cron:{job}"), Some(cron.clone()), None) } else { (format!("cron:{job}"), None, at) }
+            }
+            None => {
+                let at = answer["scheduledFor"].as_u64().unwrap_or_else(|| chat_agents::now_ms() + timer.delay.unwrap_or(60) * 1000);
+                (WAKEUP_ROW.to_string(), None, Some(at))
+            }
+        };
+        let row = self.agents.upsert(&id, || AgentRow::new(id.clone(), PROVIDER, &timer.title));
+        if row.state.is_final() {
+            row.reopen();
+        }
+        row.title = short(&timer.title);
+        row.state = AgentState::Waiting;
+        row.waiting_for = Some("schedule");
+        row.schedule = cron;
+        row.next_at = next_at;
+        row.background = true;
+        row.can_stop = true;
+        row.stopping = false;
+        self.scheduled.insert(id, next_at);
+    }
+
+    /// A task on a timer no longer runs: ended (CronDelete, ScheduleWakeup's
+    /// stop) or done (a one-time one came due).
+    fn unschedule(&mut self, id: &str, state: AgentState) {
+        if self.scheduled.remove(id).is_none() {
+            return;
+        }
+        if let Some(row) = self.open_row(id) {
+            row.end(state, None);
+        }
+    }
+
+    /// A turn ended: the one-time tasks whose time has come ran in it, or
+    /// will not run any more.
+    fn due(&mut self) {
+        let now = chat_agents::now_ms();
+        let due: Vec<String> = self.scheduled.iter().filter(|(_, at)| at.is_some_and(|at| at <= now)).map(|(id, _)| id.clone()).collect();
+        for id in due {
+            self.fired = true;
+            self.unschedule(&id, AgentState::Done);
+        }
+    }
+
+    /// The tasks on a timer still waiting for their time.
+    fn scheduled_open(&self) -> usize {
+        self.scheduled.len()
+    }
+
+    /// Whether the turn that just ended was a task on a timer at work (none
+    /// of its agents or background commands woke it, Lumo asked nothing):
+    /// the chat says so over its answer. Asked once per turn.
+    fn take_scheduled_turn(&mut self, woken: bool) -> bool {
+        let fired = std::mem::take(&mut self.fired);
+        let cancel = std::mem::take(&mut self.asked_cancel);
+        !woken && !cancel && (fired || !self.scheduled.is_empty())
+    }
+
+    /// What the user's Stop on a task on a timer writes to Claude Code: a
+    /// message asking it to end the task with its own tool (no control
+    /// request ends one), answered in a short turn of its own.
+    fn cancel_line(&mut self, id: &str) -> Option<String> {
+        self.scheduled.get(id)?;
+        let ask = match id.strip_prefix("cron:") {
+            Some(job) => format!("Cancel your scheduled task {job} now with CronDelete (load it with ToolSearch first if it is deferred), then say in one short sentence that it is stopped."),
+            None => "Stop your /loop now: call ScheduleWakeup with stop: true and schedule nothing more, then say in one short sentence that it is stopped.".to_string(),
+        };
+        if let Some(row) = self.open_row(id) {
+            row.stopping = true;
+        }
+        self.asked_cancel = true;
+        Some(user_line_with(&ask, &[]))
     }
 
     /// The agent `id`, while it is at work, marked changed: one that ended never changes.
@@ -1729,6 +1896,11 @@ impl AgentLink {
         self.lock().agents.open()
     }
 
+    /// The tasks on a timer still waiting for their time (CronCreate, /loop).
+    fn scheduled(&self) -> usize {
+        self.lock().scheduled_open()
+    }
+
     /// Its Claude Code ended: the agents still at work ended with it.
     fn ended(&self) {
         self.ended_as(AgentState::Failed);
@@ -1790,11 +1962,16 @@ fn agent_stopper<W: Write + Send + 'static>(stdin: &Arc<Mutex<W>>, link: &AgentL
                 return Ok(());
             }
             let stdin = stdin.upgrade().ok_or_else(cli_ended)?;
-            // Noted before it goes, so its answer always finds it; written
-            // out of the lock, so the thread reading the stream never waits on stdin.
-            let (request, line) = stop_task_line(id);
-            subagents.stop_sent(request, id);
-            (stdin, line)
+            // A task on a timer: Claude Code is asked to end it with its own tool.
+            if let Some(line) = subagents.cancel_line(id) {
+                (stdin, line)
+            } else {
+                // Noted before it goes, so its answer always finds it; written
+                // out of the lock, so the thread reading the stream never waits on stdin.
+                let (request, line) = stop_task_line(id);
+                subagents.stop_sent(request, id);
+                (stdin, line)
+            }
         };
         write_stdin(&stdin, &line).map_err(|_| cli_ended())
     })
@@ -1864,6 +2041,12 @@ struct Run {
     /// How many background tasks (commands, agents) Claude Code last said are
     /// running (`background_tasks_changed`), if it said.
     tasks: Option<usize>,
+    /// A background command or an agent ended or reported (`task_notification`):
+    /// a turn Claude Code takes by itself then is its answer, not a task on a timer.
+    woken: bool,
+    /// A turn Claude Code took by itself for a task on a timer (`watch`): the
+    /// chat says so over its answer, with its time.
+    scheduled: bool,
     /// The chat's agents, which every line is told too (`Subagents`): kept
     /// over the turns, so a run only shares them.
     subagents: Option<Arc<Mutex<Subagents>>>,
@@ -2135,6 +2318,10 @@ impl Run {
             }
             Some("system") if v["subtype"] == "background_tasks_changed" => {
                 self.tasks = Some(v["tasks"].as_array().map_or(0, Vec::len));
+                false
+            }
+            Some("system") if v["subtype"] == "task_notification" => {
+                self.woken = true;
                 false
             }
             Some("system") if v["subtype"] == "compact_boundary" => {
@@ -2451,7 +2638,9 @@ fn run(
 // load once per chat, not once per message, and Stop interrupts the turn
 // (a `control_request` of subtype `interrupt`, as the Agent SDK sends) instead
 // of ending the process. A Claude Code idle for LIVE_IDLE is ended (LIVE_BUSY
-// while it has work going on in the background); one whose settings changed
+// while it has work going on in the background, LIVE_SCHEDULED while a task it
+// runs on a timer waits: CronCreate's and /loop's live only in the process,
+// and the user asked for them); one whose settings changed
 // (model, effort, mode, tools, folders) or whose session is not the chat's any
 // more (a new chat, an edited message) is ended and started again, resuming the
 // chat's session.
@@ -2468,6 +2657,10 @@ const LIVE_IDLE: Duration = Duration::from_secs(10 * 60);
 /// How long it is kept with no message while it has commands or agents
 /// running in the background, or is answering by itself: ending it would end them.
 const LIVE_BUSY: Duration = Duration::from_secs(3 * 60 * 60);
+/// How long it is kept with no message while a task it runs on a timer
+/// (CronCreate, /loop) waits for its time: those die with the process, and
+/// they are what the user asked for. The model is told of this limit (`SCHEDULE_NOTE`).
+const LIVE_SCHEDULED: Duration = Duration::from_secs(24 * 60 * 60);
 /// How long an interrupted turn may take to end before its Claude Code is ended.
 const INTERRUPT_GRACE: Duration = Duration::from_secs(5);
 
@@ -2566,7 +2759,9 @@ impl Live {
     /// Ended, or idle for too long.
     fn done(&mut self) -> bool {
         let busy = self.between.busy.load(Ordering::SeqCst) || self.between.tasks.load(Ordering::SeqCst) > 0 || self.link.open() > 0;
-        !matches!(self.child.try_wait(), Ok(None)) || self.used.elapsed() > if busy { LIVE_BUSY } else { LIVE_IDLE }
+        // A task on a timer runs only while its Claude Code does: kept for it.
+        let limit = if self.link.scheduled() > 0 { LIVE_SCHEDULED } else if busy { LIVE_BUSY } else { LIVE_IDLE };
+        !matches!(self.child.try_wait(), Ok(None)) || self.used.elapsed() > limit
     }
 }
 
@@ -2644,6 +2839,8 @@ fn watch(rx: mpsc::Receiver<Vec<u8>>, between: &Between, mut own: impl FnMut(Run
             between.busy.store(false, Ordering::SeqCst);
             // A result with no turn before it (one left from an interrupt) says nothing new.
             if done.began {
+                let mut done = done;
+                done.scheduled = link.lock().take_scheduled_turn(done.woken);
                 own(done);
             }
             if wanted {
@@ -2977,6 +3174,8 @@ fn live_turn(
         Some(&link),
     );
     live.rx = Some(rx);
+    // The user's own turn: a one-time task on a timer that came due in it is not the next one's.
+    link.lock().take_scheduled_turn(true);
     match ended {
         Ended::Result => {
             if state.session.is_some() {
@@ -3040,7 +3239,8 @@ fn own_answer(app: &AppHandle, chat_id: &str, mut run: Run) {
         chat.add_own(PROVIDER, run.session.as_deref(), &text);
         cli = chat.cli_state();
     }
-    let _ = app.emit_to(WINDOW_LABEL, "chat-own-answer", json!({ "chat": chat_id, "text": text, "session": run.session, "cli": cli }));
+    // A task on a timer at work (a scheduled check): the island says so over it, with its time.
+    let _ = app.emit_to(WINDOW_LABEL, "chat-own-answer", json!({ "chat": chat_id, "text": text, "session": run.session, "cli": cli, "scheduled": run.scheduled }));
 }
 
 /// Ends the chat's Claude Code, if one waits between two turns (the chat starts afresh).
@@ -3793,6 +3993,8 @@ mod tests {
         assert!(COMPUTER_PROMPT.contains("set_timer"));
         // The chat's rich blocks, with or without the computer.
         assert!(APPEND_PROMPT.contains(crate::chat::rich_note!()) && COMPUTER_PROMPT.contains(crate::chat::rich_note!()));
+        // Its tasks on a timer: kept while Lumo is open, never "while this session is open".
+        assert!(APPEND_PROMPT.contains(schedule_note!()) && COMPUTER_PROMPT.contains(schedule_note!()));
     }
 
     #[test]
@@ -4389,6 +4591,98 @@ mod tests {
         for l in lines {
             sub.feed(&serde_json::from_str::<Value>(l).unwrap());
         }
+    }
+
+    // A task on a timer, as Claude Code 2.1.332 set it in a chat on 4 Dec
+    // (the user asked to be told of the tests' news every 15 minutes).
+    const CRON_CALL: &str = r#"{"type":"assistant","parent_tool_use_id":null,"message":{"content":[{"type":"tool_use","id":"toolu_C","name":"CronCreate","input":{"cron":"7,22,37,52 * * * *","recurring":true,"prompt":"Controllo automatico dei test di Maya: guarda i file nuovi"}}]}}"#;
+    const CRON_SET: &str = r#"{"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"toolu_C","content":"Scheduled recurring job 0f381c87 (7,22,37,52 * * * *). Next run: Dec 4 5:37pm. Session-only (not written to disk, dies when Claude exits). Auto-expires after 30 days. Use CronDelete to cancel sooner."}]},"tool_use_result":{"id":"0f381c87","recurring":true,"durable":false,"nextFireAt":1796402246752}}"#;
+    const RESULT: &str = r#"{"type":"result","subtype":"success","is_error":false,"result":"ok"}"#;
+
+    #[test]
+    fn a_task_on_a_timer_waits_on_the_agents_card_and_keeps_its_claude_code() {
+        let mut sub = Subagents::default();
+        feed_agents(&mut sub, &[CRON_CALL, CRON_SET, RESULT]);
+        let row = sub.agents.get("cron:0f381c87").expect("its row");
+        assert_eq!((row.state, row.waiting_for), (AgentState::Waiting, Some("schedule")));
+        assert_eq!(row.schedule.as_deref(), Some("7,22,37,52 * * * *"));
+        assert_eq!(row.next_at, None, "a recurring one: the island reads its next time off the cron");
+        assert!(row.can_stop && row.background);
+        assert_eq!(sub.scheduled_open(), 1, "its Claude Code is kept open for it");
+        assert!(sub.agents.open() > 0);
+        // It runs: a turn of its own, no agent nor command woke it.
+        assert!(sub.take_scheduled_turn(false));
+        assert!(!sub.take_scheduled_turn(true), "a background command's answer is not it");
+        // Cancelled with CronDelete: done waiting, and nothing keeps the CLI for it.
+        feed_agents(&mut sub, &[
+            r#"{"type":"assistant","parent_tool_use_id":null,"message":{"content":[{"type":"tool_use","id":"toolu_D","name":"CronDelete","input":{"id":"0f381c87"}}]}}"#,
+            r#"{"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"toolu_D","content":"Cancelled job 0f381c87."}]}}"#,
+        ]);
+        assert_eq!(sub.agents.get("cron:0f381c87").unwrap().state, AgentState::Stopped);
+        assert_eq!(sub.scheduled_open(), 0);
+        assert!(!sub.take_scheduled_turn(false), "none left: a turn of its own is something else");
+    }
+
+    #[test]
+    fn a_task_on_a_timer_is_known_by_its_answers_text_too_and_never_when_refused() {
+        let mut sub = Subagents::default();
+        let set = CRON_SET.replace(r#","tool_use_result":{"id":"0f381c87","recurring":true,"durable":false,"nextFireAt":1796402246752}"#, "");
+        feed_agents(&mut sub, &[CRON_CALL, set.as_str()]);
+        assert!(sub.agents.get("cron:0f381c87").is_some(), "the id its text names");
+        let mut sub = Subagents::default();
+        feed_agents(&mut sub, &[CRON_CALL, r#"{"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"toolu_C","is_error":true,"content":"Invalid cron expression"}]}}"#]);
+        assert_eq!(sub.scheduled_open(), 0);
+        assert_eq!(sub.agents.open(), 0);
+    }
+
+    #[test]
+    fn a_one_time_wake_up_says_its_time_and_ends_once_it_ran() {
+        let mut sub = Subagents::default();
+        let past = chat_agents::now_ms() - 1000;
+        feed_agents(&mut sub, &[
+            r#"{"type":"assistant","parent_tool_use_id":null,"message":{"content":[{"type":"tool_use","id":"toolu_W","name":"ScheduleWakeup","input":{"delaySeconds":900,"reason":"Check the build","prompt":"/loop check the build"}}]}}"#,
+            format!(r#"{{"type":"user","parent_tool_use_id":null,"message":{{"content":[{{"type":"tool_result","tool_use_id":"toolu_W","content":"Wake-up set."}}]}},"tool_use_result":{{"scheduledFor":{past}}}}}"#).as_str(),
+        ]);
+        let row = sub.agents.get(WAKEUP_ROW).unwrap();
+        assert_eq!((row.schedule.as_deref(), row.next_at, row.title.as_str()), (None, Some(past), "Check the build"));
+        assert_eq!(sub.scheduled_open(), 1);
+        // Its turn ends: it ran, and that turn was it.
+        feed_agents(&mut sub, &[RESULT]);
+        assert_eq!(sub.agents.get(WAKEUP_ROW).unwrap().state, AgentState::Done);
+        assert_eq!(sub.scheduled_open(), 0);
+        assert!(sub.take_scheduled_turn(false));
+        assert!(!sub.take_scheduled_turn(false), "asked once");
+        // /loop sets the next one: the same row waits again.
+        feed_agents(&mut sub, &[
+            r#"{"type":"assistant","parent_tool_use_id":null,"message":{"content":[{"type":"tool_use","id":"toolu_W2","name":"ScheduleWakeup","input":{"delaySeconds":900,"reason":"Check the build"}}]}}"#,
+            r#"{"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"toolu_W2","content":"Wake-up set."}]}}"#,
+        ]);
+        assert_eq!(sub.agents.get(WAKEUP_ROW).unwrap().state, AgentState::Waiting);
+        assert!(sub.agents.get(WAKEUP_ROW).unwrap().next_at.unwrap() > chat_agents::now_ms());
+        // stop: true ends it.
+        feed_agents(&mut sub, &[r#"{"type":"assistant","parent_tool_use_id":null,"message":{"content":[{"type":"tool_use","id":"toolu_W3","name":"ScheduleWakeup","input":{"stop":true}}]}}"#]);
+        assert_eq!(sub.agents.get(WAKEUP_ROW).unwrap().state, AgentState::Stopped);
+    }
+
+    #[test]
+    fn stopping_a_task_on_a_timer_asks_claude_code_to_cancel_it() {
+        let mut sub = Subagents::default();
+        feed_agents(&mut sub, &[CRON_CALL, CRON_SET]);
+        let line = sub.cancel_line("cron:0f381c87").expect("a message, not stop_task");
+        let v: Value = serde_json::from_str(line.trim_end()).unwrap();
+        assert_eq!(v["type"], "user");
+        assert!(v["message"]["content"][0]["text"].as_str().unwrap().contains("CronDelete"));
+        assert!(sub.agents.get("cron:0f381c87").unwrap().stopping);
+        assert!(!sub.take_scheduled_turn(false), "the answer to it is not a scheduled check");
+        assert!(sub.cancel_line("agent-1").is_none(), "an agent: stop_task, as before");
+    }
+
+    #[test]
+    fn a_turn_woken_by_a_background_task_says_so() {
+        let mut run = Run::default();
+        run.feed(br#"{"type":"system","subtype":"task_notification","task_id":"b1","status":"completed"}"#);
+        assert!(run.woken);
+        assert!(!Run::default().woken);
     }
 
     #[test]

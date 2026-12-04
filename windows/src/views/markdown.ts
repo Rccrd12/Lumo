@@ -22,12 +22,38 @@ import {
 import { MAX_PER_ANSWER } from "./rich/image";
 import { parseCards } from "./rich/cards";
 import { checklistsEpoch, parseChecklist, taskItem, type Checklist, type ChecklistItem } from "../core/checklists";
-import { N_, t } from "../i18n/i18n";
+import { language, N_, t } from "../i18n/i18n";
 
 const STRINGS = {
   copy: N_("Copy"),
   copied: N_("Copied"),
+  /** Over the answer of a task Claude Code runs on a timer (CronCreate, /loop): when it ran. */
+  scheduledCheck: N_("Scheduled check · {time}"),
 };
+
+/**
+ * The line the chat puts over the answer of a task its CLI runs on a timer
+ * (views/chat.ts ownAnswer): `[[scheduled 18:07]]`, alone on its line, the
+ * time in 24 hours whatever the language. Its time in the island's language,
+ * or null for any other paragraph.
+ */
+export function scheduledCheck(text: string): string | null {
+  const m = /^\[\[scheduled ([01]?\d|2[0-3]):([0-5]\d)\]\]$/.exec(text.trim());
+  if (!m) return null;
+  const at = new Date(2000, 0, 1, Number(m[1]), Number(m[2]));
+  return at.toLocaleTimeString(language(), { hour: "2-digit", minute: "2-digit" });
+}
+
+/** `text` without those lines: what Copy puts on the clipboard. */
+export function withoutScheduledLines(text: string): string {
+  return text.split("\n").filter((line) => scheduledCheck(line) == null).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+/** That line, for a turn that ran at `ms` (the computer's time). */
+export function scheduledLine(ms: number): string {
+  const d = new Date(ms);
+  return `[[scheduled ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}]]`;
+}
 
 export type Block =
   | { kind: "heading"; level: number; text: string }
@@ -726,6 +752,8 @@ function render(block: Block, pass: Pass): HTMLElement {
       return el;
     }
     case "paragraph": {
+      const check = scheduledCheck(block.text);
+      if (check) return h("div", { class: "md-scheduled" }, svg(ICONS.arrowClockwise, 11, { stroke: 2 }), h("span", { text: t(STRINGS.scheduledCheck, { time: check }) }));
       const el = h("div", { class: "md-p" });
       inline(block.text, el);
       return el;
