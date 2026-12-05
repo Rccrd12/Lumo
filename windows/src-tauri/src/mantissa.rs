@@ -304,7 +304,9 @@ fn whole(p: &Path, file: &str) -> bool {
     std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() >= least)
 }
 
-/// Where Lumo found Inkling's files on this PC, by their names.
+/// Where Lumo found Inkling's files on this PC, by their names: `{file name: path}`.
+/// Mantissa's START-MANTISSA-IK2.bat reads it too (`LUMO_FOUND` in its
+/// `packaging/windows/mantissa_start.py`): change its place or shape there as well.
 fn found_path() -> PathBuf {
     data_dir().join("model-files.json")
 }
