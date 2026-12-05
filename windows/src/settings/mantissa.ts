@@ -63,7 +63,6 @@ const STRINGS = {
   hour: N_("1 hour with no question"),
   exit: N_("When Lumo quits"),
   never: N_("Never"),
-  inMemory: N_("In memory"),
   checking: N_("Checking…"),
   off: N_("Off: it starts when you use it in the chat."),
   offPlain: N_("Off."),
@@ -202,17 +201,15 @@ export function mantissaBlock(redrawAll: () => void): HTMLElement {
   const missing = h("div", {});
   // Green once connected; red when the folder no longer holds what the server needs.
   let dot = statusDot(true);
-  block.append(
-    setting(h("span", { class: "with-dot" }, label(), dot), h("span", { class: "path", text: settings.mantissaDir }), use, disconnect),
-    missing,
-    h("div", { class: "hint", text: CHAT_STRINGS.localOnly }),
-  );
+  // The head: the folder, and under it what is in memory; Start, Restart or Stop beside In use.
+  const head = setting(h("span", { class: "with-dot" }, label(), dot), h("span", { class: "path", text: settings.mantissaDir }), use, disconnect);
+  const memory = h("div", {});
+  block.append(head, missing, memory);
 
   const models = h("div", {});
   const running = h("div", {});
   const options = h("div", {});
-  const memory = h("div", {});
-  block.append(h("div", { class: "engine-options" }, models, running, options, memory));
+  block.append(h("div", { class: "engine-options" }, models));
   let install: MantissaInstall | null = null;
   /** The quant and the context Qwen4's setup is run with. */
   let quant = "";
@@ -290,6 +287,8 @@ export function mantissaBlock(redrawAll: () => void): HTMLElement {
           note ? h("span", { class: "setting-hint", text: note }) : null),
         action),
       ...(m.id === MANTISSA_QWEN4 ? qwenRows() : inklingRows()));
+    // Starting and stopping go in the panel too: one card for all of Mantissa's models.
+    panel.append(running, options);
     models.append(panel);
   }
 
@@ -347,12 +346,13 @@ export function mantissaBlock(redrawAll: () => void): HTMLElement {
   }
 
   // ── In memory ──
-  const line = h("span", { class: "setting-hint", text: t(STRINGS.checking) });
+  const line = h("div", { class: "hint", text: t(STRINGS.checking) });
   const startNow = h("button", { text: t(STRINGS.start) }) as HTMLButtonElement;
   const restart = h("button", { text: t(STRINGS.restart) }) as HTMLButtonElement;
   const stopNow = h("button", { class: "danger", text: t(STRINGS.stop) }) as HTMLButtonElement;
   const below = h("div", {});
-  memory.append(setting(t(STRINGS.inMemory), line, startNow, restart, stopNow), below);
+  head.querySelector(".setting-control")?.prepend(startNow, restart, stopNow);
+  memory.append(line, below);
   const buttons = (shown: HTMLButtonElement[]) => {
     for (const b of [startNow, restart, stopNow]) {
       b.hidden = !shown.includes(b);
