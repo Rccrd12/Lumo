@@ -31,6 +31,7 @@ const STRINGS = {
   qwenFiles: N_("Files"),
   qwenFilesHint: N_("unsloth's quants of Qwen4-35B-A3B: a smaller one leaves more of the computer's memory free. Mantissa's setup downloads and prepares it, with the context below, in a window of its own."),
   qwenContextHint: N_("Qwen4's setup writes it: on Automatic it picks the one for this PC's card. Another applies once you set it up again."),
+  model: N_("Model"),
   ready: N_("Ready"),
   notReady: N_("Not ready"),
   usedInChat: N_("Used in the chat"),
@@ -284,6 +285,7 @@ export function mantissaBlock(redrawAll: () => void): HTMLElement {
     }
     const note = m.ready ? (m.id === MANTISSA_INKLING ? t(STRINGS.inklingReady) : "") : m.missing;
     const panel = h("div", { class: "model-panel" },
+      h("div", { class: "model-bar" }, h("span", { class: "setting-label", text: t(STRINGS.model) }), tabs),
       h("div", { class: "model-head" },
         h("div", { class: "model-head-text" },
           h("span", { class: "model-name", text: m.label.split(" · ")[0] }),
@@ -291,7 +293,7 @@ export function mantissaBlock(redrawAll: () => void): HTMLElement {
           note ? h("span", { class: "setting-hint", text: note }) : null),
         action),
       ...(m.id === MANTISSA_QWEN4 ? qwenRows() : inklingRows()));
-    models.append(tabs, panel);
+    models.append(panel);
   }
 
   /** Qwen4's setup: which of unsloth's files, and how much context (Set up is in the head). */
