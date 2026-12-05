@@ -26869,30 +26869,6 @@
    "id": "Lumo menjalankan Mantissa di latar belakang saat Anda memilihnya di obrolan.",
    "it": "Lumo avvia Mantissa in background quando lo scegli nella chat."
   },
-  "Pick": {
-   "zh-Hans": "选择",
-   "hi": "चुनें",
-   "es": "Elegir",
-   "ar": "اختيار",
-   "fr": "Choisir",
-   "bn": "বেছে নিন",
-   "pt-BR": "Escolher",
-   "ru": "Выбрать",
-   "id": "Pilih",
-   "it": "Scegli"
-  },
-  "Picked": {
-   "zh-Hans": "已选择",
-   "hi": "चुना गया",
-   "es": "Elegido",
-   "ar": "مُختار",
-   "fr": "Choisi",
-   "bn": "বেছে নেওয়া",
-   "pt-BR": "Escolhido",
-   "ru": "Выбрано",
-   "id": "Dipilih",
-   "it": "Scelto"
-  },
   "Ready: Lumo starts it with the settings below.": {
    "zh-Hans": "已就绪：Lumo 会按下面的设置启动它。",
    "hi": "तैयार: Lumo इसे नीचे दी गई सेटिंग्स से शुरू करता है।",
@@ -27301,18 +27277,6 @@
    "id": "Qwen4 butuh kartu 6 GB atau lebih, dan kartu PC ini {gb} GB: Inkling 2 Mini berjalan lebih baik di sana. Penyiapannya bertanya sebelum melanjutkan.",
    "it": "Qwen4 richiede una scheda da 6 GB o più, e quella di questo PC ha {gb} GB: Inkling 2 Mini ci gira meglio. La sua configurazione chiede prima di proseguire."
   },
-  "unsloth's quants of Qwen4-35B-A3B, a smaller one leaving more of the computer's memory free, and Qwen4's context: on Automatic, its setup picks it for this PC's card. Mantissa's setup downloads and prepares them in a window of its own.": {
-   "zh-Hans": "unsloth 的 Qwen4-35B-A3B 量化版本（越小，电脑内存留出越多）以及 Qwen4 的上下文：选“自动”时，由它的设置程序按这台电脑的显卡来选。Mantissa 的设置程序会在单独的窗口中下载并准备它们。",
-   "hi": "unsloth के Qwen4-35B-A3B क्वांट्स (छोटा वाला कंप्यूटर की ज़्यादा मेमोरी खाली छोड़ता है) और Qwen4 का कॉन्टेक्स्ट: स्वचालित पर इसका सेटअप इसे इस PC के कार्ड के हिसाब से चुनता है। Mantissa का सेटअप इन्हें अपनी अलग विंडो में डाउनलोड और तैयार करता है।",
-   "es": "Las cuantizaciones de Qwen4-35B-A3B de unsloth, una más pequeña deja libre más memoria del ordenador, y el contexto de Qwen4: en Automática, su configuración lo elige según la tarjeta de este PC. La configuración de Mantissa los descarga y prepara en su propia ventana.",
-   "ar": "تكميمات unsloth لنموذج Qwen4-35B-A3B، والأصغر يترك ذاكرة أكثر فارغة في الحاسوب، وسياق Qwen4: في الوضع التلقائي يختاره إعداده حسب بطاقة هذا الحاسوب. يُنزّلها إعداد Mantissa ويجهّزها في نافذة خاصة به.",
-   "fr": "Les quantifications de Qwen4-35B-A3B par unsloth, une plus petite laissant plus de mémoire libre à l'ordinateur, et le contexte de Qwen4 : en Automatique, sa configuration le choisit selon la carte de ce PC. La configuration de Mantissa les télécharge et les prépare dans sa propre fenêtre.",
-   "bn": "unsloth-এর Qwen4-35B-A3B কোয়ান্ট (ছোটটি কম্পিউটারের বেশি মেমরি খালি রাখে) আর Qwen4-এর কনটেক্সট: স্বয়ংক্রিয়-তে এর সেটআপ এই PC-র কার্ড দেখে এটি বেছে নেয়। Mantissa-র সেটআপ নিজের একটি উইন্ডোতে এগুলো ডাউনলোড করে প্রস্তুত করে।",
-   "pt-BR": "As quantizações do Qwen4-35B-A3B da unsloth, uma menor deixando mais memória do computador livre, e o contexto do Qwen4: em Automática, a configuração dele o escolhe pela placa deste PC. A configuração do Mantissa os baixa e prepara numa janela própria.",
-   "ru": "Кванты Qwen4-35B-A3B от unsloth (чем меньше, тем больше памяти компьютера свободно) и контекст Qwen4: в режиме «Автоматически» его настройка выбирает его по карте этого ПК. Настройка Mantissa скачивает и готовит их в отдельном окне.",
-   "id": "Kuantisasi Qwen4-35B-A3B dari unsloth, yang lebih kecil menyisakan lebih banyak memori komputer, dan konteks Qwen4: pada Otomatis, penyiapannya memilihnya sesuai kartu PC ini. Penyiapan Mantissa mengunduh dan menyiapkannya di jendelanya sendiri.",
-   "it": "Le quantizzazioni di Qwen4-35B-A3B di unsloth (una più piccola lascia libera più memoria del computer) e il contesto di Qwen4: su Automatico lo sceglie la configurazione in base alla scheda di questo PC. La configurazione di Mantissa li scarica e li prepara in una finestra a parte."
-  },
   "Its longest context and the drafter follow it. Mantissa picks the rest itself when it starts.": {
    "zh-Hans": "它的最长上下文和草稿模型随之而定。其余的由 Mantissa 在启动时自行选择。",
    "hi": "इसका सबसे लंबा कॉन्टेक्स्ट और ड्राफ़्टर इसी के अनुसार होते हैं। बाकी Mantissa शुरू होते समय खुद चुनता है।",
@@ -27324,6 +27288,30 @@
    "ru": "От этого зависят его самый длинный контекст и черновая модель. Остальное Mantissa выбирает сам при запуске.",
    "id": "Konteks terpanjangnya dan drafter mengikutinya. Mantissa memilih sisanya sendiri saat dijalankan.",
    "it": "Il suo contesto più lungo e il drafter dipendono da questo. Mantissa sceglie il resto da sé all'avvio."
+  },
+  "unsloth's quants of Qwen4-35B-A3B: a smaller one leaves more of the computer's memory free. Mantissa's setup downloads and prepares it, with the context below, in a window of its own.": {
+   "zh-Hans": "unsloth 的 Qwen4-35B-A3B 量化版本：越小，电脑内存留出越多。Mantissa 的设置程序会在单独的窗口中下载并准备它，并使用下面的上下文。",
+   "hi": "unsloth के Qwen4-35B-A3B क्वांट्स: छोटा वाला कंप्यूटर की ज़्यादा मेमोरी खाली छोड़ता है। Mantissa का सेटअप इसे, नीचे दिए कॉन्टेक्स्ट के साथ, अपनी अलग विंडो में डाउनलोड और तैयार करता है।",
+   "es": "Las cuantizaciones de Qwen4-35B-A3B de unsloth: una más pequeña deja libre más memoria del ordenador. La configuración de Mantissa la descarga y la prepara, con el contexto de abajo, en su propia ventana.",
+   "ar": "تكميمات unsloth لنموذج Qwen4-35B-A3B: الأصغر يترك ذاكرة أكثر فارغة في الحاسوب. يُنزّله إعداد Mantissa ويجهّزه، بالسياق أدناه، في نافذة خاصة به.",
+   "fr": "Les quantifications de Qwen4-35B-A3B par unsloth : une plus petite laisse plus de mémoire libre à l'ordinateur. La configuration de Mantissa la télécharge et la prépare, avec le contexte ci-dessous, dans sa propre fenêtre.",
+   "bn": "unsloth-এর Qwen4-35B-A3B কোয়ান্ট: ছোটটি কম্পিউটারের বেশি মেমরি খালি রাখে। Mantissa-র সেটআপ নিচের কনটেক্সট সহ এটি নিজের একটি উইন্ডোতে ডাউনলোড করে প্রস্তুত করে।",
+   "pt-BR": "As quantizações do Qwen4-35B-A3B da unsloth: uma menor deixa mais memória do computador livre. A configuração do Mantissa a baixa e prepara, com o contexto abaixo, numa janela própria.",
+   "ru": "Кванты Qwen4-35B-A3B от unsloth: чем меньше, тем больше памяти компьютера остаётся свободной. Настройка Mantissa скачивает и готовит выбранный, с контекстом ниже, в отдельном окне.",
+   "id": "Kuantisasi Qwen4-35B-A3B dari unsloth: yang lebih kecil menyisakan lebih banyak memori komputer. Penyiapan Mantissa mengunduh dan menyiapkannya, dengan konteks di bawah, di jendelanya sendiri.",
+   "it": "Le quantizzazioni di Qwen4-35B-A3B di unsloth: una più piccola lascia libera più memoria del computer. La configurazione di Mantissa la scarica e la prepara, con il contesto qui sotto, in una finestra a parte."
+  },
+  "Qwen4's setup writes it: on Automatic it picks the one for this PC's card. Another applies once you set it up again.": {
+   "zh-Hans": "由 Qwen4 的设置程序写入：选“自动”时，它会按这台电脑的显卡来选。换成其他值，要重新设置后才生效。",
+   "hi": "इसे Qwen4 का सेटअप लिखता है: स्वचालित पर यह इस PC के कार्ड के हिसाब से चुनता है। कोई दूसरा फिर से सेट अप करने पर लागू होता है।",
+   "es": "Lo escribe la configuración de Qwen4: en Automática elige el adecuado para la tarjeta de este PC. Otro se aplica cuando lo configuras de nuevo.",
+   "ar": "يكتبه إعداد Qwen4: في الوضع التلقائي يختار المناسب لبطاقة هذا الحاسوب. ويُطبَّق غيره عند إعادة الإعداد.",
+   "fr": "La configuration de Qwen4 l'écrit : en Automatique, elle choisit celui qui convient à la carte de ce PC. Un autre s'applique quand vous la relancez.",
+   "bn": "এটি Qwen4-এর সেটআপ লেখে: স্বয়ংক্রিয়-তে এই PC-র কার্ডের জন্য উপযুক্তটি বেছে নেয়। অন্যটি আবার সেট আপ করলে কাজ করে।",
+   "pt-BR": "A configuração do Qwen4 o grava: em Automática escolhe o certo para a placa deste PC. Outro vale quando você configura de novo.",
+   "ru": "Его записывает настройка Qwen4: в режиме «Автоматически» она выбирает подходящий для карты этого ПК. Другой вступит в силу после повторной настройки.",
+   "id": "Ditulis oleh penyiapan Qwen4: pada Otomatis, ia memilih yang cocok untuk kartu PC ini. Pilihan lain berlaku setelah Anda menyiapkannya lagi.",
+   "it": "Lo scrive la configurazione di Qwen4: su Automatico sceglie quello adatto alla scheda di questo PC. Un altro vale quando lo configuri di nuovo."
   }
  }
 }

@@ -5,7 +5,7 @@
 // and Lumo starting and stopping it the way it does Unsloth Studio.
 // Mantissa is asked only while this is on screen.
 
-import { Bridge, MANTISSA_EVENT, MANTISSA_INKLING, MANTISSA_QWEN4, onEvent, type MantissaInstall, type MantissaModel, type MantissaServer } from "../core/bridge";
+import { Bridge, MANTISSA_EVENT, MANTISSA_INKLING, MANTISSA_QWEN4, onEvent, type MantissaInstall, type MantissaServer } from "../core/bridge";
 import { providerDef } from "../core/providers";
 import { durationText } from "../core/duration";
 import { N_, t } from "../i18n/i18n";
@@ -24,15 +24,15 @@ const STRINGS = {
   get: N_("Get Mantissa"),
   autoStart: N_("Start and stop it by itself"),
   autoStartHint: N_("Lumo starts Mantissa in the background when you pick it in the chat."),
-  pick: N_("Pick"),
-  picked: N_("Picked"),
   inklingReady: N_("Ready: Lumo starts it with the settings below."),
   qwenReady: N_("Ready, as its setup left it: {size} of context. Set it up again to change its files or its context."),
   download: N_("Download"),
   setup: N_("Set up"),
   setupAgain: N_("Set up again"),
   qwenFiles: N_("Files"),
-  qwenFilesHint: N_("unsloth's quants of Qwen4-35B-A3B, a smaller one leaving more of the computer's memory free, and Qwen4's context: on Automatic, its setup picks it for this PC's card. Mantissa's setup downloads and prepares them in a window of its own."),
+  qwenFilesHint: N_("unsloth's quants of Qwen4-35B-A3B: a smaller one leaves more of the computer's memory free. Mantissa's setup downloads and prepares it, with the context below, in a window of its own."),
+  qwenContextHint: N_("Qwen4's setup writes it: on Automatic it picks the one for this PC's card. Another applies once you set it up again."),
+  model: N_("Model"),
   qwenSmallCard: N_("Qwen4 needs a card of 6 GB or more, and this PC's has {gb} GB: Inkling 2 Mini runs better on it. Its setup asks before it goes on."),
   quantOption: N_("{quant} · {gb} GB"),
   setupRunning: N_("Mantissa's setup runs in a window of its own. Come back when it's done: Lumo looks at the folder again."),
@@ -220,18 +220,6 @@ export function mantissaBlock(redrawAll: () => void): HTMLElement {
   /** A change that the next start of Mantissa takes: saved, the rows drawn again, the state asked again. */
   const changed = () => void save().then(() => { drawModels(); drawOptions(); void refresh(); });
 
-  /** A model's button: Pick, or Picked for the one the chat runs on Mantissa. */
-  function pickButton(m: MantissaModel): HTMLButtonElement {
-    const on = pickedModel(install) === m.id;
-    const b = h("button", { class: on ? "" : "primary", text: t(on ? STRINGS.picked : STRINGS.pick) }) as HTMLButtonElement;
-    b.disabled = on;
-    b.addEventListener("click", () => {
-      settings.chatModels = { ...settings.chatModels, mantissa: m.id };
-      changed();
-    });
-    return b;
-  }
-
   /** Mantissa's own tools, in a window of their own: what runs is said under the models. */
   async function runSetup(b: HTMLButtonElement, model: string, note: string) {
     b.disabled = true;
@@ -247,23 +235,32 @@ export function mantissaBlock(redrawAll: () => void): HTMLElement {
     b.disabled = false;
   }
 
-  /** One card per model: its name and state, Pick (or what makes it ready), then its own settings. */
+  /** The model shown: the one the chat runs, until another is picked in the menu. */
+  let shownModel = "";
+
+  /** One menu whatever the model: which one, its state and what makes it ready, then its own settings. */
   function drawModels() {
     clear(models);
     if (!install) return;
-    for (const m of install.models) {
-      const on = m.ready && pickedModel(install) === m.id;
-      const card = h("section", { class: `engine-model${on ? " picked" : ""}`, style: `--model-accent:${p.accent}` });
-      const name = h("span", { class: "with-dot" }, on ? accentDot(p.accent) : null, m.label);
-      if (m.id === MANTISSA_INKLING) {
-        const download = h("button", { text: t(STRINGS.download) }) as HTMLButtonElement;
-        download.addEventListener("click", () => void runSetup(download, MANTISSA_INKLING, STRINGS.downloadRunning));
-        card.append(setting(name, m.ready ? t(STRINGS.inklingReady) : m.missing, m.ready ? pickButton(m) : install.download ? download : null), ...inklingRows());
-      } else {
-        card.append(setting(name, m.ready ? t(STRINGS.qwenReady, { size: size(m.context) }) : m.missing, m.ready ? pickButton(m) : null), ...qwenRows());
-      }
-      models.append(card);
+    const all = install.models;
+    if (!all.some((m) => m.id === shownModel)) shownModel = pickedModel(install);
+    const m = all.find((x) => x.id === shownModel) ?? all[0];
+    // Picking a model that is ready makes it the chat's; one that isn't is only shown, with what it lacks.
+    const which = select(all.map((x) => [x.id, x.label]), m.id, (v) => {
+      shownModel = v;
+      if (all.find((x) => x.id === v)?.ready) {
+        settings.chatModels = { ...settings.chatModels, mantissa: v };
+        changed();
+      } else drawModels();
+    });
+    let action: HTMLButtonElement | null = null;
+    if (!m.ready && m.id === MANTISSA_INKLING && install.download) {
+      action = h("button", { text: t(STRINGS.download) }) as HTMLButtonElement;
+      const b = action;
+      b.addEventListener("click", () => void runSetup(b, MANTISSA_INKLING, STRINGS.downloadRunning));
     }
+    const state = m.ready ? (m.id === MANTISSA_QWEN4 ? t(STRINGS.qwenReady, { size: size(m.context) }) : t(STRINGS.inklingReady)) : m.missing;
+    models.append(setting(t(STRINGS.model), state, which, action), ...(m.id === MANTISSA_QWEN4 ? qwenRows() : inklingRows()));
   }
 
   /** Qwen4's setup: which of unsloth's files, and how much context. */
@@ -279,7 +276,7 @@ export function mantissaBlock(redrawAll: () => void): HTMLElement {
     const go = h("button", { text: t(qwen?.ready ? STRINGS.setupAgain : STRINGS.setup) }) as HTMLButtonElement;
     go.addEventListener("click", () => void runSetup(go, MANTISSA_QWEN4, STRINGS.setupRunning));
     const hint = cardGb !== null && cardGb < QWEN4_MIN_CARD_GB ? t(STRINGS.qwenSmallCard, { gb: cardGb }) : t(STRINGS.qwenFilesHint);
-    return [setting(t(STRINGS.qwenFiles), hint, files, context, go)];
+    return [setting(t(STRINGS.qwenFiles), hint, files, go), setting(t(STRINGS.context), t(STRINGS.qwenContextHint), context)];
   }
 
   /** Inkling's own settings, which Lumo writes in its config: the card, the context, pictures, the drafter. */

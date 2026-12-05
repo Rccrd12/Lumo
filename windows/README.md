@@ -827,10 +827,10 @@ models: **Inkling 2 Mini** and **Qwen4-35B-A3B**. The folder is a clone set up
 with `START-MANTISSA.bat` or its Windows release extracted (**Get Mantissa**
 opens the release page); Lumo also finds it by itself in `%USERPROFILE%\mantissa`
 and a few usual places (a folder of the engine before Mantissa, which ran
-Inkling alone, is let go so that Mantissa is found). Under the folder, each
-model has a card of its own with its settings inside: **Pick** chooses the one
-the chat runs (the chat's model picker does the same, and the card picked has
-Mantissa's colour around it), and a model not there yet says what it lacks. **Set up** (Qwen4) runs Mantissa's own
+Inkling alone, is let go so that Mantissa is found). Under the folder,
+**Model** picks the one the chat runs (the chat's model picker does the same)
+and shows that model's own settings below it, the same menu for each; a model
+not there yet is only shown, with what it lacks and what gets it. **Set up** (Qwen4) runs Mantissa's own
 setup, `START-MANTISSA.bat --setup`, in a console window of its own, with the
 files picked under **Qwen4's files** (unsloth's quants, the size of each
 beside it) and the context picked (on **Automatic** the setup offers the one
