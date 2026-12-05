@@ -828,7 +828,7 @@ with `START-MANTISSA.bat` or its Windows release extracted (**Get Mantissa**
 opens the release page); Lumo also finds it by itself in `%USERPROFILE%\mantissa`
 and a few usual places (a folder of the engine before Mantissa, which ran
 Inkling alone, is let go so that Mantissa is found). Under the folder,
-**Model** picks the one the chat runs (the chat's model picker does the same)
+a tab per model picks the one the chat runs (the chat's model picker does the same)
 and shows that model's own settings below it, the same menu for each; a model
 not there yet is only shown, with what it lacks and what gets it. **Set up** (Qwen4) runs Mantissa's own
 setup, `START-MANTISSA.bat --setup`, in a console window of its own, with the

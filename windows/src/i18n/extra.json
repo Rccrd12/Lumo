@@ -26881,18 +26881,6 @@
    "id": "Siap: Lumo menjalankannya dengan pengaturan di bawah.",
    "it": "Pronto: Lumo lo avvia con le impostazioni qui sotto."
   },
-  "Ready, as its setup left it: {size} of context. Set it up again to change its files or its context.": {
-   "zh-Hans": "已就绪，保持设置时的状态：{size} 上下文。要更改其文件或上下文，请重新设置。",
-   "hi": "तैयार, जैसा इसके सेटअप ने छोड़ा: {size} कॉन्टेक्स्ट। इसकी फ़ाइलें या कॉन्टेक्स्ट बदलने के लिए इसे फिर से सेट अप करें।",
-   "es": "Listo, tal como lo dejó su configuración: {size} de contexto. Configúralo de nuevo para cambiar sus archivos o su contexto.",
-   "ar": "جاهز كما تركه إعداده: {size} من السياق. أعد إعداده لتغيير ملفاته أو سياقه.",
-   "fr": "Prêt, tel que sa configuration l'a laissé : {size} de contexte. Configurez-le à nouveau pour changer ses fichiers ou son contexte.",
-   "bn": "প্রস্তুত, সেটআপ যেমন রেখে গেছে: {size} কনটেক্সট। এর ফাইল বা কনটেক্সট বদলাতে আবার সেট আপ করুন।",
-   "pt-BR": "Pronto, como a configuração o deixou: {size} de contexto. Configure de novo para mudar os arquivos ou o contexto.",
-   "ru": "Готово, как оставила настройка: {size} контекста. Чтобы сменить файлы или контекст, настройте заново.",
-   "id": "Siap, seperti yang ditinggalkan penyiapannya: konteks {size}. Siapkan lagi untuk mengubah file atau konteksnya.",
-   "it": "Pronto, come l'ha lasciato la configurazione: {size} di contesto. Configuralo di nuovo per cambiarne i file o il contesto."
-  },
   "Set up": {
    "zh-Hans": "设置",
    "hi": "सेट अप करें",
@@ -27312,6 +27300,42 @@
    "ru": "Его записывает настройка Qwen4: в режиме «Автоматически» она выбирает подходящий для карты этого ПК. Другой вступит в силу после повторной настройки.",
    "id": "Ditulis oleh penyiapan Qwen4: pada Otomatis, ia memilih yang cocok untuk kartu PC ini. Pilihan lain berlaku setelah Anda menyiapkannya lagi.",
    "it": "Lo scrive la configurazione di Qwen4: su Automatico sceglie quello adatto alla scheda di questo PC. Un altro vale quando lo configuri di nuovo."
+  },
+  "Not ready": {
+   "zh-Hans": "未就绪",
+   "hi": "तैयार नहीं",
+   "es": "No está listo",
+   "ar": "غير جاهز",
+   "fr": "Pas prêt",
+   "bn": "প্রস্তুত নয়",
+   "pt-BR": "Não está pronto",
+   "ru": "Не готов",
+   "id": "Belum siap",
+   "it": "Non pronto"
+  },
+  "Used in the chat": {
+   "zh-Hans": "用于聊天",
+   "hi": "चैट में इस्तेमाल हो रहा",
+   "es": "Usado en el chat",
+   "ar": "مستخدم في المحادثة",
+   "fr": "Utilisé dans le chat",
+   "bn": "চ্যাটে ব্যবহৃত",
+   "pt-BR": "Usado no chat",
+   "ru": "Используется в чате",
+   "id": "Dipakai di obrolan",
+   "it": "Usato nella chat"
+  },
+  "{size} of context": {
+   "zh-Hans": "{size} 上下文",
+   "hi": "{size} कॉन्टेक्स्ट",
+   "es": "{size} de contexto",
+   "ar": "{size} من السياق",
+   "fr": "{size} de contexte",
+   "bn": "{size} কনটেক্সট",
+   "pt-BR": "{size} de contexto",
+   "ru": "{size} контекста",
+   "id": "Konteks {size}",
+   "it": "{size} di contesto"
   }
  }
 }
