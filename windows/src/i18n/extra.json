@@ -26941,30 +26941,6 @@
    "id": "Siapkan lagi",
    "it": "Configura di nuovo"
   },
-  "Qwen4's files": {
-   "zh-Hans": "Qwen4 的文件",
-   "hi": "Qwen4 की फ़ाइलें",
-   "es": "Archivos de Qwen4",
-   "ar": "ملفات Qwen4",
-   "fr": "Fichiers de Qwen4",
-   "bn": "Qwen4-এর ফাইল",
-   "pt-BR": "Arquivos do Qwen4",
-   "ru": "Файлы Qwen4",
-   "id": "File Qwen4",
-   "it": "File di Qwen4"
-  },
-  "unsloth's quants of Qwen4-35B-A3B: a smaller one leaves more of the computer's memory free. Mantissa's setup downloads and prepares the one picked, with the context picked, in a window of its own.": {
-   "zh-Hans": "unsloth 的 Qwen4-35B-A3B 量化版本：越小，电脑内存留出越多。Mantissa 的设置程序会在单独的窗口中下载并准备所选版本，并使用所选的上下文。",
-   "hi": "unsloth के Qwen4-35B-A3B क्वांट्स: छोटा वाला कंप्यूटर की ज़्यादा मेमोरी खाली छोड़ता है। Mantissa का सेटअप चुने गए को, चुने गए कॉन्टेक्स्ट के साथ, अपनी अलग विंडो में डाउनलोड और तैयार करता है।",
-   "es": "Las cuantizaciones de Qwen4-35B-A3B de unsloth: una más pequeña deja libre más memoria del ordenador. La configuración de Mantissa descarga y prepara la elegida, con el contexto elegido, en su propia ventana.",
-   "ar": "تكميمات unsloth لنموذج Qwen4-35B-A3B: الأصغر يترك ذاكرة أكثر فارغة في الحاسوب. يُنزّل إعداد Mantissa التكميم المختار ويجهّزه، بالسياق المختار، في نافذة خاصة به.",
-   "fr": "Les quantifications de Qwen4-35B-A3B par unsloth : une plus petite laisse plus de mémoire libre à l'ordinateur. La configuration de Mantissa télécharge et prépare celle choisie, avec le contexte choisi, dans sa propre fenêtre.",
-   "bn": "unsloth-এর Qwen4-35B-A3B কোয়ান্ট: ছোটটি কম্পিউটারের বেশি মেমরি খালি রাখে। Mantissa-র সেটআপ বেছে নেওয়াটি, বেছে নেওয়া কনটেক্সট সহ, নিজের একটি উইন্ডোতে ডাউনলোড করে প্রস্তুত করে।",
-   "pt-BR": "As quantizações do Qwen4-35B-A3B da unsloth: uma menor deixa mais memória do computador livre. A configuração do Mantissa baixa e prepara a escolhida, com o contexto escolhido, numa janela própria.",
-   "ru": "Кванты Qwen4-35B-A3B от unsloth: чем меньше, тем больше памяти компьютера остаётся свободной. Настройка Mantissa скачивает и готовит выбранный, с выбранным контекстом, в отдельном окне.",
-   "id": "Kuantisasi Qwen4-35B-A3B dari unsloth: yang lebih kecil menyisakan lebih banyak memori komputer. Penyiapan Mantissa mengunduh dan menyiapkan yang dipilih, dengan konteks yang dipilih, di jendelanya sendiri.",
-   "it": "Le quantizzazioni di Qwen4-35B-A3B di unsloth: una più piccola lascia libera più memoria del computer. La configurazione di Mantissa scarica e prepara quella scelta, con il contesto scelto, in una finestra a parte."
-  },
   "{quant} · {gb} GB": {
    "zh-Hans": "{quant} · {gb} GB",
    "hi": "{quant} · {gb} GB",
@@ -27012,18 +26988,6 @@
    "ru": "Проверить снова",
    "id": "Periksa lagi",
    "it": "Ricontrolla"
-  },
-  "For Inkling 2 Mini: its longest context and the drafter follow it. Mantissa picks the rest itself when it starts.": {
-   "zh-Hans": "用于 Inkling 2 Mini：它的最长上下文和草稿模型随之而定。其余的由 Mantissa 在启动时自行选择。",
-   "hi": "Inkling 2 Mini के लिए: इसका सबसे लंबा कॉन्टेक्स्ट और ड्राफ़्टर इसी के अनुसार होते हैं। बाकी Mantissa शुरू होते समय खुद चुनता है।",
-   "es": "Para Inkling 2 Mini: su contexto más largo y el drafter dependen de esto. Mantissa elige el resto por sí mismo al iniciarse.",
-   "ar": "لنموذج Inkling 2 Mini: يتبعه أطول سياق له ونموذج المسودة. ويختار Mantissa الباقي بنفسه عند تشغيله.",
-   "fr": "Pour Inkling 2 Mini : son contexte le plus long et le drafter en dépendent. Mantissa choisit le reste lui-même au démarrage.",
-   "bn": "Inkling 2 Mini-র জন্য: এর দীর্ঘতম কনটেক্সট আর ড্রাফটার এটি অনুসরণ করে। বাকিটা Mantissa চালু হওয়ার সময় নিজেই বেছে নেয়।",
-   "pt-BR": "Para o Inkling 2 Mini: o contexto mais longo dele e o drafter seguem isto. O Mantissa escolhe o resto sozinho ao iniciar.",
-   "ru": "Для Inkling 2 Mini: от этого зависят его самый длинный контекст и черновая модель. Остальное Mantissa выбирает сам при запуске.",
-   "id": "Untuk Inkling 2 Mini: konteks terpanjangnya dan drafter mengikutinya. Mantissa memilih sisanya sendiri saat dijalankan.",
-   "it": "Per Inkling 2 Mini: il suo contesto più lungo e il drafter dipendono da questo. Mantissa sceglie il resto da sé all'avvio."
   },
   "Not set up yet: Set up downloads it (about 30 GB) and prepares it.": {
    "zh-Hans": "尚未设置：“设置”会下载它（约 30 GB）并做好准备。",
@@ -27336,6 +27300,30 @@
    "ru": "Qwen4 нужна карта на 6 ГБ или больше, а у этого ПК {gb} ГБ: на ней лучше работает Inkling 2 Mini. Его настройка спросит, прежде чем продолжить.",
    "id": "Qwen4 butuh kartu 6 GB atau lebih, dan kartu PC ini {gb} GB: Inkling 2 Mini berjalan lebih baik di sana. Penyiapannya bertanya sebelum melanjutkan.",
    "it": "Qwen4 richiede una scheda da 6 GB o più, e quella di questo PC ha {gb} GB: Inkling 2 Mini ci gira meglio. La sua configurazione chiede prima di proseguire."
+  },
+  "unsloth's quants of Qwen4-35B-A3B, a smaller one leaving more of the computer's memory free, and Qwen4's context: on Automatic, its setup picks it for this PC's card. Mantissa's setup downloads and prepares them in a window of its own.": {
+   "zh-Hans": "unsloth 的 Qwen4-35B-A3B 量化版本（越小，电脑内存留出越多）以及 Qwen4 的上下文：选“自动”时，由它的设置程序按这台电脑的显卡来选。Mantissa 的设置程序会在单独的窗口中下载并准备它们。",
+   "hi": "unsloth के Qwen4-35B-A3B क्वांट्स (छोटा वाला कंप्यूटर की ज़्यादा मेमोरी खाली छोड़ता है) और Qwen4 का कॉन्टेक्स्ट: स्वचालित पर इसका सेटअप इसे इस PC के कार्ड के हिसाब से चुनता है। Mantissa का सेटअप इन्हें अपनी अलग विंडो में डाउनलोड और तैयार करता है।",
+   "es": "Las cuantizaciones de Qwen4-35B-A3B de unsloth, una más pequeña deja libre más memoria del ordenador, y el contexto de Qwen4: en Automática, su configuración lo elige según la tarjeta de este PC. La configuración de Mantissa los descarga y prepara en su propia ventana.",
+   "ar": "تكميمات unsloth لنموذج Qwen4-35B-A3B، والأصغر يترك ذاكرة أكثر فارغة في الحاسوب، وسياق Qwen4: في الوضع التلقائي يختاره إعداده حسب بطاقة هذا الحاسوب. يُنزّلها إعداد Mantissa ويجهّزها في نافذة خاصة به.",
+   "fr": "Les quantifications de Qwen4-35B-A3B par unsloth, une plus petite laissant plus de mémoire libre à l'ordinateur, et le contexte de Qwen4 : en Automatique, sa configuration le choisit selon la carte de ce PC. La configuration de Mantissa les télécharge et les prépare dans sa propre fenêtre.",
+   "bn": "unsloth-এর Qwen4-35B-A3B কোয়ান্ট (ছোটটি কম্পিউটারের বেশি মেমরি খালি রাখে) আর Qwen4-এর কনটেক্সট: স্বয়ংক্রিয়-তে এর সেটআপ এই PC-র কার্ড দেখে এটি বেছে নেয়। Mantissa-র সেটআপ নিজের একটি উইন্ডোতে এগুলো ডাউনলোড করে প্রস্তুত করে।",
+   "pt-BR": "As quantizações do Qwen4-35B-A3B da unsloth, uma menor deixando mais memória do computador livre, e o contexto do Qwen4: em Automática, a configuração dele o escolhe pela placa deste PC. A configuração do Mantissa os baixa e prepara numa janela própria.",
+   "ru": "Кванты Qwen4-35B-A3B от unsloth (чем меньше, тем больше памяти компьютера свободно) и контекст Qwen4: в режиме «Автоматически» его настройка выбирает его по карте этого ПК. Настройка Mantissa скачивает и готовит их в отдельном окне.",
+   "id": "Kuantisasi Qwen4-35B-A3B dari unsloth, yang lebih kecil menyisakan lebih banyak memori komputer, dan konteks Qwen4: pada Otomatis, penyiapannya memilihnya sesuai kartu PC ini. Penyiapan Mantissa mengunduh dan menyiapkannya di jendelanya sendiri.",
+   "it": "Le quantizzazioni di Qwen4-35B-A3B di unsloth (una più piccola lascia libera più memoria del computer) e il contesto di Qwen4: su Automatico lo sceglie la configurazione in base alla scheda di questo PC. La configurazione di Mantissa li scarica e li prepara in una finestra a parte."
+  },
+  "Its longest context and the drafter follow it. Mantissa picks the rest itself when it starts.": {
+   "zh-Hans": "它的最长上下文和草稿模型随之而定。其余的由 Mantissa 在启动时自行选择。",
+   "hi": "इसका सबसे लंबा कॉन्टेक्स्ट और ड्राफ़्टर इसी के अनुसार होते हैं। बाकी Mantissa शुरू होते समय खुद चुनता है।",
+   "es": "Su contexto más largo y el drafter dependen de esto. Mantissa elige el resto por sí mismo al iniciarse.",
+   "ar": "يتبعه أطول سياق له ونموذج المسودة. ويختار Mantissa الباقي بنفسه عند تشغيله.",
+   "fr": "Son contexte le plus long et le drafter en dépendent. Mantissa choisit le reste lui-même au démarrage.",
+   "bn": "এর দীর্ঘতম কনটেক্সট আর ড্রাফটার এটি অনুসরণ করে। বাকিটা Mantissa চালু হওয়ার সময় নিজেই বেছে নেয়।",
+   "pt-BR": "O contexto mais longo dele e o drafter seguem isto. O Mantissa escolhe o resto sozinho ao iniciar.",
+   "ru": "От этого зависят его самый длинный контекст и черновая модель. Остальное Mantissa выбирает сам при запуске.",
+   "id": "Konteks terpanjangnya dan drafter mengikutinya. Mantissa memilih sisanya sendiri saat dijalankan.",
+   "it": "Il suo contesto più lungo e il drafter dipendono da questo. Mantissa sceglie il resto da sé all'avvio."
   }
  }
 }

@@ -257,8 +257,14 @@ fn weights_dir(dir: &Path) -> PathBuf {
 }
 
 /// A Mantissa folder: its server, and its setup or the release's starter beside it.
-fn is_mantissa(dir: &Path) -> bool {
+pub(crate) fn is_mantissa(dir: &Path) -> bool {
     dir.join(SERVER).is_file() && MARKERS.iter().any(|m| dir.join(m).is_file())
+}
+
+/// A server with no Mantissa beside it: the engine's folder from before,
+/// which ran Inkling alone (migrate.rs lets it go).
+pub(crate) fn is_old_engine(dir: &Path) -> bool {
+    dir.join(SERVER).is_file() && !is_mantissa(dir)
 }
 
 /// A JSON file, a BOM (Notepad's) allowed; None when it can't be read.

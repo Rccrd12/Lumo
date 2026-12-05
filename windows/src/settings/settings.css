@@ -408,6 +408,32 @@ section > h2 + div > .setting:first-child {
   gap: 8px;
 }
 
+/* An engine with several models (Mantissa): a card per model, its name and
+   Pick on top and its own settings inside; the one the chat runs has its
+   engine's colour around it. */
+.engine-model {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: rgba(255, 255, 255, 0.022);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+
+.engine-model.picked {
+  border-color: color-mix(in srgb, var(--model-accent) 45%, transparent);
+}
+
+.engine-model > .setting:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.engine-model > .setting:first-child .setting-label {
+  font-weight: 600;
+}
+
 .row.end {
   justify-content: flex-end;
 }

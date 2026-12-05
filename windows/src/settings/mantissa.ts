@@ -31,15 +31,15 @@ const STRINGS = {
   download: N_("Download"),
   setup: N_("Set up"),
   setupAgain: N_("Set up again"),
-  qwenFiles: N_("Qwen4's files"),
-  qwenFilesHint: N_("unsloth's quants of Qwen4-35B-A3B: a smaller one leaves more of the computer's memory free. Mantissa's setup downloads and prepares the one picked, with the context picked, in a window of its own."),
+  qwenFiles: N_("Files"),
+  qwenFilesHint: N_("unsloth's quants of Qwen4-35B-A3B, a smaller one leaving more of the computer's memory free, and Qwen4's context: on Automatic, its setup picks it for this PC's card. Mantissa's setup downloads and prepares them in a window of its own."),
   qwenSmallCard: N_("Qwen4 needs a card of 6 GB or more, and this PC's has {gb} GB: Inkling 2 Mini runs better on it. Its setup asks before it goes on."),
   quantOption: N_("{quant} · {gb} GB"),
   setupRunning: N_("Mantissa's setup runs in a window of its own. Come back when it's done: Lumo looks at the folder again."),
   downloadRunning: N_("The download runs in a window of its own, which asks before it starts. Come back when it's done."),
   checkAgain: N_("Check again"),
   card: N_("Graphics card"),
-  cardHint: N_("For Inkling 2 Mini: its longest context and the drafter follow it. Mantissa picks the rest itself when it starts."),
+  cardHint: N_("Its longest context and the drafter follow it. Mantissa picks the rest itself when it starts."),
   cardAuto: N_("Automatic"),
   cardAutoGb: N_("Automatic · {gb} GB"),
   card24: N_("24 GB or more: everything on the card"),
@@ -215,6 +215,7 @@ export function mantissaBlock(redrawAll: () => void): HTMLElement {
   /** The quant and the context Qwen4's setup is run with. */
   let quant = "";
   let qwenContext = QWEN4_AUTO_CONTEXT;
+  let qwenPicked = false;
 
   /** A change that the next start of Mantissa takes: saved, the rows drawn again, the state asked again. */
   const changed = () => void save().then(() => { drawModels(); drawOptions(); void refresh(); });
@@ -246,34 +247,43 @@ export function mantissaBlock(redrawAll: () => void): HTMLElement {
     b.disabled = false;
   }
 
+  /** One card per model: its name and state, Pick (or what makes it ready), then its own settings. */
   function drawModels() {
     clear(models);
     if (!install) return;
     for (const m of install.models) {
+      const on = m.ready && pickedModel(install) === m.id;
+      const card = h("section", { class: `engine-model${on ? " picked" : ""}`, style: `--model-accent:${p.accent}` });
+      const name = h("span", { class: "with-dot" }, on ? accentDot(p.accent) : null, m.label);
       if (m.id === MANTISSA_INKLING) {
         const download = h("button", { text: t(STRINGS.download) }) as HTMLButtonElement;
         download.addEventListener("click", () => void runSetup(download, MANTISSA_INKLING, STRINGS.downloadRunning));
-        models.append(setting(m.label, m.ready ? t(STRINGS.inklingReady) : m.missing, m.ready ? pickButton(m) : install.download ? download : null));
+        card.append(setting(name, m.ready ? t(STRINGS.inklingReady) : m.missing, m.ready ? pickButton(m) : install.download ? download : null), ...inklingRows());
       } else {
-        models.append(setting(m.label, m.ready ? t(STRINGS.qwenReady, { size: size(m.context) }) : m.missing, m.ready ? pickButton(m) : null));
+        card.append(setting(name, m.ready ? t(STRINGS.qwenReady, { size: size(m.context) }) : m.missing, m.ready ? pickButton(m) : null), ...qwenRows());
       }
-    }
-    // Qwen4's setup: which of unsloth's files, and how much context.
-    if (install.setup && install.quants.length > 0) {
-      const qwen = install.models.find((m) => m.id === MANTISSA_QWEN4);
-      const now = install.quants.find((q) => q.quant === qwen?.quant) ?? install.quants.find((q) => q.key === "qwen4-35b") ?? install.quants[0];
-      if (!install.quants.some((q) => q.key === quant)) quant = now.key;
-      const files = select(install.quants.map((q) => [q.key, t(STRINGS.quantOption, { quant: q.quant, gb: q.gb.toFixed(1) })]), quant, (v) => { quant = v; });
-      const context = select([[String(QWEN4_AUTO_CONTEXT), t(STRINGS.cardAuto)], ...QWEN4_CONTEXTS.map((n): [string, string] => [String(n), size(n)])], String(qwenContext), (v) => { qwenContext = Number(v); });
-      const go = h("button", { text: t(qwen?.ready ? STRINGS.setupAgain : STRINGS.setup) }) as HTMLButtonElement;
-      go.addEventListener("click", () => void runSetup(go, MANTISSA_QWEN4, STRINGS.setupRunning));
-      const hint = cardGb !== null && cardGb < QWEN4_MIN_CARD_GB ? t(STRINGS.qwenSmallCard, { gb: cardGb }) : t(STRINGS.qwenFilesHint);
-      models.append(setting(t(STRINGS.qwenFiles), hint, files, context, go));
+      models.append(card);
     }
   }
 
-  function drawOptions() {
-    clear(options);
+  /** Qwen4's setup: which of unsloth's files, and how much context. */
+  function qwenRows(): HTMLElement[] {
+    if (!install?.setup || install.quants.length === 0) return [];
+    const qwen = install.models.find((m) => m.id === MANTISSA_QWEN4);
+    const now = install.quants.find((q) => q.quant === qwen?.quant) ?? install.quants.find((q) => q.key === "qwen4-35b") ?? install.quants[0];
+    if (!install.quants.some((q) => q.key === quant)) quant = now.key;
+    // Set up again: the context it has now, unless another was picked.
+    if (!qwenPicked && qwen?.ready && QWEN4_CONTEXTS.includes(qwen.context)) qwenContext = qwen.context;
+    const files = select(install.quants.map((q) => [q.key, t(STRINGS.quantOption, { quant: q.quant, gb: q.gb.toFixed(1) })]), quant, (v) => { quant = v; });
+    const context = select([[String(QWEN4_AUTO_CONTEXT), t(STRINGS.cardAuto)], ...QWEN4_CONTEXTS.map((n): [string, string] => [String(n), size(n)])], String(qwenContext), (v) => { qwenContext = Number(v); qwenPicked = true; });
+    const go = h("button", { text: t(qwen?.ready ? STRINGS.setupAgain : STRINGS.setup) }) as HTMLButtonElement;
+    go.addEventListener("click", () => void runSetup(go, MANTISSA_QWEN4, STRINGS.setupRunning));
+    const hint = cardGb !== null && cardGb < QWEN4_MIN_CARD_GB ? t(STRINGS.qwenSmallCard, { gb: cardGb }) : t(STRINGS.qwenFilesHint);
+    return [setting(t(STRINGS.qwenFiles), hint, files, context, go)];
+  }
+
+  /** Inkling's own settings, which Lumo writes in its config: the card, the context, pictures, the drafter. */
+  function inklingRows(): HTMLElement[] {
     // Without its files a switch is off and can't be turned on: Lumo leaves it out of the config (mantissa.rs inkling_config).
     const visionMissing = install !== null && !install.vision;
     const drafterMissing = install !== null && !install.drafter;
@@ -283,9 +293,7 @@ export function mantissaBlock(redrawAll: () => void): HTMLElement {
     const drafter = toggle(settings.mantissaDrafter && !drafterOff, (on) => { settings.mantissaDrafter = on; changed(); });
     (vision as HTMLButtonElement).disabled = visionMissing;
     (drafter as HTMLButtonElement).disabled = drafterOff;
-    options.append(
-      setting(t(STRINGS.autoStart), t(STRINGS.autoStartHint),
-        toggle(settings.mantissaAutoStart !== false, (on) => { settings.mantissaAutoStart = on; void save().then(() => void refresh()); })),
+    return [
       setting(t(STRINGS.card), t(STRINGS.cardHint),
         select([["", cardGb ? t(STRINGS.cardAutoGb, { gb: cardGb }) : t(STRINGS.cardAuto)], ["24", t(STRINGS.card24)], ["16", "16 GB"], ["12", "12 GB"], ["8", "8 GB"]],
           CARDS.includes(settings.mantissaVram) ? settings.mantissaVram : "", (v) => { settings.mantissaVram = v; settings.mantissaContext = 0; changed(); })),
@@ -293,6 +301,15 @@ export function mantissaBlock(redrawAll: () => void): HTMLElement {
         select(contexts().map(([n, text]) => [String(n), text]), String(pickedContext()), (v) => { settings.mantissaContext = Number(v); changed(); })),
       setting(t(STRINGS.vision), t(visionMissing ? STRINGS.visionMissing : install?.visionCard ? STRINGS.visionCardHint : STRINGS.visionHint), vision),
       setting(t(STRINGS.drafter), t(drafterMissing ? STRINGS.drafterMissing : fullCard() ? STRINGS.drafterHint : STRINGS.drafterSmallCard), drafter),
+    ];
+  }
+
+  /** What holds for Mantissa whichever model runs: starting and stopping it. */
+  function drawOptions() {
+    clear(options);
+    options.append(
+      setting(t(STRINGS.autoStart), t(STRINGS.autoStartHint),
+        toggle(settings.mantissaAutoStart !== false, (on) => { settings.mantissaAutoStart = on; void save().then(() => void refresh()); })),
       setting(t(STRINGS.stopAfter), t(STRINGS.stopAfterHint),
         select([
           ["5", t(STRINGS.minutes5)],

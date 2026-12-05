@@ -376,6 +376,14 @@ pub fn engine_settings(fields: &mut serde_json::Map<String, Value>) -> bool {
     for (key, value) in fields.iter_mut() {
         changed |= engine_ids_in(value, ID_FIELDS.contains(&key.as_str()));
     }
+    // The folder of the engine before, which ran Inkling alone, is no
+    // Mantissa: let it go, so Lumo finds Mantissa in the usual places.
+    if let Some(Value::String(dir)) = fields.get_mut("mantissaDir") {
+        if !dir.trim().is_empty() && crate::mantissa::is_old_engine(Path::new(dir.trim())) {
+            dir.clear();
+            changed = true;
+        }
+    }
     changed
 }
 
@@ -491,6 +499,30 @@ mod tests {
         assert!(agent_files("copilot", home)[0].ends_with(".copilot/hooks/coucou.json"));
         assert_eq!(agent_files("hermes", home).len(), 2);
         assert!(agent_files("codex", home).is_empty());
+    }
+
+    #[test]
+    fn the_engine_s_folder_from_before_is_let_go_a_mantissa_one_kept() {
+        let base = std::env::temp_dir().join(format!("lumo-migrate-engine-{}", std::process::id()));
+        let (old, new) = (base.join("Maya"), base.join("mantissa"));
+        for dir in [&old, &new] {
+            std::fs::create_dir_all(dir.join("serve")).unwrap();
+            std::fs::write(dir.join("serve/server.py"), "").unwrap();
+        }
+        std::fs::write(new.join("mantissa.py"), "").unwrap();
+        let s = |p: &Path| p.to_string_lossy().into_owned();
+        let Value::Object(mut from_before) = json!({ "mayaDir": s(&old) }) else { unreachable!() };
+        assert!(engine_settings(&mut from_before));
+        assert_eq!(from_before["mantissaDir"], "", "Inkling's engine alone: Lumo looks for Mantissa instead");
+        let Value::Object(mut saved_since) = json!({ "mantissaDir": s(&old) }) else { unreachable!() };
+        assert!(engine_settings(&mut saved_since), "also once moved to its name of now");
+        assert_eq!(saved_since["mantissaDir"], "");
+        let Value::Object(mut mantissa) = json!({ "mayaDir": s(&new) }) else { unreachable!() };
+        engine_settings(&mut mantissa);
+        assert_eq!(mantissa["mantissaDir"], s(&new));
+        let Value::Object(mut missing) = json!({ "mantissaDir": s(&base.join("gone")) }) else { unreachable!() };
+        assert!(!engine_settings(&mut missing), "a folder not there stays, for Settings to say so");
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
