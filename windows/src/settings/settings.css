@@ -525,11 +525,6 @@ section > h2 + div > .setting:first-child {
   color: #fbc06a;
 }
 
-.model-tag.chat {
-  background: color-mix(in srgb, var(--model-accent) 18%, transparent);
-  color: var(--ink);
-}
-
 .row.end {
   justify-content: flex-end;
 }
