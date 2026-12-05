@@ -316,7 +316,7 @@ function contextLine(seen: SeenUsage | undefined, provider: string, chatId: stri
 
 /**
  * A live count's line: how much of the message the server has read
- * (llama.cpp, Maya). Nothing while the answer comes (the bar rising says it)
+ * (llama.cpp, Mantissa). Nothing while the answer comes (the bar rising says it)
  * nor once the answer's own count came.
  */
 function liveText(c: NonNullable<ChatUsage["context"]>): string | undefined {

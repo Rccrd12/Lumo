@@ -338,8 +338,8 @@
   display: none;
 }
 
-/* Maya's server under its model, its words only: Start Maya (its colour),
-   its seconds while it starts, Stop Maya; at the right, like Auto under it. */
+/* Mantissa's server under its models, its words only: Start Mantissa (its colour),
+   its seconds while it starts, Stop Mantissa; at the right, like Auto under it. */
 .picker-server {
   flex: 0 0 auto;
   display: flex;

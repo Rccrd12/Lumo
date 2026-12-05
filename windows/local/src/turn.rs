@@ -122,7 +122,7 @@ pub struct Filling {
     /// The prompt's size is Lumo's guess (the server says it only at the
     /// end): about this many.
     pub estimate: bool,
-    /// While the server reads the prompt (llama.cpp, Maya): how much of what
+    /// While the server reads the prompt (llama.cpp, Mantissa): how much of what
     /// it had to read is read, out of how much (`Progress::new_part`).
     pub reading: Option<(u64, u64)>,
 }
@@ -251,7 +251,7 @@ fn keep(said: &mut Vec<String>, text: &str) {
     }
 }
 
-/// A server saying the prompt no longer fits its context (Maya: "maximum
+/// A server saying the prompt no longer fits its context (Mantissa: "maximum
 /// context length is … leaves no room to answer"; llama.cpp: "exceeds the
 /// available context size"; LM Studio, Ollama: "context length", "context
 /// window").

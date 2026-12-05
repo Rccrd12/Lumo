@@ -1824,11 +1824,12 @@ async fn send_to(
     } else {
         None
     };
-    // Maya off: started the same way (maya.rs), and started again when its settings changed.
-    let _maya = if provider == "maya" {
+    // Mantissa off: started the same way (mantissa.rs), and started again when
+    // its settings changed since, or another of its models was picked.
+    let _mantissa = if provider == crate::mantissa::PROVIDER {
         let (app_for_start, settings, events, stop) = (app.clone(), settings.clone(), chat.events(), chat.stopper());
         let start = tauri::async_runtime::spawn(async move {
-            crate::maya::ensure(&app_for_start, &settings, |seconds| {
+            crate::mantissa::ensure(&app_for_start, &settings, |seconds| {
                 if !stop.is_stopped() {
                     events.activity(&app_for_start, crate::claude_code::Activity::new("starting", seconds.to_string()));
                 }
@@ -1839,7 +1840,7 @@ async fn send_to(
             return Ok(ChatReply::stopped(String::new(), None));
         };
         started.map_err(|e| e.to_string())??;
-        Some(crate::maya::busy())
+        Some(crate::mantissa::busy())
     } else {
         None
     };
@@ -2375,10 +2376,10 @@ mod tests {
         let chat = Chat::default();
         let call = json!({ "role": "assistant", "content": "", "tool_calls": [{ "id": "c1", "type": "function", "function": { "name": "workspace_read", "arguments": "{}" } }] });
         let result = json!({ "role": "tool", "tool_call_id": "c1", "name": "workspace_read", "content": "the file" });
-        let t = chat.begin("maya");
+        let t = chat.begin("mantissa");
         let (u, r) = qa("read it", "read");
         chat.commit_with_rounds(&t, u, vec![call.clone(), result.clone()], r, "read it", "read");
-        let t = chat.begin("maya");
+        let t = chat.begin("mantissa");
         assert_eq!(t.history.len(), 4, "question, the call, its result, the answer");
         assert_eq!(t.history[1], call);
         assert_eq!(t.history[2], result);
@@ -2386,19 +2387,19 @@ mod tests {
         assert_eq!(chat.turns(), 2, "the plain turns don't change");
         let (u, r) = qa("continue", "done");
         chat.commit(&t, u, r, "continue", "done");
-        assert_eq!(chat.begin("maya").history.len(), 6);
+        assert_eq!(chat.begin("mantissa").history.len(), 6);
         assert!(chat.history_chars() > "the file".len());
         // A summary of both turns: the rounds go with them.
         chat.set_compact(4, "Read and done.".into());
-        assert_eq!(chat.begin("maya").history.len(), 2);
+        assert_eq!(chat.begin("mantissa").history.len(), 2);
         // An edit of the first question drops them; another provider never sees them.
         chat.rewind(0);
-        let t = chat.begin("maya");
+        let t = chat.begin("mantissa");
         let (u, r) = qa("read it", "read");
         chat.commit_with_rounds(&t, u, vec![call, result], r, "read it", "read");
-        assert_eq!(chat.begin("maya").history.len(), 4);
+        assert_eq!(chat.begin("mantissa").history.len(), 4);
         assert_eq!(chat.begin("ollama").history.len(), 2);
-        assert_eq!(chat.begin("maya").history.len(), 2, "back to the first: rebuilt from the plain turns");
+        assert_eq!(chat.begin("mantissa").history.len(), 2, "back to the first: rebuilt from the plain turns");
     }
 
     #[test]
@@ -2441,7 +2442,7 @@ mod tests {
         // A local model's question went with a long file's text; its plain
         // record says only the file's name.
         let chat = Chat::default();
-        let t = chat.begin("maya");
+        let t = chat.begin("mantissa");
         let file = "x".repeat(300_000);
         chat.commit(&t, json!({ "role": "user", "content": format!("File: Fisica2.tex\nFile contents:\n{file}\n\nChe ne pensi?") }), json!({ "role": "assistant", "content": "Bello." }), "File: Fisica2.tex\n\nChe ne pensi?", "Bello.");
         let (upto, text) = chat.to_compact().unwrap();
@@ -2453,7 +2454,7 @@ mod tests {
         // Compacted, the file's text no longer goes with the next question.
         let epoch = chat.epoch();
         assert!(chat.set_compact_since(epoch, upto, summary));
-        let next = chat.begin("maya");
+        let next = chat.begin("mantissa");
         assert!(next.history.iter().all(|m| m.to_string().len() < 1_000), "{:?}", next.history);
     }
 

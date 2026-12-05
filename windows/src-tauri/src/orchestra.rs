@@ -3437,7 +3437,7 @@ mod tests {
     #[test]
     fn what_a_cli_member_answers_by_itself_shows_in_its_chat_and_reaches_the_coordinator() {
         let mut o = Orchestra::new("o1", Pick::default(), Pick::default());
-        o.start_thread("Maya", "Analizza i margini").unwrap();
+        o.start_thread("Mantissa", "Analizza i margini").unwrap();
         o.member_mut("t1").unwrap().history.push(("Analizza i margini".into(), "Lancio il test in background.".into()));
         // Its command in the background ended: Claude Code answered by itself.
         assert!(o.own_answer("t1", "  Il test è finito: margine 44.  "));
@@ -3455,7 +3455,7 @@ mod tests {
     #[test]
     fn a_thread_that_only_wrote_to_the_coordinator_has_that_as_its_answer() {
         let mut o = Orchestra::new("o1", Pick::default(), Pick::default());
-        o.start_thread("Maya", "Analizza i margini").unwrap();
+        o.start_thread("Mantissa", "Analizza i margini").unwrap();
         o.deliver(COORDINATOR, "t1", "Perché la C è passata da 44 a 10?").unwrap();
         let since = now();
         o.deliver("t1", COORDINATOR, "La C misura un'altra cosa: ecco perché.").unwrap();

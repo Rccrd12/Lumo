@@ -52,7 +52,7 @@ pub struct Endpoint {
     /// Once the answer flows, this long with nothing more is a stream that
     /// hung (LM Studio stops halfway, and says nothing for minutes).
     pub stall: Duration,
-    /// Where the server says what its model is doing (Maya's `/status`:
+    /// Where the server says what its model is doing (Mantissa's `/status`:
     /// `busy`, and the tokens `generated` in the answer under way). A
     /// silence of `stall` is then asked about before it counts as a hang,
     /// and a stream that did hang is never asked again whole: the server's
@@ -456,7 +456,7 @@ pub async fn stream(to: &Endpoint, body: &Value, mut on: impl FnMut(Seen)) -> Re
         } else if flowing.load(Ordering::Relaxed) {
             match tokio::time::timeout(to.stall, reply.chunk()).await {
                 Ok(next) => next,
-                // Silent, but its model still writes (Maya, with nothing
+                // Silent, but its model still writes (Mantissa, with nothing
                 // to send while it holds a piece back): waited for.
                 Err(_) if still_writing(to, &mut written).await => {
                     on(Seen::Chunk);

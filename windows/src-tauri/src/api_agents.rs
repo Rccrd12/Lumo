@@ -648,7 +648,7 @@ mod tests {
             sink.settled(8_800);
             Ok("done".to_string())
         }));
-        block_on(run_with("c", "maya", tasks, 6, turn, tell, false));
+        block_on(run_with("c", "mantissa", tasks, 6, turn, tell, false));
         let seen = seen.lock().unwrap();
         let nows: Vec<_> = seen.iter().filter_map(|r| r.now.as_ref().map(|a| a.kind)).collect();
         assert_eq!(nows.iter().filter(|k| **k == "reasoning").count(), 1, "{nows:?}");
