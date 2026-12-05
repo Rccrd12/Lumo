@@ -35,7 +35,6 @@ const STRINGS = {
   ready: N_("Ready"),
   notReady: N_("Not ready"),
   usedInChat: N_("Used in the chat"),
-  contextTag: N_("{size} of context"),
   qwenSmallCard: N_("Qwen4 needs a card of 6 GB or more, and this PC's has {gb} GB: Inkling 2 Mini runs better on it. Its setup asks before it goes on."),
   quantOption: N_("{quant} · {gb} GB"),
   setupRunning: N_("Mantissa's setup runs in a window of its own. Come back when it's done: Lumo looks at the folder again."),
@@ -271,8 +270,6 @@ export function mantissaBlock(redrawAll: () => void): HTMLElement {
     const tags: HTMLElement[] = [h("span", { class: `model-tag ${m.ready ? "ready" : "missing"}`, text: t(m.ready ? STRINGS.ready : STRINGS.notReady) })];
     if (m.ready && m.id === chat) tags.push(h("span", { class: "model-tag chat", style: accent, text: t(STRINGS.usedInChat) }));
     if (m.quant) tags.push(h("span", { class: "model-tag", text: m.quant }));
-    const context = m.id === MANTISSA_QWEN4 ? m.context : pickedContext();
-    if (m.ready && context) tags.push(h("span", { class: "model-tag", text: t(STRINGS.contextTag, { size: size(context) }) }));
     let action: HTMLButtonElement | null = null;
     if (m.id === MANTISSA_INKLING && !m.ready && install.download) {
       const b = h("button", { class: "primary", text: t(STRINGS.download) }) as HTMLButtonElement;

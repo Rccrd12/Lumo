@@ -27324,18 +27324,6 @@
    "ru": "Используется в чате",
    "id": "Dipakai di obrolan",
    "it": "Usato nella chat"
-  },
-  "{size} of context": {
-   "zh-Hans": "{size} 上下文",
-   "hi": "{size} कॉन्टेक्स्ट",
-   "es": "{size} de contexto",
-   "ar": "{size} من السياق",
-   "fr": "{size} de contexte",
-   "bn": "{size} কনটেক্সট",
-   "pt-BR": "{size} de contexto",
-   "ru": "{size} контекста",
-   "id": "Konteks {size}",
-   "it": "{size} di contesto"
   }
  }
 }
