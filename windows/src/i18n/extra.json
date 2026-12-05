@@ -27324,6 +27324,18 @@
    "ru": "Автоматически · {gb} ГБ",
    "id": "Otomatis · {gb} GB",
    "it": "Automatico · {gb} GB"
+  },
+  "Qwen4 needs a card of 6 GB or more, and this PC's has {gb} GB: Inkling 2 Mini runs better on it. Its setup asks before it goes on.": {
+   "zh-Hans": "Qwen4 需要 6 GB 或以上的显卡，而这台电脑的显卡是 {gb} GB：Inkling 2 Mini 在它上面运行得更好。Qwen4 的设置程序会在继续前询问。",
+   "hi": "Qwen4 को 6 GB या उससे ज़्यादा का कार्ड चाहिए, और इस PC का कार्ड {gb} GB का है: इस पर Inkling 2 Mini बेहतर चलता है। आगे बढ़ने से पहले इसका सेटअप पूछता है।",
+   "es": "Qwen4 necesita una tarjeta de 6 GB o más, y la de este PC tiene {gb} GB: Inkling 2 Mini funciona mejor en ella. Su configuración pregunta antes de seguir.",
+   "ar": "يحتاج Qwen4 إلى بطاقة بسعة 6 غيغابايت أو أكثر، وبطاقة هذا الحاسوب {gb} غيغابايت: يعمل Inkling 2 Mini عليها بشكل أفضل. يسأل إعداده قبل أن يتابع.",
+   "fr": "Qwen4 demande une carte de 6 Go ou plus, et celle de ce PC a {gb} Go : Inkling 2 Mini y tourne mieux. Sa configuration demande avant de continuer.",
+   "bn": "Qwen4-এর জন্য 6 GB বা তার বেশি কার্ড লাগে, আর এই PC-র কার্ড {gb} GB: এতে Inkling 2 Mini ভালো চলে। এর সেটআপ এগোনোর আগে জিজ্ঞেস করে।",
+   "pt-BR": "O Qwen4 precisa de uma placa de 6 GB ou mais, e a deste PC tem {gb} GB: o Inkling 2 Mini roda melhor nela. A configuração dele pergunta antes de continuar.",
+   "ru": "Qwen4 нужна карта на 6 ГБ или больше, а у этого ПК {gb} ГБ: на ней лучше работает Inkling 2 Mini. Его настройка спросит, прежде чем продолжить.",
+   "id": "Qwen4 butuh kartu 6 GB atau lebih, dan kartu PC ini {gb} GB: Inkling 2 Mini berjalan lebih baik di sana. Penyiapannya bertanya sebelum melanjutkan.",
+   "it": "Qwen4 richiede una scheda da 6 GB o più, e quella di questo PC ha {gb} GB: Inkling 2 Mini ci gira meglio. La sua configurazione chiede prima di proseguire."
   }
  }
 }

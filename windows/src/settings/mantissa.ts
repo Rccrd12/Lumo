@@ -33,6 +33,7 @@ const STRINGS = {
   setupAgain: N_("Set up again"),
   qwenFiles: N_("Qwen4's files"),
   qwenFilesHint: N_("unsloth's quants of Qwen4-35B-A3B: a smaller one leaves more of the computer's memory free. Mantissa's setup downloads and prepares the one picked, with the context picked, in a window of its own."),
+  qwenSmallCard: N_("Qwen4 needs a card of 6 GB or more, and this PC's has {gb} GB: Inkling 2 Mini runs better on it. Its setup asks before it goes on."),
   quantOption: N_("{quant} · {gb} GB"),
   setupRunning: N_("Mantissa's setup runs in a window of its own. Come back when it's done: Lumo looks at the folder again."),
   downloadRunning: N_("The download runs in a window of its own, which asks before it starts. Come back when it's done."),
@@ -90,6 +91,8 @@ function size(tokens: number): string {
 let cardGb: number | null = null;
 /** The card's memory a full card needs, as mantissa.rs FULL_CARD_GB. */
 const FULL_CARD_GB = 23;
+/** Below this, Mantissa's setup asks before it sets Qwen4 up (5.5 GiB of VRAM): Inkling suits the card better. */
+const QWEN4_MIN_CARD_GB = 6;
 /** The cards Settings offers; "" is Automatic. */
 const CARDS = ["", "24", "16", "12", "8"];
 
@@ -264,7 +267,8 @@ export function mantissaBlock(redrawAll: () => void): HTMLElement {
       const context = select([[String(QWEN4_AUTO_CONTEXT), t(STRINGS.cardAuto)], ...QWEN4_CONTEXTS.map((n): [string, string] => [String(n), size(n)])], String(qwenContext), (v) => { qwenContext = Number(v); });
       const go = h("button", { text: t(qwen?.ready ? STRINGS.setupAgain : STRINGS.setup) }) as HTMLButtonElement;
       go.addEventListener("click", () => void runSetup(go, MANTISSA_QWEN4, STRINGS.setupRunning));
-      models.append(setting(t(STRINGS.qwenFiles), t(STRINGS.qwenFilesHint), files, context, go));
+      const hint = cardGb !== null && cardGb < QWEN4_MIN_CARD_GB ? t(STRINGS.qwenSmallCard, { gb: cardGb }) : t(STRINGS.qwenFilesHint);
+      models.append(setting(t(STRINGS.qwenFiles), hint, files, context, go));
     }
   }
 
