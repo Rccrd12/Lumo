@@ -8,6 +8,9 @@ import { t } from "../i18n/i18n";
 /** Words written in capitals. */
 const ACRONYMS = new Set(["gpt", "oss", "ai", "xl"]);
 
+/** Mantissa's models (mantissa.rs INKLING, QWEN4) before its list is asked. */
+const MANTISSA_NAMES: Record<string, string> = { "inkling-2-mini": "Inkling 2 Mini", "qwen4-35b-a3b": "Qwen4-35B-A3B" };
+
 /** The CLIs whose models are named here (providers.ts ids). */
 const CLAUDE_CODE = "claude-code";
 const AGY = "antigravity-cli";
@@ -56,6 +59,8 @@ export function cliModelName(provider: string, model: string, listed?: string): 
     const [repo, quant] = model.split(/:(?=[^:/]+$)/);
     return quant ? `${repo.slice(repo.lastIndexOf("/") + 1)} · ${quant}` : model;
   }
+  // Mantissa's models by their names ("Qwen4-35B-A3B"), without the quant its list adds.
+  if (provider === "mantissa") return (listed ?? MANTISSA_NAMES[model] ?? model).split(" · ")[0];
   if (provider !== CLAUDE_CODE && provider !== AGY) return model;
   if (listed && listed !== model) return listed;
   if (model === "default") return t("Default");

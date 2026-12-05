@@ -437,9 +437,15 @@ export function buildPicker(onChange: () => void, openSettings: () => void, onPi
         // agy lists its models by id: by their names here, the id on hover.
         h("span", { class: "picker-model-name", text: p.id === AGY ? cliModelName(p.id, m.label) : m.label }),
         orch ? h("span", { class: "picker-model-sub", text: `${roleName(orch.planner)} → ${roleName(orch.executor)}` }) : null,
+        m.missing ? h("span", { class: "picker-model-sub", text: m.missing }) : null,
         on && p.urlField ? h("span", { class: "picker-model-caps" }) : null,
         on ? svg(ICONS.check, 11, { stroke: 2.2 }) : null,
       );
+      // Not ready yet (a Mantissa model not set up): shown, not picked.
+      if (m.missing) {
+        (row as HTMLButtonElement).disabled = true;
+        return row;
+      }
       if (holds(p)) row.append(loadButton(p, m.id));
       row.addEventListener("click", () => {
         State.settings = withModel(State.settings, p.id, picked(m));

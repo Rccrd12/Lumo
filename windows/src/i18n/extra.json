@@ -27312,6 +27312,18 @@
    "ru": "Не готов",
    "id": "Belum siap",
    "it": "Non pronto"
+  },
+  "Not ready yet: get it ready in Settings → Local models.": {
+   "zh-Hans": "尚未就绪：请在设置 → 本地模型中准备它。",
+   "hi": "अभी तैयार नहीं: इसे सेटिंग्स → लोकल मॉडल्स में तैयार करें।",
+   "es": "Aún no está listo: prepáralo en Ajustes → Modelos locales.",
+   "ar": "غير جاهز بعد: جهّزه في الإعدادات ← النماذج المحلية.",
+   "fr": "Pas encore prêt : préparez-le dans Réglages → Modèles locaux.",
+   "bn": "এখনো প্রস্তুত নয়: সেটিংস → লোকাল মডেলে এটি প্রস্তুত করুন।",
+   "pt-BR": "Ainda não está pronto: prepare-o em Configurações → Modelos locais.",
+   "ru": "Ещё не готова: подготовьте её в Настройках → Локальные модели.",
+   "id": "Belum siap: siapkan di Pengaturan → Model lokal.",
+   "it": "Non ancora pronto: preparalo in Impostazioni → Modelli locali."
   }
  }
 }

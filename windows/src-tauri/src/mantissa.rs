@@ -457,10 +457,18 @@ fn base() -> Url {
 /// what it lacks).
 pub fn models(settings: &Settings) -> Vec<crate::chat::ModelInfo> {
     let found = install(&settings.mantissa_dir);
-    let info = |m: &Model| crate::chat::ModelInfo { id: m.id.clone(), label: m.label.clone(), context: m.context, ..Default::default() };
-    let ready: Vec<_> = found.models.iter().filter(|m| m.ready).map(info).collect();
-    if !ready.is_empty() {
-        return ready;
+    // Every model of the folder: one not ready yet greyed in the picker, with where to get it ready.
+    let info = |m: &Model| crate::chat::ModelInfo {
+        id: m.id.clone(),
+        label: m.label.clone(),
+        context: m.context,
+        missing: if m.ready { String::new() } else { t("Not ready yet: get it ready in Settings → Local models.") },
+        ..Default::default()
+    };
+    if found.models.iter().any(|m| m.ready) {
+        // (the ready ones first: a list's first model is the one taken when none is picked)
+        let (ready, not): (Vec<&Model>, Vec<&Model>) = found.models.iter().partition(|m| m.ready);
+        return ready.into_iter().chain(not).map(info).collect();
     }
     let id = picked(settings, &found);
     let label = found.models.iter().find(|m| m.id == id).map_or_else(|| "Inkling 2 Mini".to_string(), |m| m.label.clone());
@@ -1354,14 +1362,17 @@ mod tests {
     }
 
     #[test]
-    fn the_picker_lists_the_models_ready_else_the_one_picked() {
+    fn the_picker_lists_every_model_the_ready_ones_first_else_the_one_picked() {
         let mut s = Settings { mantissa_dir: "C:\\no-mantissa-here".into(), ..Settings::default() };
         assert_eq!(models(&s).iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![INKLING], "a row to start it from, and hear why not");
         s.chat_models.insert(PROVIDER.into(), QWEN4.into());
         assert_eq!(models(&s)[0].id, QWEN4);
         let dir = fake_mantissa("picker", false, false);
         s.mantissa_dir = path_str(&dir);
-        assert_eq!(models(&s).iter().map(|m| m.label.as_str()).collect::<Vec<_>>(), vec!["Inkling 2 Mini"], "Qwen4 isn't set up");
+        let listed = models(&s);
+        assert_eq!(listed.iter().map(|m| m.label.as_str()).collect::<Vec<_>>(), vec!["Inkling 2 Mini", "Qwen4-35B-A3B"], "both, the ready one first");
+        assert!(listed[0].missing.is_empty());
+        assert!(!listed[1].missing.is_empty(), "Qwen4 isn't set up: greyed, with where to set it up");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

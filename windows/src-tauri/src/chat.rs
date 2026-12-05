@@ -183,6 +183,9 @@ pub struct ModelInfo {
     /// An older version, which the picker keeps under "More models" (Claude Code's list).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub older: bool,
+    /// Why it can't run yet (a Mantissa model not set up): the picker shows it, greyed, with this.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub missing: String,
 }
 
 fn is_zero(n: &u64) -> bool {

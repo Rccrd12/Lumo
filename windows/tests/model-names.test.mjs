@@ -30,4 +30,8 @@ test("the button takes the CLI's own name for a model, and leaves other provider
   assert.equal(cliModelName("unsloth", "unsloth/Inkling-2-Mini-GGUF:UD-Q3_K_XL"), "Inkling-2-Mini-GGUF · UD-Q3_K_XL");
   assert.equal(cliModelName("unsloth", "Rccrd12/Qwen3.6-35B-A3B-Effort-GGUF"), "Rccrd12/Qwen3.6-35B-A3B-Effort-GGUF");
   assert.equal(cliModelName("unsloth", "my-finetune"), "my-finetune");
+  // Mantissa's: by name, without the quant its list adds.
+  assert.equal(cliModelName("mantissa", "qwen4-35b-a3b", "Qwen4-35B-A3B · UD-Q4_K_S"), "Qwen4-35B-A3B");
+  assert.equal(cliModelName("mantissa", "inkling-2-mini"), "Inkling 2 Mini");
+  assert.equal(cliModelName("mantissa", "something-else"), "something-else");
 });

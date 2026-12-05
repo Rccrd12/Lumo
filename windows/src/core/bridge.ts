@@ -1330,6 +1330,8 @@ export interface ModelInfo {
   context?: number;
   /** An older version (Claude Code's list): kept under "More models" in the picker. */
   older?: boolean;
+  /** Why it can't run yet (a Mantissa model not set up): greyed in the picker, with this under it. */
+  missing?: string;
 }
 
 /** A model a local server holds in memory (local_models.rs). */

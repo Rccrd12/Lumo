@@ -1089,6 +1089,19 @@
   color: color-mix(in srgb, var(--accent) 60%, #8b929e);
 }
 
+/* A model not ready yet (Mantissa's, not set up): there, greyed, not picked. */
+.picker-model:disabled {
+  color: #6b7079;
+}
+
+.picker-model:disabled:hover {
+  background: transparent;
+}
+
+.picker-model:disabled .picker-model-sub {
+  color: #5d626b;
+}
+
 /* "More models": the older versions (Claude Code's) open under it. */
 .picker-more {
   color: #8a8f98;
