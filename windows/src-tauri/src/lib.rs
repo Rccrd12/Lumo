@@ -1047,7 +1047,7 @@ async fn unsloth_studio_stop(app: AppHandle) -> Result<bool, String> {
 #[tauri::command]
 fn mantissa_install(shared: State<'_, Shared>, dir: String) -> mantissa::Install {
     let dir = if dir.trim().is_empty() { shared.settings.lock().unwrap().mantissa_dir.clone() } else { dir };
-    mantissa::install(&dir)
+    mantissa::install_for_settings(&dir)
 }
 
 /// Settings → Local models → Mantissa, before a folder is named: one in the usual places, if any.

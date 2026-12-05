@@ -1156,6 +1156,8 @@ export interface MantissaInstall {
   visionCard: boolean;
   /** This PC's graphics card's memory in GB, read with nvidia-smi (null without an NVIDIA card), for Automatic. */
   cardGb: number | null;
+  /** Inkling's files are being looked for on every drive: Settings asks again soon. */
+  searching: boolean;
   /** Qwen4's files the setup offers, smallest first. */
   quants: MantissaQuant[];
   /** Qwen4's setup can run from Lumo. */

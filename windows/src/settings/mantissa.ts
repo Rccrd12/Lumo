@@ -452,6 +452,8 @@ export function mantissaBlock(redrawAll: () => void): HTMLElement {
     drawModels();
     drawOptions();
     void refresh();
+    // Inkling's files looked for on the PC: asked again until the search ends.
+    if (found?.searching) setTimeout(() => { if (block.isConnected) void look(); }, 3000);
   }
 
   listen();

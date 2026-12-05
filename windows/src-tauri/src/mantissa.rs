@@ -182,6 +182,8 @@ pub struct Install {
     pub vision_card: bool,
     /// This PC's graphics card's memory in GB (`card_gb`), for Automatic.
     pub card_gb: Option<u32>,
+    /// Inkling's files are being looked for on every drive (`search_pc`): Settings asks again soon.
+    pub searching: bool,
     /// Qwen4's files the setup offers, smallest first.
     pub quants: Vec<Quant>,
     /// Qwen4's setup can run from Lumo (START-MANTISSA.bat, a clone).
@@ -246,14 +248,170 @@ fn models_dirs(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// The models folder that has `file`, else the folder's own models\ (where a download puts it).
+/// Where `file` is: Mantissa's models folders, else where other apps keep
+/// the same file (the Hugging Face cache, Unsloth Studio's; LM Studio's
+/// models), else where the search of the PC found it before (`search_pc`).
 fn find_model_file(dir: &Path, file: &str) -> Option<PathBuf> {
-    models_dirs(dir).into_iter().map(|d| d.join(file)).find(|p| p.is_file())
+    models_dirs(dir)
+        .into_iter()
+        .map(|d| d.join(file))
+        .find(|p| p.is_file())
+        .or_else(|| elsewhere(file))
+        .or_else(|| remembered(file))
 }
 
-/// Where Inkling's weights are, or go.
-fn weights_dir(dir: &Path) -> PathBuf {
-    find_model_file(dir, WEIGHTS).and_then(|p| p.parent().map(Path::to_path_buf)).unwrap_or_else(|| dir.join("models"))
+/// The Hugging Face repository a model file comes from.
+fn repo_of(file: &str) -> Option<&'static str> {
+    match file {
+        WEIGHTS | MMPROJ => Some(WEIGHTS_REPO),
+        DRAFTER => Some(DRAFTER_REPO),
+        _ => None,
+    }
+}
+
+/// The same file where other apps keep it: the Hugging Face cache
+/// (`HF_HUB_CACHE`, `HF_HOME`\\hub, `.cache\\huggingface\\hub`: Unsloth Studio's,
+/// huggingface_hub's), its snapshots by the file's name; LM Studio's models
+/// folders, by publisher and repository.
+fn elsewhere(file: &str) -> Option<PathBuf> {
+    let repo = repo_of(file)?;
+    let home = platform::home_dir();
+    let mut hubs: Vec<PathBuf> = Vec::new();
+    if let Some(v) = std::env::var_os("HF_HUB_CACHE") {
+        hubs.push(PathBuf::from(v));
+    }
+    if let Some(v) = std::env::var_os("HF_HOME") {
+        hubs.push(PathBuf::from(v).join("hub"));
+    }
+    hubs.push(home.join(".cache").join("huggingface").join("hub"));
+    let mut places: Vec<PathBuf> = Vec::new();
+    for hub in hubs {
+        let snapshots = hub.join(format!("models--{}", repo.replace('/', "--"))).join("snapshots");
+        if let Ok(read) = std::fs::read_dir(snapshots) {
+            places.extend(read.flatten().map(|e| e.path().join(file)));
+        }
+    }
+    for lm in [home.join(".lmstudio").join("models"), home.join(".cache").join("lm-studio").join("models"), home.join("lm-studio").join("models")] {
+        places.push(lm.join(repo).join(file));
+        places.push(lm.join("lmstudio-community").join(repo.rsplit('/').next().unwrap_or(repo)).join(file));
+    }
+    places.into_iter().find(|p| whole(p, file))
+}
+
+/// A model file there whole: a download cut short is smaller.
+fn whole(p: &Path, file: &str) -> bool {
+    let least = if file == WEIGHTS { 10_000_000_000 } else { 100_000_000 };
+    std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() >= least)
+}
+
+/// Where Lumo found Inkling's files on this PC, by their names.
+fn found_path() -> PathBuf {
+    data_dir().join("model-files.json")
+}
+
+fn remembered(file: &str) -> Option<PathBuf> {
+    let found = read_json(&found_path())?;
+    let p = PathBuf::from(found.get(file)?.as_str()?);
+    whole(&p, file).then_some(p)
+}
+
+/// The search of the PC: one at a time, once a run of Lumo unless asked again.
+static SEARCH: Mutex<Search> = Mutex::new(Search { running: false, done: false });
+
+struct Search {
+    running: bool,
+    done: bool,
+}
+
+/// Whether the search of the PC is on now.
+fn searching() -> bool {
+    SEARCH.lock().map(|s| s.running).unwrap_or(false)
+}
+
+/// Inkling's files not in the usual places: every drive is searched for them
+/// in the background (as Windows' own search would, by name), once while
+/// Lumo runs, and what is found is remembered in `model-files.json`.
+/// Settings asks, only when a file is missing; nothing runs otherwise.
+fn search_pc(missing: Vec<&'static str>) {
+    if missing.is_empty() {
+        return;
+    }
+    {
+        let Ok(mut s) = SEARCH.lock() else { return };
+        if s.running || s.done {
+            return;
+        }
+        s.running = true;
+    }
+    std::thread::spawn(move || {
+        let found = scan_drives(&missing, Duration::from_secs(300));
+        if !found.is_empty() {
+            let mut all = read_json(&found_path()).unwrap_or_else(|| json!({}));
+            for (file, path) in found {
+                all[file] = json!(path_str(&path));
+            }
+            let _ = std::fs::create_dir_all(data_dir());
+            let _ = std::fs::write(found_path(), serde_json::to_string_pretty(&all).unwrap_or_default());
+        }
+        if let Ok(mut s) = SEARCH.lock() {
+            s.running = false;
+            s.done = true;
+        }
+    });
+}
+
+/// Folders never searched: Windows' own, programs', the bin's, caches of code.
+const SKIP: [&str; 12] = [
+    "windows", "program files", "program files (x86)", "$recycle.bin", "system volume information", "recovery",
+    "$windows.~bt", "$windows.~ws", "node_modules", ".git", "winsxs", "temp",
+];
+
+/// Every fixed drive's folders, for the files by name, within `budget`.
+fn scan_drives(files: &[&'static str], budget: Duration) -> Vec<(&'static str, PathBuf)> {
+    let roots: Vec<PathBuf> = (b'C'..=b'Z').map(|d| PathBuf::from(format!("{}:\\", d as char))).filter(|p| p.is_dir()).collect();
+    scan(roots, files, budget)
+}
+
+fn scan(roots: Vec<PathBuf>, files: &[&'static str], budget: Duration) -> Vec<(&'static str, PathBuf)> {
+    let started = Instant::now();
+    let mut found: Vec<(&'static str, PathBuf)> = Vec::new();
+    let mut stack: Vec<(PathBuf, usize)> = roots.into_iter().rev().map(|r| (r, 0)).collect();
+    while let Some((dir, depth)) = stack.pop() {
+        if started.elapsed() > budget || found.len() == files.len() {
+            break;
+        }
+        let Ok(read) = std::fs::read_dir(&dir) else { continue };
+        for entry in read.flatten() {
+            let Ok(kind) = entry.file_type() else { continue };
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if kind.is_dir() {
+                // (links and junctions are left: they lead to folders searched anyway, or in circles)
+                if depth < 14 && !SKIP.contains(&name.to_ascii_lowercase().as_str()) {
+                    stack.push((entry.path(), depth + 1));
+                }
+            } else if let Some(file) = files.iter().find(|f| f.eq_ignore_ascii_case(&name)) {
+                let path = entry.path();
+                if !found.iter().any(|(f, _)| f == file) && whole(&path, file) {
+                    found.push((file, path));
+                }
+            }
+        }
+    }
+    found
+}
+
+/// Where a download puts Inkling's files: beside its weights when they are
+/// in one of Mantissa's models folders, else the folder's own models\\.
+fn downloads_dir(dir: &Path) -> PathBuf {
+    models_dirs(dir)
+        .into_iter()
+        .find(|d| d.join(WEIGHTS).is_file())
+        .unwrap_or_else(|| dir.join("models"))
+}
+
+/// Inkling's weights: where they are, else where a download puts them.
+fn weights_path(dir: &Path) -> PathBuf {
+    find_model_file(dir, WEIGHTS).unwrap_or_else(|| downloads_dir(dir).join(WEIGHTS))
 }
 
 /// A Mantissa folder: its server, and its setup or the release's starter beside it.
@@ -333,6 +491,8 @@ fn qwen(dir: &Path) -> Model {
 fn inkling(dir: &Path) -> Model {
     let missing = if engine_in(dir).is_none() {
         t("The engine isn't built: build mantissa-ik2 as Mantissa's Inkling guide says, or use its Windows release.")
+    } else if find_model_file(dir, WEIGHTS).is_none() && searching() {
+        t("Looking for its model file on this PC…")
     } else if find_model_file(dir, WEIGHTS).is_none() {
         tf("The model isn't downloaded yet: {file} goes in the models folder.", &[("file", WEIGHTS)])
     } else if !dir.join(TOKENIZER).is_dir() {
@@ -372,6 +532,17 @@ fn quants_in(dir: &Path) -> Vec<Quant> {
 }
 
 /// What `dir` holds, checked as Settings shows it.
+/// What Settings shows: the folder looked at, and, when Inkling's model file
+/// is nowhere usual, the PC searched for its files in the background (once
+/// while Lumo runs: Settings asks again while it goes on).
+pub fn install_for_settings(dir: &str) -> Install {
+    let path = Path::new(dir.trim());
+    if is_mantissa(path) && find_model_file(path, WEIGHTS).is_none() {
+        search_pc([WEIGHTS, DRAFTER, MMPROJ].into_iter().filter(|f| find_model_file(path, f).is_none()).collect());
+    }
+    install(dir)
+}
+
 pub fn install(dir: &str) -> Install {
     let dir = Path::new(dir.trim());
     if dir.as_os_str().is_empty() || !dir.is_dir() {
@@ -393,6 +564,7 @@ pub fn install(dir: &str) -> Install {
         vision,
         vision_card,
         card_gb: card_gb(),
+        searching: searching(),
         quants: quants_in(dir),
         setup: dir.join(SETUP).is_file(),
         download: python.is_some() && dir.join(TOKENIZER_TOOL).is_file(),
@@ -555,7 +727,7 @@ fn path_str(p: &Path) -> String {
 /// the rest), every path whole.
 fn inkling_config(settings: &Settings, dir: &Path, found: &Install) -> Value {
     let engine = engine_in(dir).unwrap_or_else(|| dir.join("build/mantissa-ik2"));
-    let weights = path_str(&weights_dir(dir).join(WEIGHTS));
+    let weights = path_str(&weights_path(dir));
     let ctx = context(settings);
     // On a smaller card the drafter slows Inkling down (the guide's 8 GB config has none):
     // checking two tokens at once runs about twice the experts on the processor.
@@ -1008,7 +1180,8 @@ fn inkling_download(settings: &Settings, dir: &Path, found: &Install) -> Result<
         return Err(t("This folder can't download Inkling: its Python or tools/strata_tokenizer.py isn't there."));
     }
     let python = python_in(dir).unwrap_or_default();
-    let models = weights_dir(dir);
+    let models = downloads_dir(dir);
+    let weights = weights_path(dir);
     let mut files: Vec<(&str, &str, &str)> = Vec::new();
     if find_model_file(dir, WEIGHTS).is_none() {
         files.push((WEIGHTS_REPO, WEIGHTS, "17.6 GB"));
@@ -1019,7 +1192,7 @@ fn inkling_download(settings: &Settings, dir: &Path, found: &Install) -> Result<
     if vision_in(dir).is_some() && find_model_file(dir, MMPROJ).is_none() {
         files.push((WEIGHTS_REPO, MMPROJ, "0.9 GB"));
     }
-    let script = inkling_script(&python, dir, &models, &files, !dir.join(TOKENIZER).is_dir())?;
+    let script = inkling_script(&python, dir, &models, &weights, &files, !dir.join(TOKENIZER).is_dir())?;
     std::fs::create_dir_all(data_dir()).map_err(|e| e.to_string())?;
     let path = data_dir().join("inkling-download.cmd");
     std::fs::write(&path, script).map_err(|e| e.to_string())?;
@@ -1030,13 +1203,19 @@ fn inkling_download(settings: &Settings, dir: &Path, found: &Install) -> Result<
 
 /// The download script: paths go through `set "NAME=…"`, which takes any
 /// character a folder may have but `%` and `"`, refused here.
-fn inkling_script(python: &Path, dir: &Path, models: &Path, files: &[(&str, &str, &str)], tokenizer: bool) -> Result<String, String> {
-    let paths = [python, dir, models];
+fn inkling_script(python: &Path, dir: &Path, models: &Path, weights: &Path, files: &[(&str, &str, &str)], tokenizer: bool) -> Result<String, String> {
+    let paths = [python, dir, models, weights];
     if paths.iter().any(|p| p.to_string_lossy().contains(['%', '"', '\r', '\n'])) {
         return Err(t("A folder's name has a % or a quote, which this download can't take: download Inkling as Mantissa's guide says."));
     }
     let mut s = String::from("@echo off\r\ntitle Inkling 2 Mini for Mantissa\r\nsetlocal\r\n");
-    s += &format!("set \"PY={}\"\r\nset \"DIR={}\"\r\nset \"MODELS={}\"\r\n", path_str(python), path_str(dir), path_str(models));
+    s += &format!(
+        "set \"PY={}\"\r\nset \"DIR={}\"\r\nset \"MODELS={}\"\r\nset \"WEIGHTS={}\"\r\n",
+        path_str(python),
+        path_str(dir),
+        path_str(models),
+        path_str(weights)
+    );
     s += "cd /d \"%DIR%\"\r\necho.\r\necho  Inkling 2 Mini for Mantissa, in %DIR%\r\necho.\r\n";
     if files.is_empty() && !tokenizer {
         s += "echo  Everything is already there: go back to Lumo.\r\nexit /b 0\r\n";
@@ -1060,7 +1239,7 @@ fn inkling_script(python: &Path, dir: &Path, models: &Path, files: &[(&str, &str
     }
     if tokenizer {
         s += &format!(
-            "echo.\r\necho  The tokenizer files...\r\n\"%PY%\" -X utf8 {} --gguf \"%MODELS%\\{WEIGHTS}\" --out ik2 --chat-template {} --check || goto failed\r\n",
+            "echo.\r\necho  The tokenizer files...\r\n\"%PY%\" -X utf8 {} --gguf \"%WEIGHTS%\" --out ik2 --chat-template {} --check || goto failed\r\n",
             TOKENIZER_TOOL.replace('/', "\\"),
             CHAT_TEMPLATE.replace('/', "\\")
         );
@@ -1137,6 +1316,25 @@ pub fn on_exit(settings: &Settings) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_search_finds_a_model_file_by_name_whole_and_skips_windows_folders() {
+        let base = std::env::temp_dir().join(format!("lumo-mantissa-scan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let deep = base.join("Users").join("me").join(".cache").join("huggingface").join("hub").join("snapshots").join("abc");
+        let skipped = base.join("Windows").join("models");
+        for d in [&deep, &skipped] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        // (a sparse file: its length, no room taken)
+        let big = |p: PathBuf, len: u64| std::fs::File::create(p).unwrap().set_len(len).unwrap();
+        big(skipped.join(MMPROJ), 200_000_000);
+        big(deep.join(MMPROJ), 200_000_000);
+        big(deep.join(DRAFTER), 1_000);
+        let found = scan(vec![base.clone()], &[MMPROJ, DRAFTER], Duration::from_secs(30));
+        assert_eq!(found, vec![(MMPROJ, deep.join(MMPROJ))], "the drafter cut short isn't whole; Windows' folder is left");
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     #[test]
     fn automatic_follows_the_pc_s_card_and_a_card_picked_wins() {
@@ -1350,14 +1548,14 @@ mod tests {
     #[test]
     fn inkling_s_download_asks_first_and_says_what_it_takes() {
         let files = [(WEIGHTS_REPO, WEIGHTS, "17.6 GB")];
-        let s = inkling_script(Path::new("C:\\m\\.venv\\Scripts\\python.exe"), Path::new("C:\\R&D\\mantissa"), Path::new("C:\\R&D\\mantissa\\models"), &files, true).unwrap();
+        let s = inkling_script(Path::new("C:\\m\\.venv\\Scripts\\python.exe"), Path::new("C:\\R&D\\mantissa"), Path::new("C:\\R&D\\mantissa\\models"), Path::new("C:\\R&D\\mantissa\\models\\Inkling-2-Mini-UD-Q4_K_XL.gguf"), &files, true).unwrap();
         assert!(s.contains("set \"DIR=C:\\R&D\\mantissa\""), "a folder's & stays inside quotes");
         assert!(s.contains("Inkling-2-Mini-UD-Q4_K_XL.gguf (17.6 GB) from huggingface.co/unsloth/Inkling-2-Mini-GGUF"));
         let ask = s.find("set /p").unwrap();
         assert!(ask < s.find("hf_hub_download('").unwrap(), "asked before anything is downloaded");
         assert!(s.contains("--out ik2 --chat-template tools\\ik2\\chat_template.jinja --check"));
-        assert!(inkling_script(Path::new("C:\\100%\\py.exe"), Path::new("C:\\m"), Path::new("C:\\m\\models"), &files, true).is_err());
-        let nothing = inkling_script(Path::new("C:\\py.exe"), Path::new("C:\\m"), Path::new("C:\\m\\models"), &[], false).unwrap();
+        assert!(inkling_script(Path::new("C:\\100%\\py.exe"), Path::new("C:\\m"), Path::new("C:\\m\\models"), Path::new("C:\\m\\models\\w.gguf"), &files, true).is_err());
+        let nothing = inkling_script(Path::new("C:\\py.exe"), Path::new("C:\\m"), Path::new("C:\\m\\models"), Path::new("C:\\m\\models\\w.gguf"), &[], false).unwrap();
         assert!(!nothing.contains("set /p"));
     }
 

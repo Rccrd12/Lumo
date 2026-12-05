@@ -27324,6 +27324,18 @@
    "ru": "Ещё не готова: подготовьте её в Настройках → Локальные модели.",
    "id": "Belum siap: siapkan di Pengaturan → Model lokal.",
    "it": "Non ancora pronto: preparalo in Impostazioni → Modelli locali."
+  },
+  "Looking for its model file on this PC…": {
+   "zh-Hans": "正在这台电脑上查找它的模型文件…",
+   "hi": "इस PC पर इसकी मॉडल फ़ाइल खोजी जा रही है…",
+   "es": "Buscando su archivo de modelo en este PC…",
+   "ar": "جارٍ البحث عن ملف نموذجه على هذا الحاسوب…",
+   "fr": "Recherche de son fichier de modèle sur ce PC…",
+   "bn": "এই PC-তে এর মডেল ফাইল খোঁজা হচ্ছে…",
+   "pt-BR": "Procurando o arquivo do modelo neste PC…",
+   "ru": "Ищу файл модели на этом ПК…",
+   "id": "Mencari file modelnya di PC ini…",
+   "it": "Cerco il suo file del modello su questo PC…"
   }
  }
 }

@@ -835,8 +835,14 @@ setup, `START-MANTISSA.bat --setup`, in a console window of its own, with the
 files picked under **Qwen4's files** (unsloth's quants, the size of each
 beside it) and the context picked (on **Automatic** the setup offers the one
 it recommends for this PC's card); Qwen4 then runs with the config the setup
-wrote. **Download** (Inkling) downloads its weights and makes the tokenizer,
-in a window of its own that asks before it starts. Lumo writes Inkling's
+wrote. Inkling's files are looked for in Mantissa's models folders, then where
+other apps keep them (the Hugging Face cache, Unsloth Studio's, and LM Studio's
+models), and, when its model file is in none of them, on every drive of the PC
+in the background, once while Lumo runs and only while Settings shows Mantissa
+(the place found is kept in `model-files.json`, beside Lumo's config for it); a
+copy found is used where it is. **Download** (Inkling) downloads what is still
+missing and makes the tokenizer, in a window of its own that asks before it
+starts. Lumo writes Inkling's
 config itself from **Graphics card** (**Automatic**, the default, reads this
 PC's card with `nvidia-smi`; 24 GB or more keeps every expert on the card and
 allows the drafter; below that the engine's plug and play fits Inkling to the
