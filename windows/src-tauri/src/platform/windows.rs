@@ -471,7 +471,7 @@ pub fn end_with_lumo(child: &std::process::Child) -> bool {
 
 /// Takes Windows' power throttling (EcoQoS) off `root` and every process under
 /// it. Windows throttles a program started without a console as background work:
-/// its threads go to the efficiency cores at a low clock, and Maya's engine, whose
+/// its threads go to the efficiency cores at a low clock, and Mantissa's engine, whose
 /// processor computes the experts the card lacks, then decodes at a third of its
 /// speed (12 tok/s instead of 40 on a Core Ultra 9 285H). The number of processes
 /// changed.

@@ -1,4 +1,4 @@
-// Settings → Local models: Ollama, LM Studio, Unsloth Studio, Maya and a
+// Settings → Local models: Ollama, LM Studio, Unsloth Studio, Mantissa and a
 // custom server, with their addresses, keys and the models they serve.
 
 import { Bridge, type UnslothStudio } from "../../core/bridge";
@@ -6,7 +6,7 @@ import { CUSTOM_SERVER_KEY, UNSLOTH_SERVER_KEY, pickModel, providerDef, urlExpos
 import { h, clear } from "../../views/dom";
 import { accentDot, group, sectionHead, setting, statusDot, wideSetting } from "../parts";
 import { localModelsBlock, type UnslothMemory } from "../local-models";
-import { mayaBlock } from "../maya";
+import { mantissaBlock } from "../mantissa";
 import { durationText } from "../../core/duration";
 import { N_, t } from "../../i18n/i18n";
 import { CHAT_STRINGS } from "./chat";
@@ -187,8 +187,8 @@ export function localSection(keys: Partial<Record<LocalId, boolean>>): HTMLEleme
     clear(body);
     for (const id of Object.keys(LOCAL) as LocalId[]) {
       body.append(serverBlock(id));
-      // Maya, which Lumo starts from its folder (settings/maya.ts), after the other server it starts.
-      if (id === "unsloth") body.append(mayaBlock(redraw));
+      // Mantissa, which Lumo starts from its folder (settings/mantissa.ts), after the other server it starts.
+      if (id === "unsloth") body.append(mantissaBlock(redraw));
     }
   };
 

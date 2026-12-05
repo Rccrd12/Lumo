@@ -384,7 +384,7 @@ section > h2 + div > .setting:first-child {
   min-width: 0;
 }
 
-/* Local models: one box per engine (Ollama, LM Studio, Unsloth Studio, Maya…),
+/* Local models: one box per engine (Ollama, LM Studio, Unsloth Studio, Mantissa…),
    its name on top and its own options inside, so it is clear whose they are. */
 .setting-list.engines {
   gap: 10px;

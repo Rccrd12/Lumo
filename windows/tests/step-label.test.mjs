@@ -25,7 +25,7 @@ test("an MCP tool says its server and what it does, not its code name", () => {
 });
 
 test("a command without the cd it starts with, cut with an ellipsis", () => {
-  assert.equal(commandShown("cd /c/Users/genti/maya-qwen4-scripts; cat setup5.log | tail -40"), "cat setup5.log | tail -40");
+  assert.equal(commandShown("cd /c/Users/genti/mantissa-scripts; cat setup5.log | tail -40"), "cat setup5.log | tail -40");
   assert.equal(commandShown('cd "C:\\My Dir" && cd src && npm\n test'), "npm test");
   // Only a cd: that is what it does.
   assert.equal(commandShown("cd /tmp"), "cd /tmp");

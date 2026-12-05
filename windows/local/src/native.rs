@@ -37,7 +37,7 @@ pub fn calls_in_text(text: &str, names: &[String]) -> Option<(Vec<Value>, String
     (!calls.is_empty()).then(|| (calls, rest.trim().to_string()))
 }
 
-/// An answer cut at the length limit while it wrote a call as text (Maya's
+/// An answer cut at the length limit while it wrote a call as text (Mantissa's
 /// `{"name":"workspace_run","args":{"command":"python -c \"…` with no room
 /// left): the text before it, the half call left out. The text as it was
 /// when it doesn't end in one of `names`' calls.
@@ -220,7 +220,7 @@ mod tests {
 
     #[test]
     fn a_call_cut_at_the_length_limit_leaves_the_answer() {
-        // Maya's own words, cut while the call was written: the words before it stay.
+        // Mantissa's own words, cut while the call was written: the words before it stay.
         let cut = "Conto le righe.\n\n{\"name\":\"workspace_read\",\"args\":{\"path\":\"Fisica2.";
         assert_eq!(without_cut_call(cut, &names()), "Conto le righe.");
         assert_eq!(without_cut_call("<tool_call>\n{\"name\": \"set_timer\", \"argu", &names()), "");

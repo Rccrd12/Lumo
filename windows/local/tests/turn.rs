@@ -50,7 +50,7 @@ fn thinking_stays_hidden_and_says_the_prompt_is_read() {
 
 #[test]
 fn the_prompt_read_so_far_is_said_until_the_answer_starts() {
-    // Maya (and llama.cpp) asked with return_progress: chunks with only how far the prompt is read.
+    // Mantissa (and llama.cpp) asked with return_progress: chunks with only how far the prompt is read.
     let progress = |read: u64, ms: u64| json!({ "choices": [{ "index": 0, "delta": {} }], "prompt_progress": { "total": 8772, "cache": 0, "processed": read, "time_ms": ms } }).to_string();
     let mut island = Island::default();
     let replies = vec![Reply::Events(vec![progress(603, 2500), progress(3618, 15000), reasoning("hmm"), progress(8772, 36000), text("Fa 4."), finish("stop"), DONE.into()])];
@@ -116,7 +116,7 @@ fn the_island_says_what_the_model_is_doing() {
 
 #[test]
 fn the_words_before_a_call_or_reasoning_show_whole_first() {
-    // Inkling 2 Mini through Maya: "Ora verifico in" stayed on the island,
+    // Inkling 2 Mini through Mantissa: "Ora verifico in" stayed on the island,
     // its last word held back by the throttle while the call was said.
     // Pieces come closer together than the throttle (15 a second).
     let gap = Duration::from_millis(5);
@@ -389,12 +389,12 @@ fn a_stream_that_hangs_halfway_is_asked_again_whole_and_remembered() {
     assert_eq!(island.shown, ["Ciao."]);
 }
 
-/// Maya's `/status`, as it says what its model is doing.
+/// Mantissa's `/status`, as it says what its model is doing.
 fn status(busy: bool, generated: u64) -> Reply {
     Reply::Json(200, json!({ "busy": busy, "phase": "thinking", "generated": generated }).to_string())
 }
 
-/// A turn on a server that says what its model does (Maya).
+/// A turn on a server that says what its model does (Mantissa).
 fn turn_with_status(replies: Vec<Reply>, body: &mut Value, rules: &Rules, island: &mut Island) -> (Result<Outcome, Failure>, Vec<Value>) {
     let fake = serve(replies);
     let to = lumo_local::Endpoint { status: Some(format!("{}/status", fake.url)), ..fake.endpoint() };
@@ -403,7 +403,7 @@ fn turn_with_status(replies: Vec<Reply>, body: &mut Value, rules: &Rules, island
 }
 
 #[test]
-fn a_silence_while_maya_still_writes_is_waited_for() {
+fn a_silence_while_mantissa_still_writes_is_waited_for() {
     // Longer than the stall between pieces, while /status says the tokens go on.
     let mut island = Island::default();
     let replies = vec![
@@ -412,7 +412,7 @@ fn a_silence_while_maya_still_writes_is_waited_for() {
         status(true, 200),
         status(true, 300),
     ];
-    let (outcome, requests) = turn_with_status(replies, &mut question("Un gioco", &[]), &rules("maya writes", ""), &mut island);
+    let (outcome, requests) = turn_with_status(replies, &mut question("Un gioco", &[]), &rules("mantissa writes", ""), &mut island);
     let outcome = outcome.unwrap();
     assert_eq!(outcome.text, "Fatto.");
     assert!(!outcome.whole && outcome.fixes.is_empty(), "{:?}", outcome.fixes);
@@ -421,9 +421,9 @@ fn a_silence_while_maya_still_writes_is_waited_for() {
 }
 
 #[test]
-fn maya_stopped_for_real_is_said_and_never_asked_again_whole() {
+fn mantissa_stopped_for_real_is_said_and_never_asked_again_whole() {
     // Silent, and /status says no token more: a hang, said as such at once.
-    let key = "maya stopped";
+    let key = "mantissa stopped";
     let mut island = Island::default();
     let replies = vec![Reply::Hold(vec![reasoning("pensa")]), status(true, 50), status(true, 50)];
     let (outcome, requests) = turn_with_status(replies, &mut question("Un gioco", &[]), &rules(key, ""), &mut island);
@@ -439,10 +439,10 @@ fn maya_stopped_for_real_is_said_and_never_asked_again_whole() {
 }
 
 #[test]
-fn maya_idle_after_a_silence_is_a_hang() {
+fn mantissa_idle_after_a_silence_is_a_hang() {
     let mut island = Island::default();
     let replies = vec![Reply::Hold(vec![reasoning("pensa")]), status(false, 0)];
-    let (outcome, _) = turn_with_status(replies, &mut question("Un gioco", &[]), &rules("maya idle", ""), &mut island);
+    let (outcome, _) = turn_with_status(replies, &mut question("Un gioco", &[]), &rules("mantissa idle", ""), &mut island);
     assert_eq!(outcome.unwrap_err(), Failure::CutShort);
 }
 
@@ -1280,7 +1280,7 @@ fn a_turn_can_run_on_another_thread() {
 
 #[test]
 fn the_context_fills_as_the_prompt_is_read_then_as_the_answer_comes() {
-    // llama.cpp and Maya, asked with `return_progress`: 5 200 tokens kept from
+    // llama.cpp and Mantissa, asked with `return_progress`: 5 200 tokens kept from
     // before, 18 200 to read, said as it goes; then the answer on top.
     let mut island = Island::default();
     let replies = vec![Reply::Events(vec![progress(23_400, 5_200, 5_200), progress(23_400, 5_200, 14_600), progress(23_400, 5_200, 23_400), text("Memoria esaurita."), finish("stop"), usage(23_410), DONE.into()])];

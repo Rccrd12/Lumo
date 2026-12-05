@@ -161,7 +161,7 @@ pub fn usage(total: u64) -> String {
     json!({ "choices": [], "usage": { "prompt_tokens": total - 10, "completion_tokens": 10, "total_tokens": total } }).to_string()
 }
 
-/// llama.cpp's (and Maya's) chunk while it reads the prompt, with `return_progress`.
+/// llama.cpp's (and Mantissa's) chunk while it reads the prompt, with `return_progress`.
 pub fn progress(total: u64, cache: u64, processed: u64) -> String {
     json!({ "choices": [{ "index": 0, "delta": {}, "finish_reason": null }], "object": "chat.completion.chunk", "prompt_progress": { "total": total, "cache": cache, "processed": processed, "time_ms": 1000 } }).to_string()
 }

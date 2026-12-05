@@ -168,7 +168,7 @@ await ctx.addInitScript(([snap, report]) => {
       { name: "Rccrd12/Lumo", private: false, description: "Lumo for Windows" },
       { name: "Rccrd12/contratti", private: true, description: "I contratti di casa" },
       { name: "Rccrd12/sito", private: false, description: "Il sito personale" },
-      { name: "Rccrd12/maya", private: true, description: "" },
+      { name: "Rccrd12/mantissa", private: true, description: "" },
     ],
     orchestra_open: () => structuredClone(snap),
     orchestra_set_pick: ({ member, pick }) => {

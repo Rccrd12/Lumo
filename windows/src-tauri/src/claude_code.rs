@@ -4595,7 +4595,7 @@ mod tests {
 
     // A task on a timer, as Claude Code 2.1.332 set it in a chat on 4 Dec
     // (the user asked to be told of the tests' news every 15 minutes).
-    const CRON_CALL: &str = r#"{"type":"assistant","parent_tool_use_id":null,"message":{"content":[{"type":"tool_use","id":"toolu_C","name":"CronCreate","input":{"cron":"7,22,37,52 * * * *","recurring":true,"prompt":"Controllo automatico dei test di Maya: guarda i file nuovi"}}]}}"#;
+    const CRON_CALL: &str = r#"{"type":"assistant","parent_tool_use_id":null,"message":{"content":[{"type":"tool_use","id":"toolu_C","name":"CronCreate","input":{"cron":"7,22,37,52 * * * *","recurring":true,"prompt":"Controllo automatico dei test di Mantissa: guarda i file nuovi"}}]}}"#;
     const CRON_SET: &str = r#"{"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"toolu_C","content":"Scheduled recurring job 0f381c87 (7,22,37,52 * * * *). Next run: Dec 4 5:37pm. Session-only (not written to disk, dies when Claude exits). Auto-expires after 30 days. Use CronDelete to cancel sooner."}]},"tool_use_result":{"id":"0f381c87","recurring":true,"durable":false,"nextFireAt":1796402246752}}"#;
     const RESULT: &str = r#"{"type":"result","subtype":"success","is_error":false,"result":"ok"}"#;
 
