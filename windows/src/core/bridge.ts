@@ -545,7 +545,7 @@ export const Bridge = {
   /** The custom server's key, bound to the address it is entered for. */
   localSetKey: (url: string, key: string, provider: "custom" | "unsloth" = "custom") => callOrThrow<void>("local_set_key", { url, key, provider }),
 
-  localConnect: (provider: "ollama" | "lmstudio" | "unsloth" | "maya" | "custom", url: string) =>
+  localConnect: (provider: "ollama" | "lmstudio" | "unsloth" | "mantissa" | "custom", url: string) =>
     callOrThrow<LocalServer>("local_connect", { provider, url }),
   /** Settings → Local models: the models Ollama, LM Studio or Unsloth Studio holds in memory now. */
   localLoaded: (provider: "ollama" | "lmstudio" | "unsloth") => callOrThrow<LocalLoaded[]>("local_loaded", { provider }),
@@ -565,14 +565,19 @@ export const Bridge = {
   unslothStudioStart: () => callOrThrow<void>("unsloth_studio_start"),
   /** Settings → Local models → Stop now: the Unsloth Studio Lumo started stops; whether there was one. */
   unslothStudioStop: () => callOrThrow<boolean>("unsloth_studio_stop"),
-  /** Settings → Local models → Maya: what its folder holds (the connected one for ""). */
-  mayaInstall: (dir: string) => call<MayaInstall>("maya_install", { dir }),
-  /** Settings → Local models → Maya: off, starting or on, and whether Lumo started it. */
-  mayaStatus: () => call<MayaServer>("maya_status"),
-  /** Settings → Local models → Maya → Start now: resolves once Maya answers (progress: `maya-server` events). */
-  mayaStart: () => callOrThrow<void>("maya_start"),
-  /** Settings → Local models → Maya → Stop now: the Maya Lumo started stops; whether there was one. */
-  mayaStop: () => callOrThrow<boolean>("maya_stop"),
+  /** Settings → Local models → Mantissa: what its folder holds (the connected one for ""). */
+  mantissaInstall: (dir: string) => call<MantissaInstall>("mantissa_install", { dir }),
+  /** Settings → Local models → Mantissa, before a folder is named: one in the usual places, or null. */
+  mantissaFind: () => call<string | null>("mantissa_find"),
+  /** Mantissa: off, starting or on, whether Lumo started it, and whether it runs `model` (the one picked when none). */
+  mantissaStatus: (model?: string) => call<MantissaServer>("mantissa_status", { model: model ?? null }),
+  /** Start now, or Start Mantissa under `model` in the picker: resolves once it answers (progress: `mantissa-server` events). */
+  mantissaStart: (model?: string) => callOrThrow<void>("mantissa_start", { model: model ?? null }),
+  /** Stop now: the Mantissa Lumo started stops; whether there was one. */
+  mantissaStop: () => callOrThrow<boolean>("mantissa_stop"),
+  /** Set up (Qwen4, with its files and context) or Download (Inkling): Mantissa's own tools in a window of their own. */
+  mantissaSetup: (model: string, quant?: string, context?: number) =>
+    callOrThrow<void>("mantissa_setup", { model, quant: quant ?? null, context: context ?? null }),
   /** Settings → Local models → Download: resolves once the model is there (progress: `local-pull` events). */
   localPull: (provider: "ollama" | "lmstudio", model: string) => callOrThrow<void>("local_pull", { provider, model }),
   /** Copies a dropped file into the inbox. */
@@ -1094,26 +1099,71 @@ export interface UnslothStudio {
 /** The event that follows Unsloth Studio's state while Lumo starts or stops it. */
 export const UNSLOTH_STUDIO_EVENT = "unsloth-studio";
 
-/** Maya as Lumo starts and stops it (maya.rs Status), also the payload of the `maya-server` event. */
-export interface MayaServer extends UnslothStudio {
-  /** Started with other settings than Settings has now: they apply once it starts again. */
+/** Mantissa as Lumo starts and stops it (mantissa.rs Status), also the payload of the `mantissa-server` event. */
+export interface MantissaServer extends UnslothStudio {
+  /** Started with other settings, or another model, than picked now: they apply once it starts again. */
   outdated: boolean;
+  /** The model it runs (Lumo's own), else the one picked; "" in an event that doesn't say. */
+  model: string;
 }
 
-/** The event that follows Maya's state while Lumo starts or stops it. */
-export const MAYA_EVENT = "maya-server";
+/** The event that follows Mantissa's state while Lumo starts or stops it. */
+export const MANTISSA_EVENT = "mantissa-server";
 
-/** What a Maya folder holds (maya.rs Install). */
-export interface MayaInstall {
+/** Inkling 2 Mini, and Qwen4-35B-A3B, as Mantissa serves them (mantissa.rs INKLING, QWEN4). */
+export const MANTISSA_INKLING = "inkling-2-mini";
+export const MANTISSA_QWEN4 = "qwen4-35b-a3b";
+
+/** One of a Mantissa folder's models (mantissa.rs Model). */
+export interface MantissaModel {
+  id: string;
+  /** "Inkling 2 Mini", "Qwen4-35B-A3B · UD-Q4_K_S". */
+  label: string;
   ready: boolean;
   /** What is missing, in a sentence; "" when nothing is. */
   missing: string;
-  /** The drafter's weights are there. */
+  /** Qwen4: unsloth's quant it was set up with; "" otherwise. */
+  quant: string;
+  /** Qwen4: the context its setup picked; 0 for Inkling. */
+  context: number;
+}
+
+/** One of Qwen4's files the setup offers (mantissa.rs Quant). */
+export interface MantissaQuant {
+  /** The setup's --qwen-quant. */
+  key: string;
+  /** "UD-Q4_K_S". */
+  quant: string;
+  /** Its download, in GB. */
+  gb: number;
+  /** Its experts, held in the computer's memory, in GiB. */
+  expertsGib: number;
+}
+
+/** What a Mantissa folder holds (mantissa.rs Install). */
+export interface MantissaInstall {
+  /** A Mantissa folder Lumo can start a model from. */
+  ready: boolean;
+  /** What is missing, in a sentence; "" when nothing is. */
+  missing: string;
+  /** Inkling 2 Mini, then Qwen4-35B-A3B. */
+  models: MantissaModel[];
+  /** Inkling's drafter weights are there. */
   drafter: boolean;
-  /** The image encoder is built and its weights are there. */
+  /** Inkling's image encoder is built and its weights are there. */
   vision: boolean;
-  /** The image encoder was built for the graphics card: Maya runs it there when the card has room (maya.rs vision_on_card). */
+  /** Inkling's image encoder was built for the graphics card: it runs there when the card has room (mantissa.rs vision_on_card). */
   visionCard: boolean;
+  /** This PC's graphics card's memory in GB, read with nvidia-smi (null without an NVIDIA card), for Automatic. */
+  cardGb: number | null;
+  /** Inkling's files are being looked for on every drive: Settings asks again soon. */
+  searching: boolean;
+  /** Qwen4's files the setup offers, smallest first. */
+  quants: MantissaQuant[];
+  /** Qwen4's setup can run from Lumo. */
+  setup: boolean;
+  /** Inkling's files can be downloaded from Lumo. */
+  download: boolean;
 }
 
 /** One answered chat turn (chat.rs ChatReply). */
@@ -1282,6 +1332,8 @@ export interface ModelInfo {
   context?: number;
   /** An older version (Claude Code's list): kept under "More models" in the picker. */
   older?: boolean;
+  /** Why it can't run yet (a Mantissa model not set up): greyed in the picker, with this under it. */
+  missing?: string;
 }
 
 /** A model a local server holds in memory (local_models.rs). */

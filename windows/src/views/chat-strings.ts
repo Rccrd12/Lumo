@@ -153,11 +153,13 @@ export const LOAD_STRINGS = {
   loading: N_("Loading the model…"),
 };
 
-/** Maya's server, under its model in the picker (chat-models.ts paintServer). */
-export const MAYA_SERVER_STRINGS = {
-  start: N_("Start Maya"),
-  stop: N_("Stop Maya"),
-  starting: N_("Starting Maya…"),
+/** Mantissa's server, under its models in the picker (chat-models.ts paintServer). */
+export const MANTISSA_SERVER_STRINGS = {
+  start: N_("Start Mantissa"),
+  stop: N_("Stop Mantissa"),
+  /** It runs another model than the one picked (or other settings): stopped, and started with it. */
+  restart: N_("Restart Mantissa"),
+  starting: N_("Starting Mantissa…"),
   seconds: N_("{seconds} s"),
 };
 const LOAD_RING = "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17z";

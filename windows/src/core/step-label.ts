@@ -63,7 +63,7 @@ const LEADING_CD = /^\s*(?:cd|Set-Location|sl|pushd)(?:\s+\/d)?\s+(?:"[^"]*"|'[^
 /**
  * What a command does, without the `cd <folder> &&` it often starts with:
  * where it runs is the session's folder, already said, and the folder pushed
- * the command itself out of sight ("cd /c/Users/genti/maya-qwen4-scripts; ca").
+ * the command itself out of sight ("cd /c/Users/genti/mantissa-scripts; ca").
  * On one line.
  */
 export function commandShown(command: string): string {

@@ -66,7 +66,7 @@ mod live;
 mod local_chat;
 mod local_models;
 mod local_profile;
-mod maya;
+mod mantissa;
 mod log;
 mod mail;
 mod mail_agents;
@@ -937,13 +937,14 @@ async fn chat_models(app: AppHandle, shared: State<'_, Shared>, provider: String
     if provider == "unsloth" {
         unsloth_studio::ensure(&app, &settings, |_| {}).await?;
     }
-    // Lumo's own Maya: its one model, named without starting it. A look at the
-    // picker (a chat restored when Lumo opens) started an engine that holds
-    // ~23 GB of RAM and the card's memory; the first message starts it (chat.rs),
-    // or Start Maya under its model (maya_start). Off with "Start and stop it by itself"
-    // off too: the model is there, and Start Maya under it.
-    if provider == "maya" && !settings.maya_url.trim().is_empty() {
-        return Ok(vec![ModelInfo { id: maya::MODEL.into(), label: maya::MODEL.into(), ..Default::default() }]);
+    // Lumo's own Mantissa: the models ready in its folder, named without
+    // starting it. A look at the picker (a chat restored when Lumo opens)
+    // started an engine that holds ~23 GB of RAM and the card's memory; the
+    // first message starts the one picked (chat.rs), or Start Mantissa under
+    // it (mantissa_start). Off with "Start and stop it by itself" off too:
+    // the models are there, and Start Mantissa under them.
+    if provider == mantissa::PROVIDER && !settings.mantissa_url.trim().is_empty() {
+        return Ok(mantissa::models(&settings));
     }
     chat::models(&settings, &provider).await
 }
@@ -965,9 +966,9 @@ async fn chat_usage(shared: State<'_, Shared>) -> Result<Option<chat_usage::Chat
 /// Settings → Local models → Connect: does the server answer, and with which models?
 #[tauri::command]
 async fn local_connect(provider: String, url: String) -> Result<local_chat::Connected, String> {
-    // Maya is given its folder, not an address: Lumo starts it there (maya.rs).
-    if provider == "maya" {
-        return maya::connect(&url);
+    // Mantissa is given its folder, not an address: Lumo starts it there (mantissa.rs).
+    if provider == mantissa::PROVIDER {
+        return mantissa::connect(&url);
     }
     local_chat::connect(&provider, &url).await
 }
@@ -1041,32 +1042,56 @@ async fn unsloth_studio_stop(app: AppHandle) -> Result<bool, String> {
     Ok(unsloth_studio::stop_owned(&app).await)
 }
 
-/// Settings → Local models → Maya: what its folder holds (`dir`, the
-/// connected one when empty), for the line under it and the switches it offers.
+/// Settings → Local models → Mantissa: what its folder holds (`dir`, the
+/// connected one when empty), for the lines under it and the switches it offers.
 #[tauri::command]
-fn maya_install(shared: State<'_, Shared>, dir: String) -> maya::Install {
-    let dir = if dir.trim().is_empty() { shared.settings.lock().unwrap().maya_dir.clone() } else { dir };
-    maya::install(&dir)
+fn mantissa_install(shared: State<'_, Shared>, dir: String) -> mantissa::Install {
+    let dir = if dir.trim().is_empty() { shared.settings.lock().unwrap().mantissa_dir.clone() } else { dir };
+    mantissa::install_for_settings(&dir)
 }
 
-/// Settings → Local models → Maya: off, starting or on, and who started it.
+/// Settings → Local models → Mantissa, before a folder is named: one in the usual places, if any.
+#[tauri::command(async)]
+fn mantissa_find() -> Option<String> {
+    mantissa::find()
+}
+
+/// `settings` with the model the picker shows, when it names one.
+fn with_mantissa_model(mut settings: settings::Settings, model: Option<String>) -> settings::Settings {
+    if let Some(model) = model.filter(|m| !m.trim().is_empty()) {
+        settings.chat_models.insert(mantissa::PROVIDER.to_string(), model);
+    }
+    settings
+}
+
+/// Settings → Local models → Mantissa, and the picker: off, starting or on,
+/// who started it, and whether it runs `model` (the one picked when none).
 #[tauri::command]
-async fn maya_status(shared: State<'_, Shared>) -> Result<maya::Status, String> {
+async fn mantissa_status(shared: State<'_, Shared>, model: Option<String>) -> Result<mantissa::Status, String> {
+    let settings = with_mantissa_model(shared.settings.lock().unwrap().clone(), model);
+    Ok(mantissa::status(&settings).await)
+}
+
+/// Settings → Local models → Mantissa → Start now (or Restart, with the
+/// settings of now), and Start Mantissa under `model` in the picker.
+#[tauri::command]
+async fn mantissa_start(app: AppHandle, shared: State<'_, Shared>, model: Option<String>) -> Result<(), String> {
+    let settings = with_mantissa_model(shared.settings.lock().unwrap().clone(), model);
+    mantissa::start_now(&app, &settings).await
+}
+
+/// Settings → Local models → Mantissa → Stop now: the Mantissa Lumo started stops.
+#[tauri::command]
+async fn mantissa_stop(app: AppHandle) -> Result<bool, String> {
+    Ok(mantissa::stop_owned(&app).await)
+}
+
+/// Settings → Local models → Mantissa → Set up (Qwen4, with its files and
+/// context) or Download (Inkling): Mantissa's own tools in a window of their own.
+#[tauri::command]
+async fn mantissa_setup(app: AppHandle, shared: State<'_, Shared>, model: String, quant: Option<String>, context: Option<u64>) -> Result<(), String> {
     let settings = shared.settings.lock().unwrap().clone();
-    Ok(maya::status(&settings).await)
-}
-
-/// Settings → Local models → Maya → Start now (or Restart, with the settings of now).
-#[tauri::command]
-async fn maya_start(app: AppHandle, shared: State<'_, Shared>) -> Result<(), String> {
-    let settings = shared.settings.lock().unwrap().clone();
-    maya::start_now(&app, &settings).await
-}
-
-/// Settings → Local models → Maya → Stop now: the Maya Lumo started stops.
-#[tauri::command]
-async fn maya_stop(app: AppHandle) -> Result<bool, String> {
-    Ok(maya::stop_owned(&app).await)
+    mantissa::setup(&app, &settings, &model, quant.as_deref(), context).await
 }
 
 /// Stores the custom server's key for the address typed next to it; it is only
@@ -1716,6 +1741,7 @@ pub const IDENTIFIER: &str = "com.rccrd12.lumo";
 pub fn run() {
     // Before anything opens a folder or a WebView starts.
     migrate::folders();
+    migrate::engine();
     migrate::keys();
     migrate::registry();
     let loaded = settings::load();
@@ -1827,10 +1853,12 @@ pub fn run() {
             unsloth_studio_status,
             unsloth_studio_start,
             unsloth_studio_stop,
-            maya_install,
-            maya_status,
-            maya_start,
-            maya_stop,
+            mantissa_install,
+            mantissa_find,
+            mantissa_status,
+            mantissa_start,
+            mantissa_stop,
+            mantissa_setup,
             chat_reset,
             chat_close,
             chat_permissions,
@@ -2023,7 +2051,7 @@ pub fn run() {
                 // The Unsloth Studio Lumo started goes with it (unless "Stop after" is Never).
                 let settings = app.state::<Shared>().settings.lock().map(|s| s.clone()).unwrap_or_default();
                 unsloth_studio::on_exit(&settings);
-                maya::on_exit(&settings);
+                mantissa::on_exit(&settings);
             }
         });
 }

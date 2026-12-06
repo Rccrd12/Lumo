@@ -821,24 +821,48 @@ offers 5 minutes, 1 hour, when Lumo quits or never). Lumo only ever stops one it
 started: an Unsloth Studio you opened stays on, and one opened from its
 shortcut and still starting is waited for, not started twice. Its models are
 listed with their version (`Inkling-2-Mini-GGUF · UD-Q3_K_XL`), so a chat comes
-back on the one it used. **Maya · Inkling 2 Mini** takes the folder of
-[maya-inkling-mini](https://github.com/alesha-pro/maya-inkling-mini), an engine
-for Inkling 2 Mini alone, built there as its guide says (the engine, the
-`UD-Q4_K_XL` model and the tokenizer; Lumo installs, builds and downloads
-nothing). Lumo writes the server's config itself from **Graphics card** (24 GB
-or more keeps every expert on the card; 16, 12 or 8 GB keeps them in the PC's
-memory with a cache on the card), **Context**, **Images** (its image encoder,
-on the processor; on the card when it was built for it and the card has room
-for its 1.3 GB: 24 GB or more, no drafter, up to 256K) and **Drafter** (Thinking
-Machines' `mtp.safetensors`), in `%LOCALAPPDATA%\com.rccrd12.lumo\maya`, with
-the server's log beside it (the run before kept as `server.previous.log`), and
-starts and stops it as it does Unsloth Studio, on `127.0.0.1:18000` with
-`--fit-max-tokens`. A change of those settings applies at its next start: one
-Lumo started is started again at the next question, never under an answer.
-In the chat's model picker, **Start Maya** under its model starts it without a
-question to send, and **Stop Maya** stops the one Lumo started.
-The chat reads its real context and offers Inkling's reasoning levels, Off to
-Max; on Auto it reasons at Medium. Answers stream in as they are
+back on the one it used. **Mantissa** takes the folder of
+[Mantissa](https://github.com/Rccrd12/mantissa), a local engine with two
+models: **Inkling 2 Mini** and **Qwen4-35B-A3B**. The folder is a clone set up
+with `START-MANTISSA.bat` or its Windows release extracted (**Get Mantissa**
+opens the release page); Lumo also finds it by itself in `%USERPROFILE%\mantissa`
+and a few usual places (a folder of the engine before Mantissa, which ran
+Inkling alone, is let go so that Mantissa is found). Under the folder,
+a tab per model picks the one the chat runs (the chat's model picker does the same)
+and shows that model's own settings below it, the same menu for each; a model
+not there yet is only shown, with what it lacks and what gets it. **Set up** (Qwen4) runs Mantissa's own
+setup, `START-MANTISSA.bat --setup`, in a console window of its own, with the
+files picked under **Qwen4's files** (unsloth's quants, the size of each
+beside it) and the context picked (on **Automatic** the setup offers the one
+it recommends for this PC's card); Qwen4 then runs with the config the setup
+wrote. Inkling's files are looked for in Mantissa's models folders, then where
+other apps keep them (the Hugging Face cache, Unsloth Studio's, and LM Studio's
+models), and, when its model file is in none of them, on every drive of the PC
+in the background, once while Lumo runs and only while Settings shows Mantissa
+(the place found is kept in `model-files.json`, beside Lumo's config for it); a
+copy found is used where it is. **Download** (Inkling) downloads what is still
+missing and makes the tokenizer, in a window of its own that asks before it
+starts. Lumo writes Inkling's
+config itself from **Graphics card** (**Automatic**, the default, reads this
+PC's card with `nvidia-smi`; 24 GB or more keeps every expert on the card and
+allows the drafter; below that the engine's plug and play fits Inkling to the
+card, the experts in the PC's memory with a cache on the card, and the drafter
+stays off),
+**Context**, **Images** (its image encoder, on the processor; on the card when
+it was built for it and the card has room for its 1.3 GB: 24 GB or more, no
+drafter, up to 256K) and **Drafter** (Thinking Machines' `mtp.safetensors`),
+in `%LOCALAPPDATA%\com.rccrd12.lumo\mantissa`, with the server's log beside it
+(the run before kept as `server.previous.log`), and starts and stops Mantissa
+as it does Unsloth Studio, on `127.0.0.1:18000` with `--fit-max-tokens`. A
+change of model or of those settings applies at its next start: one Lumo
+started is started again at the next question, never under an answer. In the
+chat's model picker, **Start Mantissa** under its model starts it without a
+question to send, and **Stop Mantissa** stops the one Lumo started. The chat
+reads its real context and offers the model's reasoning levels (Inkling Off to
+Max, Qwen4 Off, Low, High and Max); on Auto Inkling reasons at Medium and
+Qwen4 as Mantissa's default. Settings, chats and projects from before the
+engine was called Mantissa move to it by themselves the first time Lumo opens.
+Answers stream in as they are
 written, and the `<think>` blocks of reasoning models stay hidden. Local
 models get the same tools as the API providers, the chat's permission modes
 and `/compact`; the tools not loaded are in a catalog the model loads by name.

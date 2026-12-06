@@ -154,7 +154,7 @@ fn key_for(stored: &str, url: &Url) -> Option<String> {
 /// Whether `provider` is a model server of the user's (Ollama, LM Studio,
 /// Unsloth Studio, a custom one).
 pub fn is_local(provider: &str) -> bool {
-    matches!(provider, "ollama" | "lmstudio" | "unsloth" | "maya" | "custom")
+    matches!(provider, "ollama" | "lmstudio" | "unsloth" | "mantissa" | "custom")
 }
 
 /// A model server as the settings describe it.
@@ -166,8 +166,9 @@ pub struct Server {
     pub key: Option<String>,
 }
 
-/// Ollama, LM Studio, Unsloth Studio, Maya or "custom", from the settings; None for any other id.
+/// Ollama, LM Studio, Unsloth Studio, Mantissa or "custom", from the settings; None for any other id.
 pub fn server(settings: &Settings, id: &str) -> Option<Server> {
+    let mantissa_url = if id == "mantissa" { crate::mantissa::url(settings) } else { String::new() };
     let (id, name, url, key) = match id {
         "ollama" => ("ollama", "Ollama", &settings.ollama_url, None),
         "lmstudio" => ("lmstudio", "LM Studio", &settings.lmstudio_url, None),
@@ -175,8 +176,10 @@ pub fn server(settings: &Settings, id: &str) -> Option<Server> {
             let key = net::normalise_server_url(&settings.unsloth_url).ok().and_then(|u| key_of("unsloth", &u));
             ("unsloth", "Unsloth Studio", &settings.unsloth_url, key)
         }
-        // Lumo's own Maya (maya.rs), on this computer, with no key.
-        "maya" => ("maya", "Maya", &settings.maya_url, None),
+        // Lumo's own Mantissa (mantissa.rs), on this computer: a key only
+        // when Qwen4's config asks for one.
+        // One the user started on its own port: talked to there.
+        "mantissa" => ("mantissa", "Mantissa", &mantissa_url, crate::mantissa::key(settings)),
         "custom" => {
             let key = net::normalise_server_url(&settings.custom_url).ok().and_then(|u| key_of("custom", &u));
             ("custom", crate::i18n::n_("OpenAI-compatible server"), &settings.custom_url, key)
@@ -510,9 +513,9 @@ pub(crate) fn endpoint(server: &Server, base: &Url) -> Result<Endpoint, String> 
         whole: net::client(base, Duration::from_secs(600))?,
         // Once the answer flows, a minute of silence is a stream that hung.
         stall: Duration::from_secs(60),
-        // Maya says what its model is doing: a silence is asked about, and
+        // Mantissa says what its model is doing: a silence is asked about, and
         // never answered by the same request again, whole.
-        status: (server.id == "maya").then(|| net::join(base, "status")),
+        status: (server.id == "mantissa").then(|| net::join(base, "status")),
     })
 }
 
@@ -605,12 +608,12 @@ fn set_reasoning(body: &mut Value, server: &str, level: &str) {
 
 /// The least reasoning `caps` offers, as a request says it: Off, else the
 /// lowest level; None for a model that doesn't say.
-/// The longest answer to ask `server` for. Maya fits it to what its context
+/// The longest answer to ask `server` for. Mantissa fits it to what its context
 /// leaves on its own (`--fit-max-tokens`): it gets all of it, where another
 /// server, which may refuse an answer longer than its room, gets most of it
 /// (`answer_room`).
 fn room_for(server: &str, context: u64, taken: u64) -> u64 {
-    if server == "maya" && context > 0 {
+    if server == "mantissa" && context > 0 {
         return context.saturating_sub(taken).max(2_048);
     }
     answer_room(context, taken)
@@ -1237,8 +1240,8 @@ pub async fn send(
             body["stream_options"] = json!({ "include_usage": true });
         }
         // How far it has read the prompt, while it reads it: llama.cpp's llama-server says so when
-        // asked (Unsloth Studio serves its endpoints), Maya too; LM Studio and Ollama have no such field.
-        if matches!(server.id, "maya" | "unsloth" | "custom") {
+        // asked (Unsloth Studio serves its endpoints), Mantissa too; LM Studio and Ollama have no such field.
+        if matches!(server.id, "mantissa" | "unsloth" | "custom") {
             body["return_progress"] = json!(true);
         }
         let to = endpoint(server, &base)?;
@@ -1478,11 +1481,11 @@ mod tests {
     }
 
     #[test]
-    fn maya_gets_all_the_room_its_context_leaves() {
+    fn mantissa_gets_all_the_room_its_context_leaves() {
         // Inkling at a high effort, 64K: all of what is left, not 32K.
-        assert_eq!(room_for("maya", 65_536, 1_536), 64_000);
-        assert_eq!(room_for("maya", 4_096, 4_000), 2_048);
-        assert_eq!(room_for("maya", 0, 100), 8_192);
+        assert_eq!(room_for("mantissa", 65_536, 1_536), 64_000);
+        assert_eq!(room_for("mantissa", 4_096, 4_000), 2_048);
+        assert_eq!(room_for("mantissa", 0, 100), 8_192);
         assert_eq!(room_for("ollama", 65_536, 1_536), 51_200);
     }
 

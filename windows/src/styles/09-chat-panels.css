@@ -338,8 +338,8 @@
   display: none;
 }
 
-/* Maya's server under its model, its words only: Start Maya (its colour),
-   its seconds while it starts, Stop Maya; at the right, like Auto under it. */
+/* Mantissa's server under its models, its words only: Start Mantissa (its colour),
+   its seconds while it starts, Stop Mantissa; at the right, like Auto under it. */
 .picker-server {
   flex: 0 0 auto;
   display: flex;
@@ -1087,6 +1087,19 @@
 
 .picker-model.on .picker-model-sub {
   color: color-mix(in srgb, var(--accent) 60%, #8b929e);
+}
+
+/* A model not ready yet (Mantissa's, not set up): there, greyed, not picked. */
+.picker-model:disabled {
+  color: #6b7079;
+}
+
+.picker-model:disabled:hover {
+  background: transparent;
+}
+
+.picker-model:disabled .picker-model-sub {
+  color: #5d626b;
 }
 
 /* "More models": the older versions (Claude Code's) open under it. */

@@ -313,9 +313,9 @@ test("a local model's ring is how much of its context the chat on screen fills",
 });
 
 test("a local model's ring live: how much of the message is read, nothing while the answer comes or once its count came", () => {
-  const s = on({ chatProvider: "maya" });
-  const at = (context) => usageLine(s, null, { provider: "maya", context: { chat: "c1", total: 32768, ...context }, at: NOW }, NOW, null, "c1");
-  // Llama.cpp and Maya, reading the message: how much of it.
+  const s = on({ chatProvider: "mantissa" });
+  const at = (context) => usageLine(s, null, { provider: "mantissa", context: { chat: "c1", total: 32768, ...context }, at: NOW }, NOW, null, "c1");
+  // Llama.cpp and Mantissa, reading the message: how much of it.
   const reading = at({ used: 14600, live: true, reading: [9400, 18200] });
   assert.match(reading.text, /^Context: 14.*K of 32.*K$/);
   assert.equal(reading.live, "Reading your message: 9.4K of 18.2K tokens");
@@ -331,13 +331,13 @@ test("a local model's ring live: how much of the message is read, nothing while 
 });
 
 test("a local model's ring live: its tooltip says what it counts until the answer's own count comes", () => {
-  State.settings = { ...State.settings, chatShowUsage: true, chatProvider: "maya", mayaUrl: "http://127.0.0.1:18000" };
+  State.settings = { ...State.settings, chatShowUsage: true, chatProvider: "mantissa", mantissaUrl: "http://127.0.0.1:18000" };
   view.sync();
-  emit("chat-usage", { provider: "maya", context: { chat: State.chatId, used: 14_600, total: 32_768, live: true, reading: [9_400, 18_200] } });
+  emit("chat-usage", { provider: "mantissa", context: { chat: State.chatId, used: 14_600, total: 32_768, live: true, reading: [9_400, 18_200] } });
   view.sync();
   assert.equal(line().style.display, "");
   assert.equal(line().title, "Context: 14.6K of 32.8K\nReading your message: 9.4K of 18.2K tokens");
-  emit("chat-usage", { provider: "maya", context: { chat: State.chatId, used: 26_600, total: 32_768 } });
+  emit("chat-usage", { provider: "mantissa", context: { chat: State.chatId, used: 26_600, total: 32_768 } });
   view.sync();
   assert.equal(line().title, "Context: 26.6K of 32.8K", "the answer's own count: nothing live");
 });

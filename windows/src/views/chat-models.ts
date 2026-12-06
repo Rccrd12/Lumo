@@ -3,7 +3,7 @@
 
 import { h, svg, clear } from "./dom";
 import { ICONS } from "./icons";
-import { Bridge, onEvent, type LocalLoad, type MayaServer, type ModelInfo, type UnslothStudio, UNSLOTH_STUDIO_EVENT, MAYA_EVENT } from "../core/bridge";
+import { Bridge, onEvent, type LocalLoad, type MantissaServer, type ModelInfo, type UnslothStudio, UNSLOTH_STUDIO_EVENT, MANTISSA_EVENT } from "../core/bridge";
 import { activeModel, apiCaps, capsContext, capsWords, effortFor, effortsFor, isApiProvider, localCapsOf, pickModel, providerDef, setLocalCaps, anyProviderReady, visibleProviders, withModel, type ProviderDef } from "../core/providers";
 import { groupByEffort, groupOf, levelOf, splitEffort, variantFor } from "../core/effort-groups";
 import { cliModelName } from "../core/model-names";
@@ -15,7 +15,7 @@ import { t, tl } from "../i18n/i18n";
 import { CONTEXT_STRINGS } from "../core/context-usage";
 import { AGY, saveSettings } from "./chat-attach";
 import { ACTIVITY_STRINGS } from "./chat-messages";
-import { LOAD_MINUS, LOAD_PLUS, LOAD_STRINGS, MAYA_SERVER_STRINGS, STRINGS, effortLabel } from "./chat-strings";
+import { LOAD_MINUS, LOAD_PLUS, LOAD_STRINGS, MANTISSA_SERVER_STRINGS, STRINGS, effortLabel } from "./chat-strings";
 
 // ── Model picker ──────────────────────────────────────────────────────────────
 
@@ -53,10 +53,10 @@ export function buildPicker(onChange: () => void, openSettings: () => void, onPi
   // Claude Code only: how hard it thinks (claude --effort), on a short slider
   // with the level it is on beside it, and Auto (its model's own level) above.
   const efforts = h("div", { class: "picker-efforts" });
-  /** Maya's server, under its model: Start Maya, its seconds while it starts, Stop Maya. */
+  /** Mantissa's server, under its models: Start Mantissa, its seconds while it starts, Stop Mantissa (Restart for another model). */
   const server = h("div", { class: "picker-server", hidden: true });
-  /** Maya as it was last seen: the button is drawn with it while Lumo is asked again. */
-  let lastMaya: MayaServer = { installed: true, state: "off", owned: false, seconds: 0, outdated: false };
+  /** Mantissa as it was last seen: the button is drawn with it while Lumo is asked again. */
+  let lastMantissa: MantissaServer = { installed: true, state: "off", owned: false, seconds: 0, outdated: false, model: "" };
   const el = h("div", { class: "picker models" }, chips, h("div", { class: "picker-rule" }), list, server, efforts);
   // Asked once ahead, so the first opening already shows the right chips.
   void Bridge.chatProviders().then((ids) => {
@@ -437,9 +437,15 @@ export function buildPicker(onChange: () => void, openSettings: () => void, onPi
         // agy lists its models by id: by their names here, the id on hover.
         h("span", { class: "picker-model-name", text: p.id === AGY ? cliModelName(p.id, m.label) : m.label }),
         orch ? h("span", { class: "picker-model-sub", text: `${roleName(orch.planner)} → ${roleName(orch.executor)}` }) : null,
+        m.missing ? h("span", { class: "picker-model-sub", text: m.missing }) : null,
         on && p.urlField ? h("span", { class: "picker-model-caps" }) : null,
         on ? svg(ICONS.check, 11, { stroke: 2.2 }) : null,
       );
+      // Not ready yet (a Mantissa model not set up): shown, not picked.
+      if (m.missing) {
+        (row as HTMLButtonElement).disabled = true;
+        return row;
+      }
       if (holds(p)) row.append(loadButton(p, m.id));
       row.addEventListener("click", () => {
         State.settings = withModel(State.settings, p.id, picked(m));
@@ -484,81 +490,92 @@ export function buildPicker(onChange: () => void, openSettings: () => void, onPi
     if (groups) drawEfforts();
     list.querySelector(".picker-model.on")?.scrollIntoView({ block: "nearest" });
     if (holds(p)) void drawLoaded(p, models.map((m) => m.id));
-    if (p.id === "maya") {
+    if (p.id === "mantissa") {
       // Shown at once as it was last seen (off the first time), then as Lumo says it is now.
-      paintServer(lastMaya);
+      paintServer(lastMantissa);
       void drawServer();
     }
   }
 
-  /** Maya as it is now, under its model. */
+  /** Mantissa as it is now, under its models: whether it runs the one picked. */
   async function drawServer() {
-    const s = await Bridge.mayaStatus();
+    const s = await Bridge.mantissaStatus(activeModel(State.settings));
     // No answer: the button stays as it was drawn, and the log says so.
     if (!s) {
-      void Bridge.log("[maya] the model picker got no answer from maya_status");
+      void Bridge.log("[mantissa] the model picker got no answer from mantissa_status");
       return;
     }
-    lastMaya = s;
-    if (s.state === "on" && !s.owned) void Bridge.log("[maya] the model picker: Maya answers but Lumo didn't start it, so no Start or Stop");
-    if (isOpen && State.settings.chatProvider === "maya") paintServer(s);
+    lastMantissa = s;
+    if (s.state === "on" && !s.owned) void Bridge.log("[mantissa] the model picker: Mantissa answers but Lumo didn't start it, so no Start or Stop");
+    if (isOpen && State.settings.chatProvider === "mantissa") paintServer(s);
   }
 
   /**
-   * Start Maya while it is off, its seconds while it starts, Stop Maya once
-   * Lumo started it. One the user started has none: Lumo doesn't stop it
-   * (maya.rs stop_owned), as in Settings.
+   * Start Mantissa while it is off, its seconds while it starts, Stop
+   * Mantissa once Lumo started it, Restart Mantissa when it runs another
+   * model than the one picked (or other settings). One the user started has
+   * none: Lumo doesn't stop it (mantissa.rs stop_owned), as in Settings.
    */
-  function paintServer(s: MayaServer, error = "") {
+  function paintServer(s: MantissaServer, error = "") {
     clear(server);
-    server.hidden = State.settings.chatProvider !== "maya" || (s.state === "on" && !s.owned);
+    server.hidden = State.settings.chatProvider !== "mantissa" || (s.state === "on" && !s.owned);
     if (server.hidden) return;
-    lastMaya = s;
+    lastMantissa = s;
     if (error) server.append(h("span", { class: "picker-server-error", text: error, title: error }));
     const starting = s.state === "starting";
     const on = s.state === "on";
-    const seconds = starting && s.seconds >= 2 ? ` ${t(MAYA_SERVER_STRINGS.seconds, { seconds: s.seconds })}` : "";
+    const again = on && s.outdated;
+    const seconds = starting && s.seconds >= 2 ? ` ${t(MANTISSA_SERVER_STRINGS.seconds, { seconds: s.seconds })}` : "";
+    const words = starting ? MANTISSA_SERVER_STRINGS.starting : again ? MANTISSA_SERVER_STRINGS.restart : on ? MANTISSA_SERVER_STRINGS.stop : MANTISSA_SERVER_STRINGS.start;
     const b = h(
       "button",
-      { class: on ? "picker-server-btn" : "picker-server-btn start", style: `--accent:${providerDef("maya").accent}` },
-      h("span", { text: `${t(starting ? MAYA_SERVER_STRINGS.starting : on ? MAYA_SERVER_STRINGS.stop : MAYA_SERVER_STRINGS.start)}${seconds}` }),
+      { class: on && !again ? "picker-server-btn" : "picker-server-btn start", style: `--accent:${providerDef("mantissa").accent}` },
+      h("span", { text: `${t(words)}${seconds}` }),
     ) as HTMLButtonElement;
     b.disabled = starting;
-    b.addEventListener("click", (e) => {
-      e.stopPropagation();
-      Sound.play("blip");
-      if (on) {
-        b.disabled = true;
-        void Bridge.mayaStop()
-          .catch(() => false)
-          .then(() => {
-            setLocalCaps("maya", null);
-            capsKey = "";
-            drawCaps();
-            drawEfforts();
-            onChange();
-            return drawServer();
-          });
-        return;
-      }
-      paintServer({ ...s, state: "starting", owned: true, seconds: 0 });
-      void Bridge.mayaStart()
+    const model = activeModel(State.settings);
+    const begin = () => {
+      paintServer({ ...s, state: "starting", owned: true, seconds: 0, outdated: false });
+      void Bridge.mantissaStart(model)
         .then(() => {
           refreshCaps(true);
           return drawServer();
         })
         .catch(async (err) => {
-          const now = await Bridge.mayaStatus().catch(() => null);
+          const now = await Bridge.mantissaStatus(model).catch(() => null);
           if (isOpen) paintServer(now ?? { ...s, state: "off" }, String(err).replace(/^Error:\s*/, ""));
         });
+    };
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      Sound.play("blip");
+      if (on) {
+        b.disabled = true;
+        void Bridge.mantissaStop()
+          .catch(() => false)
+          .then(() => {
+            setLocalCaps("mantissa", null);
+            capsKey = "";
+            drawCaps();
+            drawEfforts();
+            onChange();
+            // Restart: the model picked, started at once.
+            if (again) begin();
+            else return drawServer();
+          });
+        return;
+      }
+      begin();
     });
     server.append(b);
   }
 
-  // Maya starting (from here, Settings or a first message): its seconds under its model.
-  void onEvent<MayaServer>(MAYA_EVENT, (s) => {
-    lastMaya = s;
-    if (isOpen && State.settings.chatProvider === "maya") paintServer(s);
+  // Mantissa starting (from here, Settings or a first message): its seconds under its models.
+  void onEvent<MantissaServer>(MANTISSA_EVENT, (s) => {
+    lastMantissa = s;
+    if (isOpen && State.settings.chatProvider === "mantissa") paintServer(s);
+    // Started or stopped: whether it runs the model picked is asked again.
+    if (isOpen && State.settings.chatProvider === "mantissa" && s.state !== "starting") void drawServer();
   });
 
   /** Ollama and LM Studio load and eject models; a custom server doesn't say. */
@@ -647,12 +664,12 @@ export function buildPicker(onChange: () => void, openSettings: () => void, onPi
     }
     if (ticket !== request) return;
     status(t(STRINGS.loading));
-    // Unsloth Studio or Maya off: Lumo starts it before it lists the models, and says so.
-    const starting = p.id === "unsloth" || p.id === "maya"
-      ? await onEvent<UnslothStudio>(p.id === "maya" ? MAYA_EVENT : UNSLOTH_STUDIO_EVENT, (s) => {
+    // Unsloth Studio or Mantissa off: Lumo starts it before it lists the models, and says so.
+    const starting = p.id === "unsloth" || p.id === "mantissa"
+      ? await onEvent<UnslothStudio>(p.id === "mantissa" ? MANTISSA_EVENT : UNSLOTH_STUDIO_EVENT, (s) => {
           if (ticket !== request || s.state !== "starting") return;
           const seconds = s.seconds >= 2 ? ` ${durationText(s.seconds * 1000)}` : "";
-          status(`${t(p.id === "maya" ? ACTIVITY_STRINGS.startingMaya : ACTIVITY_STRINGS.starting)}${seconds}`);
+          status(`${t(p.id === "mantissa" ? ACTIVITY_STRINGS.startingMantissa : ACTIVITY_STRINGS.starting)}${seconds}`);
         })
       : null;
     try {
@@ -669,7 +686,7 @@ export function buildPicker(onChange: () => void, openSettings: () => void, onPi
       // The list says what its models take: the effort slider follows.
       if (isApiProvider(p.id)) refreshCaps();
       drawModels(p, models);
-      // A local server asked before it answered (Maya or Unsloth Studio still
+      // A local server asked before it answered (Mantissa or Unsloth Studio still
       // starting) said nothing of its model: asked again now that it lists them.
       const caps = localCapsOf(p.id);
       if (p.urlField && (!caps || caps.loadedContext === 0)) refreshCaps(true);

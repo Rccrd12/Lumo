@@ -123,7 +123,7 @@ tokio::task_local! {
     pub static SHOT_MAX: u32;
 }
 
-/// A local model's screenshots, longest side: its image encoder (Maya's runs
+/// A local model's screenshots, longest side: its image encoder (Inkling's, in Mantissa, runs
 /// on the processor) reads a 1920×1200 tab's picture in more than a minute,
 /// and the picture fills thousands of tokens of a small context; 1024 still
 /// reads a page's text.

@@ -873,7 +873,7 @@ export const ACTIVITY_STRINGS = {
   // A local model (local_chat.rs): its server started (Unsloth Studio, unsloth_studio.rs),
   // loading it, then reading the prompt.
   starting: N_("Starting Unsloth Studio…"),
-  startingMaya: N_("Starting Maya…"),
+  startingMantissa: N_("Starting Mantissa…"),
   loading: N_("Loading the model…"),
   loadingAt: N_("Loading the model: {percent}%"),
   prompt: N_("Processing the prompt…"),
@@ -1036,8 +1036,8 @@ export function activityLabel(activity: ChatActivity | null): string {
     case "tool":
       return detail ? t(ACTIVITY_STRINGS.tool, { tool: detail }) : t(ACTIVITY_STRINGS.thinking);
     case "starting":
-      // The server the chat started: Unsloth Studio (unsloth_studio.rs) or Maya (maya.rs).
-      return t(State.settings.chatProvider === "maya" ? ACTIVITY_STRINGS.startingMaya : ACTIVITY_STRINGS.starting);
+      // The server the chat started: Unsloth Studio (unsloth_studio.rs) or Mantissa (mantissa.rs).
+      return t(State.settings.chatProvider === "mantissa" ? ACTIVITY_STRINGS.startingMantissa : ACTIVITY_STRINGS.starting);
     case "loading":
       return /^\d{1,3}$/.test(detail) ? t(ACTIVITY_STRINGS.loadingAt, { percent: detail }) : t(ACTIVITY_STRINGS.loading);
     case "prompt":
@@ -1088,7 +1088,7 @@ const PROMPT_READ = N_("{read} of {total} tokens");
 /**
  * How far a local model's server has read the prompt, from a "prompt"
  * activity's detail ("read/total/cache/ms", local_chat.rs, when the server
- * says it: Maya, llama.cpp): null when it didn't.
+ * says it: Mantissa, llama.cpp): null when it didn't.
  */
 export function promptRead(detail: string): { read: number; total: number; cache: number; ms: number } | null {
   const m = /^(\d+)\/(\d+)\/(\d+)\/(\d+)$/.exec(detail);

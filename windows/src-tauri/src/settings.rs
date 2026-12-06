@@ -322,24 +322,28 @@ pub struct Settings {
     /// with no question ("5", "15", "60"), when Lumo quits ("exit"), or
     /// "never". One the user opened is never stopped.
     pub unsloth_stop_after: String,
-    /// Maya's folder (maya-inkling-mini, maya.rs) once connected, "" before.
-    pub maya_dir: String,
-    /// The address Lumo's Maya answers at once connected (maya.rs PORT), "" before.
-    pub maya_url: String,
-    /// Lumo starts Maya when the chat needs it, and stops it again (maya.rs).
-    pub maya_auto_start: bool,
-    /// When the Maya Lumo started stops, as `unsloth_stop_after`.
-    pub maya_stop_after: String,
-    /// The graphics card's memory in GB, which picks Maya's config: "24" (or
-    /// more: every expert on the card), "16", "12" or "8" (the experts in the
-    /// computer's memory, a cache of them on the card).
-    pub maya_vram: String,
-    /// The context Maya starts with, in tokens; 0 for the card's usual one.
-    pub maya_context: u64,
-    /// Maya reads pictures (its image encoder, when it is built).
-    pub maya_vision: bool,
-    /// Maya drafts with Thinking Machines' drafter (mtp.safetensors, when it is there).
-    pub maya_drafter: bool,
+    /// Mantissa's folder (a clone set up by START-MANTISSA.bat, or its
+    /// Windows release; mantissa.rs) once connected, "" before. Which of its
+    /// models runs is the chat's pick (`chat_models["mantissa"]`).
+    pub mantissa_dir: String,
+    /// The address Lumo's Mantissa answers at once connected (mantissa.rs PORT), "" before.
+    pub mantissa_url: String,
+    /// Lumo starts Mantissa when the chat needs it, and stops it again (mantissa.rs).
+    pub mantissa_auto_start: bool,
+    /// When the Mantissa Lumo started stops, as `unsloth_stop_after`.
+    pub mantissa_stop_after: String,
+    /// The graphics card's memory in GB, which picks Inkling's longest context
+    /// and its drafter: "" (Automatic: this PC's card, read with nvidia-smi),
+    /// "24" (or more: every expert on the card), "16", "12" or "8" (the experts
+    /// in the computer's memory, a cache of them on the card).
+    pub mantissa_vram: String,
+    /// The context Inkling starts with, in tokens; 0 for the most the card takes.
+    /// (Qwen4's is its setup's.)
+    pub mantissa_context: u64,
+    /// Inkling reads pictures (its image encoder, when it is built).
+    pub mantissa_vision: bool,
+    /// Inkling drafts with Thinking Machines' drafter (mtp.safetensors, when it is there).
+    pub mantissa_drafter: bool,
     /// Sessions another program starts on its own (hook/src/background.rs):
     /// "grouped" (one pill per program, src/core/background.ts), "single"
     /// (each its own, as any session) or "hidden".
@@ -514,14 +518,14 @@ impl Default for Settings {
             unsloth_url: String::new(),
             unsloth_auto_start: true,
             unsloth_stop_after: "15".into(),
-            maya_dir: String::new(),
-            maya_url: String::new(),
-            maya_auto_start: true,
-            maya_stop_after: "15".into(),
-            maya_vram: "24".into(),
-            maya_context: 0,
-            maya_vision: true,
-            maya_drafter: true,
+            mantissa_dir: String::new(),
+            mantissa_url: String::new(),
+            mantissa_auto_start: true,
+            mantissa_stop_after: "15".into(),
+            mantissa_vram: String::new(),
+            mantissa_context: 0,
+            mantissa_vision: true,
+            mantissa_drafter: true,
             background_sessions: "grouped".into(),
             shortcuts: Default::default(),
             lumo_motion: "calm".into(),
@@ -612,6 +616,8 @@ fn parse(bytes: &[u8]) -> Option<Settings> {
     let Value::Object(mut fields) = serde_json::from_slice(text).ok()? else {
         return None;
     };
+    // The local engine's settings and ids by their names before (migrate.rs).
+    crate::migrate::engine_settings(&mut fields);
     // A file that is there was written by a Lumo that had other defaults:
     // what it lacks takes the value that Lumo used, not the first start's.
     for (key, value) in LEGACY_DEFAULTS {
@@ -951,14 +957,14 @@ mod tests {
   "unslothUrl": "http://127.0.0.1:8888",
   "unslothAutoStart": false,
   "unslothStopAfter": "exit",
-  "mayaDir": "C:\\maya-inkling-mini",
-  "mayaUrl": "http://127.0.0.1:18000",
-  "mayaAutoStart": false,
-  "mayaStopAfter": "exit",
-  "mayaVram": "12",
-  "mayaContext": 32768,
-  "mayaVision": false,
-  "mayaDrafter": false,
+  "mantissaDir": "C:\\mantissa",
+  "mantissaUrl": "http://127.0.0.1:18000",
+  "mantissaAutoStart": false,
+  "mantissaStopAfter": "exit",
+  "mantissaVram": "12",
+  "mantissaContext": 32768,
+  "mantissaVision": false,
+  "mantissaDrafter": false,
   "backgroundSessions": "hidden",
   "shortcuts": { "openChat": { "keys": "Ctrl+Shift+K", "enabled": false } },
   "lumoMotion": "lively",
@@ -1592,14 +1598,14 @@ mod tests {
                 "unslothUrl",
                 "unslothAutoStart",
                 "unslothStopAfter",
-                "mayaDir",
-                "mayaUrl",
-                "mayaAutoStart",
-                "mayaStopAfter",
-                "mayaVram",
-                "mayaContext",
-                "mayaVision",
-                "mayaDrafter",
+                "mantissaDir",
+                "mantissaUrl",
+                "mantissaAutoStart",
+                "mantissaStopAfter",
+                "mantissaVram",
+                "mantissaContext",
+                "mantissaVision",
+                "mantissaDrafter",
                 "backgroundSessions",
                 "shortcuts",
                 "lumoMotion",

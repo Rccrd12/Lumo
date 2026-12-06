@@ -26,7 +26,7 @@ pub enum Event {
     Reasoning,
     /// An error event.
     Error(String),
-    /// How far the server has read the prompt (llama.cpp's and Maya's
+    /// How far the server has read the prompt (llama.cpp's and Mantissa's
     /// `prompt_progress`, sent when the request asks with `return_progress`):
     /// `read` of `total` tokens, `cache` of them already held, in `ms`.
     Progress { read: u64, total: u64, cache: u64, ms: u64 },

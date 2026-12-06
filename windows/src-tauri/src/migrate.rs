@@ -20,6 +20,14 @@
 // tags its own events the old way, are read as Lumo's (`payload`). Settings →
 // Agents recognises and replaces the old files and groups (`agent_files`,
 // `OLD_GROUP`, `OLD_MARKER`).
+//
+// The local engine Lumo starts (mantissa.rs) had its project's name before
+// too, up to 0.24.1: its chat provider and pill, its settings, its folder in
+// Lumo's data, and the programs of a folder built before its rename. Those
+// names live here as well (`engine_*`, `OLD_ENGINE*`), and move once: the
+// settings as they are read (`engine_settings`), the folder and the saved
+// projects at launch (`engine`); the chats saved in the pages are moved by
+// src/core/legacy.ts.
 
 use std::path::{Path, PathBuf};
 
@@ -262,6 +270,155 @@ pub fn agent_files(agent: &str, home: &Path) -> Vec<PathBuf> {
     }
 }
 
+// ── The local engine's names before ──────────────────────────────────────────
+
+/// The engine's chat provider id before, and its pill's; the ones of now are mantissa.rs's.
+const OLD_ENGINE: &str = "maya";
+const OLD_ENGINE_PILL: &str = "ai_maya";
+const ENGINE_PILL: &str = "ai_mantissa";
+/// Its settings' prefix before ("mayaDir" is "mantissaDir" now).
+const OLD_ENGINE_SETTING: &str = "maya";
+const ENGINE_SETTING: &str = "mantissa";
+/// Its folder in Lumo's data before, and the config Lumo wrote in it.
+const OLD_ENGINE_FOLDER: &str = "maya";
+const OLD_ENGINE_CONFIG: &str = "lumo-ik2.json";
+/// The engine's programs by their names before its rename, by their names of
+/// now: a folder built before has them so (its server still runs them).
+const OLD_ENGINE_EXES: [(&str, &str); 3] = [("mantissa-ik2", "maya-ik2"), ("mantissa-vision", "maya-vision"), ("mantissa", "maya")];
+/// The variable its server still reads a key from by its name before.
+pub const OLD_ENGINE_KEY_VAR: &str = "MAYA_API_KEY";
+/// The config its setup wrote for Qwen4 before the rename.
+pub const OLD_QWEN_CONFIG: [&str; 1] = ["maya-qwen4-35b.json"];
+
+/// A program's name before the rename, by its name of now ("mantissa-ik2").
+pub fn old_engine_exe(stem: &str) -> Option<&'static str> {
+    OLD_ENGINE_EXES.iter().find(|(new, _)| new.eq_ignore_ascii_case(stem)).map(|(_, old)| *old)
+}
+
+/// A program's name of now, by its name before ("maya-ik2").
+pub fn new_engine_exe(stem: &str) -> Option<&'static str> {
+    OLD_ENGINE_EXES.iter().find(|(_, old)| old.eq_ignore_ascii_case(stem)).map(|(new, _)| *new)
+}
+
+/// The id of now for an id before: the provider's or its pill's.
+fn engine_id(old: &str) -> Option<&'static str> {
+    match old {
+        OLD_ENGINE => Some(crate::mantissa::PROVIDER),
+        OLD_ENGINE_PILL => Some(ENGINE_PILL),
+        _ => None,
+    }
+}
+
+/// The fields whose value is a provider's or a pill's id.
+const ID_FIELDS: [&str; 4] = ["chatProvider", "provider", "source", "mainPill"];
+
+/// Every id of the provider or its pill before, by its id of now: a field of
+/// `ID_FIELDS`, an item of a list (the active pills, the providers hidden…),
+/// and an object's key (the models by provider, the pills' colours; a key of
+/// now already there is kept). Any other text is left as it is (a model
+/// named so). Whether anything changed.
+fn engine_ids(value: &mut Value) -> bool {
+    engine_ids_in(value, true)
+}
+
+fn engine_ids_in(value: &mut Value, an_id: bool) -> bool {
+    match value {
+        Value::String(s) if an_id => match engine_id(s) {
+            Some(new) => {
+                *s = new.to_string();
+                true
+            }
+            None => false,
+        },
+        Value::Array(items) => items.iter_mut().fold(false, |changed, v| engine_ids_in(v, true) | changed),
+        Value::Object(map) => {
+            let mut changed = false;
+            for old in [OLD_ENGINE, OLD_ENGINE_PILL] {
+                if let Some(v) = map.remove(old) {
+                    let new = engine_id(old).unwrap_or_default();
+                    if !map.contains_key(new) {
+                        map.insert(new.to_string(), v);
+                    }
+                    changed = true;
+                }
+            }
+            for (key, v) in map.iter_mut() {
+                changed |= engine_ids_in(v, ID_FIELDS.contains(&key.as_str()));
+            }
+            changed
+        }
+        _ => false,
+    }
+}
+
+/// settings.json as it is read: `mayaDir`… by their names of now (one of now
+/// already there wins), and the provider and its pill by their ids of now
+/// wherever the settings name them (the chat's provider, its models by
+/// provider, the active pills, their colours, the projects' picks…).
+pub fn engine_settings(fields: &mut serde_json::Map<String, Value>) -> bool {
+    let mut changed = false;
+    let old: Vec<String> = fields
+        .keys()
+        .filter(|k| k.strip_prefix(OLD_ENGINE_SETTING).is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_uppercase())))
+        .cloned()
+        .collect();
+    for key in old {
+        let mut value = fields.remove(&key).unwrap_or_default();
+        let new = format!("{ENGINE_SETTING}{}", &key[OLD_ENGINE_SETTING.len()..]);
+        // "24" was the card's default before Automatic: saved as it was, it
+        // turned the drafter on, and so plug and play off, on any card.
+        if new == "mantissaVram" && value == "24" {
+            value = Value::String(String::new());
+        }
+        fields.entry(new).or_insert(value);
+        changed = true;
+    }
+    for (key, value) in fields.iter_mut() {
+        changed |= engine_ids_in(value, ID_FIELDS.contains(&key.as_str()));
+    }
+    // The folder of the engine before, which ran Inkling alone, is no
+    // Mantissa: let it go, so Lumo finds Mantissa in the usual places.
+    if let Some(Value::String(dir)) = fields.get_mut("mantissaDir") {
+        if !dir.trim().is_empty() && crate::mantissa::is_old_engine(Path::new(dir.trim())) {
+            dir.clear();
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// At launch: the engine's folder in Lumo's data by its name of now (the
+/// config Lumo wrote there before goes: Lumo writes Inkling's anew), and each
+/// saved project naming the provider by its id before (its coordinator's and
+/// threads' picks).
+pub fn engine() {
+    let local = settings::local_dir();
+    let old = local.join(OLD_ENGINE_FOLDER);
+    let new = local.join(crate::mantissa::PROVIDER);
+    // (Windows folders ignore case: the same folder by another name is no old one)
+    if old.is_dir() && !old.to_string_lossy().eq_ignore_ascii_case(&new.to_string_lossy()) {
+        take_over(&old, &new, &[]);
+        let _ = std::fs::remove_file(new.join(OLD_ENGINE_CONFIG));
+    }
+    let Ok(projects) = std::fs::read_dir(local.join("orchestra")) else { return };
+    for entry in projects.flatten() {
+        let path = entry.path();
+        if path.extension().is_none_or(|e| e != "json") {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else { continue };
+        if !text.contains(&format!("\"{OLD_ENGINE}\"")) {
+            continue;
+        }
+        let Ok(mut value) = serde_json::from_str::<Value>(&text) else { continue };
+        if engine_ids(&mut value) {
+            if let Ok(out) = serde_json::to_string(&value) {
+                let _ = std::fs::write(&path, out);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -342,5 +499,70 @@ mod tests {
         assert!(agent_files("copilot", home)[0].ends_with(".copilot/hooks/coucou.json"));
         assert_eq!(agent_files("hermes", home).len(), 2);
         assert!(agent_files("codex", home).is_empty());
+    }
+
+    #[test]
+    fn the_engine_s_folder_from_before_is_let_go_a_mantissa_one_kept() {
+        let base = std::env::temp_dir().join(format!("lumo-migrate-engine-{}", std::process::id()));
+        let (old, new) = (base.join("Maya"), base.join("mantissa"));
+        for dir in [&old, &new] {
+            std::fs::create_dir_all(dir.join("serve")).unwrap();
+            std::fs::write(dir.join("serve/server.py"), "").unwrap();
+        }
+        std::fs::write(new.join("mantissa.py"), "").unwrap();
+        let s = |p: &Path| p.to_string_lossy().into_owned();
+        let Value::Object(mut from_before) = json!({ "mayaDir": s(&old) }) else { unreachable!() };
+        assert!(engine_settings(&mut from_before));
+        assert_eq!(from_before["mantissaDir"], "", "Inkling's engine alone: Lumo looks for Mantissa instead");
+        let Value::Object(mut saved_since) = json!({ "mantissaDir": s(&old) }) else { unreachable!() };
+        assert!(engine_settings(&mut saved_since), "also once moved to its name of now");
+        assert_eq!(saved_since["mantissaDir"], "");
+        let Value::Object(mut mantissa) = json!({ "mayaDir": s(&new) }) else { unreachable!() };
+        engine_settings(&mut mantissa);
+        assert_eq!(mantissa["mantissaDir"], s(&new));
+        let Value::Object(mut missing) = json!({ "mantissaDir": s(&base.join("gone")) }) else { unreachable!() };
+        assert!(!engine_settings(&mut missing), "a folder not there stays, for Settings to say so");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn the_engine_s_settings_and_ids_from_before_take_their_names_of_now() {
+        let mut fields = json!({
+            "mayaDir": "C:\\Users\\me\\mantissa",
+            "mayaUrl": "http://127.0.0.1:18000",
+            "mayaVram": "8",
+            "mantissaVram": "24",
+            "chatProvider": "maya",
+            "chatModels": { "maya": "inkling-2-mini", "ollama": "maya" },
+            "activeIntegrations": ["ai_ollama", "ai_maya"],
+            "pillColors": { "ai_maya": "#FB7185" },
+            "orchestraThread": { "provider": "maya", "model": "inkling-2-mini", "effort": "" },
+            "mayaya": "kept",
+            "chatEffort": "maya-ish",
+        });
+        let Value::Object(map) = &mut fields else { unreachable!() };
+        assert!(engine_settings(map));
+        assert_eq!(map["mantissaDir"], "C:\\Users\\me\\mantissa");
+        assert_eq!(map["mantissaUrl"], "http://127.0.0.1:18000");
+        assert_eq!(map["mantissaVram"], "24", "a setting of now already there wins");
+        let Value::Object(old_default) = &mut json!({ "mayaVram": "24", "mayaContext": 0 }) else { unreachable!() };
+        assert!(engine_settings(old_default));
+        assert_eq!(old_default["mantissaVram"], "", "the default before Automatic becomes Automatic");
+        assert!(!map.contains_key("mayaDir") && !map.contains_key("mayaVram"));
+        assert_eq!(map["chatProvider"], "mantissa");
+        assert_eq!(map["chatModels"], json!({ "mantissa": "inkling-2-mini", "ollama": "maya" }), "a model named so stays");
+        assert_eq!(map["activeIntegrations"], json!(["ai_ollama", "ai_mantissa"]));
+        assert_eq!(map["pillColors"], json!({ "ai_mantissa": "#FB7185" }));
+        assert_eq!(map["orchestraThread"]["provider"], "mantissa");
+        assert_eq!(map["mayaya"], "kept", "only a setting's name: maya then a capital");
+        assert_eq!(map["chatEffort"], "maya-ish");
+        assert!(!engine_settings(map), "once is enough");
+    }
+
+    #[test]
+    fn the_engine_s_programs_are_known_by_both_names() {
+        assert_eq!(old_engine_exe("mantissa-ik2"), Some("maya-ik2"));
+        assert_eq!(new_engine_exe("maya-vision"), Some("mantissa-vision"));
+        assert_eq!(new_engine_exe("mantissa"), None);
     }
 }

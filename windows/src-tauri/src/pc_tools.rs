@@ -1014,7 +1014,7 @@ mod tests {
             assert!(looks_only(looks), "{looks}");
         }
         for judged in [
-            "maya-ik2.exe --model C:\\models\\a.gguf",
+            "mantissa-ik2.exe --model C:\\models\\a.gguf",
             "del /q build\\*.obj",
             "dir > list.txt",
             "type a.txt && del a.txt",
