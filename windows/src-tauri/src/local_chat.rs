@@ -168,6 +168,7 @@ pub struct Server {
 
 /// Ollama, LM Studio, Unsloth Studio, Mantissa or "custom", from the settings; None for any other id.
 pub fn server(settings: &Settings, id: &str) -> Option<Server> {
+    let mantissa_url = if id == "mantissa" { crate::mantissa::url(settings) } else { String::new() };
     let (id, name, url, key) = match id {
         "ollama" => ("ollama", "Ollama", &settings.ollama_url, None),
         "lmstudio" => ("lmstudio", "LM Studio", &settings.lmstudio_url, None),
@@ -177,7 +178,8 @@ pub fn server(settings: &Settings, id: &str) -> Option<Server> {
         }
         // Lumo's own Mantissa (mantissa.rs), on this computer: a key only
         // when Qwen4's config asks for one.
-        "mantissa" => ("mantissa", "Mantissa", &settings.mantissa_url, crate::mantissa::key(settings)),
+        // One the user started on its own port: talked to there.
+        "mantissa" => ("mantissa", "Mantissa", &mantissa_url, crate::mantissa::key(settings)),
         "custom" => {
             let key = net::normalise_server_url(&settings.custom_url).ok().and_then(|u| key_of("custom", &u));
             ("custom", crate::i18n::n_("OpenAI-compatible server"), &settings.custom_url, key)

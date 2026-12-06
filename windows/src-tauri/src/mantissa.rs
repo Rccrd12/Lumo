@@ -109,6 +109,11 @@ struct Owned {
 }
 
 static OWNED: Mutex<Option<Owned>> = Mutex::new(None);
+
+/// A Mantissa the user started themselves (START-MANTISSA.bat, a shortcut of
+/// theirs) answering on another port than Lumo's: the chat talks to it there.
+/// Its address, and the model it serves.
+static ELSEWHERE: Mutex<Option<(String, String)>> = Mutex::new(None);
 /// One start at a time: a second caller waits for the first one's server.
 static STARTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -849,8 +854,8 @@ fn status_of(state: &'static str, owned: bool, seconds: u64, model: &str) -> Sta
     Status { installed: true, state, owned, seconds, outdated: false, model: model.to_string() }
 }
 
-/// Whether a server answers with the model loaded: Mantissa opens its port
-/// once the engine is up, and says its context then.
+/// Whether a server answers on Lumo's port with the model loaded: Mantissa
+/// opens its port once the engine is up, and says its context then.
 async fn answers() -> bool {
     let base = base();
     let Ok(client) = net::client(&base, Duration::from_secs(2)) else { return false };
@@ -861,6 +866,87 @@ async fn answers() -> bool {
     }
     let Ok(body) = reply.json::<Value>().await else { return false };
     body["data"].as_array().into_iter().flatten().any(|m| m["context_length"].as_u64().unwrap_or(1) > 0)
+}
+
+/// The ports a Mantissa the user started may listen on, besides Lumo's: the
+/// one Qwen4's config saved (Mantissa's dashboard can change it), then
+/// Mantissa's own 8080.
+fn their_ports(settings: &Settings) -> Vec<u16> {
+    let saved = qwen_config_in(Path::new(settings.mantissa_dir.trim()))
+        .and_then(|p| read_json(&p))
+        .and_then(|cfg| cfg["port"].as_u64())
+        .and_then(|p| u16::try_from(p).ok());
+    let mut ports: Vec<u16> = saved.into_iter().chain([MANTISSA_PORT]).filter(|p| *p != PORT && *p != 0).collect();
+    ports.dedup();
+    ports
+}
+
+/// Mantissa's own port when it is started without Lumo (mantissa.py's default).
+const MANTISSA_PORT: u16 = 8080;
+
+/// Whether `/health` there is Mantissa's with a model loaded: its model and
+/// context say so (another server on the port, llama.cpp's say, has neither).
+/// Its model then.
+fn mantissa_health(body: &Value) -> Option<String> {
+    let model = body["model"].as_str().map(str::trim).filter(|m| !m.is_empty())?;
+    (body["max_context"].as_u64().unwrap_or(0) > 0).then(|| model.to_string())
+}
+
+async fn mantissa_at(address: &str) -> Option<String> {
+    let base = Url::parse(address).ok()?;
+    let client = net::client(&base, Duration::from_secs(2)).ok()?;
+    let reply = client.get(net::join(&base, "health")).send().await.ok()?;
+    mantissa_health(&reply.json::<Value>().await.ok()?)
+}
+
+/// Whether a Mantissa answers: Lumo's, or one the user started themselves on
+/// its own port (never started a second time then, which the card's memory
+/// couldn't hold). Where it was found is where the chat talks to it.
+async fn serving(settings: &Settings) -> bool {
+    let mut found = None;
+    let up = if answers().await {
+        true
+    } else if starting_now() {
+        false
+    } else {
+        for port in their_ports(settings) {
+            let address = format!("http://127.0.0.1:{port}");
+            if let Some(model) = mantissa_at(&address).await {
+                found = Some((address, model));
+                break;
+            }
+        }
+        found.is_some()
+    };
+    let changed = {
+        let mut at = ELSEWHERE.lock().unwrap_or_else(|e| e.into_inner());
+        let changed = *at != found;
+        if changed {
+            if let Some((address, model)) = &found {
+                crate::log::line(format!("[mantissa] one the user started answers at {address} with {model}: the chat talks to it there"));
+            }
+            *at = found;
+        }
+        changed
+    };
+    if changed {
+        // Another server: what it can do is asked again.
+        crate::local_models::forget_provider(PROVIDER);
+    }
+    up
+}
+
+/// Where the chat talks to Mantissa: Lumo's address, or the one the user's
+/// own Mantissa was last found at.
+pub fn url(settings: &Settings) -> String {
+    if settings.mantissa_url.trim().is_empty() {
+        return settings.mantissa_url.clone();
+    }
+    theirs().map(|(address, _)| address).unwrap_or_else(|| settings.mantissa_url.clone())
+}
+
+fn theirs() -> Option<(String, String)> {
+    ELSEWHERE.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 /// Mantissa as it is now, for Settings and the picker.
@@ -876,9 +962,11 @@ pub async fn status(settings: &Settings) -> Status {
     if mine && !ready {
         return Status { installed, state: "starting", owned: true, seconds, outdated: false, model };
     }
-    let on = !settings.mantissa_url.trim().is_empty() && answers().await;
+    let on = !settings.mantissa_url.trim().is_empty() && serving(settings).await;
     let outdated = on && mine && config != plan.wanted();
-    let model = if on && mine { model } else { plan.model };
+    // One the user started: the model it serves, which Settings names.
+    let theirs = if on && !mine { theirs().map(|(_, model)| model) } else { None };
+    let model = if on && mine { model } else { theirs.unwrap_or(plan.model) };
     Status { installed, state: if on { "on" } else { "off" }, owned: on && mine, seconds: 0, outdated, model }
 }
 
@@ -926,10 +1014,15 @@ impl Drop for Busy {
 /// the model picked changed since (not under an answer). `tick` hears each
 /// second of a start.
 pub async fn ensure(app: &AppHandle, settings: &Settings, tick: impl FnMut(u64)) -> Result<(), String> {
-    if !settings.mantissa_auto_start || settings.mantissa_url.trim().is_empty() {
+    if settings.mantissa_url.trim().is_empty() {
         return Ok(());
     }
     touch();
+    if !settings.mantissa_auto_start {
+        // Not started by Lumo: one the user started may answer on its own port.
+        serving(settings).await;
+        return Ok(());
+    }
     start(app, settings, false, tick).await
 }
 
@@ -959,7 +1052,7 @@ async fn start(app: &AppHandle, settings: &Settings, asked: bool, mut tick: impl
         crate::log::line(format!("[mantissa] the settings or the model changed: starting it again with {}", plan.model));
         stop_owned(app).await;
     }
-    if !starting_now() && answers().await {
+    if !starting_now() && serving(settings).await {
         return Ok(());
     }
     let _one = if let Ok(one) = STARTING.try_lock() {
@@ -968,7 +1061,7 @@ async fn start(app: &AppHandle, settings: &Settings, asked: bool, mut tick: impl
         let began = owned(|o| o.as_ref().map(|own| own.started)).unwrap_or_else(Instant::now);
         waiting(STARTING.lock(), began, &mut tick).await
     };
-    if answers().await {
+    if serving(settings).await {
         return Ok(());
     }
     owned_ended();
@@ -1599,5 +1692,34 @@ mod tests {
         let log = "loading\nTraceback (most recent call last):\n  File \"x.py\", line 3\nRuntimeError: CUDA out of memory.\n\n";
         assert_eq!(last_words(log), "RuntimeError: CUDA out of memory");
         assert_eq!(last_words(""), "");
+    }
+
+    #[test]
+    fn a_mantissa_the_user_started_is_looked_for_on_its_own_port() {
+        let none = Settings { mantissa_dir: "C:\\no-mantissa-here".into(), ..Settings::default() };
+        assert_eq!(their_ports(&none), vec![MANTISSA_PORT]);
+        let dir = fake_mantissa("ports", false, false);
+        set_up_qwen(&dir, "UD-IQ4_XS", 32_768);
+        let mut cfg = read_json(&dir.join(QWEN_CONFIG)).unwrap();
+        cfg["port"] = json!(8091);
+        std::fs::write(dir.join(QWEN_CONFIG), cfg.to_string()).unwrap();
+        let s = Settings { mantissa_dir: path_str(&dir), ..Settings::default() };
+        assert_eq!(their_ports(&s), vec![8091, MANTISSA_PORT], "the port its dashboard saved first");
+        cfg["port"] = json!(PORT);
+        std::fs::write(dir.join(QWEN_CONFIG), cfg.to_string()).unwrap();
+        assert_eq!(their_ports(&s), vec![MANTISSA_PORT], "Lumo's own port is looked at first anyway");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(mantissa_health(&json!({"status": "ok", "max_context": 32768, "model": QWEN4})).as_deref(), Some(QWEN4));
+        assert_eq!(mantissa_health(&json!({"status": "ok"})), None, "llama.cpp's server, say");
+        assert_eq!(mantissa_health(&json!({"status": "ok", "max_context": 0, "model": QWEN4})), None);
+
+        // Found there, the chat talks to it there; gone, back to Lumo's address.
+        let connected = Settings { mantissa_url: address(), ..Settings::default() };
+        *ELSEWHERE.lock().unwrap() = Some(("http://127.0.0.1:8080".into(), QWEN4.into()));
+        assert_eq!(url(&connected), "http://127.0.0.1:8080");
+        assert_eq!(url(&Settings::default()), "", "not connected: nowhere");
+        *ELSEWHERE.lock().unwrap() = None;
+        assert_eq!(url(&connected), address());
     }
 }
