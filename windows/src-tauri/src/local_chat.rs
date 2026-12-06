@@ -608,15 +608,16 @@ fn set_reasoning(body: &mut Value, server: &str, level: &str) {
 
 /// The least reasoning `caps` offers, as a request says it: Off, else the
 /// lowest level; None for a model that doesn't say.
-/// The longest answer to ask `server` for. Mantissa fits it to what its context
-/// leaves on its own (`--fit-max-tokens`): it gets all of it, where another
-/// server, which may refuse an answer longer than its room, gets most of it
-/// (`answer_room`).
-fn room_for(server: &str, context: u64, taken: u64) -> u64 {
-    if server == "mantissa" && context > 0 {
-        return context.saturating_sub(taken).max(2_048);
-    }
-    answer_room(context, taken)
+/// The longest answer to ask `server` for (`max_tokens`). None for Mantissa:
+/// a request without one gets all its context leaves, measured by the server
+/// itself on every round of tools. Asking for that room as Lumo guessed it at
+/// the question failed once the turn's tools grew the prompt: a Mantissa the
+/// user started without `--fit-max-tokens` (its own dashboard's, on 8080)
+/// refused a prompt of 12,399 tokens + 122,872 asked, past its 131,072.
+/// Another server, which may refuse an answer longer than its room, gets most
+/// of it (`answer_room`), lowered as the turn goes (lumo_local `Rules::context`).
+fn room_for(server: &str, context: u64, taken: u64) -> Option<u64> {
+    (server != "mantissa").then(|| answer_room(context, taken))
 }
 
 fn least_reasoning(caps: &crate::local_models::Caps) -> Option<&'static str> {
@@ -630,7 +631,9 @@ async fn agent_turn(app: &AppHandle, chat_id: &str, l: &Launch<'_>, task: crate:
     let mut body = request_body(l.model, crate::api_agents::SYSTEM, &[], &user);
     let tools = if l.tools.is_empty() { Value::Null } else { crate::openai_compat::function_tools(&l.tools) };
     let prompt_chars = crate::api_agents::SYSTEM.len() + task.task.len() + if tools.is_null() { 0 } else { tools.to_string().len() };
-    body["max_tokens"] = json!(room_for(l.server.id, l.context, (prompt_chars / 3) as u64));
+    if let Some(room) = room_for(l.server.id, l.context, (prompt_chars / 3) as u64) {
+        body["max_tokens"] = json!(room);
+    }
     if !tools.is_null() {
         body["tools"] = tools;
     }
@@ -650,6 +653,7 @@ async fn agent_turn(app: &AppHandle, chat_id: &str, l: &Launch<'_>, task: crate:
         text_only: None,
         plan: None,
         before: None,
+        context: l.context,
     };
     let names: Vec<String> = l.tools.iter().map(|(id, _, _)| id.clone()).collect();
     let mut hooks = AgentHooks { app, chat_id, server: l.server.id, names, asking: l.asking, sandbox_high: l.sandbox_high, sink, pictures: Pictures::default(), sees: l.sees, settled: 0 };
@@ -1228,7 +1232,9 @@ pub async fn send(
         // As long an answer as the context leaves room for, not 4 096 tokens.
         // The question counts as sent: the file's text, and a picture as the page it is.
         let prompt_chars = taken_chars - query.len() + chars_of(&user);
-        body["max_tokens"] = json!(room_for(server.id, context_size, (prompt_chars / 3) as u64));
+        if let Some(room) = room_for(server.id, context_size, (prompt_chars / 3) as u64) {
+            body["max_tokens"] = json!(room);
+        }
         if !tools.is_empty() {
             body["tools"] = crate::openai_compat::function_tools(&tools);
         }
@@ -1255,6 +1261,7 @@ pub async fn send(
             text_only: (text_only != user).then_some(text_only),
             plan: open_plan.clone(),
             before: counted_before(chat.id(), 1 + turn.history.len()),
+            context: context_size,
         };
         let effort_level = crate::local_models::reasoning_effort(&caps, effort);
         let launch = Launch {
@@ -1483,10 +1490,9 @@ mod tests {
     #[test]
     fn mantissa_gets_all_the_room_its_context_leaves() {
         // Inkling at a high effort, 64K: all of what is left, not 32K.
-        assert_eq!(room_for("mantissa", 65_536, 1_536), 64_000);
-        assert_eq!(room_for("mantissa", 4_096, 4_000), 2_048);
-        assert_eq!(room_for("mantissa", 0, 100), 8_192);
-        assert_eq!(room_for("ollama", 65_536, 1_536), 51_200);
+        assert_eq!(room_for("mantissa", 65_536, 1_536), None, "the server fits it, every round");
+        assert_eq!(room_for("mantissa", 0, 100), None);
+        assert_eq!(room_for("ollama", 65_536, 1_536), Some(51_200));
     }
 
     #[test]

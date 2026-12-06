@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 const CHANGES: &[&str] = &["workspace_write", "workspace_edit", "workspace_delete"];
 
 fn rules<'a>(key: &str, query: &'a str) -> Rules<'a> {
-    Rules { key: key.to_string(), query, workspace: true, changes: CHANGES, max_rounds: 8, pause: Duration::ZERO, text_only: None, plan: None, before: None }
+    Rules { key: key.to_string(), query, workspace: true, changes: CHANGES, max_rounds: 8, pause: Duration::ZERO, text_only: None, plan: None, before: None, context: 0 }
 }
 
 /// Runs a turn of `body` on a server with `replies`.
@@ -1328,4 +1328,33 @@ fn after_a_round_of_tools_the_guess_starts_from_what_the_server_counted() {
     // The second request: the 900 counted, the tool's answer guessed, 10 tokens made.
     let last = *island.filling.last().unwrap();
     assert!(last.estimate && last.used > 900 && last.used < 1_000, "{last:?}");
+}
+
+#[test]
+fn the_answer_asks_no_more_than_the_context_leaves_as_the_tools_fill_it() {
+    // Lumo asked Mantissa for 122,872 tokens on every round of a turn, set for
+    // the question alone: once the tools' results grew the prompt to 12,399
+    // tokens of its 131,072 the request asked more than was left, and the
+    // server refused it.
+    let mut island = Island::default();
+    let mut body = question("Scrivi il gioco", &["workspace_write"]);
+    body["max_tokens"] = json!(26_000);
+    let wrote = Reply::Events(vec![call("c1", "workspace_write", r#"{"path":"a.txt","content":"x"}"#), finish("tool_calls"), usage(30_000), DONE.into()]);
+    let fitting = Rules { context: 32_768, ..rules("fit", "Scrivi il gioco") };
+    let (outcome, requests) = turn(vec![wrote, answer("Fatto.")], &mut body, &fitting, &mut island);
+    assert_eq!(outcome.unwrap().text, "Fatto.");
+    assert_eq!(requests[0]["max_tokens"], 26_000, "what fits is asked as it was");
+    let second = requests[1]["max_tokens"].as_u64().unwrap();
+    assert!((2_048..=32_768 - 30_000).contains(&second), "{second}: what 30,000 tokens leave of 32,768");
+
+    // A context that isn't known, or a request that leaves the length to the server, stays as it is.
+    let mut body = question("Scrivi il gioco", &["workspace_write"]);
+    let wrote = Reply::Events(vec![call("c1", "workspace_write", r#"{"path":"a.txt","content":"x"}"#), finish("tool_calls"), usage(30_000), DONE.into()]);
+    let (_, requests) = turn(vec![wrote, answer("Fatto.")], &mut body, &rules("fit-unknown", ""), &mut island);
+    assert_eq!(requests[1]["max_tokens"], 8_192);
+    let mut body = question("Scrivi il gioco", &["workspace_write"]);
+    body.as_object_mut().unwrap().remove("max_tokens");
+    let wrote = Reply::Events(vec![call("c1", "workspace_write", r#"{"path":"a.txt","content":"x"}"#), finish("tool_calls"), usage(30_000), DONE.into()]);
+    let (_, requests) = turn(vec![wrote, answer("Fatto.")], &mut body, &Rules { context: 32_768, ..rules("fit-none", "") }, &mut island);
+    assert!(requests[1].get("max_tokens").is_none());
 }
