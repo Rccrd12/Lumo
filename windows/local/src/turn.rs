@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use crate::guard::{
-    announces, asks_change, call_input, claims_change, claims_done, has_pictures, keep_last_pictures, pictures_in, pictures_message, without_images, without_pictures, written_call, KEEP_PICTURES, MAX_PICTURES, NO_PICTURES,
+    announces, answer_room, asks_change, call_input, claims_change, claims_done, has_pictures, keep_last_pictures, pictures_in, pictures_message, without_images, without_pictures, written_call, KEEP_PICTURES, MAX_PICTURES, NO_PICTURES,
 };
 use crate::native::{calls_in_text, without_cut_call};
 use crate::plan::{self, Plan};
@@ -153,6 +153,25 @@ fn prompt_guess(body: &Value, known: Option<(u64, usize)>) -> u64 {
     tokens + (rest / CHARS_PER_TOKEN) as u64
 }
 
+/// Lowers the request's `max_tokens` to what a context of `context` tokens
+/// (0: not known) leaves past a prompt of about `taken` tokens (`answer_room`).
+/// It is set for the turn's question alone: once the turn's tool results fill
+/// the context it would ask more than is left, and a server that refuses an
+/// answer longer than its room (Mantissa without `--fit-max-tokens`) refused
+/// the request. Never raised; a request without one (Mantissa's: the server
+/// fits the answer itself) gets none.
+fn fit_answer(body: &mut Value, context: u64, taken: u64) {
+    if context == 0 {
+        return;
+    }
+    if let Some(asked) = body.get("max_tokens").and_then(Value::as_u64) {
+        let room = answer_room(context, taken);
+        if room < asked {
+            body["max_tokens"] = json!(room);
+        }
+    }
+}
+
 /// What a turn goes by.
 pub struct Rules<'a> {
     /// Names the server and the model, for what this session remembers of them.
@@ -175,6 +194,9 @@ pub struct Rules<'a> {
     /// The tokens the conversation took as the server last said, before this
     /// turn's message (its last message): where the live guess starts from.
     pub before: Option<u64>,
+    /// The model's context, in tokens (0: not known): each request's
+    /// `max_tokens` fits what it leaves as the turn goes (`fit_answer`).
+    pub context: u64,
 }
 
 /// How the turn ended.
@@ -355,6 +377,9 @@ pub async fn run<H: Hooks>(to: &Endpoint, body: &mut Value, rules: &Rules<'_>, h
     // many of the messages they cover (all but this turn's question).
     let mut counted: Option<(u64, usize)> = rules.before.map(|t| (t, body["messages"].as_array().map_or(0, |m| m.len().saturating_sub(1))));
     loop {
+        // The answer's room as the context has it now, the tool results of
+        // the rounds before taking their part.
+        fit_answer(body, rules.context, prompt_guess(body, counted));
         // This round's, as the stream says them.
         let mut round = Made::default();
         // The plan's check after the answer is unseen: the answer stays on
