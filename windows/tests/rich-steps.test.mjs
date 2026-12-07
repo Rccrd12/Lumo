@@ -26,19 +26,40 @@ test("each heading is a step: its name, its first formula, the words under it", 
   assert.deepEqual(parseSteps(" Integration by parts ", PARTS), {
     title: "Integration by parts",
     steps: [
-      { label: "Product rule", tex: "d(uv) = u\\,dv + v\\,du", text: "" },
-      { label: "Move v du to the other side", tex: "u\\,dv = d(uv) - v\\,du", text: "Subtract $v\\,du$ from both sides." },
-      { label: "Integrate", tex: "\\int u\\,dv = uv - \\int v\\,du", text: "" },
+      { label: "Product rule", tex: "d(uv) = u\\,dv + v\\,du", lead: "", text: "" },
+      { label: "Move v du to the other side", tex: "u\\,dv = d(uv) - v\\,du", lead: "", text: "Subtract $v\\,du$ from both sides." },
+      { label: "Integrate", tex: "\\int u\\,dv = uv - \\int v\\,du", lead: "", text: "" },
     ],
   });
+});
+
+const FLUX = [
+  "## Divergence",
+  "$$\\operatorname{div} F = 2 - x^2 + y^2$$",
+  "## Integral over the cylinder",
+  "On the disc, by symmetry, $-x^2 + y^2$ integrates to zero. It remains:",
+  "$$\\Phi = 2\\pi$$",
+  "The flux is positive.",
+].join("\n");
+
+test("the words before a step's formula stay before it, those after it after it", () => {
+  const steps = parseSteps("Flux", FLUX).steps;
+  assert.deepEqual(steps[1], {
+    label: "Integral over the cylinder",
+    tex: "\\Phi = 2\\pi",
+    lead: "On the disc, by symmetry, $-x^2 + y^2$ integrates to zero. It remains:",
+    text: "The flux is positive.",
+  });
+  // The copy keeps the order too.
+  assert.ok(stepsMarkdown({ title: "", steps }).endsWith("It remains:\n\n$$\\Phi = 2\\pi$$\n\nThe flux is positive."));
 });
 
 test("what comes before the first heading is left out; steps in words are fine", () => {
   const steps = parseSteps("", "Here is how:\n\n## Preheat the oven\nTo **180 °C**.\n## Bake\n### Let it cool ###\n");
   assert.deepEqual(steps.steps, [
-    { label: "Preheat the oven", tex: null, text: "To **180 °C**." },
-    { label: "Bake", tex: null, text: "" },
-    { label: "Let it cool", tex: null, text: "" },
+    { label: "Preheat the oven", tex: null, lead: "", text: "To **180 °C**." },
+    { label: "Bake", tex: null, lead: "", text: "" },
+    { label: "Let it cool", tex: null, lead: "", text: "" },
   ]);
 });
 
@@ -88,10 +109,10 @@ test("a # comment in a step's code block is no heading: the block stays whole", 
 test("no heading at all: a step per line, a formula line without a name", () => {
   const steps = parseSteps("Solve", "$$2x + 3 = 7$$\n\n- Subtract 3: $$2x = 4$$\n2. $$x = 2$$\nCheck it in the first line.").steps;
   assert.deepEqual(steps, [
-    { label: "", tex: "2x + 3 = 7", text: "" },
-    { label: "Subtract 3", tex: "2x = 4", text: "" },
-    { label: "", tex: "x = 2", text: "" },
-    { label: "", tex: null, text: "Check it in the first line." },
+    { label: "", tex: "2x + 3 = 7", lead: "", text: "" },
+    { label: "Subtract 3", tex: "2x = 4", lead: "", text: "" },
+    { label: "", tex: "x = 2", lead: "", text: "" },
+    { label: "", tex: null, lead: "", text: "Check it in the first line." },
   ]);
   // A formula over several lines is one step.
   assert.deepEqual(parseSteps("", "$$\na\n= b\n$$\n$$c$$").steps.map((s) => s.tex), ["a\n= b", "c"]);
@@ -119,7 +140,7 @@ test("the copy is plain Markdown: numbered names, the TeX as written", () => {
       "**3. Integrate**\n\n$$\\int u\\,dv = uv - \\int v\\,du$$",
     ].join("\n\n"),
   );
-  assert.equal(stepsMarkdown({ title: "", steps: [{ label: "", tex: "x", text: "" }] }), "**1.**\n\n$$x$$");
+  assert.equal(stepsMarkdown({ title: "", steps: [{ label: "", tex: "x", lead: "", text: "" }] }), "**1.**\n\n$$x$$");
 });
 
 // ── The card ──────────────────────────────────────────────────────────────────
@@ -129,6 +150,19 @@ const count = (card) => card.find(".rc-count")[0].textContent;
 const navs = (card) => card.find(".rc-nav");
 /** The step the card shows: every step is built, one over the other, only this one visible. */
 const shown = (card) => card.find(".rc-steps-stage").find((s) => s.classList.contains("on"));
+
+test("on the card, the words leading to a formula are above it, the rest under it", () => {
+  const root = dom.root();
+  renderMarkdown(root, fence("Flux", FLUX));
+  const card = root.find(".rc-steps")[0];
+  navs(card)[1].fire("click");
+  const cur = shown(card).find(".rc-steps-cur")[0];
+  assert.deepEqual(cur.children.map((c) => c.className.split(" ")[0]), ["rc-steps-text", "rc-steps-formula", "rc-steps-text"]);
+  assert.match(cur.children[0].textContent, /It remains:/);
+  assert.match(cur.children[2].textContent, /positive/);
+  // The number and name still under them, as for every step.
+  assert.equal(shown(card).children.at(-1).className, "rc-steps-label");
+});
 
 test("the card steps with its buttons, its bar and the arrow keys", () => {
   const root = dom.root();
@@ -356,5 +390,6 @@ test("a formula in code is no step's formula, as in the chat", () => {
   assert.equal(steps.steps[0].tex, null);
   assert.equal(steps.steps[0].text, "```bash\necho $$x$$\n```");
   assert.equal(steps.steps[1].tex, "x^2");
-  assert.equal(steps.steps[1].text, "Run `$$y$$` then:");
+  assert.equal(steps.steps[1].lead, "Run `$$y$$` then:");
+  assert.equal(steps.steps[1].text, "");
 });
