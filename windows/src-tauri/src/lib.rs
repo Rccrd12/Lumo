@@ -1744,7 +1744,11 @@ pub fn run() {
     migrate::engine();
     migrate::keys();
     migrate::registry();
-    let loaded = settings::load();
+    let mut loaded = settings::load();
+    // Mantissa where it is installed now, so nobody points Lumo there by hand.
+    if mantissa::follow_install(&mut loaded) {
+        let _ = settings::save(&loaded);
+    }
     i18n::set_picked(&loaded.language);
     let gate = Arc::new(PollGate::new());
 

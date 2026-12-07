@@ -11,9 +11,10 @@
 //   quants it was set up with): Lumo starts that config as it is.
 //
 // The folder is a clone of the repository set up with START-MANTISSA.bat, or
-// its Windows release extracted. Lumo never builds anything: the setup (and
-// Inkling's download) run in a window of their own, Mantissa's own tools,
-// only from a click in Settings (`setup`).
+// its Windows release: Mantissa-Setup.exe's folder, which Lumo finds and
+// follows by itself (`find`, `follow_install`). Lumo never builds anything:
+// the setup (and Inkling's download) run in a window of their own,
+// Mantissa's own tools, only from a click in Settings (`setup`).
 //
 // The server runs as `python -X utf8 serve/server.py --engine mantissa
 // --config <config> --host 127.0.0.1 --port 18000 --fit-max-tokens`, with no
@@ -599,15 +600,56 @@ fn vision_on_card(settings: &Settings, found: &Install, drafter: bool, ctx: u64)
     found.vision_card && full_card(settings) && !drafter && ctx <= FULL_CONTEXT_DRAFTER
 }
 
-/// Where to look for Mantissa before the user names a folder: the usual
-/// places of a clone and of the release's installer. The first that is one.
+/// Mantissa-Setup.exe's uninstall key (its Inno Setup AppId, in Mantissa's
+/// packaging/windows/mantissa.iss): its `InstallLocation` is the folder picked.
+const UNINSTALL_KEY: &str = "{CAEEE227-95B2-4F46-AF6C-7F436D86E9A8}_is1";
+
+/// Where to look for Mantissa before the user names a folder, or once the one
+/// named is gone: where Mantissa-Setup.exe installed it (Windows' installed
+/// apps say where, else its usual folder), then the usual places of a clone
+/// and of Inkling's release before. The first that is one.
 pub fn find() -> Option<String> {
     let home = platform::home_dir();
-    let mut places = vec![home.join("mantissa"), home.join("Mantissa"), home.join("Downloads").join("mantissa"), home.join("Documents").join("mantissa")];
-    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        places.push(PathBuf::from(local).join("Programs").join("Inkling 2 Mini"));
-    }
+    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    let mut places: Vec<PathBuf> = platform::installed_at(UNINSTALL_KEY).into_iter().collect();
+    places.extend(local.iter().map(|l| l.join("Programs").join("Mantissa")));
+    places.extend([home.join("mantissa"), home.join("Mantissa"), home.join("Downloads").join("mantissa"), home.join("Documents").join("mantissa")]);
+    places.extend(local.iter().map(|l| l.join("Programs").join("Inkling 2 Mini")));
     places.into_iter().find(|p| is_mantissa(p)).map(|p| path_str(&p))
+}
+
+/// At launch: Lumo follows Mantissa where it is installed, so nobody points
+/// it there by hand. When the folder named is no Mantissa any more (moved,
+/// deleted, a clone the installer replaced), or none is named, the one found
+/// takes its place and is connected, as Connect would, if it can run. A
+/// folder named that is still a Mantissa stays as it is, connected or not;
+/// nothing found, nothing changes. Whether `settings` changed (and so is to
+/// be saved).
+pub fn follow_install(settings: &mut Settings) -> bool {
+    let named = settings.mantissa_dir.trim();
+    if !named.is_empty() && is_mantissa(Path::new(named)) {
+        return false;
+    }
+    let Some(found) = find() else { return false };
+    follow(settings, &found)
+}
+
+/// `follow_install`, Mantissa found in `found`.
+fn follow(settings: &mut Settings, found: &str) -> bool {
+    if settings.mantissa_dir.trim() == found {
+        return false;
+    }
+    settings.mantissa_dir = found.to_string();
+    // Connected already: the same address. Else connected now, if it can run.
+    let connected = if settings.mantissa_url.trim().is_empty() { connect(found).ok() } else { None };
+    if let Some(connected) = connected {
+        settings.mantissa_url = connected.url;
+        if !settings.chat_models.get(PROVIDER).is_some_and(|m| m == INKLING || m == QWEN4) {
+            let first = connected.models.first().cloned().unwrap_or_else(|| INKLING.to_string());
+            settings.chat_models.insert(PROVIDER.to_string(), first);
+        }
+    }
+    true
 }
 
 /// Settings → Local models → Mantissa → Connect: the folder is a Mantissa
@@ -1501,6 +1543,35 @@ mod tests {
             "api_key": "k1,k2",
         });
         std::fs::write(dir.join(QWEN_CONFIG), format!("\u{feff}{cfg}")).unwrap();
+    }
+
+    #[test]
+    fn lumo_follows_mantissa_where_it_is_installed() {
+        let dir = fake_mantissa("follow", false, false);
+        let found = path_str(&dir);
+        let gone = "C:\\gone\\mantissa".to_string();
+        // Connected to a folder that is gone (a clone the installer replaced): the one installed instead, still connected.
+        let mut s = Settings { mantissa_dir: gone.clone(), mantissa_url: address(), ..Default::default() };
+        assert!(follow(&mut s, &found));
+        assert_eq!((s.mantissa_dir.as_str(), s.mantissa_url.as_str()), (found.as_str(), address().as_str()));
+        assert!(!follow(&mut s, &found), "already there: nothing to save");
+        // Not connected, its folder gone: the one installed, connected, the model picked before kept.
+        let mut s = Settings { mantissa_dir: gone, ..Default::default() };
+        s.chat_models.insert(PROVIDER.into(), QWEN4.into());
+        assert!(follow(&mut s, &found));
+        assert_eq!((s.mantissa_dir.as_str(), s.mantissa_url.as_str()), (found.as_str(), address().as_str()));
+        assert_eq!(s.chat_models.get(PROVIDER).map(String::as_str), Some(QWEN4));
+        // Never named: connected, with a model the chat can run, as Connect does.
+        let mut s = Settings::default();
+        assert!(follow(&mut s, &found));
+        assert_eq!((s.mantissa_dir.as_str(), s.mantissa_url.as_str()), (found.as_str(), address().as_str()));
+        assert_eq!(s.chat_models.get(PROVIDER).map(String::as_str), Some(INKLING));
+        // A Mantissa that can't run: only its folder, offered by Connect; not connected.
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut s = Settings::default();
+        assert!(follow(&mut s, &found));
+        assert_eq!(s.mantissa_dir, found);
+        assert!(s.mantissa_url.is_empty());
     }
 
     #[test]

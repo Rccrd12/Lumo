@@ -589,6 +589,39 @@ pub fn msi_installed(upgrade_code: &str) -> bool {
     unsafe { MsiEnumRelatedProductsW(PCWSTR(code.as_ptr()), None, 0, PWSTR(product.as_mut_ptr())) == 0 }
 }
 
+/// The folder a program's installer put it in, as Windows' "Installed apps"
+/// has it: the `InstallLocation` of its uninstall key (`key`, an Inno Setup
+/// one is "{AppId}_is1"), the user's own first (a per-user install), then
+/// the computer's. None when it isn't installed, or its folder is gone.
+pub fn installed_at(key: &str) -> Option<PathBuf> {
+    use ::windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let path = wide(&format!("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{key}"));
+    for hive in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+        for value in ["InstallLocation", "Inno Setup: App Path"] {
+            let name = wide(value);
+            let mut buffer = vec![0u16; 1024];
+            let mut size = (buffer.len() * 2) as u32;
+            // SAFETY: NUL-terminated strings and a buffer whose size in bytes is passed, all outliving the call.
+            let read = unsafe {
+                RegGetValueW(hive, PCWSTR(path.as_ptr()), PCWSTR(name.as_ptr()), RRF_RT_REG_SZ, None, Some(buffer.as_mut_ptr().cast()), Some(&mut size))
+            };
+            if read.is_err() {
+                continue;
+            }
+            let len = (size as usize / 2).min(buffer.len());
+            let text = String::from_utf16_lossy(&buffer[..len]);
+            // (Inno Setup writes InstallLocation with a backslash at the end)
+            let text = text.trim_end_matches('\0').trim().trim_end_matches(['\\', '/']);
+            let dir = PathBuf::from(text);
+            if !text.is_empty() && dir.is_dir() {
+                return Some(dir);
+            }
+        }
+    }
+    None
+}
+
 // ── Cursor ────────────────────────────────────────────────────────────────────
 
 /// The power source (energy.rs): whether the computer runs on its battery,

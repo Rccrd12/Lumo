@@ -824,10 +824,16 @@ listed with their version (`Inkling-2-Mini-GGUF · UD-Q3_K_XL`), so a chat comes
 back on the one it used. **Mantissa** takes the folder of
 [Mantissa](https://github.com/Rccrd12/mantissa), a local engine with two
 models: **Inkling 2 Mini** and **Qwen4-35B-A3B**. The folder is a clone set up
-with `START-MANTISSA.bat` or its Windows release extracted (**Get Mantissa**
-opens the release page); Lumo also finds it by itself in `%USERPROFILE%\mantissa`
-and a few usual places (a folder of the engine before Mantissa, which ran
-Inkling alone, is let go so that Mantissa is found). Under the folder,
+with `START-MANTISSA.bat` or its Windows release (**Get Mantissa**
+opens the release page). Lumo finds it by itself: where `Mantissa-Setup.exe`
+installed it (the folder Windows' installed apps name, else
+`%LOCALAPPDATA%\Programs\Mantissa`), then `%USERPROFILE%\mantissa` and a few
+usual places. When Lumo opens and the folder it had is no Mantissa any more
+(moved, deleted, a clone replaced by the installer), or it had none, the
+Mantissa found this way takes its place and is connected, so Lumo never has
+to be pointed at it again; a folder that is still a Mantissa stays as it is,
+connected or not (a folder of the engine before
+Mantissa, which ran Inkling alone, is let go so that Mantissa is found). Under the folder,
 a tab per model picks the one the chat runs (the chat's model picker does the same)
 and shows that model's own settings below it, the same menu for each; a model
 not there yet is only shown, with what it lacks and what gets it. **Set up** (Qwen4) runs Mantissa's own
