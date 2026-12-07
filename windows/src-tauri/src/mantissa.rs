@@ -73,8 +73,14 @@ const SETUP: &str = "START-MANTISSA.bat";
 const QWEN_MANIFESTS: &str = "tools/qwen";
 /// The config the setup writes for Qwen4, whichever quant.
 const QWEN_CONFIG: &str = "mantissa-qwen4-35b.json";
-/// Inkling's tokenizer files, written from its model file.
+/// Inkling's tokenizer files, written from its model file: in the folder
+/// (Lumo's Download into its models\\), or beside the model file in
+/// Mantissa's own models folder (`INKLING_DIR`), as Mantissa's setup writes them.
 const TOKENIZER: &str = "ik2/tokenizer";
+/// Inkling's own folder in Mantissa's models folder (Mantissa-data\\models), as its setup names it.
+const INKLING_DIR: &str = "Inkling-2-Mini";
+/// The config Mantissa's own setup writes for Inkling (its Models page, `--setup --model inkling-2-mini`).
+const INKLING_CONFIG: &str = "mantissa-inkling-2-mini.json";
 const TOKENIZER_TOOL: &str = "tools/strata_tokenizer.py";
 const CHAT_TEMPLATE: &str = "tools/ik2/chat_template.jinja";
 /// Inkling's files, in the models folder.
@@ -243,15 +249,54 @@ fn python_in(dir: &Path) -> Option<PathBuf> {
         .or_else(|| platform::find_on_path("python").filter(|p| !p.to_string_lossy().contains("WindowsApps")))
 }
 
-/// Where Inkling's files may be: the folder's models\, or Mantissa's own models folder beside it.
+/// Mantissa's own models folder beside its folder (Mantissa-Setup.exe's Mantissa-data\\models).
+fn data_models(dir: &Path) -> Option<PathBuf> {
+    dir.parent().map(|parent| parent.join("Mantissa-data").join("models"))
+}
+
+/// Where Inkling's files may be: the folder's models\, where Mantissa's own
+/// setup put them (its Inkling config's model file, the models folder its
+/// configs name), or Mantissa's own models folder beside it.
 fn models_dirs(dir: &Path) -> Vec<PathBuf> {
     let mut out = vec![dir.join("models")];
-    if let Some(parent) = dir.parent() {
-        let data = parent.join("Mantissa-data").join("models");
-        out.push(data.join("Inkling-2-Mini"));
+    if let Some(model) = read_json(&dir.join(INKLING_CONFIG)).and_then(|cfg| arg_of(&cfg, "--model").map(PathBuf::from)) {
+        out.extend(model.parent().map(Path::to_path_buf));
+    }
+    for cfg in [Some(dir.join(INKLING_CONFIG)), qwen_config_in(dir)].into_iter().flatten().filter_map(|p| read_json(&p)) {
+        if let Some(models) = cfg["installer"]["models_dir"].as_str().filter(|m| !m.is_empty()) {
+            out.push(Path::new(models).join(INKLING_DIR));
+        }
+    }
+    if let Some(data) = data_models(dir) {
+        out.push(data.join(INKLING_DIR));
         out.push(data);
     }
+    out.dedup();
     out
+}
+
+/// Inkling's tokenizer files: in the folder (`TOKENIZER`), where Mantissa's
+/// own Inkling config says, or beside the model file (`ik2\\tokenizer`, as
+/// Mantissa's setup writes them). None until they are made.
+fn tokenizer_in(dir: &Path) -> Option<PathBuf> {
+    let mut places = vec![dir.join(TOKENIZER)];
+    if let Some(cfg) = read_json(&dir.join(INKLING_CONFIG)) {
+        places.extend(cfg["tokenizer"].as_str().filter(|t| !t.is_empty()).map(PathBuf::from));
+    }
+    if let Some(model_dir) = find_model_file(dir, WEIGHTS).and_then(|w| w.parent().map(Path::to_path_buf)) {
+        places.push(model_dir.join(TOKENIZER));
+    }
+    places.into_iter().find(|p| p.is_dir())
+}
+
+/// Where a download writes Inkling's tokenizer files: beside the model file
+/// when it is in Mantissa's own models folder (`INKLING_DIR`), where Mantissa
+/// looks for them too; else the folder's ik2\\ as before.
+fn tokenizer_out(dir: &Path, weights: &Path) -> PathBuf {
+    match weights.parent() {
+        Some(d) if d.file_name().is_some_and(|n| n == INKLING_DIR) => d.join("ik2"),
+        _ => dir.join("ik2"),
+    }
 }
 
 /// Where `file` is: Mantissa's models folders, else where other apps keep
@@ -409,11 +454,14 @@ fn scan(roots: Vec<PathBuf>, files: &[&'static str], budget: Duration) -> Vec<(&
 }
 
 /// Where a download puts Inkling's files: beside its weights when they are
-/// in one of Mantissa's models folders, else the folder's own models\\.
+/// in one of Mantissa's models folders; else Mantissa's own models folder
+/// when it has one (Mantissa-Setup.exe's, where Mantissa finds them too),
+/// else the folder's own models\\.
 fn downloads_dir(dir: &Path) -> PathBuf {
     models_dirs(dir)
         .into_iter()
         .find(|d| d.join(WEIGHTS).is_file())
+        .or_else(|| data_models(dir).filter(|d| d.is_dir()).map(|d| d.join(INKLING_DIR)))
         .unwrap_or_else(|| dir.join("models"))
 }
 
@@ -503,7 +551,7 @@ fn inkling(dir: &Path) -> Model {
         t("Looking for its model file on this PC…")
     } else if find_model_file(dir, WEIGHTS).is_none() {
         tf("The model isn't downloaded yet: {file} goes in the models folder.", &[("file", WEIGHTS)])
-    } else if !dir.join(TOKENIZER).is_dir() {
+    } else if tokenizer_in(dir).is_none() {
         t("The tokenizer isn't made yet: Download makes it from the model file.")
     } else if python_in(dir).is_none() {
         t("Python isn't found: neither the folder's .venv nor a Python on PATH.")
@@ -683,7 +731,14 @@ pub fn models(settings: &Settings) -> Vec<crate::chat::ModelInfo> {
         id: m.id.clone(),
         label: m.label.clone(),
         context: m.context,
-        missing: if m.ready { String::new() } else { t("Not ready yet: get it ready in Settings → Local models.") },
+        missing: if m.ready {
+            String::new()
+        } else if m.id == INKLING && find_model_file(Path::new(settings.mantissa_dir.trim()), WEIGHTS).is_none() {
+            // Not downloaded: Mantissa's Models page downloads it too.
+            t("Not downloaded yet: download it in Mantissa or in Settings → Local models.")
+        } else {
+            t("Not ready yet: get it ready in Settings → Local models.")
+        },
         ..Default::default()
     };
     if found.models.iter().any(|m| m.ready) {
@@ -794,7 +849,7 @@ fn inkling_config(settings: &Settings, dir: &Path, found: &Install) -> Value {
         "args": args,
         "env": env,
         "cwd": path_str(dir),
-        "tokenizer": path_str(&dir.join(TOKENIZER)),
+        "tokenizer": path_str(&tokenizer_in(dir).unwrap_or_else(|| dir.join(TOKENIZER))),
         "model_name": INKLING,
         // The engine's own lines (its errors, what plug and play picked) go
         // to this file, the server's too: without it the server drops them.
@@ -1329,7 +1384,8 @@ fn inkling_download(settings: &Settings, dir: &Path, found: &Install) -> Result<
     if vision_in(dir).is_some() && find_model_file(dir, MMPROJ).is_none() {
         files.push((WEIGHTS_REPO, MMPROJ, "0.9 GB"));
     }
-    let script = inkling_script(&python, dir, &models, &weights, &files, !dir.join(TOKENIZER).is_dir())?;
+    let tokenizer = tokenizer_in(dir).is_none().then(|| tokenizer_out(dir, &weights));
+    let script = inkling_script(&python, dir, &models, &weights, &files, tokenizer.as_deref())?;
     std::fs::create_dir_all(data_dir()).map_err(|e| e.to_string())?;
     let path = data_dir().join("inkling-download.cmd");
     std::fs::write(&path, script).map_err(|e| e.to_string())?;
@@ -1340,21 +1396,23 @@ fn inkling_download(settings: &Settings, dir: &Path, found: &Install) -> Result<
 
 /// The download script: paths go through `set "NAME=…"`, which takes any
 /// character a folder may have but `%` and `"`, refused here.
-fn inkling_script(python: &Path, dir: &Path, models: &Path, weights: &Path, files: &[(&str, &str, &str)], tokenizer: bool) -> Result<String, String> {
-    let paths = [python, dir, models, weights];
+/// `tokenizer`: the folder its tokenizer files are written in (`ik2`), when they are missing.
+fn inkling_script(python: &Path, dir: &Path, models: &Path, weights: &Path, files: &[(&str, &str, &str)], tokenizer: Option<&Path>) -> Result<String, String> {
+    let paths = [python, dir, models, weights, tokenizer.unwrap_or(dir)];
     if paths.iter().any(|p| p.to_string_lossy().contains(['%', '"', '\r', '\n'])) {
         return Err(t("A folder's name has a % or a quote, which this download can't take: download Inkling as Mantissa's guide says."));
     }
     let mut s = String::from("@echo off\r\ntitle Inkling 2 Mini for Mantissa\r\nsetlocal\r\n");
     s += &format!(
-        "set \"PY={}\"\r\nset \"DIR={}\"\r\nset \"MODELS={}\"\r\nset \"WEIGHTS={}\"\r\n",
+        "set \"PY={}\"\r\nset \"DIR={}\"\r\nset \"MODELS={}\"\r\nset \"WEIGHTS={}\"\r\nset \"TOK={}\"\r\n",
         path_str(python),
         path_str(dir),
         path_str(models),
-        path_str(weights)
+        path_str(weights),
+        path_str(tokenizer.unwrap_or(&dir.join("ik2")))
     );
     s += "cd /d \"%DIR%\"\r\necho.\r\necho  Inkling 2 Mini for Mantissa, in %DIR%\r\necho.\r\n";
-    if files.is_empty() && !tokenizer {
+    if files.is_empty() && tokenizer.is_none() {
         s += "echo  Everything is already there: go back to Lumo.\r\nexit /b 0\r\n";
         return Ok(s);
     }
@@ -1364,8 +1422,8 @@ fn inkling_script(python: &Path, dir: &Path, models: &Path, weights: &Path, file
     if !files.is_empty() {
         s += "echo  into %MODELS%\r\n";
     }
-    if tokenizer {
-        s += "echo  then the tokenizer files, made from the model file into ik2\\tokenizer\r\n";
+    if tokenizer.is_some() {
+        s += "echo  then the tokenizer files, made from the model file into %TOK%\\tokenizer\r\n";
     }
     s += "echo.\r\nset \"OK=\"\r\nset /p \"OK= Go ahead? [y/N] \"\r\n";
     s += "if /i not \"%OK%\"==\"y\" if /i not \"%OK%\"==\"yes\" if /i not \"%OK%\"==\"s\" if /i not \"%OK%\"==\"si\" (\r\n  echo  Nothing downloaded.\r\n  exit /b 1\r\n)\r\n";
@@ -1374,9 +1432,9 @@ fn inkling_script(python: &Path, dir: &Path, models: &Path, weights: &Path, file
             "echo.\r\necho  {file}...\r\n\"%PY%\" -X utf8 -c \"import os; from huggingface_hub import hf_hub_download; hf_hub_download('{repo}', '{file}', local_dir=os.environ['MODELS'])\" || goto failed\r\n"
         );
     }
-    if tokenizer {
+    if tokenizer.is_some() {
         s += &format!(
-            "echo.\r\necho  The tokenizer files...\r\n\"%PY%\" -X utf8 {} --gguf \"%WEIGHTS%\" --out ik2 --chat-template {} --check || goto failed\r\n",
+            "echo.\r\necho  The tokenizer files...\r\n\"%PY%\" -X utf8 {} --gguf \"%WEIGHTS%\" --out \"%TOK%\" --chat-template {} --check || goto failed\r\n",
             TOKENIZER_TOOL.replace('/', "\\"),
             CHAT_TEMPLATE.replace('/', "\\")
         );
@@ -1712,16 +1770,60 @@ mod tests {
     }
 
     #[test]
+    fn inkling_set_up_by_mantissa_itself_is_ready_in_lumo() {
+        // Mantissa-Setup.exe's layout: the folder, and Mantissa-data\models\Inkling-2-Mini beside it with the
+        // model file and its tokenizer in ik2\tokenizer, as Mantissa's own setup writes them.
+        let root = std::env::temp_dir().join(format!("lumo-mantissa-own-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("Mantissa");
+        for f in [SERVER, "mantissa.py", SETUP, TOKENIZER_TOOL, "build/mantissa-ik2.exe", "python/python.exe"] {
+            touch_file(&dir.join(f));
+        }
+        let own = root.join("Mantissa-data").join("models").join(INKLING_DIR);
+        std::fs::create_dir_all(root.join("Mantissa-data").join("models")).unwrap();
+        // Not downloaded: it goes where Mantissa looks for it, its tokenizer beside it.
+        assert!(!inkling(&dir).ready);
+        assert_eq!(downloads_dir(&dir), own);
+        assert_eq!(tokenizer_out(&dir, &weights_path(&dir)), own.join("ik2"));
+        // Qwen4 ready beside it: Inkling greyed in the picker, which says where to download it.
+        set_up_qwen(&dir, "UD-Q4_K_S", 131_072);
+        let s = Settings { mantissa_dir: path_str(&dir), ..Default::default() };
+        let row = models(&s).into_iter().find(|m| m.id == INKLING).unwrap();
+        assert!(row.missing.contains("Mantissa"), "{:?}", row.missing);
+        // Downloaded by Mantissa: the model file, then its tokenizer beside it.
+        touch_file(&own.join(WEIGHTS));
+        let ink = inkling(&dir);
+        assert!(!ink.ready && ink.missing.contains("tokenizer"), "{}", ink.missing);
+        std::fs::create_dir_all(own.join(TOKENIZER)).unwrap();
+        let ink = inkling(&dir);
+        assert!(ink.ready, "{}", ink.missing);
+        assert_eq!(tokenizer_in(&dir), Some(own.join(TOKENIZER)));
+        // Elsewhere, as Mantissa's own Inkling config says (another models folder picked in its setup).
+        let other = root.join("big-disk").join(INKLING_DIR);
+        touch_file(&other.join(WEIGHTS));
+        std::fs::create_dir_all(other.join(TOKENIZER)).unwrap();
+        std::fs::remove_dir_all(root.join("Mantissa-data")).unwrap();
+        assert!(!inkling(&dir).ready);
+        let cfg = json!({ "args": ["--model", path_str(&other.join(WEIGHTS))], "tokenizer": path_str(&other.join(TOKENIZER)) });
+        std::fs::write(dir.join(INKLING_CONFIG), cfg.to_string()).unwrap();
+        let ink = inkling(&dir);
+        assert!(ink.ready, "{}", ink.missing);
+        assert_eq!(weights_path(&dir), other.join(WEIGHTS));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn inkling_s_download_asks_first_and_says_what_it_takes() {
         let files = [(WEIGHTS_REPO, WEIGHTS, "17.6 GB")];
-        let s = inkling_script(Path::new("C:\\m\\.venv\\Scripts\\python.exe"), Path::new("C:\\R&D\\mantissa"), Path::new("C:\\R&D\\mantissa\\models"), Path::new("C:\\R&D\\mantissa\\models\\Inkling-2-Mini-UD-Q4_K_XL.gguf"), &files, true).unwrap();
+        let s = inkling_script(Path::new("C:\\m\\.venv\\Scripts\\python.exe"), Path::new("C:\\R&D\\mantissa"), Path::new("C:\\R&D\\mantissa\\models"), Path::new("C:\\R&D\\mantissa\\models\\Inkling-2-Mini-UD-Q4_K_XL.gguf"), &files, Some(Path::new("C:\\R&D\\mantissa\\ik2"))).unwrap();
         assert!(s.contains("set \"DIR=C:\\R&D\\mantissa\""), "a folder's & stays inside quotes");
         assert!(s.contains("Inkling-2-Mini-UD-Q4_K_XL.gguf (17.6 GB) from huggingface.co/unsloth/Inkling-2-Mini-GGUF"));
         let ask = s.find("set /p").unwrap();
         assert!(ask < s.find("hf_hub_download('").unwrap(), "asked before anything is downloaded");
-        assert!(s.contains("--out ik2 --chat-template tools\\ik2\\chat_template.jinja --check"));
-        assert!(inkling_script(Path::new("C:\\100%\\py.exe"), Path::new("C:\\m"), Path::new("C:\\m\\models"), Path::new("C:\\m\\models\\w.gguf"), &files, true).is_err());
-        let nothing = inkling_script(Path::new("C:\\py.exe"), Path::new("C:\\m"), Path::new("C:\\m\\models"), Path::new("C:\\m\\models\\w.gguf"), &[], false).unwrap();
+        assert!(s.contains("set \"TOK=C:\\R&D\\mantissa\\ik2\""));
+        assert!(s.contains("--out \"%TOK%\" --chat-template tools\\ik2\\chat_template.jinja --check"));
+        assert!(inkling_script(Path::new("C:\\100%\\py.exe"), Path::new("C:\\m"), Path::new("C:\\m\\models"), Path::new("C:\\m\\models\\w.gguf"), &files, Some(Path::new("C:\\m\\ik2"))).is_err());
+        let nothing = inkling_script(Path::new("C:\\py.exe"), Path::new("C:\\m"), Path::new("C:\\m\\models"), Path::new("C:\\m\\models\\w.gguf"), &[], None).unwrap();
         assert!(!nothing.contains("set /p"));
     }
 

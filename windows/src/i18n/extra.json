@@ -27336,6 +27336,18 @@
    "ru": "Ищу файл модели на этом ПК…",
    "id": "Mencari file modelnya di PC ini…",
    "it": "Cerco il suo file del modello su questo PC…"
+  },
+  "Not downloaded yet: download it in Mantissa or in Settings → Local models.": {
+   "zh-Hans": "尚未下载：请在 Mantissa 或设置 → 本地模型中下载。",
+   "hi": "अभी डाउनलोड नहीं हुआ: इसे Mantissa में या सेटिंग्स → लोकल मॉडल्स में डाउनलोड करें।",
+   "es": "Aún no descargado: descárgalo en Mantissa o en Ajustes → Modelos locales.",
+   "ar": "لم يُنزَّل بعد: نزّله في Mantissa أو في الإعدادات ← النماذج المحلية.",
+   "fr": "Pas encore téléchargé : téléchargez-le dans Mantissa ou dans Réglages → Modèles locaux.",
+   "bn": "এখনো ডাউনলোড হয়নি: Mantissa-তে বা সেটিংস → লোকাল মডেলে এটি ডাউনলোড করুন।",
+   "pt-BR": "Ainda não baixado: baixe-o no Mantissa ou em Configurações → Modelos locais.",
+   "ru": "Ещё не загружена: загрузите её в Mantissa или в Настройках → Локальные модели.",
+   "id": "Belum diunduh: unduh di Mantissa atau di Pengaturan → Model lokal.",
+   "it": "Non ancora scaricato: scaricalo in Mantissa o in Impostazioni → Modelli locali."
   }
  }
 }
