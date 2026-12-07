@@ -1785,9 +1785,11 @@ mod tests {
         assert!(!inkling(&dir).ready);
         assert_eq!(downloads_dir(&dir), own);
         assert_eq!(tokenizer_out(&dir, &weights_path(&dir)), own.join("ik2"));
+        // Qwen4 ready beside it: Inkling greyed in the picker, which says where to download it.
+        set_up_qwen(&dir, "UD-Q4_K_S", 131_072);
         let s = Settings { mantissa_dir: path_str(&dir), ..Default::default() };
         let row = models(&s).into_iter().find(|m| m.id == INKLING).unwrap();
-        assert!(row.missing.contains("Mantissa"), "{}", row.missing);
+        assert!(row.missing.contains("Mantissa"), "{:?}", row.missing);
         // Downloaded by Mantissa: the model file, then its tokenizer beside it.
         touch_file(&own.join(WEIGHTS));
         let ink = inkling(&dir);
