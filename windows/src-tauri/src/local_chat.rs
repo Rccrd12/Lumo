@@ -620,6 +620,21 @@ fn room_for(server: &str, context: u64, taken: u64) -> Option<u64> {
     (server != "mantissa").then(|| answer_room(context, taken))
 }
 
+/// `body`'s `max_tokens` as `room_for` has it: none at all for Mantissa,
+/// whose answer then has all its context leaves. `request_body`'s 4 096 must
+/// not stay: kept, it cut a long answer of Qwen4 at a high effort inside its
+/// reasoning, before a word of the answer.
+fn set_answer_room(body: &mut Value, server: &str, context: u64, taken: u64) {
+    match room_for(server, context, taken) {
+        Some(room) => body["max_tokens"] = json!(room),
+        None => {
+            if let Some(fields) = body.as_object_mut() {
+                fields.remove("max_tokens");
+            }
+        }
+    }
+}
+
 fn least_reasoning(caps: &crate::local_models::Caps) -> Option<&'static str> {
     ["off", "minimal", "low", "medium", "on"].into_iter().find_map(|l| crate::local_models::reasoning_effort(caps, l))
 }
@@ -631,9 +646,7 @@ async fn agent_turn(app: &AppHandle, chat_id: &str, l: &Launch<'_>, task: crate:
     let mut body = request_body(l.model, crate::api_agents::SYSTEM, &[], &user);
     let tools = if l.tools.is_empty() { Value::Null } else { crate::openai_compat::function_tools(&l.tools) };
     let prompt_chars = crate::api_agents::SYSTEM.len() + task.task.len() + if tools.is_null() { 0 } else { tools.to_string().len() };
-    if let Some(room) = room_for(l.server.id, l.context, (prompt_chars / 3) as u64) {
-        body["max_tokens"] = json!(room);
-    }
+    set_answer_room(&mut body, l.server.id, l.context, (prompt_chars / 3) as u64);
     if !tools.is_null() {
         body["tools"] = tools;
     }
@@ -1232,9 +1245,7 @@ pub async fn send(
         // As long an answer as the context leaves room for, not 4 096 tokens.
         // The question counts as sent: the file's text, and a picture as the page it is.
         let prompt_chars = taken_chars - query.len() + chars_of(&user);
-        if let Some(room) = room_for(server.id, context_size, (prompt_chars / 3) as u64) {
-            body["max_tokens"] = json!(room);
-        }
+        set_answer_room(&mut body, server.id, context_size, (prompt_chars / 3) as u64);
         if !tools.is_empty() {
             body["tools"] = crate::openai_compat::function_tools(&tools);
         }
@@ -1421,6 +1432,10 @@ pub async fn complete(server: &Server, model: &str, system: &str, prompt: &str, 
     }
     let user = json!({ "role": "user", "content": prompt });
     let mut body = request_body(model, system, &[], &user);
+    // Mantissa: no cap here either, the server fits the answer to its context.
+    if server.id == "mantissa" {
+        set_answer_room(&mut body, server.id, 0, 0);
+    }
     if light {
         let caps = crate::local_models::caps(server, model).await;
         if let Some(level) = least_reasoning(&caps) {
@@ -1493,6 +1508,18 @@ mod tests {
         assert_eq!(room_for("mantissa", 65_536, 1_536), None, "the server fits it, every round");
         assert_eq!(room_for("mantissa", 0, 100), None);
         assert_eq!(room_for("ollama", 65_536, 1_536), Some(51_200));
+    }
+
+    #[test]
+    fn mantissa_s_request_has_no_cap_at_all() {
+        // request_body's 4 096 cut Qwen4's long answer at a high effort inside its reasoning.
+        let user = json!({"role":"user","content":"c"});
+        let mut body = request_body("qwen4-35b-a3b", "sys", &[], &user);
+        set_answer_room(&mut body, "mantissa", 131_072, 1_000);
+        assert!(body.get("max_tokens").is_none(), "{body}");
+        let mut body = request_body("llama3.2", "sys", &[], &user);
+        set_answer_room(&mut body, "ollama", 65_536, 1_536);
+        assert_eq!(body["max_tokens"], 51_200);
     }
 
     #[test]
