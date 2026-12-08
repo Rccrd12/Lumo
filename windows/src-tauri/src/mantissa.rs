@@ -575,9 +575,13 @@ fn quants_in(dir: &Path) -> Vec<Quant> {
                 _ => return None,
             };
             let m = read_json(&e.path())?;
+            // A model's files name their quant; a drafter's manifest beside
+            // them (download_qwen4_35b_dflash2.json, DFlash 2) names none, and
+            // the setup's --qwen-quant doesn't take it.
+            let quant = m["quant"].as_str().map(str::trim).filter(|q| !q.is_empty())?;
             Some(Quant {
                 key,
-                quant: m["quant"].as_str().unwrap_or("UD-Q4_K_S").to_string(),
+                quant: quant.to_string(),
                 gb: m["files"].as_object().map(|f| f.values().filter_map(|v| v[0].as_f64()).sum::<f64>() / 1e9).unwrap_or(0.0),
                 experts_gib: m["experts_gib"].as_f64().unwrap_or(0.0),
             })
@@ -1708,6 +1712,8 @@ mod tests {
         std::fs::write(dir.join(QWEN_MANIFESTS).join("download_qwen4_35b.json"), manifest("UD-Q4_K_S", 22_700_000_000, 11_500_000_000)).unwrap();
         std::fs::write(dir.join(QWEN_MANIFESTS).join("download_qwen4_35b_iq3_xxs.json"), manifest("UD-IQ3_XXS", 17_200_000_000, 11_500_000_000)).unwrap();
         std::fs::write(dir.join(QWEN_MANIFESTS).join("other.json"), "{}").unwrap();
+        // Mantissa 2.0's DFlash 2 drafter has its manifest beside them, with no quant: not one of Qwen4's files.
+        std::fs::write(dir.join(QWEN_MANIFESTS).join("download_qwen4_35b_dflash2.json"), json!({ "name": "Qwen4-35B-A3B-Dflash2", "files": { "model.safetensors": [790_326_352u64, "z"] } }).to_string()).unwrap();
         let quants = install(&path_str(&dir)).quants;
         assert_eq!(quants.iter().map(|q| q.key.as_str()).collect::<Vec<_>>(), vec!["qwen4-35b-iq3_xxs", "qwen4-35b"], "smallest first");
         assert_eq!(quants[1].quant, "UD-Q4_K_S");
