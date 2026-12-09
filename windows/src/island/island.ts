@@ -64,6 +64,7 @@ import "../views/plan.css";
 import { presentApproval } from "./hooks";
 import { DOZE_DISTANCE, SAVER_FPS, STILL_AFTER_MS, distanceTo } from "../core/energy";
 import { heldByWindowMove } from "./window-move";
+import { keepUnscrolled } from "./clip-still";
 
 /** Saving energy, the wait before each frame of the closed island: about SAVER_FPS a second. */
 const SPARING_FRAME_MS = 1000 / SAVER_FPS - 8;
@@ -548,6 +549,9 @@ export class Island {
       this.leafEl,
       this.picture.el,
     );
+    // It never scrolls: a field focused out of sight would slide the closed
+    // island's words out of it (clip-still.ts).
+    keepUnscrolled(this.clipEl);
     this.grips = GRIPS.map((grip) => ({ el: h("div", { class: `edge edge-${grip}` }), grip }));
     this.islandEl = h(
       "div",

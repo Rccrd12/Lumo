@@ -51,3 +51,38 @@ test("one view failing to draw never keeps the closed island from being drawn", 
   const dom = island.slice(island.indexOf("private syncDom()"), island.indexOf("this.compact.sync(compactOn)"));
   assert.match(dom, /try \{\s*view\.sync\(\);\s*\} catch/);
 });
+
+// The cause it really had: the chat's field focused as the answer ended, with
+// the island closed, scrolled the island's clip to bring the field into view,
+// and the closed island's words slid up out of it (src/island/clip-still.ts).
+
+/** An element as the page has it: a scroll by script fires "scroll" afterwards. */
+function scrollable() {
+  const listeners = [];
+  const el = {
+    scrollTop: 0,
+    scrollLeft: 0,
+    addEventListener: (type, fn) => type === "scroll" && listeners.push(fn),
+    scrollBy(x, y) {
+      el.scrollLeft += x;
+      el.scrollTop += y;
+      for (const fn of listeners) fn();
+    },
+  };
+  return el;
+}
+
+test("the island's clip never stays scrolled: a field focused out of sight leaves the closed island's words in place", async () => {
+  const { keepUnscrolled } = await import("../src/island/clip-still.ts");
+  const clip = scrollable();
+  keepUnscrolled(clip);
+  clip.scrollBy(0, 27); // the field of the chat brought into view on a 32 px island
+  assert.equal(clip.scrollTop, 0);
+  clip.scrollBy(-40, 0); // the same along it, right to left included
+  assert.equal(clip.scrollLeft, 0);
+});
+
+test("the island holds its clip unscrolled from the moment it builds it", () => {
+  const build = island.slice(island.indexOf('{ id: "island-clip" }'), island.indexOf('{ id: "island" }'));
+  assert.match(build, /keepUnscrolled\(this\.clipEl\)/);
+});
