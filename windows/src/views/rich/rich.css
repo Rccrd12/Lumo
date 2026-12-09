@@ -110,8 +110,13 @@
   width: 16px;
   height: 16px;
   border-radius: 8px;
-  display: grid;
-  place-items: center;
+  /* The line cut to the digits' own height and set in the middle of the disc:
+     centred by the line's height they sat high or low in it, by the font's
+     ascent and descent (a block, as only a block's line can be cut). */
+  display: block;
+  align-content: center;
+  text-align: center;
+  text-box: trim-both cap alphabetic;
   font: 600 9.5px var(--font);
   color: #0e0f11;
   background: var(--rc-accent);

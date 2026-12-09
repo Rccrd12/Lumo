@@ -9,7 +9,9 @@
 //   ```
 //
 // Each heading starts a step and names it; the lines under it are its
-// Markdown, its first display formula drawn large in the middle of the card.
+// Markdown, its first display formula drawn large in the middle of the card,
+// its words where they were written: those before the formula above it ("…
+// it remains:"), those after it under it.
 // A block with no heading at all is read line by line, each line a step. The
 // card keeps one height as it steps, its tallest step's (every step is laid
 // out in the same place, only the current one shown, a shorter one in the
@@ -44,7 +46,9 @@ export interface Step {
   label: string;
   /** Its first display formula's TeX, drawn large; null for a step in words. */
   tex: string | null;
-  /** The rest of its Markdown, that formula taken out. */
+  /** Its Markdown written before that formula, shown above it; "" when there is none, and always for a step in words. */
+  lead: string;
+  /** The rest of its Markdown: what comes after the formula, or all of it for a step in words. */
   text: string;
 }
 
@@ -134,8 +138,9 @@ function byLines(lines: string[]): Step[] {
     }
     const step = stepOf("", line.replace(MARKER, ""));
     if (!step) continue;
-    if (step.tex && step.text && !/\n|\$\$|\\\[/.test(step.text)) {
-      steps.push({ label: step.text.replace(/[ \t]*[:：=]$/, ""), tex: step.tex, text: "" });
+    const words = [step.lead, step.text].filter(Boolean).join(" ");
+    if (step.tex && words && !/\n|\$\$|\\\[/.test(words)) {
+      steps.push({ label: words.replace(/[ \t]*[:：=]$/, ""), tex: step.tex, lead: "", text: "" });
     } else {
       steps.push(step);
     }
@@ -143,17 +148,23 @@ function byLines(lines: string[]): Step[] {
   return steps;
 }
 
-/** A step from its name and Markdown, its first display formula set apart; null when both are empty. */
+/**
+ * A step from its name and Markdown, its first display formula set apart and
+ * the words around it kept on their side of it; null when all are empty.
+ */
 function stepOf(label: string, markdown: string): Step | null {
   let text = markdown.trim();
   let tex: string | null = null;
+  let lead = "";
   const found = stepFormula(text);
   if (found) {
     tex = found.tex;
-    text = (text.slice(0, found.from) + text.slice(found.to)).trim().replace(/\n{3,}/g, "\n\n");
+    const tidy = (s: string) => s.trim().replace(/\n{3,}/g, "\n\n");
+    lead = tidy(text.slice(0, found.from));
+    text = tidy(text.slice(found.to));
   }
-  if (!label && !tex && !text) return null;
-  return { label, tex, text };
+  if (!label && !tex && !lead && !text) return null;
+  return { label, tex, lead, text };
 }
 
 /**
@@ -189,6 +200,7 @@ export function stepsMarkdown(steps: Steps): string {
   if (steps.title) parts.push(`**${steps.title}**`);
   steps.steps.forEach((s, i) => {
     const lines = [s.label ? `**${i + 1}. ${s.label}**` : `**${i + 1}.**`];
+    if (s.lead) lines.push(s.lead);
     if (s.tex) lines.push(`$$${s.tex}$$`);
     if (s.text) lines.push(s.text);
     parts.push(lines.join("\n\n"));
@@ -316,7 +328,7 @@ export function renderSteps(steps: Steps, ctx: RichContext, key: string): HTMLEl
     if ((focused === prev && prev.disabled) || (focused === next && next.disabled)) card.focus();
   }
 
-  /** Step `at`: the formula it comes from, its own large, its number and name. */
+  /** Step `at`: the formula it comes from, its own large between its words, its number and name. */
   function stage(at: number): HTMLElement {
     const cur = list[at];
     const before = list[at - 1];
@@ -326,6 +338,12 @@ export function renderSteps(steps: Steps, ctx: RichContext, key: string): HTMLEl
     else from.append(oneLine(before.label || before.text));
 
     const main = h("div", { class: "rc-steps-cur" });
+    // The words that lead to the formula ("… it remains:") above it, as they were written.
+    if (cur.lead) {
+      const lead = h("div", { class: "rc-steps-text" });
+      ctx.markdown(lead, cur.lead);
+      main.append(lead);
+    }
     if (cur.tex) main.append(fadeWhenWide(h("div", { class: "rc-steps-formula" }, ctx.math(cur.tex, true))));
     // A step that is only a name says it here, large, and not again under it.
     const nameOnly = !cur.tex && !cur.text;
