@@ -18,7 +18,7 @@ Approve Claude Code permissions, watch your session work, drop a file, chat with
 <img src="screenshots/home.png" width="760" alt="Lumo's home: a permission waiting with N and Y, two sessions at work, a timer, the music, the next meeting and the newest email as tiles, the services and the field to the chat">
 
 > [!IMPORTANT]
-> **Antigravity CLI is headless again (since 0.24.1).** Since December 1, 2026 Google's terms let apps like Lumo run the official, unmodified Antigravity CLI with your Google account, headless or over ACP. So Lumo runs agy as it did before 0.24.0, with one change kept: agy names the chat in its first answer. The ACP way of 0.24.0 stays in the code behind one switch. [Details](#chat-with-your-google-account-antigravity-cli)
+> **Antigravity CLI is headless again (since 0.25.0).** Since December 1, 2026 Google's terms let apps like Lumo run the official, unmodified Antigravity CLI with your Google account, headless or over ACP. So Lumo runs agy as it did before 0.24.0, with one change kept: agy names the chat in its first answer. The ACP way of 0.24.0 stays in the code behind one switch. [Details](#chat-with-your-google-account-antigravity-cli)
 
 ---
 
@@ -697,7 +697,7 @@ Codex cards.
   while the background option is on. Lumo makes no network call of
   its own and reads no credential.
 
-  Since 0.24.1 Lumo asks agy headless again, the way before 0.24.0, as
+  Since 0.25.0 Lumo asks agy headless again, the way before 0.24.0, as
   Google's terms now allow ([why](#chat-with-your-google-account-antigravity-cli)),
   and nothing is installed (the relay above is for a build with that switch
   off). When the
@@ -1107,11 +1107,11 @@ They still forbid using Antigravity's sign-in or entitlements outside agy
 (Lumo never reads them), modifying or bypassing agy or using it as a raw model
 proxy for another agent loop, and sharing an entitlement between people. A
 breach costs Antigravity access, with an appeal, not your Google account. So
-since 0.24.1 Lumo runs agy headless again, as before 0.24.0 (*With the switch
+since 0.25.0 Lumo runs agy headless again, as before 0.24.0 (*With the switch
 on*, below), with one change kept: agy names the chat in its first answer,
 never asked for a name apart.
 
-**With the switch off (ACP).** From 0.24.0 to 0.24.1 the terms didn't let an
+**With the switch off (ACP).** In 0.24.0 the terms didn't let an
 app use agy with your Google account on its own, only as an editor does: the
 official `agy acp` driven by you. That way is kept whole behind one switch,
 `HEADLESS_WITH_ACCOUNT` in `src-tauri/src/antigravity_cli.rs` (on), and a
@@ -1179,7 +1179,7 @@ line ([Plan usage](#plan-usage)), and `/usage`, `/credits` and `/skills` are
 gone from the chat (type them in agy, in a terminal). Antigravity's sessions in a terminal or in its
 editor still show on the island through its hooks, as before.
 
-**With the switch on (headless, again since 0.24.1).** As before 0.24.0, but
+**With the switch on (headless, again since 0.25.0).** As before 0.24.0, but
 for the chat's name, which agy gives in its first answer (Lumo's instructions
 ask for it, and Lumo takes it off the answer), never asked apart.
 Lumo's instructions are no longer in the prompt: they are an agy rule, the

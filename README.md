@@ -17,7 +17,7 @@
 </div>
 
 > [!IMPORTANT]
-> **Antigravity CLI is headless again (since 0.24.1).** Since December 1, 2026 Google's terms let apps like Lumo run the official, unmodified Antigravity CLI with your Google account, headless or over ACP. So Lumo runs agy as it did before 0.24.0, with one change kept: agy names the chat in its first answer. The ACP way of 0.24.0 stays in the code behind one switch. [Details](windows/README.md#chat-with-your-google-account-antigravity-cli)
+> **Antigravity CLI is headless again (since 0.25.0).** Since December 1, 2026 Google's terms let apps like Lumo run the official, unmodified Antigravity CLI with your Google account, headless or over ACP. So Lumo runs agy as it did before 0.24.0, with one change kept: agy names the chat in its first answer. The ACP way of 0.24.0 stays in the code behind one switch. [Details](windows/README.md#chat-with-your-google-account-antigravity-cli)
 
 ## What is it?
 
