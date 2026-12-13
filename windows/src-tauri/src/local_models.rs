@@ -1217,8 +1217,8 @@ mod tests {
 
     #[test]
     fn a_question_waits_for_the_pickers_load_with_its_percent() {
-        let server = Server { id: "lmstudio", name: "LM Studio", url: "http://127.0.0.1:1234".into(), key: None };
-        let other = Server { id: "ollama", name: "Ollama", url: "http://127.0.0.1:11434".into(), key: None };
+        let server = Server { id: "lmstudio", name: "LM Studio", url: "http://127.0.0.1:1234".into(), key: None, block_cjk: false };
+        let other = Server { id: "ollama", name: "Ollama", url: "http://127.0.0.1:11434".into(), key: None, block_cjk: false };
         assert!(picker_load(&server, "qwen3-8b").is_none());
         let load = PickerLoad::start(picker_key(&server, "qwen3-8b").unwrap());
         // Only that model on that server is being loaded.

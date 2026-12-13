@@ -13,7 +13,6 @@ const USAGE_PANEL_TEXT = {
   askContext: N_("See what fills the context"),
   lastContext: N_("As of the last /context in this chat"),
   about: N_("about {used} of {total}"),
-  live: N_("Live"),
 };
 
 /**
@@ -102,11 +101,7 @@ export function drawNewUsage(list: HTMLElement, { line, local, report: last, fil
   // A local model's one row is its context; anything else, the plan's limits under its name.
   const plan = line.title.split("\n").pop() ?? "";
   if (!local && plan) list.append(h("div", { class: "usage-kick", text: plan }));
+  // (how far the server has read the message stays in the ring's tooltip: a line
+  //  for it here came and went under the bar at every step of an agent's turn)
   for (const [i, row] of line.rows.entries()) list.append(limitRow(row, i === 0 ? line.note : undefined));
-  // Counted while the answer runs: what it is counting, after a dot in the ring's colour.
-  if (line.live) {
-    const dot = h("i", { class: "usage-live-dot" });
-    if (line.color) dot.style.background = line.color;
-    list.append(h("div", { class: "usage-live" }, dot, h("span", { text: `${t(USAGE_PANEL_TEXT.live)} · ${line.live}` })));
-  }
 }
