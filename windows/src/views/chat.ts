@@ -5513,7 +5513,7 @@ export function buildPrompt(
       const done = await Bridge.chatCompact(chatId);
       if (done) {
         setCompact(chatId, { upto: done.upto, summary: done.summary });
-        estimateContext(chatId, done.before, done.after);
+        estimateContext(chatId, done.before, done.after, done.next);
         // The line where it was compacted shows at once.
         if (chatId === State.chatId) renderedCount = -1;
       }
@@ -5552,14 +5552,17 @@ export function buildPrompt(
 
   /**
    * After a compaction the ring shows an estimate until the next answer says:
-   * what the chat filled, less the history the summary replaced (about three
-   * characters a token, as local_chat.rs counts).
+   * for a local model, what its next question starts from (`next`, chat.rs
+   * compact); else what the chat filled, less the history the summary
+   * replaced (about three characters a token, as local_chat.rs counts).
    */
-  function estimateContext(chatId: string, before: number, after: number) {
+  function estimateContext(chatId: string, before: number, after: number, next?: number) {
     const seen = seenContext.get(chatId);
     const c = seen?.context;
     if (!seen || !c || !(c.total > 0)) return;
-    const used = Math.max(Math.round(after / 3), Math.round(c.used - (before - after) / 3));
+    // The count before took in the last answer's own reasoning and whole tool
+    // results, which never go again: taken from it, the summary left the ring nearly full.
+    const used = next != null && next > 0 ? next : Math.max(Math.round(after / 3), Math.round(c.used - (before - after) / 3));
     seenContext.set(chatId, { ...seen, context: { ...c, used, estimate: true }, at: Date.now() });
   }
 

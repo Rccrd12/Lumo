@@ -424,7 +424,7 @@ fn user_text(first: bool, context: Option<&ChatContext>, query: &str, chars: usi
 /// How long `message` reads to a model, in characters: a picture in it
 /// (base64, hundreds of thousands of them) counts as the page it is, some
 /// PAGE_TOKENS tokens, not as its text.
-fn chars_of(message: &Value) -> usize {
+pub(crate) fn chars_of(message: &Value) -> usize {
     let mut pictures = 0;
     let mut plain = message.clone();
     if let Some(parts) = plain["content"].as_array_mut() {
@@ -526,6 +526,20 @@ pub(crate) fn endpoint(server: &Server, base: &Url) -> Result<Endpoint, String> 
 /// conversation that changed since (compacted, rewound, stopped halfway) has
 /// another length, and is guessed whole.
 static COUNTED: std::sync::Mutex<Option<std::collections::HashMap<String, (u64, usize)>>> = std::sync::Mutex::new(None);
+
+/// What each chat's last turn sent besides its conversation, in characters:
+/// the system message and the tools. A compaction leaves them as they are
+/// (chat.rs `compact`, the ring's estimate after it).
+static FIXED: std::sync::Mutex<Option<std::collections::HashMap<String, usize>>> = std::sync::Mutex::new(None);
+
+fn note_fixed(chat: &str, chars: usize) {
+    FIXED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(std::collections::HashMap::new).insert(chat.to_string(), chars);
+}
+
+/// The system message and tools `chat`'s last turn sent (characters), once it had one since Lumo started.
+pub fn fixed_chars(chat: &str) -> Option<usize> {
+    FIXED.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.get(chat).copied()
+}
 
 /// The tokens `chat`'s conversation took, when it is the same `messages` long as then.
 fn counted_before(chat: &str, messages: usize) -> Option<u64> {
@@ -1221,7 +1235,9 @@ pub async fn send(
         // them, past the instructions, the tools, the conversation and the answer.
         let context_size = if caps.loaded_context > 0 { caps.loaded_context } else { caps.max_context };
         context_known = context_size;
-        let taken_chars = system.len() + turn.history.iter().map(chars_of).sum::<usize>() + query.len() + if tools.is_empty() { 0 } else { crate::openai_compat::function_tools(&tools).to_string().len() };
+        let fixed_chars = system.len() + if tools.is_empty() { 0 } else { crate::openai_compat::function_tools(&tools).to_string().len() };
+        note_fixed(chat.id(), fixed_chars);
+        let taken_chars = fixed_chars + turn.history.iter().map(chars_of).sum::<usize>() + query.len();
         let taken = (taken_chars / 3) as u64 + u64::from(MAX_TOKENS);
         let pages = crate::openai_compat::pages_that_fit(context_size, taken);
         let chars = file_chars(context_size, (taken_chars / 3) as u64);

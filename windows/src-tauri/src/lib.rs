@@ -1276,7 +1276,14 @@ struct SavedTurn {
 /// question continues it.
 #[tauri::command]
 fn chat_restore(chats: State<Chats>, chat_id: String, turns: Vec<SavedTurn>, session: Option<String>, cli: Option<String>, compact: Option<SavedCompact>) {
-    chats.focus(&chat_id).restore(turns.into_iter().map(|t| (t.role, t.content)).collect(), session, cli, compact.map(|c| (c.upto, c.summary)));
+    let chat = chats.focus(&chat_id);
+    let turns: Vec<(String, String)> = turns.into_iter().map(|t| (t.role, t.content)).collect();
+    let compact = compact.map(|c| (c.upto, c.summary));
+    // Back to a chat Rust still holds as it was left: its conversation stays,
+    // with what a local model read and ran, rather than its text only.
+    if !chat.holds(&turns, &compact) {
+        chat.restore(turns, session, cli, compact);
+    }
 }
 
 /// chat_restore for a chat that is not on screen: the Listening events use it
@@ -1288,9 +1295,15 @@ fn chat_restore(chats: State<Chats>, chat_id: String, turns: Vec<SavedTurn>, ses
 /// own is the newer one, and restoring would drop that answer.
 #[tauri::command]
 fn chat_load(chats: State<Chats>, chat_id: String, turns: Vec<SavedTurn>, session: Option<String>, cli: Option<String>, compact: Option<SavedCompact>) {
+    // Held only because it was on screen a moment ago (Chats::focus keeps a
+    // few): no answer of its own runs, and the saved turns win unless they
+    // are its own.
+    let idle = chats.find(&chat_id).is_some_and(|held| Arc::strong_count(&held) == 2);
     let (chat, fresh) = chats.load(&chat_id);
-    if fresh {
-        chat.restore(turns.into_iter().map(|t| (t.role, t.content)).collect(), session, cli, compact.map(|c| (c.upto, c.summary)));
+    let turns: Vec<(String, String)> = turns.into_iter().map(|t| (t.role, t.content)).collect();
+    let compact = compact.map(|c| (c.upto, c.summary));
+    if fresh || (idle && !chat.holds(&turns, &compact)) {
+        chat.restore(turns, session, cli, compact);
     }
 }
 
