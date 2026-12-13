@@ -16843,18 +16843,6 @@
    "id": "Membaca pesanmu: {read} dari {of} token",
    "it": "Legge il messaggio: {read} di {of} token"
   },
-  "Live": {
-   "zh-Hans": "实时",
-   "hi": "लाइव",
-   "es": "En directo",
-   "ar": "مباشر",
-   "fr": "En direct",
-   "bn": "লাইভ",
-   "pt-BR": "Ao vivo",
-   "ru": "В реальном времени",
-   "id": "Langsung",
-   "it": "Dal vivo"
-  },
   "For all local models": {
    "zh-Hans": "所有本地模型",
    "hi": "सभी लोकल मॉडल के लिए",
