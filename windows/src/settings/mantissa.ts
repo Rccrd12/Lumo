@@ -6,7 +6,7 @@
 // and Lumo starting and stopping it the way it does Unsloth Studio.
 // Mantissa is asked only while this is on screen.
 
-import { Bridge, MANTISSA_EVENT, MANTISSA_INKLING, MANTISSA_QWEN4, onEvent, type MantissaDraft, type MantissaInstall, type MantissaServer } from "../core/bridge";
+import { Bridge, MANTISSA_EVENT, MANTISSA_INKLING, MANTISSA_QWEN4, onEvent, type MantissaDraft, type MantissaInstall, type MantissaQwenContext, type MantissaServer } from "../core/bridge";
 import { providerDef } from "../core/providers";
 import { durationText } from "../core/duration";
 import { N_, t } from "../i18n/i18n";
@@ -32,6 +32,11 @@ const STRINGS = {
   qwenFiles: N_("Files"),
   qwenFilesHint: N_("unsloth's quants of Qwen4-35B-A3B: a smaller one leaves more of the computer's memory free. Mantissa's setup downloads and prepares it, with the context below, in a window of its own."),
   qwenContextHint: N_("Qwen4's setup writes it: on Automatic it picks the one for this PC's card. Another applies once you set it up again."),
+  /** Set up, Mantissa on: a change reloads it in place (mantissa.rs set_qwen_context), as long as its last load took. */
+  qwenContextLive: N_("Changing it reloads the model, about {time} on this PC."),
+  qwenContextReload: N_("Changing it reloads the model."),
+  /** Set up, Mantissa off: Lumo writes it into Qwen4's config. */
+  qwenContextNext: N_("Mantissa uses it from its next start."),
   model: N_("Model"),
   ready: N_("Ready"),
   notReady: N_("Not ready"),
@@ -76,6 +81,7 @@ const STRINGS = {
   off: N_("Off: it starts when you use it in the chat."),
   offPlain: N_("Off."),
   starting: N_("Starting Mantissa…"),
+  reloading: N_("Reloading Qwen4 with {size} of context…"),
   loaded: N_("{model} · context {size}"),
   ownedAfter: N_("Started by Lumo: it stops after {minutes} minutes with no question."),
   ownedExit: N_("Started by Lumo: it stops when Lumo quits."),
@@ -230,6 +236,13 @@ export function mantissaBlock(redrawAll: () => void): HTMLElement {
   let quant = "";
   let qwenContext = QWEN4_AUTO_CONTEXT;
   let qwenPicked = false;
+  /** Once Qwen4 is set up: its context now, and whether a change reloads it (mantissa.rs qwen_context). */
+  let qwenNow: MantissaQwenContext | null = null;
+  /** Mantissa's state as last drawn: the context can't change while it starts or reloads. */
+  let state: MantissaServer["state"] = "off";
+  /** Under Qwen4's context: why a change didn't go through. */
+  const contextNote = h("div", {});
+  contextNote.hidden = true;
 
   /** A change that the next start of Mantissa takes: saved, the rows drawn again, the state asked again. */
   const changed = () => void save().then(() => { drawModels(); drawOptions(); void refresh(); });
@@ -356,9 +369,49 @@ export function mantissaBlock(redrawAll: () => void): HTMLElement {
     // Set up again: the context it has now, unless another was picked.
     if (!qwenPicked && qwen?.ready && QWEN4_CONTEXTS.includes(qwen.context)) qwenContext = qwen.context;
     const files = select(install.quants.map((q) => [q.key, t(STRINGS.quantOption, { quant: q.quant, gb: q.gb.toFixed(1) })]), quant, (v) => { quant = v; });
-    const context = select([[String(QWEN4_AUTO_CONTEXT), t(STRINGS.cardAuto)], ...QWEN4_CONTEXTS.map((n): [string, string] => [String(n), size(n)])], String(qwenContext), (v) => { qwenContext = Number(v); qwenPicked = true; });
     const hint = cardGb !== null && cardGb < QWEN4_MIN_CARD_GB ? t(STRINGS.qwenSmallCard, { gb: cardGb }) : t(STRINGS.qwenFilesHint);
-    return [setting(t(STRINGS.qwenFiles), hint, files), setting(t(STRINGS.context), t(STRINGS.qwenContextHint), context)];
+    const rows = [setting(t(STRINGS.qwenFiles), hint, files)];
+    if (qwen?.ready && qwenNow && qwenNow.context > 0) {
+      // Set up: the context changes on its own, Mantissa reloading Qwen4 with it when it runs; Set up again keeps it.
+      const now = qwenNow.context;
+      qwenContext = now;
+      const sizes = QWEN4_CONTEXTS.includes(now) ? QWEN4_CONTEXTS : [...QWEN4_CONTEXTS, now].sort((a, b) => a - b);
+      const context = select(sizes.map((n): [string, string] => [String(n), size(n)]), String(now), (v) => void changeContext(context, Number(v)));
+      context.disabled = state === "starting" || state === "reloading";
+      const live = qwenNow.running
+        ? qwenNow.loadSeconds > 0
+          ? t(STRINGS.qwenContextLive, { time: durationText(Math.max(10, Math.round(qwenNow.loadSeconds / 10) * 10) * 1000) })
+          : t(STRINGS.qwenContextReload)
+        : t(STRINGS.qwenContextNext);
+      rows.push(setting(t(STRINGS.context), live, context), contextNote);
+      return rows;
+    }
+    const context = select([[String(QWEN4_AUTO_CONTEXT), t(STRINGS.cardAuto)], ...QWEN4_CONTEXTS.map((n): [string, string] => [String(n), size(n)])], String(qwenContext), (v) => { qwenContext = Number(v); qwenPicked = true; });
+    rows.push(setting(t(STRINGS.context), t(STRINGS.qwenContextHint), context));
+    return rows;
+  }
+
+  /** Qwen4's context picked: reloaded now when it runs (the events draw it), else saved for its next start. */
+  async function changeContext(picker: HTMLSelectElement, context: number) {
+    picker.disabled = true;
+    clear(contextNote);
+    contextNote.hidden = true;
+    try {
+      const reloads = await Bridge.mantissaSetQwenContext(context);
+      if (!reloads) await lookQwen();
+    } catch (err) {
+      if (qwenNow) picker.value = String(qwenNow.context);
+      picker.disabled = false;
+      contextNote.append(h("div", { class: "notice err", text: errorText(err) }));
+      contextNote.hidden = false;
+    }
+  }
+
+  /** Qwen4's context asked again, and its rows drawn with it. */
+  async function lookQwen() {
+    const qwen = install?.models.find((m) => m.id === MANTISSA_QWEN4);
+    qwenNow = qwen?.ready ? await Bridge.mantissaQwenContext() : null;
+    if (block.isConnected) drawModels();
   }
 
   /** Inkling's own settings, which Lumo writes in its config: the card, the context, pictures, the drafter. */
@@ -435,6 +488,28 @@ export function mantissaBlock(redrawAll: () => void): HTMLElement {
     );
   }
 
+  function drawReloading(s: MantissaServer) {
+    drawing++;
+    clear(below);
+    line.textContent = "";
+    buttons([]);
+    below.append(
+      h("div", { class: "row" },
+        h("span", { class: "hint", text: t(STRINGS.reloading, { size: size(s.reloadTo ?? 0) }) }),
+        h("span", { class: "spacer" }),
+        h("span", { class: "hint", text: s.seconds >= 2 ? durationText(s.seconds * 1000) : "" }),
+      ),
+      h("div", { class: "progress busy" }, h("i", {})),
+    );
+  }
+
+  /** A new state: Qwen4's context is asked again (another after a reload, whether a change reloads it), its menu off while Mantissa starts or reloads. */
+  function follow(s: MantissaServer) {
+    const was = state;
+    state = s.state;
+    if (was !== state && install?.models.some((m) => m.id === MANTISSA_QWEN4 && m.ready)) void lookQwen();
+  }
+
   // Draws can overlap (the first refresh, a click's and the event's): only
   // the latest one writes, and it clears after its wait, so the row is never
   // drawn twice.
@@ -442,13 +517,20 @@ export function mantissaBlock(redrawAll: () => void): HTMLElement {
   async function draw(s: MantissaServer | null) {
     const mine = ++drawing;
     if (!s) return;
+    follow(s);
     if (s.state === "starting") {
       drawStarting(s);
       return;
     }
+    if (s.state === "reloading") {
+      drawReloading(s);
+      return;
+    }
+    const failed = s.error ? h("div", { class: "notice err", text: s.error }) : null;
     if (s.state === "off") {
       clear(below);
       line.textContent = t(settings.mantissaAutoStart !== false ? STRINGS.off : STRINGS.offPlain);
+      if (failed) below.append(failed);
       buttons(s.installed ? [startNow] : []);
       return;
     }
@@ -457,6 +539,7 @@ export function mantissaBlock(redrawAll: () => void): HTMLElement {
     if (mine !== drawing) return;
     clear(below);
     line.textContent = caps?.loadedContext ? t(STRINGS.loaded, { model: labelOf(model), size: size(caps.loadedContext) }) : labelOf(model);
+    if (failed) below.append(failed);
     if (!s.owned) {
       below.append(h("div", { class: "hint", text: t(STRINGS.theirs) }));
       buttons([]);
@@ -509,6 +592,8 @@ export function mantissaBlock(redrawAll: () => void): HTMLElement {
     dot = next;
     // A setup that ended since: its note goes once the model it set up is ready.
     if (found?.models.every((m) => m.ready)) clear(running);
+    qwenNow = found?.models.some((m) => m.id === MANTISSA_QWEN4 && m.ready) ? await Bridge.mantissaQwenContext() : null;
+    if (!block.isConnected) return;
     drawModels();
     drawOptions();
     void refresh();
@@ -519,8 +604,13 @@ export function mantissaBlock(redrawAll: () => void): HTMLElement {
   listen();
   shown = (s) => {
     if (!block.isConnected) return;
-    if (s.state === "starting") drawStarting(s);
-    else void refresh();
+    if (s.state === "starting") {
+      follow(s);
+      drawStarting(s);
+    } else if (s.state === "reloading") {
+      follow(s);
+      drawReloading(s);
+    } else void refresh();
   };
   buttons([]);
   drawOptions();

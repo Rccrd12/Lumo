@@ -582,6 +582,10 @@ export const Bridge = {
   mantissaDrafting: (draft: MantissaDraft) => callOrThrow<void>("mantissa_drafting", { draft }),
   /** Drafting → Download: DFlash 2, in a window of its own that asks first. */
   mantissaDflash2Download: () => callOrThrow<void>("mantissa_dflash2_download"),
+  /** Qwen4's context now (the running one's, else its config's), and whether a change reloads it. */
+  mantissaQwenContext: () => call<MantissaQwenContext>("mantissa_qwen_context"),
+  /** Qwen4's context changed: true when it reloads now (progress: `mantissa-server` events), false when its next start takes it. */
+  mantissaSetQwenContext: (context: number) => callOrThrow<boolean>("mantissa_set_qwen_context", { context }),
   /** Settings → Local models → Download: resolves once the model is there (progress: `local-pull` events). */
   localPull: (provider: "ollama" | "lmstudio", model: string) => callOrThrow<void>("local_pull", { provider, model }),
   /** Copies a dropped file into the inbox. */
@@ -1104,11 +1108,27 @@ export interface UnslothStudio {
 export const UNSLOTH_STUDIO_EVENT = "unsloth-studio";
 
 /** Mantissa as Lumo starts and stops it (mantissa.rs Status), also the payload of the `mantissa-server` event. */
-export interface MantissaServer extends UnslothStudio {
+export interface MantissaServer extends Omit<UnslothStudio, "state"> {
+  /** "reloading": Qwen4 loads again with another context (mantissa.rs set_qwen_context). */
+  state: "off" | "starting" | "on" | "reloading";
   /** Started with other settings, or another model, than picked now: they apply once it starts again. */
   outdated: boolean;
   /** The model it runs (Lumo's own), else the one picked; "" in an event that doesn't say. */
   model: string;
+  /** While reloading: the context it loads. */
+  reloadTo?: number;
+  /** Why the last reload of the context failed; "" when none did. */
+  error?: string;
+}
+
+/** Qwen4's context as Settings shows it (mantissa.rs QwenContext). */
+export interface MantissaQwenContext {
+  /** A Qwen4 answers now, so a change reloads it. */
+  running: boolean;
+  /** Its context now, else its config's; 0 when not known. */
+  context: number;
+  /** How long its last load took, in seconds; 0 when not known. */
+  loadSeconds: number;
 }
 
 /** The event that follows Mantissa's state while Lumo starts or stops it. */

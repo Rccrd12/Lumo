@@ -518,15 +518,17 @@ export function buildPicker(onChange: () => void, openSettings: () => void, onPi
    */
   function paintServer(s: MantissaServer, error = "") {
     clear(server);
-    server.hidden = State.settings.chatProvider !== "mantissa" || (s.state === "on" && !s.owned);
+    server.hidden = State.settings.chatProvider !== "mantissa" || (s.state !== "off" && s.state !== "starting" && !s.owned);
     if (server.hidden) return;
     lastMantissa = s;
     if (error) server.append(h("span", { class: "picker-server-error", text: error, title: error }));
-    const starting = s.state === "starting";
+    // (a reload of Qwen4's context, from Settings, is waited for as a start is)
+    const reloading = s.state === "reloading";
+    const starting = s.state === "starting" || reloading;
     const on = s.state === "on";
     const again = on && s.outdated;
     const seconds = starting && s.seconds >= 2 ? ` ${t(MANTISSA_SERVER_STRINGS.seconds, { seconds: s.seconds })}` : "";
-    const words = starting ? MANTISSA_SERVER_STRINGS.starting : again ? MANTISSA_SERVER_STRINGS.restart : on ? MANTISSA_SERVER_STRINGS.stop : MANTISSA_SERVER_STRINGS.start;
+    const words = reloading ? MANTISSA_SERVER_STRINGS.reloading : starting ? MANTISSA_SERVER_STRINGS.starting : again ? MANTISSA_SERVER_STRINGS.restart : on ? MANTISSA_SERVER_STRINGS.stop : MANTISSA_SERVER_STRINGS.start;
     const b = h(
       "button",
       { class: on && !again ? "picker-server-btn" : "picker-server-btn start", style: `--accent:${providerDef("mantissa").accent}` },
@@ -571,11 +573,15 @@ export function buildPicker(onChange: () => void, openSettings: () => void, onPi
   }
 
   // Mantissa starting (from here, Settings or a first message): its seconds under its models.
+  let wasReloading = false;
   void onEvent<MantissaServer>(MANTISSA_EVENT, (s) => {
     lastMantissa = s;
     if (isOpen && State.settings.chatProvider === "mantissa") paintServer(s);
     // Started or stopped: whether it runs the model picked is asked again.
-    if (isOpen && State.settings.chatProvider === "mantissa" && s.state !== "starting") void drawServer();
+    if (isOpen && State.settings.chatProvider === "mantissa" && s.state !== "starting" && s.state !== "reloading") void drawServer();
+    // A reload that ended: another context, which the ring is measured against.
+    if (wasReloading && s.state !== "reloading" && State.settings.chatProvider === "mantissa") refreshCaps(true);
+    wasReloading = s.state === "reloading";
   });
 
   /** Ollama and LM Studio load and eject models; a custom server doesn't say. */

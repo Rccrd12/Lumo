@@ -1868,9 +1868,9 @@ async fn send_to(
     let _mantissa = if provider == crate::mantissa::PROVIDER {
         let (app_for_start, settings, events, stop) = (app.clone(), settings.clone(), chat.events(), chat.stopper());
         let start = tauri::async_runtime::spawn(async move {
-            crate::mantissa::ensure(&app_for_start, &settings, |seconds| {
+            crate::mantissa::ensure(&app_for_start, &settings, |kind, seconds| {
                 if !stop.is_stopped() {
-                    events.activity(&app_for_start, crate::claude_code::Activity::new("starting", seconds.to_string()));
+                    events.activity(&app_for_start, crate::claude_code::Activity::new(kind, seconds.to_string()));
                 }
             })
             .await

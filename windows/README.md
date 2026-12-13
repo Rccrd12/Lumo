@@ -842,7 +842,15 @@ files picked under **Qwen4's files** (unsloth's quants, the size of each
 beside it) and the context picked (on **Automatic** the setup offers the one
 it recommends for this PC's card); Qwen4 then runs with the config the setup
 wrote; its context goes up to 1M, the most Qwen4 was trained for, as
-Mantissa's setup offers it. Its **Drafting** is the same setting as Drafting on Mantissa's Models
+Mantissa's setup offers it. Once Qwen4 is set up, its **Context** changes without setting it up
+again: a Qwen4 that runs (Lumo's, or one you started) is reloaded in place
+with it by Mantissa itself (`POST /api/context`, as its own Context size does
+it), after the answer it writes, the line under the folder saying **Reloading
+Qwen4 with 256K of context…** and the chat's question waiting for it; Mantissa
+saves it into Qwen4's config, so its next start keeps it. Off, Lumo writes it
+there. A size the card can't hold puts the one before back, and Settings says
+so. A context changed on Mantissa's own page no longer makes Lumo start it
+again. Its **Drafting** is the same setting as Drafting on Mantissa's Models
 page, kept in that config and changed through Mantissa's own code
 (`serve/models.py`, run with the folder's Python), so the two always agree:
 **DFlash 2** (the default, as Mantissa's setup has it since 2.0.2), **Auto**
