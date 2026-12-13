@@ -321,14 +321,23 @@ fn push(body: &mut Value, messages: impl IntoIterator<Item = Value>) {
 }
 
 /// What the rounds before made (`before`) with this round's (`round`) added,
-/// as of now. The prompt's tokens are the last round's that says them (each
-/// round reads the whole conversation again).
+/// as of now. The prompt's tokens add up where the server said what it read
+/// each round, its cache aside (Mantissa, llama.cpp): the conversation's
+/// whole size at the last round, over the seconds of every read, made a
+/// speed of 250 tok/s from reads of 2,400. Elsewhere they are the last
+/// round's that says them (each round reads the whole conversation again).
 fn added(before: &Made, round: &Made, began: Instant) -> Made {
+    let read = round.prompt_read && (before.prompt_read || before.prompt_tokens.is_none());
+    let prompt_tokens = match (before.prompt_tokens, round.prompt_tokens) {
+        (Some(b), Some(r)) if read => Some(b + r),
+        (b, r) => r.or(b),
+    };
     Made {
         tokens: before.tokens + round.tokens,
         reasoning: before.reasoning + round.reasoning,
         secs: before.secs + round.secs,
-        prompt_tokens: round.prompt_tokens.or(before.prompt_tokens),
+        prompt_tokens,
+        prompt_read: if round.prompt_tokens.is_some() { read } else { before.prompt_read },
         prompt_secs: before.prompt_secs + round.prompt_secs,
         total_secs: began.elapsed().as_secs_f64(),
     }
@@ -909,6 +918,22 @@ fn offer<H: Hooks>(body: &mut Value, names: &mut Vec<String>, hooks: &mut H) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_turn_s_prompt_reads_add_up_where_the_server_said_what_its_cache_held() {
+        let began = Instant::now();
+        let round = |tokens: u64, read: bool, secs: f64| Made { prompt_tokens: Some(tokens), prompt_read: read, prompt_secs: secs, ..Made::default() };
+        // Mantissa: 20,000 read at first, then a tool's 1,200 and 800, the rest in its cache.
+        let mut turn = added(&Made::default(), &round(20_000, true, 8.0), began);
+        turn = added(&turn, &round(1_200, true, 0.5), began);
+        turn = added(&turn, &Made::default(), began);
+        turn = added(&turn, &round(800, true, 0.4), began);
+        assert_eq!((turn.prompt_tokens, turn.prompt_read), (Some(22_000), true));
+        assert!((turn.prompt_secs - 8.9).abs() < 1e-9);
+        // A server that says only the whole prompt: its last round's, as before.
+        let whole = added(&added(&Made::default(), &round(20_000, false, 8.0), began), &round(21_200, false, 2.0), began);
+        assert_eq!((whole.prompt_tokens, whole.prompt_read), (Some(21_200), false));
+    }
 
     #[test]
     fn a_full_context_is_told_apart() {

@@ -105,12 +105,32 @@ pub fn usage_of(line: &str) -> Option<u64> {
 /// What an event line's `usage` says of the tokens, whatever else it carries:
 /// the model made (`completion_tokens`), of which reasoning
 /// (`completion_tokens_details.reasoning_tokens`), and the prompt it read
-/// (`prompt_tokens`). None when it has no `completion_tokens`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// (`prompt_tokens`), of which its cache already held some
+/// (`prompt_tokens_details.cached_tokens`). With them, llama.cpp's and
+/// Mantissa's `timings`: the tokens it really read (`prompt_n`) and in how
+/// many milliseconds (`prompt_ms`). None when it has no `completion_tokens`.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct UsageCounts {
     pub completion: u64,
     pub reasoning: Option<u64>,
     pub prompt: Option<u64>,
+    pub cached: Option<u64>,
+    pub read: Option<(u64, f64)>,
+}
+
+impl UsageCounts {
+    /// The tokens of the prompt the server read this time, without what its
+    /// cache held, and whether it said so; else the whole prompt.
+    pub fn prompt_read(&self) -> Option<(u64, bool)> {
+        if let Some((n, _)) = self.read {
+            return Some((n, true));
+        }
+        let whole = self.prompt?;
+        Some(match self.cached {
+            Some(cached) => (whole.saturating_sub(cached), true),
+            None => (whole, false),
+        })
+    }
 }
 
 pub fn usage_counts(line: &str) -> Option<UsageCounts> {
@@ -124,6 +144,12 @@ pub fn usage_counts(line: &str) -> Option<UsageCounts> {
         completion: usage.get("completion_tokens").and_then(Value::as_u64)?,
         reasoning: usage.pointer("/completion_tokens_details/reasoning_tokens").and_then(Value::as_u64),
         prompt: usage.get("prompt_tokens").and_then(Value::as_u64),
+        cached: usage.pointer("/prompt_tokens_details/cached_tokens").and_then(Value::as_u64),
+        read: json.get("timings").and_then(|t| {
+            let n = t.get("prompt_n").and_then(Value::as_u64)?;
+            let ms = t.get("prompt_ms").and_then(Value::as_f64).filter(|ms| ms.is_finite() && *ms >= 0.0)?;
+            Some((n, ms))
+        }),
     })
 }
 
@@ -429,9 +455,23 @@ mod tests {
     #[test]
     fn the_usage_says_the_tokens_made_their_reasoning_and_the_prompt() {
         let end = r#"data: {"choices":[],"usage":{"prompt_tokens":1840,"completion_tokens":870,"total_tokens":2710,"completion_tokens_details":{"reasoning_tokens":412}}}"#;
-        assert_eq!(usage_counts(end), Some(UsageCounts { completion: 870, reasoning: Some(412), prompt: Some(1840) }));
-        assert_eq!(usage_counts(r#"data: {"choices":[],"usage":{"completion_tokens":3}}"#), Some(UsageCounts { completion: 3, reasoning: None, prompt: None }));
+        let counts = usage_counts(end).unwrap();
+        assert_eq!(counts, UsageCounts { completion: 870, reasoning: Some(412), prompt: Some(1840), cached: None, read: None });
+        assert_eq!(counts.prompt_read(), Some((1840, false)), "nothing said of a cache: the whole prompt");
+        assert_eq!(usage_counts(r#"data: {"choices":[],"usage":{"completion_tokens":3}}"#), Some(UsageCounts { completion: 3, reasoning: None, prompt: None, cached: None, read: None }));
         assert_eq!(usage_counts(r#"data: {"choices":[{"delta":{"content":"completion_tokens"}}]}"#), None);
+    }
+
+    #[test]
+    fn the_prompt_read_is_what_the_cache_did_not_hold_by_the_server_s_own_clock() {
+        // Mantissa's and llama.cpp's last chunk: OpenAI's cached_tokens, and timings.
+        let end = r#"data: {"choices":[],"usage":{"prompt_tokens":106198,"completion_tokens":900,"total_tokens":107098,"prompt_tokens_details":{"cached_tokens":104000}},"timings":{"cache_n":104000,"prompt_n":2198,"prompt_ms":915.8}}"#;
+        let counts = usage_counts(end).unwrap();
+        assert_eq!(counts.read, Some((2198, 915.8)));
+        assert_eq!(counts.prompt_read(), Some((2198, true)));
+        // cached_tokens alone (OpenAI's own field).
+        let openai = r#"data: {"choices":[],"usage":{"prompt_tokens":5000,"completion_tokens":9,"prompt_tokens_details":{"cached_tokens":4000}}}"#;
+        assert_eq!(usage_counts(openai).unwrap().prompt_read(), Some((1000, true)));
     }
 
     #[test]
