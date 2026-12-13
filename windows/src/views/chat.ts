@@ -4564,6 +4564,17 @@ export function buildPrompt(
       await orchestra.send(text, attached, asked);
       return;
     }
+    // The chat compacting itself after an answer: what is typed waits in the
+    // field and goes once the summary is in, Enter pressed again or not.
+    if (compactingAfter && auto == null && away == null) {
+      if (heldForCompact) return;
+      heldForCompact = true;
+      try {
+        await compactingAfter;
+      } finally {
+        heldForCompact = false;
+      }
+    }
     const query = auto ?? queuedText ?? input.value.trim();
     const typed = auto == null && queuedText == null;
     // Nothing written: what is attached goes by itself (a photo, a file).
@@ -4975,6 +4986,9 @@ export function buildPrompt(
       onHeightChange();
       // A GitHub event that came in meanwhile goes now.
       if (heard.length) window.setTimeout(() => runHeard(), 0);
+      // Nearly full after this answer: compacted now, while it is read, once
+      // a question that waited (which compacts first itself) has had its turn.
+      if (outcome === "finished" && !run.forgotten) window.setTimeout(() => compactAfterAnswer(run.chatId), 0);
     }
   }
 
@@ -5488,10 +5502,33 @@ export function buildPrompt(
    * place of the turns it sums up. What was said stays on screen.
    */
   let compacting = false;
-  /** `auto`: compacted by itself before a question, with the context this full (%). */
-  async function compactChat(auto?: number) {
+  /** The chat compacting itself after an answer (compactAfterAnswer): a question typed meanwhile waits for it. */
+  let compactingAfter: Promise<void> | null = null;
+  /** A question waits for it already: Enter pressed again sends nothing more. */
+  let heldForCompact = false;
+
+  /**
+   * An answer of `chatId` ended with its context over AUTO_COMPACT_PCT: the
+   * chat compacts itself now, while the answer is read, not before the next
+   * question. Not with a question waiting, an edit, or another chat on screen.
+   */
+  function compactAfterAnswer(chatId: string) {
+    if (chatId !== State.chatId || compacting || preparing || answering() || editing != null || queued.get(chatId)?.length) return;
+    const full = autoCompactAt();
+    if (full == null) return;
+    compactingAfter = compactChat(full, true).finally(() => {
+      compactingAfter = null;
+    });
+  }
+
+  /**
+   * `auto`: compacted by itself with the context this full (%), before a
+   * question, or right after an answer (`after`), when nothing else is sent,
+   * edited or retried until the summary is in.
+   */
+  async function compactChat(auto?: number, after = false) {
     const chatId = State.chatId;
-    if (compacting || answering() || (auto == null && preparing)) return;
+    if (compacting || answering() || ((auto == null || after) && preparing)) return;
     if (State.chatHistory.length === 0) {
       compactNotice(t(COMPACT_STRINGS.nothing), providerDef(State.settings.chatProvider).accent);
       return;
@@ -5500,10 +5537,10 @@ export function buildPrompt(
     // Asked with /compact: nothing is sent, edited or retried until the
     // summary is in, or it would sum up a chat that has moved on (or replace
     // the turns just asked). By itself, before a question, submit holds it already.
-    const own = auto == null;
+    const own = auto == null || after;
     if (own) preparing = true;
     closeUsage();
-    compactingLabel = auto == null ? t(COMPACT_STRINGS.working) : t(COMPACT_STRINGS.auto, { pct: auto });
+    compactingLabel = auto == null ? t(COMPACT_STRINGS.working) : t(after ? COMPACT_STRINGS.autoAfter : COMPACT_STRINGS.auto, { pct: auto });
     drawIslandActivity();
     const row = typingDots(compactingLabel);
     log.append(row);
