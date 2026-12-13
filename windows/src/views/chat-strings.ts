@@ -160,6 +160,8 @@ export const MANTISSA_SERVER_STRINGS = {
   /** It runs another model than the one picked (or other settings): stopped, and started with it. */
   restart: N_("Restart Mantissa"),
   starting: N_("Starting Mantissa…"),
+  /** Qwen4 loading again with the context picked in Settings (mantissa.rs set_qwen_context). */
+  reloading: N_("Reloading Mantissa…"),
   seconds: N_("{seconds} s"),
 };
 const LOAD_RING = "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17z";

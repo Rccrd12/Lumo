@@ -8,7 +8,9 @@
 //   play, `IK2_AUTO`).
 // * Qwen4-35B-A3B runs on `mantissa` from the config Mantissa's own setup
 //   wrote in the folder (`mantissa-qwen4-35b.json`, whichever of unsloth's
-//   quants it was set up with): Lumo starts that config as it is.
+//   quants it was set up with): Lumo starts that config as it is. Its
+//   context changes from Settings without the setup: Mantissa reloads a
+//   running Qwen4 in place (`set_qwen_context`), else Lumo writes it there.
 //
 // The folder is a clone of the repository set up with START-MANTISSA.bat, or
 // its Windows release: Mantissa-Setup.exe's folder, which Lumo finds and
@@ -140,6 +142,10 @@ pub struct Status {
     pub outdated: bool,
     /// The model it runs (Lumo's own), else the one picked.
     pub model: String,
+    /// "reloading": the context Qwen4 is reloaded with (`set_qwen_context`); 0 otherwise.
+    pub reload_to: u64,
+    /// Why the last reload of the context failed, said until the next change; "" when none did.
+    pub error: String,
 }
 
 // ── The folder ────────────────────────────────────────────────────────────────
@@ -896,7 +902,7 @@ fn plan(settings: &Settings, found: &Install) -> Plan {
     if model == QWEN4 {
         // The setup's own config, as it is: its dashboard (Models, settings) keeps working.
         let path = qwen_config_in(dir).unwrap_or_else(|| dir.join(QWEN_CONFIG));
-        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        let text = comparable(&std::fs::read_to_string(&path).unwrap_or_default());
         return Plan { model, path, text, write: false };
     }
     let text = serde_json::to_string_pretty(&inkling_config(settings, dir, found)).unwrap_or_default();
@@ -952,7 +958,7 @@ fn emit(app: &AppHandle, status: Status) {
 }
 
 fn status_of(state: &'static str, owned: bool, seconds: u64, model: &str) -> Status {
-    Status { installed: true, state, owned, seconds, outdated: false, model: model.to_string() }
+    Status { installed: true, state, owned, seconds, outdated: false, model: model.to_string(), reload_to: 0, error: reload_failed() }
 }
 
 /// Whether a server answers on Lumo's port with the model loaded: Mantissa
@@ -994,10 +1000,15 @@ fn mantissa_health(body: &Value) -> Option<String> {
 }
 
 async fn mantissa_at(address: &str) -> Option<String> {
+    mantissa_health(&health_at(address).await?)
+}
+
+/// What `/health` says there.
+async fn health_at(address: &str) -> Option<Value> {
     let base = Url::parse(address).ok()?;
     let client = net::client(&base, Duration::from_secs(2)).ok()?;
     let reply = client.get(net::join(&base, "health")).send().await.ok()?;
-    mantissa_health(&reply.json::<Value>().await.ok()?)
+    reply.json::<Value>().await.ok()
 }
 
 /// Whether a Mantissa answers: Lumo's, or one the user started themselves on
@@ -1056,19 +1067,30 @@ pub async fn status(settings: &Settings) -> Status {
     let plan = plan(settings, &found);
     let installed = found.models.iter().any(|m| m.id == plan.model && m.ready);
     owned_ended();
+    if let Some(r) = reload_now() {
+        return Status { installed, state: "reloading", owned: r.owned, seconds: r.started.elapsed().as_secs(), outdated: false, model: QWEN4.into(), reload_to: r.to, error: String::new() };
+    }
     let (mine, ready, seconds, config, model) = owned(|o| match o {
         Some(own) => (true, own.ready, own.started.elapsed().as_secs(), own.config.clone(), own.model.clone()),
         None => (false, false, 0, String::new(), String::new()),
     });
+    let error = reload_failed();
     if mine && !ready {
-        return Status { installed, state: "starting", owned: true, seconds, outdated: false, model };
+        return Status { installed, state: "starting", owned: true, seconds, outdated: false, model, reload_to: 0, error };
     }
     let on = !settings.mantissa_url.trim().is_empty() && serving(settings).await;
-    let outdated = on && mine && config != plan.wanted();
+    let mut outdated = on && mine && config != plan.wanted();
+    if on && mine && !outdated && model == QWEN4 {
+        // (the context isn't in what is compared: Mantissa reloads it in place, `set_qwen_context`)
+        // A context in Qwen4's config that the running one doesn't have applies once it starts again.
+        let saved = qwen_config_in(Path::new(settings.mantissa_dir.trim())).and_then(|p| read_json(&p)).and_then(|cfg| context_of(&cfg));
+        let live = health_at(&address()).await.and_then(|h| h["max_context"].as_u64()).filter(|c| *c > 0);
+        outdated = matches!((saved, live), (Some(s), Some(l)) if s != l);
+    }
     // One the user started: the model it serves, which Settings names.
     let theirs = if on && !mine { theirs().map(|(_, model)| model) } else { None };
     let model = if on && mine { model } else { theirs.unwrap_or(plan.model) };
-    Status { installed, state: if on { "on" } else { "off" }, owned: on && mine, seconds: 0, outdated, model }
+    Status { installed, state: if on { "on" } else { "off" }, owned: on && mine, seconds: 0, outdated, model, reload_to: 0, error }
 }
 
 fn touch() {
@@ -1108,17 +1130,262 @@ impl Drop for Busy {
     }
 }
 
+// ── Qwen4's context ───────────────────────────────────────────────────────────
+
+/// The longest context Settings offers Qwen4 (mantissa.py QWEN4_CONTEXTS, what it was trained for).
+const QWEN4_MAX_CONTEXT: u64 = 262_144;
+/// How often Lumo asks how a reload goes, and how long it goes on asking a Mantissa that doesn't answer.
+const RELOAD_POLL: Duration = Duration::from_secs(1);
+const RELOAD_SILENCE: Duration = Duration::from_secs(60);
+
+/// A reload of Qwen4 with another context that Mantissa runs now (`set_qwen_context`).
+#[derive(Debug, Clone)]
+struct Reload {
+    /// Where that Mantissa answers.
+    address: String,
+    /// Lumo started it.
+    owned: bool,
+    /// The context it loads.
+    to: u64,
+    started: Instant,
+}
+
+static RELOAD: Mutex<Option<Reload>> = Mutex::new(None);
+/// Why the last reload failed: Settings says it until the next change.
+static RELOAD_FAILED: Mutex<String> = Mutex::new(String::new());
+
+fn reload_now() -> Option<Reload> {
+    RELOAD.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+fn reload_failed() -> String {
+    RELOAD_FAILED.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+fn set_reload_failed(why: String) {
+    *RELOAD_FAILED.lock().unwrap_or_else(|e| e.into_inner()) = why;
+}
+
+/// "64K", "256K": a context as people say it (Settings' `size`).
+fn size(tokens: u64) -> String {
+    format!("{}K", (tokens + 512) / 1024)
+}
+
+/// A config's `--max-context`.
+fn context_of(cfg: &Value) -> Option<u64> {
+    arg_of(cfg, "--max-context").and_then(|c| c.trim().parse().ok())
+}
+
+/// Qwen4's config as Lumo compares it with the running one's: without its
+/// context, which Mantissa changes in place (its dashboard's Context size, or
+/// Settings here), nor what Mantissa notes of the setup's first settings then.
+fn comparable(text: &str) -> String {
+    let Ok(mut cfg) = serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')) else { return text.to_string() };
+    if let Some(args) = cfg["args"].as_array_mut() {
+        if let Some(at) = args.iter().position(|a| a.as_str() == Some("--max-context")) {
+            let end = (at + 2).min(args.len());
+            args.drain(at..end);
+        }
+    }
+    if let Some(installer) = cfg["installer"].as_object_mut() {
+        installer.remove("as_set_up");
+    }
+    cfg.to_string()
+}
+
+/// `--max-context` in Qwen4's config, its other keys as they are, as Mantissa's own `_save_context` writes it.
+fn write_context(path: &Path, context: u64) -> Result<(), String> {
+    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let mut cfg: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())?;
+    let args = cfg["args"].as_array_mut().ok_or_else(|| t("Qwen4's config has no arguments: set it up again."))?;
+    match args.iter().position(|a| a.as_str() == Some("--max-context")) {
+        Some(at) if at + 1 < args.len() => args[at + 1] = json!(context.to_string()),
+        _ => args.extend([json!("--max-context"), json!(context.to_string())]),
+    }
+    let mut out = Vec::new();
+    let mut writer = serde_json::Serializer::with_formatter(&mut out, serde_json::ser::PrettyFormatter::with_indent(b" "));
+    serde::Serialize::serialize(&cfg, &mut writer).map_err(|e| e.to_string())?;
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, &out).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+}
+
+/// Where a Qwen4 that answers runs: Lumo's own (not while it starts), or one the user started. Whether Lumo started it.
+async fn qwen_running(settings: &Settings) -> Option<(String, bool)> {
+    if let Some((ready, model)) = owned(|o| o.as_ref().map(|own| (own.ready, own.model.clone()))) {
+        return (ready && model == QWEN4).then(address).map(|a| (a, true));
+    }
+    if settings.mantissa_url.trim().is_empty() || !serving(settings).await {
+        return None;
+    }
+    let at = theirs().map(|(address, _)| address).unwrap_or_else(address);
+    let model = mantissa_at(&at).await?;
+    model.eq_ignore_ascii_case(QWEN4).then_some((at, false))
+}
+
+/// Qwen4's context for Settings: the one it runs with, else the one its config starts it with.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QwenContext {
+    /// A Qwen4 answers now, so a change reloads it.
+    pub running: bool,
+    /// Its context now (0: not known).
+    pub context: u64,
+    /// How long its last load took, in seconds, as Mantissa measured it (0: not known).
+    pub load_seconds: u64,
+}
+
+pub async fn qwen_context(settings: &Settings) -> QwenContext {
+    let saved = qwen_config_in(Path::new(settings.mantissa_dir.trim())).and_then(|p| read_json(&p)).and_then(|cfg| context_of(&cfg)).unwrap_or(0);
+    if reload_now().is_some() {
+        return QwenContext { running: true, context: saved, load_seconds: 0 };
+    }
+    let Some((at, _)) = qwen_running(settings).await else {
+        return QwenContext { running: false, context: saved, load_seconds: 0 };
+    };
+    let info = context_info(&at, settings).await;
+    let live = info.as_ref().and_then(|i| i["context"].as_u64()).filter(|c| *c > 0);
+    let load = info.as_ref().and_then(|i| i["load_s"].as_f64()).map_or(0, |s| s.round().max(0.0) as u64);
+    QwenContext { running: true, context: live.unwrap_or(saved), load_seconds: load }
+}
+
+/// A request to that Mantissa, with the key Qwen4's config asks for.
+fn to_mantissa(client: reqwest::RequestBuilder, settings: &Settings) -> reqwest::RequestBuilder {
+    match key(settings) {
+        Some(k) => client.bearer_auth(k),
+        None => client,
+    }
+}
+
+/// `GET /api/context` there: the context, the last load's seconds, a reload's state.
+async fn context_info(address: &str, settings: &Settings) -> Option<Value> {
+    let base = Url::parse(address).ok()?;
+    let client = net::client(&base, Duration::from_secs(3)).ok()?;
+    let reply = to_mantissa(client.get(net::join(&base, "api/context")), settings).send().await.ok()?;
+    if !reply.status().is_success() {
+        return None;
+    }
+    reply.json::<Value>().await.ok()
+}
+
+/// Settings → Local models → Mantissa → Qwen4's Context. A Qwen4 that runs
+/// (Lumo's or the user's own) is reloaded in place with `context`, as
+/// Mantissa's own Context size does it (`POST /api/context`): after the answer
+/// it writes, its requests waiting meanwhile, and saved into its config once it
+/// is up, so the next start keeps it; Lumo follows it (`follow_reload`). Off,
+/// or running Inkling, Lumo writes it into Qwen4's config, which its next start
+/// reads. Whether it reloads now.
+pub async fn set_qwen_context(app: &AppHandle, settings: &Settings, context: u64) -> Result<bool, String> {
+    let dir = Path::new(settings.mantissa_dir.trim());
+    let path = qwen_config_in(dir).ok_or_else(|| t("Qwen4 isn't set up yet: Set up prepares it."))?;
+    if !(MIN_CONTEXT..=QWEN4_MAX_CONTEXT).contains(&context) {
+        return Err(t("Mantissa doesn't take this context."));
+    }
+    if reload_now().is_some() {
+        return Err(t("Mantissa is already reloading the model."));
+    }
+    if starting_now() {
+        return Err(t("Mantissa is starting: change it once it's on."));
+    }
+    set_reload_failed(String::new());
+    let Some((at, mine)) = qwen_running(settings).await else {
+        write_context(&path, context)?;
+        crate::log::line(format!("[mantissa] Qwen4's context is {context} from its next start"));
+        return Ok(false);
+    };
+    let base = Url::parse(&at).map_err(|e| e.to_string())?;
+    let client = net::client(&base, Duration::from_secs(10))?;
+    let reply = to_mantissa(client.post(net::join(&base, "api/context")), settings)
+        .json(&json!({ "max_context": context }))
+        .send()
+        .await
+        .map_err(|e| tf("Mantissa didn't answer: {error}", &[("error", &e.to_string())]))?;
+    let code = reply.status();
+    if code == reqwest::StatusCode::NOT_FOUND {
+        // A Mantissa from before its Context size: Lumo's own takes it from its config when it starts again.
+        if mine {
+            write_context(&path, context)?;
+            return Ok(false);
+        }
+        return Err(t("This Mantissa can't reload the model by itself: update it, or start it again."));
+    }
+    if !code.is_success() {
+        let body = reply.json::<Value>().await.unwrap_or_default();
+        let why = body["error"]["message"].as_str().map(str::to_string).unwrap_or_else(|| code.to_string());
+        return Err(tf("Mantissa didn't reload the model: {error}", &[("error", &why)]));
+    }
+    crate::log::line(format!("[mantissa] reloading Qwen4 with a {context}-token context at {at}"));
+    touch();
+    *RELOAD.lock().unwrap_or_else(|e| e.into_inner()) = Some(Reload { address: at, owned: mine, to: context, started: Instant::now() });
+    follow_reload(app.clone());
+    Ok(true)
+}
+
+/// Follows the reload until Mantissa says it is done or failed: its seconds to
+/// Settings and the picker, then what the model can do asked again.
+fn follow_reload(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let mut silent_since: Option<Instant> = None;
+        loop {
+            let Some(r) = reload_now() else { return };
+            emit(&app, Status { installed: true, state: "reloading", owned: r.owned, seconds: r.started.elapsed().as_secs(), outdated: false, model: QWEN4.into(), reload_to: r.to, error: String::new() });
+            tokio::time::sleep(RELOAD_POLL).await;
+            touch();
+            let settings = crate::settings::load();
+            let ended = r.owned && owned(|o| o.is_none());
+            let info = if ended { None } else { context_info(&r.address, &settings).await };
+            let reload = info.as_ref().map(|i| i["reload"].clone()).unwrap_or(Value::Null);
+            let failed = match reload["state"].as_str() {
+                Some("done") => Some(String::new()),
+                Some("failed") => {
+                    // (Mantissa's own words, for the log; Settings says what the user sees of it)
+                    crate::log::line(format!("[mantissa] {}", reload["error"].as_str().unwrap_or_default()));
+                    let back = reload["context"].as_u64().or(reload["from"].as_u64()).unwrap_or(0);
+                    Some(tf("Qwen4 didn't start with {size} of context, so it's back at {old}.", &[("size", &size(r.to)), ("old", &size(back))]))
+                }
+                _ if ended => Some(t("Mantissa stopped while it reloaded the model.")),
+                Some(_) => {
+                    silent_since = None;
+                    None
+                }
+                None => {
+                    let since = *silent_since.get_or_insert_with(Instant::now);
+                    (since.elapsed() > RELOAD_SILENCE || r.started.elapsed() > START_LIMIT).then(|| t("Mantissa stopped answering while it reloaded the model."))
+                }
+            };
+            let Some(why) = failed else { continue };
+            *RELOAD.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            if why.is_empty() {
+                crate::log::line(format!("[mantissa] Qwen4 runs with a {}-token context now, after {} s", r.to, r.started.elapsed().as_secs()));
+            } else {
+                crate::log::line(format!("[mantissa] the reload with a {}-token context failed: {why}", r.to));
+                set_reload_failed(why);
+            }
+            // Another context: what the model can do (its context) is asked again.
+            crate::local_models::forget_provider(PROVIDER);
+            emit(&app, status(&settings).await);
+            return;
+        }
+    });
+}
+
 // ── Starting it ───────────────────────────────────────────────────────────────
 
 /// Before the chat talks to Mantissa: started when "Start and stop it by
 /// itself" is on and it doesn't answer, and started again when Settings or
 /// the model picked changed since (not under an answer). `tick` hears each
-/// second of a start.
-pub async fn ensure(app: &AppHandle, settings: &Settings, tick: impl FnMut(u64)) -> Result<(), String> {
+/// second of a start ("starting") or of a reload of the context ("reloading").
+pub async fn ensure(app: &AppHandle, settings: &Settings, mut tick: impl FnMut(&'static str, u64)) -> Result<(), String> {
     if settings.mantissa_url.trim().is_empty() {
         return Ok(());
     }
     touch();
+    // Qwen4 reloading with another context: the question waits for it, its seconds said.
+    while let Some(r) = reload_now() {
+        tick("reloading", r.started.elapsed().as_secs());
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    let tick = move |seconds| tick("starting", seconds);
     if !settings.mantissa_auto_start {
         // Not started by Lumo: one the user started may answer on its own port.
         serving(settings).await;
@@ -1495,6 +1762,13 @@ fn watch_idle(app: AppHandle, mut at_full: usize) {
 /// Stops the Mantissa Lumo started, with its engine. One the user opened is left alone.
 pub async fn stop_owned(app: &AppHandle) -> bool {
     let Some(mut own) = owned(Option::take) else { return false };
+    // A reload of its context ends with it.
+    {
+        let mut reload = RELOAD.lock().unwrap_or_else(|e| e.into_inner());
+        if reload.as_ref().is_some_and(|r| r.owned) {
+            *reload = None;
+        }
+    }
     let model = own.model.clone();
     let _ = tauri::async_runtime::spawn_blocking(move || crate::claude_code::kill_tree(&mut own.child)).await;
     emit(app, status_of("off", false, 0, &model));
@@ -1900,5 +2174,48 @@ mod tests {
         assert_eq!(url(&Settings::default()), "", "not connected: nowhere");
         *ELSEWHERE.lock().unwrap() = None;
         assert_eq!(url(&connected), address());
+    }
+
+    #[test]
+    fn qwen4_s_context_is_written_into_its_config_and_the_rest_kept() {
+        let dir = fake_mantissa("context", false, false);
+        set_up_qwen(&dir, "IQ3_XXS", 131_072);
+        let path = dir.join(QWEN_CONFIG);
+        let settings = Settings { mantissa_dir: path_str(&dir), chat_models: [(PROVIDER.to_string(), QWEN4.to_string())].into(), ..Settings::default() };
+        let before = plan(&settings, &install(&settings.mantissa_dir)).wanted();
+
+        write_context(&path, 262_144).unwrap();
+        let cfg = read_json(&path).unwrap();
+        assert_eq!(context_of(&cfg), Some(262_144));
+        assert_eq!(arg_of(&cfg, "--pack").map(str::to_string), Some(path_str(&dir.join("../Mantissa-data-test/models/Qwen4-35B-A3B-IQ3_XXS/pack"))));
+        assert_eq!(cfg["api_key"], "k1,k2", "every other key as it was");
+        let keys: Vec<&String> = cfg.as_object().unwrap().keys().collect();
+        assert_eq!(keys, ["exe", "args", "tokenizer", "model_name", "installer", "api_key"], "in their order");
+        assert_eq!(install(&settings.mantissa_dir).models.iter().find(|m| m.id == QWEN4).map(|m| m.context), Some(262_144), "Settings reads it back");
+        // Only the context changed: Lumo's own Qwen4 isn't started again for it (Mantissa reloads it in place).
+        assert_eq!(plan(&settings, &install(&settings.mantissa_dir)).wanted(), before);
+
+        // No --max-context yet: added at the end.
+        let mut cfg = read_json(&path).unwrap();
+        cfg["args"] = json!(["--pack", "p"]);
+        std::fs::write(&path, cfg.to_string()).unwrap();
+        write_context(&path, 65_536).unwrap();
+        assert_eq!(read_json(&path).unwrap()["args"], json!(["--pack", "p", "--max-context", "65536"]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_context_changed_in_place_isn_t_another_config_but_other_flags_are() {
+        let cfg = json!({"exe": "m.exe", "args": ["--pack", "p", "--max-context", "131072", "--kv", "q4_0"], "installer": {"quant": "Q"}});
+        let mut reloaded = cfg.clone();
+        reloaded["args"][3] = json!("65536");
+        // (what Mantissa notes of the setup's settings the first time its page changes one)
+        reloaded["installer"]["as_set_up"] = json!({"context": 131072});
+        assert_eq!(comparable(&cfg.to_string()), comparable(&reloaded.to_string()));
+        let mut other = cfg.clone();
+        other["args"][5] = json!("fp16");
+        assert_ne!(comparable(&cfg.to_string()), comparable(&other.to_string()), "another KV cache starts it again");
+        assert_eq!(comparable("not json"), "not json");
+        assert_eq!((size(262_144), size(131_072), size(16_384)), ("256K".to_string(), "128K".to_string(), "16K".to_string()));
     }
 }
