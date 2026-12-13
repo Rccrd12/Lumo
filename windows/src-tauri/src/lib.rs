@@ -1094,6 +1094,21 @@ async fn mantissa_setup(app: AppHandle, shared: State<'_, Shared>, model: String
     mantissa::setup(&app, &settings, &model, quant.as_deref(), context).await
 }
 
+/// Settings → Local models → Mantissa → Qwen4 → Drafting: "dflash2", "auto",
+/// "mtp" or "none", written into Mantissa's own config (mantissa.rs set_drafting).
+#[tauri::command(async)]
+fn mantissa_drafting(shared: State<'_, Shared>, draft: String) -> Result<(), String> {
+    let settings = shared.settings.lock().unwrap().clone();
+    mantissa::set_drafting(&settings, &draft)
+}
+
+/// Settings → Local models → Mantissa → Qwen4 → Drafting → Download: DFlash 2, in a window of its own.
+#[tauri::command(async)]
+fn mantissa_dflash2_download(shared: State<'_, Shared>) -> Result<(), String> {
+    let settings = shared.settings.lock().unwrap().clone();
+    mantissa::download_dflash2(&settings)
+}
+
 /// Stores the custom server's key for the address typed next to it; it is only
 /// ever sent to that address.
 #[tauri::command(async)]
@@ -1862,6 +1877,8 @@ pub fn run() {
             mantissa_status,
             mantissa_start,
             mantissa_stop,
+            mantissa_drafting,
+            mantissa_dflash2_download,
             mantissa_setup,
             chat_reset,
             chat_close,

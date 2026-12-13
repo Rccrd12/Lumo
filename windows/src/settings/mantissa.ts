@@ -2,10 +2,11 @@
 // models (Inkling 2 Mini, Qwen4-35B-A3B) and which one the chat uses,
 // Mantissa's own setup and Inkling's download in a window of their own,
 // Inkling's options (the graphics card, the context, vision, the drafter),
+// Qwen4's Drafting (DFlash 2 by default, kept in Mantissa's own config),
 // and Lumo starting and stopping it the way it does Unsloth Studio.
 // Mantissa is asked only while this is on screen.
 
-import { Bridge, MANTISSA_EVENT, MANTISSA_INKLING, MANTISSA_QWEN4, onEvent, type MantissaInstall, type MantissaServer } from "../core/bridge";
+import { Bridge, MANTISSA_EVENT, MANTISSA_INKLING, MANTISSA_QWEN4, onEvent, type MantissaDraft, type MantissaInstall, type MantissaServer } from "../core/bridge";
 import { providerDef } from "../core/providers";
 import { durationText } from "../core/duration";
 import { N_, t } from "../i18n/i18n";
@@ -55,6 +56,11 @@ const STRINGS = {
   drafterHint: N_("Thinking Machines' drafter guesses the next words: code and edits come up to 1.5 times faster. It takes about 1 GB of the card's memory."),
   drafterMissing: N_("Its weights aren't there: mtp.safetensors goes in the models folder."),
   drafterSmallCard: N_("On a card under 24 GB the drafter slows Inkling down: checking its guesses runs more experts on the processor."),
+  drafting: N_("Drafting"),
+  draftingHint: N_("A drafter guesses the next words, so answers come faster and stay the same. Mantissa's Models page shows the same setting."),
+  dflash2Missing: N_("DFlash 2, the fastest drafter, isn't on this PC: Download adds it, about 0.8 GB."),
+  draftAuto: N_("Auto"),
+  draftOff: N_("Off"),
   stopAfter: N_("Stop after"),
   stopAfterHint: N_("Only if Lumo started it: a Mantissa you started yourself stays on."),
   minutes5: N_("5 minutes with no question"),
@@ -290,8 +296,49 @@ export function mantissaBlock(redrawAll: () => void): HTMLElement {
     models.append(panel);
   }
 
-  /** Qwen4's setup: which of unsloth's files, and how much context (Set up is in the head). */
+  /** Qwen4's rows: its setup's files and context (Set up is in the head), then its Drafting. */
   function qwenRows(): HTMLElement[] {
+    return [...qwenSetupRows(), ...draftingRows()];
+  }
+
+  /** Qwen4's Drafting, as Mantissa's Models page has it: what this PC has, DFlash 2 downloaded on a click when it lacks it. */
+  function draftingRows(): HTMLElement[] {
+    const d = install?.drafting;
+    if (!d) return [];
+    const names: Record<MantissaDraft, string> = { dflash2: "DFlash 2", auto: t(STRINGS.draftAuto), mtp: "MTP", none: t(STRINGS.draftOff) };
+    const menu = select(d.choices.map((c): [string, string] => [c, names[c]]), d.draft, async (v) => {
+      menu.disabled = true;
+      clear(running);
+      try {
+        await Bridge.mantissaDrafting(v as MantissaDraft);
+      } catch (err) {
+        running.append(h("div", { class: "notice err", text: errorText(err) }));
+      }
+      await look();
+    });
+    const controls: HTMLElement[] = [menu];
+    if (d.download) {
+      const b = h("button", { text: t(STRINGS.download) }) as HTMLButtonElement;
+      b.addEventListener("click", async () => {
+        b.disabled = true;
+        clear(running);
+        try {
+          await Bridge.mantissaDflash2Download();
+          const again = h("button", { text: t(STRINGS.checkAgain) });
+          again.addEventListener("click", () => void look());
+          running.append(h("div", { class: "row" }, h("span", { class: "notice", text: t(STRINGS.downloadRunning) }), h("span", { class: "spacer" }), again));
+        } catch (err) {
+          running.append(h("div", { class: "notice err", text: errorText(err) }));
+        }
+        b.disabled = false;
+      });
+      controls.unshift(b);
+    }
+    return [setting(t(STRINGS.drafting), t(d.download ? STRINGS.dflash2Missing : STRINGS.draftingHint), ...controls)];
+  }
+
+  /** Qwen4's setup: which of unsloth's files, and how much context. */
+  function qwenSetupRows(): HTMLElement[] {
     if (!install?.setup || install.quants.length === 0) return [];
     const qwen = install.models.find((m) => m.id === MANTISSA_QWEN4);
     const now = install.quants.find((q) => q.quant === qwen?.quant) ?? install.quants.find((q) => q.key === "qwen4-35b") ?? install.quants[0];
