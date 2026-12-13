@@ -1411,8 +1411,14 @@ impl Drop for Busy {
 
 // ── Qwen4's context ───────────────────────────────────────────────────────────
 
-/// The longest context Settings offers Qwen4 (mantissa.py QWEN4_CONTEXTS, what it was trained for).
-const QWEN4_MAX_CONTEXT: u64 = 262_144;
+/// The longest context Settings offers Qwen4 (mantissa.py QWEN4_CONTEXTS, the 1M it was trained for):
+/// Mantissa's own Context size takes it up to there too (serve/models.py QWEN_TRAINED_CONTEXT).
+const QWEN4_MAX_CONTEXT: u64 = 1_048_576;
+
+/// Whether Qwen4 takes `context`: what Settings offers it, 4K to 1M.
+fn qwen_takes(context: u64) -> bool {
+    (MIN_CONTEXT..=QWEN4_MAX_CONTEXT).contains(&context)
+}
 /// How often Lumo asks how a reload goes, and how long it goes on asking a Mantissa that doesn't answer.
 const RELOAD_POLL: Duration = Duration::from_secs(1);
 const RELOAD_SILENCE: Duration = Duration::from_secs(60);
@@ -1557,7 +1563,7 @@ async fn context_info(address: &str, settings: &Settings) -> Option<Value> {
 pub async fn set_qwen_context(app: &AppHandle, settings: &Settings, context: u64) -> Result<bool, String> {
     let dir = Path::new(settings.mantissa_dir.trim());
     let path = qwen_config_in(dir).ok_or_else(|| t("Qwen4 isn't set up yet: Set up prepares it."))?;
-    if !(MIN_CONTEXT..=QWEN4_MAX_CONTEXT).contains(&context) {
+    if !qwen_takes(context) {
         return Err(t("Mantissa doesn't take this context."));
     }
     if reload_now().is_some() {
@@ -2121,6 +2127,16 @@ mod tests {
         assert_eq!(context(&with("8", 1_048_576, false)), 1_048_576, "1M on any card, as Mantissa offers it");
         assert_eq!(context(&with("24", 2_000_000, true)), 1_048_576, "1M at most");
         assert_eq!(context(&with("12", 1, false)), 4_096);
+    }
+
+    #[test]
+    fn qwen4_takes_every_context_settings_offers_it_up_to_1m() {
+        // (Settings' QWEN4_CONTEXTS: 512K came back as "Mantissa doesn't take this context." at a 256K limit)
+        for n in [16_384, 32_768, 65_536, 131_072, 262_144, 524_288, 1_048_576] {
+            assert!(qwen_takes(n), "{n}");
+        }
+        assert!(!qwen_takes(1_048_577), "past the 1M it was trained for");
+        assert!(!qwen_takes(1_024), "under the least Lumo asks for");
     }
 
     fn touch_file(p: &Path) {
