@@ -2187,7 +2187,7 @@ mod tests {
         write_context(&path, 262_144).unwrap();
         let cfg = read_json(&path).unwrap();
         assert_eq!(context_of(&cfg), Some(262_144));
-        assert_eq!(arg_of(&cfg, "--pack").map(str::to_string), Some(path_str(&dir.join("../Mantissa-data-test/models/Qwen4-35B-A3B-IQ3_XXS/pack"))));
+        assert_eq!(arg_of(&cfg, "--pack").map(str::to_string), Some(path_str(&dir.join("../Mantissa-data-test/models").join("Qwen4-35B-A3B-IQ3_XXS").join("pack"))));
         assert_eq!(cfg["api_key"], "k1,k2", "every other key as it was");
         let keys: Vec<&String> = cfg.as_object().unwrap().keys().collect();
         assert_eq!(keys, ["exe", "args", "tokenizer", "model_name", "installer", "api_key"], "in their order");
