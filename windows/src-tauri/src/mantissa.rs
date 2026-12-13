@@ -2147,9 +2147,14 @@ mod tests {
         dir
     }
 
+    /// The folder set_up_qwen puts Qwen4's pack in: beside the test's own, so tests run side by side never share it.
+    fn qwen_data(dir: &Path) -> PathBuf {
+        dir.with_file_name(format!("{}-data", dir.file_name().unwrap().to_string_lossy()))
+    }
+
     /// Qwen4 as Mantissa's setup leaves it: its config, its pack, its tokenizer, its engine.
     fn set_up_qwen(dir: &Path, quant: &str, ctx: u64) {
-        let pack = dir.join("../Mantissa-data-test/models").join(format!("Qwen4-35B-A3B-{quant}")).join("pack");
+        let pack = qwen_data(dir).join("models").join(format!("Qwen4-35B-A3B-{quant}")).join("pack");
         std::fs::create_dir_all(pack.join("tokenizer")).unwrap();
         touch_file(&pack.join("tokenizer/vocab.json"));
         touch_file(&dir.join("build/mantissa.exe"));
@@ -2258,7 +2263,7 @@ mod tests {
         assert_ne!(wanted_for_tests(&s), before);
         assert_eq!(key(&s), None);
         let _ = std::fs::remove_dir_all(&dir);
-        let _ = std::fs::remove_dir_all(dir.join("../Mantissa-data-test"));
+        let _ = std::fs::remove_dir_all(qwen_data(&dir));
     }
 
     #[test]
@@ -2563,7 +2568,7 @@ mod tests {
         write_context(&path, 262_144).unwrap();
         let cfg = read_json(&path).unwrap();
         assert_eq!(context_of(&cfg), Some(262_144));
-        assert_eq!(arg_of(&cfg, "--pack").map(str::to_string), Some(path_str(&dir.join("../Mantissa-data-test/models").join("Qwen4-35B-A3B-IQ3_XXS").join("pack"))));
+        assert_eq!(arg_of(&cfg, "--pack").map(str::to_string), Some(path_str(&qwen_data(&dir).join("models").join("Qwen4-35B-A3B-IQ3_XXS").join("pack"))));
         assert_eq!(cfg["api_key"], "k1,k2", "every other key as it was");
         let keys: Vec<&String> = cfg.as_object().unwrap().keys().collect();
         assert_eq!(keys, ["exe", "args", "tokenizer", "model_name", "installer", "api_key"], "in their order");
@@ -2578,6 +2583,7 @@ mod tests {
         write_context(&path, 65_536).unwrap();
         assert_eq!(read_json(&path).unwrap()["args"], json!(["--pack", "p", "--max-context", "65536"]));
         let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(qwen_data(&dir));
     }
 
     #[test]
