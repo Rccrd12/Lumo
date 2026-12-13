@@ -578,6 +578,10 @@ export const Bridge = {
   /** Set up (Qwen4, with its files and context) or Download (Inkling): Mantissa's own tools in a window of their own. */
   mantissaSetup: (model: string, quant?: string, context?: number) =>
     callOrThrow<void>("mantissa_setup", { model, quant: quant ?? null, context: context ?? null }),
+  /** Qwen4's Drafting, written into Mantissa's own config (mantissa.rs set_drafting). */
+  mantissaDrafting: (draft: MantissaDraft) => callOrThrow<void>("mantissa_drafting", { draft }),
+  /** Drafting → Download: DFlash 2, in a window of its own that asks first. */
+  mantissaDflash2Download: () => callOrThrow<void>("mantissa_dflash2_download"),
   /** Settings → Local models → Download: resolves once the model is there (progress: `local-pull` events). */
   localPull: (provider: "ollama" | "lmstudio", model: string) => callOrThrow<void>("local_pull", { provider, model }),
   /** Copies a dropped file into the inbox. */
@@ -1163,6 +1167,21 @@ export interface MantissaInstall {
   /** Qwen4's setup can run from Lumo. */
   setup: boolean;
   /** Inkling's files can be downloaded from Lumo. */
+  download: boolean;
+  /** Qwen4's Drafting, once it is set up. */
+  drafting: MantissaDrafting | null;
+}
+
+/** What Qwen4 drafts with, as Mantissa names it: DFlash 2, both taking turns, its MTP block, or none. */
+export type MantissaDraft = "dflash2" | "auto" | "mtp" | "none";
+
+/** Qwen4's Drafting (mantissa.rs Drafting). */
+export interface MantissaDrafting {
+  /** What it drafts with at its next start. */
+  draft: MantissaDraft;
+  /** What it can draft with on this PC. */
+  choices: MantissaDraft[];
+  /** DFlash 2 isn't on this PC and Lumo can download it. */
   download: boolean;
 }
 

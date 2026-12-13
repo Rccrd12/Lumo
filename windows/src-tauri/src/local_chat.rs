@@ -164,6 +164,8 @@ pub struct Server {
     /// As stored: empty until the user connects it.
     pub url: String,
     pub key: Option<String>,
+    /// Mantissa keeps Chinese, Japanese and Korean characters out of its answers (`block_cjk`).
+    pub block_cjk: bool,
 }
 
 /// Ollama, LM Studio, Unsloth Studio, Mantissa or "custom", from the settings; None for any other id.
@@ -186,7 +188,8 @@ pub fn server(settings: &Settings, id: &str) -> Option<Server> {
         }
         _ => return None,
     };
-    Some(Server { id, name, url: url.clone(), key })
+    let block_cjk = id == "mantissa" && settings.mantissa_block_cjk;
+    Some(Server { id, name, url: url.clone(), key, block_cjk })
 }
 
 /// The usual address of a server on this machine; none for "custom". Ollama's
@@ -612,6 +615,15 @@ struct Launch<'a> {
 /// that reads the level itself (Inkling 2 Mini's maps "minimal" to 0.1, "max"
 /// to 0.99, and takes 0.9 when it gets none): the level goes to the template
 /// too, which one that doesn't read it leaves aside.
+/// What a request to `server` asks of its answers besides the model's own:
+/// Mantissa's `block_cjk`, its tokens of Chinese, Japanese and Korean
+/// characters banned (a server without it ignores the field).
+fn set_server_options(body: &mut Value, server: &Server) {
+    if server.block_cjk {
+        body["block_cjk"] = json!(true);
+    }
+}
+
 fn set_reasoning(body: &mut Value, server: &str, level: &str) {
     body["reasoning_effort"] = json!(level);
     if server == "unsloth" {
@@ -658,6 +670,7 @@ fn least_reasoning(caps: &crate::local_models::Caps) -> Option<&'static str> {
 async fn agent_turn(app: &AppHandle, chat_id: &str, l: &Launch<'_>, task: crate::api_agents::Task, sink: crate::api_agents::Sink) -> Result<String, String> {
     let user = json!({ "role": "user", "content": task.task });
     let mut body = request_body(l.model, crate::api_agents::SYSTEM, &[], &user);
+    set_server_options(&mut body, l.server);
     let tools = if l.tools.is_empty() { Value::Null } else { crate::openai_compat::function_tools(&l.tools) };
     let prompt_chars = crate::api_agents::SYSTEM.len() + task.task.len() + if tools.is_null() { 0 } else { tools.to_string().len() };
     set_answer_room(&mut body, l.server.id, l.context, (prompt_chars / 3) as u64);
@@ -1258,6 +1271,7 @@ pub async fn send(
             append_text(&mut text_only, &note);
         }
         body = request_body(model, &system, &turn.history, &user);
+        set_server_options(&mut body, server);
         // As long an answer as the context leaves room for, not 4 096 tokens.
         // The question counts as sent: the file's text, and a picture as the page it is.
         let prompt_chars = taken_chars - query.len() + chars_of(&user);
@@ -1448,6 +1462,7 @@ pub async fn complete(server: &Server, model: &str, system: &str, prompt: &str, 
     }
     let user = json!({ "role": "user", "content": prompt });
     let mut body = request_body(model, system, &[], &user);
+    set_server_options(&mut body, server);
     // Mantissa: no cap here either, the server fits the answer to its context.
     if server.id == "mantissa" {
         set_answer_room(&mut body, server.id, 0, 0);
@@ -1524,6 +1539,21 @@ mod tests {
         assert_eq!(room_for("mantissa", 65_536, 1_536), None, "the server fits it, every round");
         assert_eq!(room_for("mantissa", 0, 100), None);
         assert_eq!(room_for("ollama", 65_536, 1_536), Some(51_200));
+    }
+
+    #[test]
+    fn mantissa_keeps_cjk_characters_out_only_when_settings_say_so() {
+        let user = json!({"role":"user","content":"c"});
+        let on = Settings { mantissa_block_cjk: true, mantissa_url: "http://127.0.0.1:18000".into(), ..Settings::default() };
+        let mut body = request_body("qwen4-35b-a3b", "sys", &[], &user);
+        set_server_options(&mut body, &server(&on, "mantissa").unwrap());
+        assert_eq!(body["block_cjk"], true);
+        let mut body = request_body("qwen4-35b-a3b", "sys", &[], &user);
+        set_server_options(&mut body, &server(&Settings { mantissa_block_cjk: false, ..on.clone() }, "mantissa").unwrap());
+        assert!(body.get("block_cjk").is_none(), "off: Mantissa's own Chat settings decide");
+        let mut body = request_body("llama3.2", "sys", &[], &user);
+        set_server_options(&mut body, &server(&on, "ollama").unwrap());
+        assert!(body.get("block_cjk").is_none(), "Mantissa's field only");
     }
 
     #[test]

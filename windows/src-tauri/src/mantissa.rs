@@ -8,7 +8,9 @@
 //   play, `IK2_AUTO`).
 // * Qwen4-35B-A3B runs on `mantissa` from the config Mantissa's own setup
 //   wrote in the folder (`mantissa-qwen4-35b.json`, whichever of unsloth's
-//   quants it was set up with): Lumo starts that config as it is.
+//   quants it was set up with): Lumo starts that config as it is. Its
+//   Drafting (DFlash 2 by default, Auto, MTP or off) is changed in that
+//   config by Mantissa's own code, as its Models page does (`set_drafting`).
 //
 // The folder is a clone of the repository set up with START-MANTISSA.bat, or
 // its Windows release: Mantissa-Setup.exe's folder, which Lumo finds and
@@ -91,12 +93,17 @@ const MMPROJ: &str = "mmproj-BF16.gguf";
 const WEIGHTS_REPO: &str = "unsloth/Inkling-2-Mini-GGUF";
 const DRAFTER_REPO: &str = "thinkingmachines/Inkling-2-Mini";
 
-/// The contexts a card of 24 GB or more takes for Inkling: with the drafter, and without.
+/// The contexts a card of 24 GB or more holds for Inkling: with the drafter, and without.
 const FULL_CONTEXT_DRAFTER: u64 = 262_144;
 const FULL_CONTEXT: u64 = 344_064;
-/// The most a smaller card takes (the Inkling guide: up to 131072 on 8 GB):
+/// The most a smaller card holds (the Inkling guide: up to 131072 on 8 GB):
 /// the context grows with the chat (`IK2_KV_GROW`), so a short chat is as fast at 128K as at 16K.
 const SMALL_CONTEXT: u64 = 131_072;
+/// The longest context Lumo asks for, as Mantissa's setup offers Inkling on
+/// every card (INKLING_CONTEXTS): the KV rows grow with the chat, so a context
+/// past what the card holds costs nothing until a chat gets that long, and
+/// then the engine stops. Unpicked, Inkling takes what the card holds.
+const MAX_CONTEXT: u64 = 1_048_576;
 /// The least context Lumo asks for.
 const MIN_CONTEXT: u64 = 4_096;
 /// The drafter's global layer sees at most this much (the guide's IK2_DRAFT_CTX).
@@ -202,6 +209,8 @@ pub struct Install {
     pub setup: bool,
     /// Inkling's files can be downloaded from Lumo (the folder's Python and its tokenizer tool).
     pub download: bool,
+    /// Qwen4's Drafting, once it is set up (`qwen_drafting`).
+    pub drafting: Option<Drafting>,
 }
 
 /// A program of the folder: `stem.exe` in the first of `dirs` that has it
@@ -591,6 +600,271 @@ fn quants_in(dir: &Path) -> Vec<Quant> {
     out
 }
 
+// ── Qwen4's drafter ───────────────────────────────────────────────────────────
+//
+// Qwen4's Drafting is Mantissa's own setting, kept in the config its setup
+// wrote: Lumo reads it from there as Mantissa's Models page does
+// (serve/models.py `settings_of`, `choices`), and changes it only through
+// Mantissa's own code (`mantissa_drafting.py`, which calls serve/models.py's
+// `save`), so Lumo and Mantissa always show the same drafter.
+//
+// DFlash 2 drafts by default, as Mantissa's setup has it since 2.0.2: a config
+// a setup before that left on Auto (both drafters taking turns) drafts with
+// DFlash 2 alone from Lumo's next start, once (`dflash2_by_default`); Auto, MTP
+// and Off stay a click away. Where DFlash 2 isn't on the PC, Download fetches
+// it in a window of its own that asks first.
+
+/// DFlash 2's folder in Mantissa's models folder, as its setup names it (mantissa.py QWEN4_DFLASH2_DIR).
+const DFLASH2_DIR: &str = "Qwen4-35B-A3B-Dflash2";
+/// Its manifest in the folder: the repository, the revision, each file's size and sha256.
+const DFLASH2_MANIFEST: &str = "tools/qwen/download_qwen4_35b_dflash2.json";
+/// Where it comes from, for the Hugging Face cache (the manifest's "repo").
+const DFLASH2_REPO: &str = "RadixArk/Qwen4-35B-A3B-Dflash2";
+/// Its files, with the least a whole one weighs when the manifest doesn't say.
+const DFLASH2_FILES: [(&str, u64); 2] = [("config.json", 100), ("model.safetensors", 100_000_000)];
+/// The flags that keep DFlash 2 (serve/models.py DFLASH2_FLAGS) and the one that makes Auto (DRAFT_SWITCH).
+const DFLASH2_FLAG: &str = "--dflash2";
+const DRAFT_SWITCH: &str = "--draft-switch";
+/// The drafters, as Mantissa names them.
+const DRAFTS: [&str; 4] = ["auto", "dflash2", "mtp", "none"];
+/// The tool that changes Drafting, run with Mantissa's Python (written into Lumo's folder first).
+const DRAFTING_TOOL: &str = include_str!("mantissa_drafting.py");
+
+/// Qwen4's Drafting, as Settings shows it.
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Drafting {
+    /// What Qwen4 drafts with at its next start: "dflash2", "auto", "mtp" or "none".
+    pub draft: String,
+    /// What it can draft with on this PC, in `DRAFTS`' order.
+    pub choices: Vec<String>,
+    /// DFlash 2 isn't on this PC and Lumo can download it.
+    pub download: bool,
+}
+
+/// Qwen4's config, read: its path and what it holds.
+fn qwen_cfg(dir: &Path) -> Option<(PathBuf, Value)> {
+    let path = qwen_config_in(dir)?;
+    let cfg = read_json(&path)?;
+    Some((path, cfg))
+}
+
+fn cfg_args(cfg: &Value) -> Vec<&str> {
+    cfg["args"].as_array().into_iter().flatten().filter_map(Value::as_str).collect()
+}
+
+/// What a config drafts with (serve/models.py `settings_of`): Off is the MTP's windows of 1.
+fn config_draft(cfg: &Value) -> &'static str {
+    let args = cfg_args(cfg);
+    if arg_of(cfg, "--mtp-max-t") == Some("1") {
+        "none"
+    } else if args.contains(&DRAFT_SWITCH) && arg_of(cfg, DFLASH2_FLAG).is_some() {
+        "auto"
+    } else if arg_of(cfg, DFLASH2_FLAG).is_some() {
+        "dflash2"
+    } else if arg_of(cfg, "--mtp").is_some() {
+        "mtp"
+    } else {
+        "none"
+    }
+}
+
+/// The DFlash 2 folder a config drafts with or keeps switched off ("dflash2_off"), when it is on this PC.
+fn dflash2_named(cfg: &Value) -> Option<PathBuf> {
+    let off = json!({ "args": cfg["dflash2_off"].clone() });
+    let named = [arg_of(cfg, DFLASH2_FLAG), arg_of(&off, DFLASH2_FLAG)].into_iter().flatten().map(PathBuf::from).find(|p| p.is_dir());
+    named
+}
+
+/// Qwen's MTP drafter, the config's own or the one its setup built in the pack (serve/models.py `qwen_mtp`).
+fn mtp_there(cfg: &Value) -> bool {
+    let pack = arg_of(cfg, "--pack").map(|p| Path::new(p).join("mtp"));
+    arg_of(cfg, "--mtp").map(PathBuf::from).into_iter().chain(pack).any(|d| d.join("dense.txt").is_file())
+}
+
+/// The sizes DFlash 2's manifest gives its files.
+fn dflash2_sizes(dir: &Path) -> Vec<(String, u64)> {
+    let from_manifest: Vec<(String, u64)> = read_json(&dir.join(DFLASH2_MANIFEST))
+        .and_then(|m| m["files"].as_object().map(|f| f.iter().filter_map(|(name, v)| Some((name.clone(), v[0].as_u64()?))).collect()))
+        .unwrap_or_default();
+    if from_manifest.is_empty() {
+        DFLASH2_FILES.iter().map(|(n, s)| (n.to_string(), *s)).collect()
+    } else {
+        from_manifest
+    }
+}
+
+/// DFlash 2's files whole in `folder`: as big as the manifest says (a download cut short is smaller).
+fn dflash2_whole(folder: &Path, sizes: &[(String, u64)]) -> bool {
+    let exact = sizes.iter().any(|(_, s)| *s > 100_000_000);
+    sizes.iter().all(|(name, size)| std::fs::metadata(folder.join(name)).is_ok_and(|m| m.is_file() && if exact { m.len() == *size } else { m.len() >= *size }))
+}
+
+/// Where Mantissa keeps its models for this config: its setup's models folder,
+/// else Mantissa's own beside the folder, else the folder's models\\.
+fn qwen_models_dir(dir: &Path, cfg: &Value) -> PathBuf {
+    cfg["installer"]["models_dir"]
+        .as_str()
+        .filter(|m| !m.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| data_models(dir).filter(|d| d.is_dir()))
+        .unwrap_or_else(|| dir.join("models"))
+}
+
+/// DFlash 2 on this PC: the folder the config names, else one whole in
+/// Mantissa's models folders or the Hugging Face cache (used where it is, as Mantissa's setup does).
+fn dflash2_found(dir: &Path, cfg: &Value) -> Option<PathBuf> {
+    if let Some(named) = dflash2_named(cfg) {
+        return Some(named);
+    }
+    let sizes = dflash2_sizes(dir);
+    let mut places = vec![qwen_models_dir(dir, cfg).join(DFLASH2_DIR), dir.join("models").join(DFLASH2_DIR)];
+    places.extend(data_models(dir).map(|d| d.join(DFLASH2_DIR)));
+    let home = platform::home_dir();
+    let hubs = [std::env::var_os("HF_HUB_CACHE").map(PathBuf::from), std::env::var_os("HF_HOME").map(|h| PathBuf::from(h).join("hub")), Some(home.join(".cache").join("huggingface").join("hub"))];
+    for hub in hubs.into_iter().flatten() {
+        let snapshots = hub.join(format!("models--{}", DFLASH2_REPO.replace('/', "--"))).join("snapshots");
+        if let Ok(read) = std::fs::read_dir(snapshots) {
+            places.extend(read.flatten().map(|e| e.path()));
+        }
+    }
+    places.into_iter().find(|p| dflash2_whole(p, &sizes))
+}
+
+/// DFlash 2 drafts on one graphics card only: a config that splits the model's layers over more has none.
+fn one_card(cfg: &Value) -> bool {
+    cfg["gpu"].as_array().is_none_or(|g| g.len() <= 1)
+}
+
+/// Lumo's record of the configs it has given DFlash 2 by default, or seen
+/// changed from Settings: each only once, so Auto picked afterwards stays.
+fn drafting_record() -> PathBuf {
+    data_dir().join("drafting.json")
+}
+
+fn defaulted(cfg_path: &Path) -> bool {
+    let key = path_str(cfg_path);
+    read_json(&drafting_record()).is_some_and(|r| r["dflash2_default"].as_array().into_iter().flatten().any(|p| p.as_str() == Some(key.as_str())))
+}
+
+fn mark_defaulted(cfg_path: &Path) {
+    if defaulted(cfg_path) {
+        return;
+    }
+    let mut record = read_json(&drafting_record()).filter(Value::is_object).unwrap_or_else(|| json!({}));
+    let mut list: Vec<Value> = record["dflash2_default"].as_array().cloned().unwrap_or_default();
+    list.push(json!(path_str(cfg_path)));
+    record["dflash2_default"] = json!(list);
+    let _ = std::fs::create_dir_all(data_dir());
+    let _ = std::fs::write(drafting_record(), serde_json::to_string_pretty(&record).unwrap_or_default());
+}
+
+/// A config a setup before 2.0.2 left on Auto, with both drafters there and
+/// never changed from Lumo: DFlash 2 alone drafts at its next start.
+fn dflash2_due(cfg_path: &Path, cfg: &Value) -> bool {
+    config_draft(cfg) == "auto" && dflash2_named(cfg).is_some() && mtp_there(cfg) && !defaulted(cfg_path)
+}
+
+/// Qwen4's Drafting: what it drafts with, what it can draft with, and whether DFlash 2 can be downloaded.
+fn qwen_drafting(dir: &Path) -> Option<Drafting> {
+    let (path, cfg) = qwen_cfg(dir)?;
+    let df = dflash2_found(dir, &cfg).is_some() && one_card(&cfg);
+    let mtp = mtp_there(&cfg);
+    let choices = DRAFTS
+        .iter()
+        .filter(|d| match **d {
+            "auto" => df && mtp,
+            "dflash2" => df,
+            "mtp" => mtp,
+            _ => true,
+        })
+        .map(|d| d.to_string())
+        .collect();
+    let draft = if dflash2_due(&path, &cfg) { "dflash2" } else { config_draft(&cfg) };
+    let download = !df && one_card(&cfg) && dir.join(DFLASH2_MANIFEST).is_file() && python_in(dir).is_some();
+    Some(Drafting { draft: draft.to_string(), choices, download })
+}
+
+/// `mantissa_drafting.py` with `args`, from Mantissa's folder with its
+/// Python: what it printed, or the last thing it said when it failed.
+fn drafting_tool(dir: &Path, args: &[String]) -> Result<String, String> {
+    let python = python_in(dir).ok_or_else(|| t("Python isn't found: neither the folder's .venv nor a Python on PATH."))?;
+    let tool = write_drafting_tool()?;
+    let mut cmd = Command::new(python);
+    cmd.args(["-X", "utf8"]).arg(tool).args(args).current_dir(dir).env("PYTHONUTF8", "1").stdin(Stdio::null());
+    platform::no_console(&mut cmd);
+    let out = cmd.output().map_err(|e| e.to_string())?;
+    if out.status.success() {
+        return Ok(String::from_utf8_lossy(&out.stdout).trim().to_string());
+    }
+    let said = last_words(&String::from_utf8_lossy(&out.stderr));
+    Err(if said.is_empty() { t("Mantissa's Drafting couldn't be changed.") } else { said })
+}
+
+fn write_drafting_tool() -> Result<PathBuf, String> {
+    std::fs::create_dir_all(data_dir()).map_err(|e| e.to_string())?;
+    let tool = data_dir().join("qwen-drafting.py");
+    std::fs::write(&tool, DRAFTING_TOOL).map_err(|e| e.to_string())?;
+    Ok(tool)
+}
+
+/// Settings → Qwen4 → Drafting: written into Mantissa's config by Mantissa's
+/// own code. A DFlash 2 found on the PC that the config doesn't name yet is
+/// named first. Lumo's server takes it at its next start, as any setting.
+pub fn set_drafting(settings: &Settings, draft: &str) -> Result<(), String> {
+    let dir = PathBuf::from(settings.mantissa_dir.trim());
+    let (path, cfg) = qwen_cfg(&dir).ok_or_else(|| t("Qwen4 isn't set up yet."))?;
+    let drafting = qwen_drafting(&dir).unwrap_or_default();
+    if !drafting.choices.iter().any(|c| c == draft) {
+        return Err(t("This drafter isn't on this PC."));
+    }
+    let mut args = vec!["set".to_string(), path_str(&path), draft.to_string()];
+    if matches!(draft, "dflash2" | "auto") && dflash2_named(&cfg).is_none() {
+        args.extend(dflash2_found(&dir, &cfg).map(|d| path_str(&d)));
+    }
+    drafting_tool(&dir, &args)?;
+    mark_defaulted(&path);
+    crate::log::line(format!("[mantissa] Qwen4's Drafting: {draft}"));
+    Ok(())
+}
+
+/// One change of Drafting at a time.
+static DEFAULTING: Mutex<()> = Mutex::new(());
+
+/// Before Qwen4 starts, and when Settings first shows it: DFlash 2 alone in
+/// place of a setup's Auto, once (`dflash2_due`).
+fn dflash2_by_default(dir: &Path) {
+    let _one = DEFAULTING.lock().unwrap_or_else(|e| e.into_inner());
+    let Some((path, cfg)) = qwen_cfg(dir) else { return };
+    if !dflash2_due(&path, &cfg) {
+        return;
+    }
+    match drafting_tool(dir, &["set".to_string(), path_str(&path), "dflash2".to_string()]) {
+        Ok(_) => crate::log::line("[mantissa] Qwen4 drafts with DFlash 2 alone, as Mantissa's setup has it since 2.0.2"),
+        Err(e) => crate::log::line(format!("[mantissa] Qwen4's Drafting stays Auto: {e}")),
+    }
+    mark_defaulted(&path);
+}
+
+/// Settings → Qwen4 → Drafting → Download: DFlash 2's files into Mantissa's
+/// models folder, in a window of its own that says what it downloads and asks
+/// first, then Drafting DFlash 2. Settings looks at the folder again when it is done.
+pub fn download_dflash2(settings: &Settings) -> Result<(), String> {
+    let dir = PathBuf::from(settings.mantissa_dir.trim());
+    let (path, cfg) = qwen_cfg(&dir).ok_or_else(|| t("Qwen4 isn't set up yet."))?;
+    if !qwen_drafting(&dir).is_some_and(|d| d.download) {
+        return Err(t("DFlash 2 can't be downloaded here: Mantissa's setup adds it."));
+    }
+    let python = python_in(&dir).unwrap_or_default();
+    let tool = write_drafting_tool()?;
+    let folder = qwen_models_dir(&dir, &cfg).join(DFLASH2_DIR);
+    let mut cmd = Command::new(python);
+    cmd.args(["-X", "utf8"]).arg(tool).arg("download").arg(&path).arg(dir.join(DFLASH2_MANIFEST)).arg(&folder).current_dir(&dir).env("PYTHONUTF8", "1");
+    platform::new_console(&mut cmd);
+    crate::log::line(format!("[mantissa] downloading DFlash 2 into {} in a window of its own", path_str(&folder)));
+    cmd.spawn().map(|_| mark_defaulted(&path)).map_err(|e| tf("Lumo couldn't start Mantissa: {error}", &[("error", &e.to_string())]))
+}
+
 /// What `dir` holds, checked as Settings shows it.
 /// What Settings shows: the folder looked at, and, when Inkling's model file
 /// is nowhere usual, the PC searched for its files in the background (once
@@ -599,6 +873,11 @@ pub fn install_for_settings(dir: &str) -> Install {
     let path = Path::new(dir.trim());
     if is_mantissa(path) && find_model_file(path, WEIGHTS).is_none() {
         search_pc([WEIGHTS, DRAFTER, MMPROJ].into_iter().filter(|f| find_model_file(path, f).is_none()).collect());
+    }
+    // (in the background: Mantissa's Python takes a moment, and Settings shows DFlash 2 meanwhile)
+    if qwen_cfg(path).is_some_and(|(p, cfg)| dflash2_due(&p, &cfg)) {
+        let path = path.to_path_buf();
+        std::thread::spawn(move || dflash2_by_default(&path));
     }
     install(dir)
 }
@@ -628,6 +907,7 @@ pub fn install(dir: &str) -> Install {
         quants: quants_in(dir),
         setup: dir.join(SETUP).is_file(),
         download: python.is_some() && dir.join(TOKENIZER_TOOL).is_file(),
+        drafting: qwen_drafting(dir),
     }
 }
 
@@ -808,8 +1088,8 @@ fn card_gb_in(text: &str) -> Option<u32> {
     u32::try_from((mib + 512) / 1024).ok()
 }
 
-/// The longest context the settings allow Inkling.
-pub fn max_context(settings: &Settings) -> u64 {
+/// The longest context the card holds for Inkling: the one it starts with when none is picked.
+pub fn fits_context(settings: &Settings) -> u64 {
     if !full_card(settings) {
         SMALL_CONTEXT
     } else if settings.mantissa_drafter {
@@ -819,11 +1099,10 @@ pub fn max_context(settings: &Settings) -> u64 {
     }
 }
 
-/// The context Inkling starts with: the one picked (0: the most the card takes).
+/// The context Inkling starts with: the one picked, up to 1M (0: the most the card holds).
 pub fn context(settings: &Settings) -> u64 {
-    let max = max_context(settings);
-    let picked = if settings.mantissa_context == 0 { max } else { settings.mantissa_context };
-    picked.clamp(MIN_CONTEXT, max)
+    let picked = if settings.mantissa_context == 0 { fits_context(settings) } else { settings.mantissa_context };
+    picked.clamp(MIN_CONTEXT, MAX_CONTEXT)
 }
 
 fn path_str(p: &Path) -> String {
@@ -1147,6 +1426,10 @@ fn idle_and_outdated(wanted: &str) -> bool {
 
 async fn start(app: &AppHandle, settings: &Settings, asked: bool, mut tick: impl FnMut(u64)) -> Result<(), String> {
     let found = install(&settings.mantissa_dir);
+    if picked(settings, &found) == QWEN4 {
+        let dir = PathBuf::from(settings.mantissa_dir.trim());
+        let _ = tauri::async_runtime::spawn_blocking(move || dflash2_by_default(&dir)).await;
+    }
     let plan = plan(settings, &found);
     let wanted = plan.wanted();
     if idle_and_outdated(&wanted) {
@@ -1555,14 +1838,14 @@ mod tests {
     }
 
     #[test]
-    fn the_context_is_the_one_picked_within_what_the_card_takes() {
-        assert_eq!(context(&with("24", 0, true)), 262_144);
+    fn the_context_is_the_one_picked_up_to_1m_else_what_the_card_holds() {
+        assert_eq!(context(&with("24", 0, true)), 262_144, "unpicked: the drafter takes room");
         assert_eq!(context(&with("24", 0, false)), 344_064);
         assert_eq!(context(&with("24", 32_768, true)), 32_768);
-        assert_eq!(context(&with("24", 344_064, true)), 262_144, "the drafter takes room: 262K at most");
-        assert_eq!(context(&with("8", 0, false)), 131_072, "unpicked: the most a smaller card takes");
+        assert_eq!(context(&with("8", 0, false)), 131_072, "unpicked: the most a smaller card holds");
         assert_eq!(context(&with("16", 131_072, false)), 131_072);
-        assert_eq!(context(&with("8", 262_144, false)), 131_072, "a smaller card: 128K at most");
+        assert_eq!(context(&with("8", 1_048_576, false)), 1_048_576, "1M on any card, as Mantissa offers it");
+        assert_eq!(context(&with("24", 2_000_000, true)), 1_048_576, "1M at most");
         assert_eq!(context(&with("12", 1, false)), 4_096);
     }
 
@@ -1737,7 +2020,7 @@ mod tests {
         assert_eq!(cfg["vision"]["gpu"], false);
         assert_eq!(cfg["model_name"], INKLING);
         assert_eq!(cfg["log"], path_str(&engine_log_path()));
-        // An 8 GB card leaves the drafter out even when it's on, and takes 128K at most.
+        // An 8 GB card leaves the drafter out even when it's on, and takes 128K when none is picked.
         let small = Settings { mantissa_vram: "8".into(), ..s.clone() };
         let cfg = inkling_config(&small, &dir, &found);
         let args: Vec<&str> = cfg["args"].as_array().unwrap().iter().map(|a| a.as_str().unwrap()).collect();
@@ -1900,5 +2183,98 @@ mod tests {
         assert_eq!(url(&Settings::default()), "", "not connected: nowhere");
         *ELSEWHERE.lock().unwrap() = None;
         assert_eq!(url(&connected), address());
+    }
+
+    /// Qwen4's config as a setup leaves it, with its MTP drafter in the pack, and `args` after.
+    fn qwen_drafting_config(name: &str, args: &[&str], dflash2_off: Option<&Path>) -> (PathBuf, PathBuf) {
+        let dir = fake_mantissa(name, false, false);
+        let pack = dir.join("models/pack");
+        touch_file(&pack.join("mtp/dense.txt"));
+        let mut all = vec!["--pack".to_string(), path_str(&pack), "--spec".into(), "8".into(), "--mtp".into(), path_str(&pack.join("mtp"))];
+        all.extend(args.iter().map(|a| a.to_string()));
+        let mut cfg = json!({ "exe": "mantissa.exe", "args": all, "gpu": [0], "installer": { "family": "qwen", "models_dir": path_str(&dir.join("models")) } });
+        if let Some(off) = dflash2_off {
+            cfg["dflash2_off"] = json!(["--dflash2", path_str(off)]);
+        }
+        std::fs::write(dir.join(QWEN_CONFIG), cfg.to_string()).unwrap();
+        (dir, pack)
+    }
+
+    #[test]
+    fn qwen4_s_drafting_is_read_from_mantissa_s_config_as_its_models_page_reads_it() {
+        let dflash = std::env::temp_dir().join(format!("lumo-dflash2-{}", std::process::id()));
+        std::fs::create_dir_all(&dflash).unwrap();
+        let d = path_str(&dflash);
+        let cases: [(&[&str], &str); 5] = [
+            (&["--dflash2", &d, "--draft-switch"], "auto"),
+            (&["--dflash2", &d], "dflash2"),
+            (&[], "mtp"),
+            (&["--mtp-max-t", "1"], "none"),
+            (&["--dflash2", &d, "--draft-switch", "--mtp-max-t", "1"], "none"),
+        ];
+        for (args, want) in cases {
+            let mut all = vec!["--mtp", "m"];
+            all.extend_from_slice(args);
+            assert_eq!(config_draft(&json!({ "args": all })), want, "{args:?}");
+        }
+        assert_eq!(config_draft(&json!({ "args": ["--pack", "p"] })), "none", "no drafter named");
+    }
+
+    #[test]
+    fn a_setup_s_auto_drafts_with_dflash2_and_every_drafter_on_the_pc_is_offered() {
+        let dflash = std::env::temp_dir().join(format!("lumo-dflash2-auto-{}", std::process::id()));
+        std::fs::create_dir_all(&dflash).unwrap();
+        let (dir, _) = qwen_drafting_config("drafting-auto", &["--dflash2", &path_str(&dflash), "--draft-switch"], None);
+        let d = qwen_drafting(&dir).unwrap();
+        assert_eq!(d.draft, "dflash2", "2.0.1's Auto: DFlash 2 alone from the next start");
+        assert_eq!(d.choices, ["auto", "dflash2", "mtp", "none"]);
+        assert!(!d.download, "DFlash 2 is there");
+    }
+
+    #[test]
+    fn mtp_alone_offers_dflash2_s_download_or_the_copy_found_in_mantissa_s_models() {
+        let (dir, _) = qwen_drafting_config("drafting-mtp", &[], None);
+        let mut d = qwen_drafting(&dir).unwrap();
+        assert_eq!((d.draft.as_str(), d.choices.clone()), ("mtp", vec!["mtp".to_string(), "none".to_string()]));
+        assert!(!d.download, "no manifest in the folder: nothing to download from");
+        std::fs::create_dir_all(dir.join(QWEN_MANIFESTS)).unwrap();
+        std::fs::write(dir.join(DFLASH2_MANIFEST), json!({ "repo": DFLASH2_REPO, "revision": "r", "files": { "config.json": [5, "a"], "model.safetensors": [200_000_000u64, "b"] } }).to_string()).unwrap();
+        d = qwen_drafting(&dir).unwrap();
+        assert!(d.download, "the manifest there: Download");
+        // A copy cut short isn't DFlash 2; a whole one is offered, used where it is.
+        let folder = dir.join("models").join(DFLASH2_DIR);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("config.json"), "12345").unwrap();
+        std::fs::File::create(folder.join("model.safetensors")).unwrap().set_len(1_000).unwrap();
+        assert!(qwen_drafting(&dir).unwrap().download, "cut short");
+        std::fs::File::create(folder.join("model.safetensors")).unwrap().set_len(200_000_000).unwrap();
+        let (path, cfg) = qwen_cfg(&dir).unwrap();
+        assert_eq!(dflash2_found(&dir, &cfg), Some(folder));
+        d = qwen_drafting(&dir).unwrap();
+        assert_eq!(d.choices, ["auto", "dflash2", "mtp", "none"]);
+        assert!(!d.download);
+        assert_eq!(d.draft, "mtp", "the config's choice stays until one is picked");
+        assert!(!dflash2_due(&path, &cfg));
+    }
+
+    #[test]
+    fn dflash2_switched_off_is_offered_and_a_layer_split_has_none() {
+        let dflash = std::env::temp_dir().join(format!("lumo-dflash2-off-{}", std::process::id()));
+        std::fs::create_dir_all(&dflash).unwrap();
+        let (dir, _) = qwen_drafting_config("drafting-off", &["--mtp-max-t", "1"], Some(&dflash));
+        let d = qwen_drafting(&dir).unwrap();
+        assert_eq!((d.draft.as_str(), d.choices.len()), ("none", 4), "kept off as the Models page keeps it");
+        let mut cfg = read_json(&dir.join(QWEN_CONFIG)).unwrap();
+        cfg["gpu"] = json!([0, 1]);
+        std::fs::write(dir.join(QWEN_CONFIG), cfg.to_string()).unwrap();
+        assert_eq!(qwen_drafting(&dir).unwrap().choices, ["mtp", "none"], "DFlash 2 drafts on one card only");
+        assert!(!qwen_drafting(&dir).unwrap().download);
+    }
+
+    #[test]
+    fn inkling_alone_has_no_qwen4_drafting() {
+        let dir = fake_mantissa("drafting-none", false, false);
+        assert_eq!(qwen_drafting(&dir), None);
+        assert_eq!(install(&path_str(&dir)).drafting, None);
     }
 }

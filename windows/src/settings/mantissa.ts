@@ -2,10 +2,11 @@
 // models (Inkling 2 Mini, Qwen4-35B-A3B) and which one the chat uses,
 // Mantissa's own setup and Inkling's download in a window of their own,
 // Inkling's options (the graphics card, the context, vision, the drafter),
+// Qwen4's Drafting (DFlash 2 by default, kept in Mantissa's own config),
 // and Lumo starting and stopping it the way it does Unsloth Studio.
 // Mantissa is asked only while this is on screen.
 
-import { Bridge, MANTISSA_EVENT, MANTISSA_INKLING, MANTISSA_QWEN4, onEvent, type MantissaInstall, type MantissaServer } from "../core/bridge";
+import { Bridge, MANTISSA_EVENT, MANTISSA_INKLING, MANTISSA_QWEN4, onEvent, type MantissaDraft, type MantissaInstall, type MantissaServer } from "../core/bridge";
 import { providerDef } from "../core/providers";
 import { durationText } from "../core/duration";
 import { N_, t } from "../i18n/i18n";
@@ -46,6 +47,8 @@ const STRINGS = {
   card24: N_("24 GB or more: everything on the card"),
   context: N_("Context"),
   contextHint: N_("More context leaves less of the card's memory for the experts, so answers come a little slower."),
+  /** A context past what the card holds (mantissa.rs fits_context): offered, as Mantissa's setup offers it. */
+  contextPast: N_("{size} · a chat past {fits} stops the model"),
   vision: N_("Images"),
   visionHint: N_("Inkling reads pictures with its image encoder, on the processor: it takes nothing from the card, and a new picture takes a few seconds."),
   /** The encoder was built for the graphics card (mantissa.rs vision_on_card). */
@@ -55,6 +58,13 @@ const STRINGS = {
   drafterHint: N_("Thinking Machines' drafter guesses the next words: code and edits come up to 1.5 times faster. It takes about 1 GB of the card's memory."),
   drafterMissing: N_("Its weights aren't there: mtp.safetensors goes in the models folder."),
   drafterSmallCard: N_("On a card under 24 GB the drafter slows Inkling down: checking its guesses runs more experts on the processor."),
+  drafting: N_("Drafting"),
+  draftingHint: N_("A drafter guesses the next words, so answers come faster and stay the same. Mantissa's Models page shows the same setting."),
+  dflash2Missing: N_("DFlash 2, the fastest drafter, isn't on this PC: Download adds it, about 0.8 GB."),
+  draftAuto: N_("Auto"),
+  draftOff: N_("Off"),
+  blockCjk: N_("Block Chinese, Japanese and Korean characters"),
+  blockCjkHint: N_("Keeps them out of answers, where Qwen4 sometimes slips into Chinese."),
   stopAfter: N_("Stop after"),
   stopAfterHint: N_("Only if Lumo started it: a Mantissa you started yourself stays on."),
   minutes5: N_("5 minutes with no question"),
@@ -77,14 +87,16 @@ const STRINGS = {
   restart: N_("Restart now"),
 };
 
-/** The contexts Mantissa's setup offers Qwen4 (mantissa.py QWEN4_CONTEXTS). */
-const QWEN4_CONTEXTS = [16_384, 32_768, 65_536, 131_072, 262_144];
+/** The contexts Mantissa's setup offers Qwen4 (mantissa.py QWEN4_CONTEXTS), up to the 1M it was trained for. */
+const QWEN4_CONTEXTS = [16_384, 32_768, 65_536, 131_072, 262_144, 524_288, 1_048_576];
+/** The most Lumo asks Inkling for, as Mantissa's setup offers it on every card (mantissa.rs MAX_CONTEXT). */
+const MAX_CONTEXT = 1_048_576;
 /** Automatic: no --context, so the setup offers the one it recommends for this PC's card (or the one it set before). */
 const QWEN4_AUTO_CONTEXT = 0;
 
-/** "16K", "262K": a context as people say it. */
+/** "16K", "256K", "1M": a context as people say it. */
 function size(tokens: number): string {
-  return `${Math.round(tokens / 1024)}K`;
+  return tokens % 1_048_576 === 0 ? `${tokens / 1_048_576}M` : `${Math.round(tokens / 1024)}K`;
 }
 
 /** This PC's graphics card in GB, as the folder's last check read it (mantissa.rs card_gb). */
@@ -103,24 +115,28 @@ function fullCard(): boolean {
   return vram === "24";
 }
 
-/** The contexts offered Inkling, as mantissa.rs context() takes them. */
-function contexts(): [number, string][] {
-  if (!fullCard()) {
-    // (no speeds beside them: on an 8 GB card they hang on the desktop's share of
-    //  the card and the chat's length more than on the context)
-    return [16_384, 32_768, 65_536, 131_072].map((n) => [n, size(n)]);
-  }
-  const all = [32_768, 65_536, 131_072, 262_144, ...(settings.mantissaDrafter ? [] : [344_064])];
-  return all.map((n) => [n, size(n)]);
+/** The longest context the card holds for Inkling, its context when none is picked (mantissa.rs fits_context). */
+function fitsContext(): number {
+  if (!fullCard()) return 131_072;
+  return settings.mantissaDrafter ? 262_144 : 344_064;
 }
 
-/** The context picked, within what the card takes (mantissa.rs context). */
+/** The contexts offered Inkling, up to 1M as Mantissa's setup offers them: past what the card holds, it says so. */
+function contexts(): [number, string][] {
+  const fits = fitsContext();
+  // (no speeds beside them: on an 8 GB card they hang on the desktop's share of
+  //  the card and the chat's length more than on the context)
+  const all = fullCard() ? [32_768, 65_536, 131_072, 262_144, 344_064, 524_288, MAX_CONTEXT] : [16_384, 32_768, 65_536, 131_072, 262_144, 524_288, MAX_CONTEXT];
+  return all
+    .filter((n) => n !== 344_064 || fits === 344_064)
+    .map((n) => [n, n > fits ? t(STRINGS.contextPast, { size: size(n), fits: size(fits) }) : size(n)]);
+}
+
+/** The context picked, up to 1M (mantissa.rs context): unpicked, the most the card holds. */
 function pickedContext(): number {
   const offered = contexts().map(([n]) => n);
-  const max = offered[offered.length - 1];
-  // (unpicked: the most the card takes, as mantissa.rs SMALL_CONTEXT and FULL_CONTEXT)
-  const picked = settings.mantissaContext || max;
-  return offered.find((n) => n >= Math.min(picked, max)) ?? max;
+  const picked = Math.min(settings.mantissaContext || fitsContext(), MAX_CONTEXT);
+  return offered.find((n) => n >= picked) ?? MAX_CONTEXT;
 }
 
 /** The model the chat runs on Mantissa: the one picked, else the first ready, else Inkling (mantissa.rs picked). */
@@ -290,8 +306,49 @@ export function mantissaBlock(redrawAll: () => void): HTMLElement {
     models.append(panel);
   }
 
-  /** Qwen4's setup: which of unsloth's files, and how much context (Set up is in the head). */
+  /** Qwen4's rows: its setup's files and context (Set up is in the head), then its Drafting. */
   function qwenRows(): HTMLElement[] {
+    return [...qwenSetupRows(), ...draftingRows()];
+  }
+
+  /** Qwen4's Drafting, as Mantissa's Models page has it: what this PC has, DFlash 2 downloaded on a click when it lacks it. */
+  function draftingRows(): HTMLElement[] {
+    const d = install?.drafting;
+    if (!d) return [];
+    const names: Record<MantissaDraft, string> = { dflash2: "DFlash 2", auto: t(STRINGS.draftAuto), mtp: "MTP", none: t(STRINGS.draftOff) };
+    const menu = select(d.choices.map((c): [string, string] => [c, names[c]]), d.draft, async (v) => {
+      menu.disabled = true;
+      clear(running);
+      try {
+        await Bridge.mantissaDrafting(v as MantissaDraft);
+      } catch (err) {
+        running.append(h("div", { class: "notice err", text: errorText(err) }));
+      }
+      await look();
+    });
+    const controls: HTMLElement[] = [menu];
+    if (d.download) {
+      const b = h("button", { text: t(STRINGS.download) }) as HTMLButtonElement;
+      b.addEventListener("click", async () => {
+        b.disabled = true;
+        clear(running);
+        try {
+          await Bridge.mantissaDflash2Download();
+          const again = h("button", { text: t(STRINGS.checkAgain) });
+          again.addEventListener("click", () => void look());
+          running.append(h("div", { class: "row" }, h("span", { class: "notice", text: t(STRINGS.downloadRunning) }), h("span", { class: "spacer" }), again));
+        } catch (err) {
+          running.append(h("div", { class: "notice err", text: errorText(err) }));
+        }
+        b.disabled = false;
+      });
+      controls.unshift(b);
+    }
+    return [setting(t(STRINGS.drafting), t(d.download ? STRINGS.dflash2Missing : STRINGS.draftingHint), ...controls)];
+  }
+
+  /** Qwen4's setup: which of unsloth's files, and how much context. */
+  function qwenSetupRows(): HTMLElement[] {
     if (!install?.setup || install.quants.length === 0) return [];
     const qwen = install.models.find((m) => m.id === MANTISSA_QWEN4);
     const now = install.quants.find((q) => q.quant === qwen?.quant) ?? install.quants.find((q) => q.key === "qwen4-35b") ?? install.quants[0];
@@ -326,10 +383,13 @@ export function mantissaBlock(redrawAll: () => void): HTMLElement {
     ];
   }
 
-  /** What holds for Mantissa whichever model runs: starting and stopping it. */
+  /** What holds for Mantissa whichever model runs: its answers' characters, starting and stopping it. */
   function drawOptions() {
     clear(options);
     options.append(
+      // (sent with each request, so it applies at once, without starting Mantissa again)
+      setting(t(STRINGS.blockCjk), t(STRINGS.blockCjkHint),
+        toggle(settings.mantissaBlockCjk === true, (on) => { settings.mantissaBlockCjk = on; void save(); })),
       setting(t(STRINGS.autoStart), t(STRINGS.autoStartHint),
         toggle(settings.mantissaAutoStart !== false, (on) => { settings.mantissaAutoStart = on; void save().then(() => void refresh()); })),
       setting(t(STRINGS.stopAfter), t(STRINGS.stopAfterHint),
