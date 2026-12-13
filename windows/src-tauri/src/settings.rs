@@ -344,6 +344,9 @@ pub struct Settings {
     pub mantissa_vision: bool,
     /// Inkling drafts with Thinking Machines' drafter (mtp.safetensors, when it is there).
     pub mantissa_drafter: bool,
+    /// Mantissa keeps Chinese, Japanese and Korean characters out of its
+    /// answers (the request's `block_cjk`, as its Chat settings' switch).
+    pub mantissa_block_cjk: bool,
     /// Sessions another program starts on its own (hook/src/background.rs):
     /// "grouped" (one pill per program, src/core/background.ts), "single"
     /// (each its own, as any session) or "hidden".
@@ -526,6 +529,7 @@ impl Default for Settings {
             mantissa_context: 0,
             mantissa_vision: true,
             mantissa_drafter: true,
+            mantissa_block_cjk: false,
             background_sessions: "grouped".into(),
             shortcuts: Default::default(),
             lumo_motion: "calm".into(),
@@ -965,6 +969,7 @@ mod tests {
   "mantissaContext": 32768,
   "mantissaVision": false,
   "mantissaDrafter": false,
+  "mantissaBlockCjk": true,
   "backgroundSessions": "hidden",
   "shortcuts": { "openChat": { "keys": "Ctrl+Shift+K", "enabled": false } },
   "lumoMotion": "lively",
@@ -1606,6 +1611,7 @@ mod tests {
                 "mantissaContext",
                 "mantissaVision",
                 "mantissaDrafter",
+                "mantissaBlockCjk",
                 "backgroundSessions",
                 "shortcuts",
                 "lumoMotion",

@@ -63,6 +63,8 @@ const STRINGS = {
   dflash2Missing: N_("DFlash 2, the fastest drafter, isn't on this PC: Download adds it, about 0.8 GB."),
   draftAuto: N_("Auto"),
   draftOff: N_("Off"),
+  blockCjk: N_("Block Chinese, Japanese and Korean characters"),
+  blockCjkHint: N_("Keeps them out of answers, where Qwen4 sometimes slips into Chinese."),
   stopAfter: N_("Stop after"),
   stopAfterHint: N_("Only if Lumo started it: a Mantissa you started yourself stays on."),
   minutes5: N_("5 minutes with no question"),
@@ -381,10 +383,13 @@ export function mantissaBlock(redrawAll: () => void): HTMLElement {
     ];
   }
 
-  /** What holds for Mantissa whichever model runs: starting and stopping it. */
+  /** What holds for Mantissa whichever model runs: its answers' characters, starting and stopping it. */
   function drawOptions() {
     clear(options);
     options.append(
+      // (sent with each request, so it applies at once, without starting Mantissa again)
+      setting(t(STRINGS.blockCjk), t(STRINGS.blockCjkHint),
+        toggle(settings.mantissaBlockCjk === true, (on) => { settings.mantissaBlockCjk = on; void save(); })),
       setting(t(STRINGS.autoStart), t(STRINGS.autoStartHint),
         toggle(settings.mantissaAutoStart !== false, (on) => { settings.mantissaAutoStart = on; void save().then(() => void refresh()); })),
       setting(t(STRINGS.stopAfter), t(STRINGS.stopAfterHint),

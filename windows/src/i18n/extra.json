@@ -27444,6 +27444,30 @@
    "ru": "{size} · чат длиннее {fits} остановит модель",
    "id": "{size} · obrolan melewati {fits} menghentikan model",
    "it": "{size} · una chat oltre {fits} ferma il modello"
+  },
+  "Block Chinese, Japanese and Korean characters": {
+   "zh-Hans": "屏蔽中文、日文和韩文字符",
+   "hi": "चीनी, जापानी और कोरियाई अक्षर रोकें",
+   "es": "Bloquear caracteres chinos, japoneses y coreanos",
+   "ar": "حظر الأحرف الصينية واليابانية والكورية",
+   "fr": "Bloquer les caractères chinois, japonais et coréens",
+   "bn": "চীনা, জাপানি ও কোরিয়ান অক্ষর আটকান",
+   "pt-BR": "Bloquear caracteres chineses, japoneses e coreanos",
+   "ru": "Блокировать китайские, японские и корейские символы",
+   "id": "Blokir karakter Tionghoa, Jepang, dan Korea",
+   "it": "Blocca i caratteri cinesi, giapponesi e coreani"
+  },
+  "Keeps them out of answers, where Qwen4 sometimes slips into Chinese.": {
+   "zh-Hans": "让回答中不出现这些字符，Qwen4 有时会突然写出中文。",
+   "hi": "इन्हें जवाबों से दूर रखता है, जहाँ Qwen4 कभी-कभी चीनी लिखने लगता है।",
+   "es": "Los mantiene fuera de las respuestas, donde Qwen4 a veces se pasa al chino.",
+   "ar": "يُبقيها خارج الإجابات، حيث ينزلق Qwen4 أحيانًا إلى الصينية.",
+   "fr": "Les tient hors des réponses, où Qwen4 glisse parfois vers le chinois.",
+   "bn": "উত্তরে এগুলো আসতে দেয় না, যেখানে Qwen4 মাঝে মাঝে চীনা লিখে ফেলে।",
+   "pt-BR": "Mantém esses caracteres fora das respostas, onde o Qwen4 às vezes escorrega para o chinês.",
+   "ru": "Не пускает их в ответы, где Qwen4 иногда переходит на китайский.",
+   "id": "Menjauhkannya dari jawaban, saat Qwen4 kadang tergelincir ke bahasa Tionghoa.",
+   "it": "Li tiene fuori dalle risposte, dove Qwen4 a volte scivola nel cinese."
   }
  }
 }
