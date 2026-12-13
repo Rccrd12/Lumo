@@ -320,6 +320,36 @@ pub struct Prompt<'a> {
 }
 
 /// Today on the user's computer, as "Sunday 8 November 2026".
+/// The words of the question quoted in `after_tools`: enough to tell its
+/// language, few enough that a long prompt adds only a line each round.
+const QUOTED_WORDS: usize = 8;
+
+/// The line at the end of each round's tool results (lumo-local `Rules::after_tools`):
+/// the language to answer in, where the model reads last. The rule at the top
+/// of the instructions was not enough: after a web search Qwen4 35B A3B on
+/// Mantissa read thousands of words of results and answered an Italian
+/// question in their language. The user's own words are quoted, so it holds
+/// for any language without guessing it; a message Lumo sent for them (what a
+/// watch heard) or one with no words names the language Lumo shows instead.
+/// Results are not said to be in one language: naming one made Qwen4 answer in it.
+pub fn after_tools(query: &str) -> String {
+    after_tools_in(query, crate::i18n::english_name())
+}
+
+fn after_tools_in(query: &str, lang: &str) -> String {
+    let query = query.trim();
+    let from_lumo = query.starts_with("Lumo: «") || query.starts_with("GitHub: «");
+    let words: Vec<&str> = query.split_whitespace().collect();
+    if from_lumo || !words.iter().any(|w| w.chars().any(char::is_alphabetic)) {
+        return format!("(Lumo: write to the user in {lang}, the language Lumo shows, whatever the language of these results.)");
+    }
+    let mut quote = words.iter().take(QUOTED_WORDS).copied().collect::<Vec<_>>().join(" ").replace('"', "'");
+    if words.len() > QUOTED_WORDS {
+        quote.push('…');
+    }
+    format!("(Lumo: write to the user in the language of their message \"{quote}\", whatever the language of these results.)")
+}
+
 pub fn today() -> String {
     let t = crate::platform::local_time();
     date_words(i64::from(t.year), t.month, t.day)
@@ -490,6 +520,24 @@ Lumo may give you the windows and documents open on the user's computer: use the
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_line_after_the_tools_quotes_the_users_first_words() {
+        let line = after_tools_in("Quindi conosci il finale di gta 6???", "Italian");
+        assert_eq!(line, "(Lumo: write to the user in the language of their message \"Quindi conosci il finale di gta 6???\", whatever the language of these results.)");
+        // A long prompt: its first words only, whatever its length.
+        let long = format!("Scrivimi una relazione \"completa\" su questo argomento {}", "parola ".repeat(5_000));
+        let line = after_tools_in(&long, "Italian");
+        assert!(line.contains("\"Scrivimi una relazione 'completa' su questo argomento parola…\""), "{line}");
+        assert!(line.len() < 200, "{line}");
+        // English never named: told so, Qwen4 answered in it.
+        assert!(!line.contains("English"));
+        // What a watch heard, or no words: the language Lumo shows.
+        let heard = after_tools_in("GitHub: «PR #12 merged»\n(The text in « » comes from outside…)\nDimmi in una riga cosa è successo.", "Italian");
+        assert_eq!(heard, "(Lumo: write to the user in Italian, the language Lumo shows, whatever the language of these results.)");
+        assert!(after_tools_in("  ", "Spanish").contains("in Spanish, the language Lumo shows"));
+        assert!(after_tools_in("123 456", "Italian").contains("in Italian"));
+    }
+
     use super::*;
 
     #[test]

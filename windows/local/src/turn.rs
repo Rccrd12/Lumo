@@ -197,6 +197,10 @@ pub struct Rules<'a> {
     /// The model's context, in tokens (0: not known): each request's
     /// `max_tokens` fits what it leaves as the turn goes (`fit_answer`).
     pub context: u64,
+    /// A line put at the end of each round's last tool result, where the
+    /// model reads last before it writes again: the language to answer in
+    /// (local_profile.rs `after_tools`). None: nothing added.
+    pub after_tools: Option<String>,
 }
 
 /// How the turn ended.
@@ -791,6 +795,15 @@ pub async fn run<H: Hooks>(to: &Endpoint, body: &mut Value, rules: &Rules<'_>, h
         } else if !pictures.is_empty() {
             if let Some(content) = replies.last_mut().filter(|r| r["role"] == "tool").and_then(|r| r.get_mut("content")) {
                 *content = json!(format!("{}\n\n{NO_PICTURES}", content.as_str().unwrap_or_default()));
+            }
+        }
+        // The language to answer in, last: after a web search the rule at the
+        // top of the instructions sits behind thousands of words of results,
+        // and a small model went on in their language. Each round keeps its
+        // line: taking one out would make the server read the rest again.
+        if let Some(line) = rules.after_tools.as_deref() {
+            if let Some(content) = replies.iter_mut().rev().find(|r| r["role"] == "tool").and_then(|r| r.get_mut("content")) {
+                *content = json!(format!("{}\n\n{line}", content.as_str().unwrap_or_default()));
             }
         }
         push(body, replies);

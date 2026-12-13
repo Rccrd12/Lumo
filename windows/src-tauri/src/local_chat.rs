@@ -667,6 +667,8 @@ async fn agent_turn(app: &AppHandle, chat_id: &str, l: &Launch<'_>, task: crate:
         plan: None,
         before: None,
         context: l.context,
+        // An agent writes to the chat's model, not to the user.
+        after_tools: None,
     };
     let names: Vec<String> = l.tools.iter().map(|(id, _, _)| id.clone()).collect();
     let mut hooks = AgentHooks { app, chat_id, server: l.server.id, names, asking: l.asking, sandbox_high: l.sandbox_high, sink, pictures: Pictures::default(), sees: l.sees, settled: 0 };
@@ -1273,6 +1275,7 @@ pub async fn send(
             plan: open_plan.clone(),
             before: counted_before(chat.id(), 1 + turn.history.len()),
             context: context_size,
+            after_tools: Some(profile::after_tools(&query)),
         };
         let effort_level = crate::local_models::reasoning_effort(&caps, effort);
         let launch = Launch {
