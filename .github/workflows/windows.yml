@@ -97,7 +97,7 @@ jobs:
 
       # A crate with a known vulnerability (RustSec) stops the release.
       # Warnings (unmaintained, yanked, the Linux-only GTK crates) do not.
-      - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2.88.0
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-audit
 
