@@ -27432,6 +27432,18 @@
    "ru": "Не удалось изменить черновик Mantissa.",
    "id": "Draf Mantissa tidak bisa diubah.",
    "it": "Non è stato possibile cambiare il drafting di Mantissa."
+  },
+  "{size} · a chat past {fits} stops the model": {
+   "zh-Hans": "{size} · 对话超过 {fits} 时模型会停止",
+   "hi": "{size} · {fits} से लंबी चैट मॉडल को रोक देती है",
+   "es": "{size} · un chat de más de {fits} detiene el modelo",
+   "ar": "{size} · محادثة تتجاوز {fits} توقف النموذج",
+   "fr": "{size} · une discussion au-delà de {fits} arrête le modèle",
+   "bn": "{size} · {fits}-এর বেশি চ্যাট মডেলকে থামিয়ে দেয়",
+   "pt-BR": "{size} · um chat além de {fits} para o modelo",
+   "ru": "{size} · чат длиннее {fits} остановит модель",
+   "id": "{size} · obrolan melewati {fits} menghentikan model",
+   "it": "{size} · una chat oltre {fits} ferma il modello"
   }
  }
 }

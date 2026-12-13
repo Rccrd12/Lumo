@@ -93,12 +93,17 @@ const MMPROJ: &str = "mmproj-BF16.gguf";
 const WEIGHTS_REPO: &str = "unsloth/Inkling-2-Mini-GGUF";
 const DRAFTER_REPO: &str = "thinkingmachines/Inkling-2-Mini";
 
-/// The contexts a card of 24 GB or more takes for Inkling: with the drafter, and without.
+/// The contexts a card of 24 GB or more holds for Inkling: with the drafter, and without.
 const FULL_CONTEXT_DRAFTER: u64 = 262_144;
 const FULL_CONTEXT: u64 = 344_064;
-/// The most a smaller card takes (the Inkling guide: up to 131072 on 8 GB):
+/// The most a smaller card holds (the Inkling guide: up to 131072 on 8 GB):
 /// the context grows with the chat (`IK2_KV_GROW`), so a short chat is as fast at 128K as at 16K.
 const SMALL_CONTEXT: u64 = 131_072;
+/// The longest context Lumo asks for, as Mantissa's setup offers Inkling on
+/// every card (INKLING_CONTEXTS): the KV rows grow with the chat, so a context
+/// past what the card holds costs nothing until a chat gets that long, and
+/// then the engine stops. Unpicked, Inkling takes what the card holds.
+const MAX_CONTEXT: u64 = 1_048_576;
 /// The least context Lumo asks for.
 const MIN_CONTEXT: u64 = 4_096;
 /// The drafter's global layer sees at most this much (the guide's IK2_DRAFT_CTX).
@@ -1083,8 +1088,8 @@ fn card_gb_in(text: &str) -> Option<u32> {
     u32::try_from((mib + 512) / 1024).ok()
 }
 
-/// The longest context the settings allow Inkling.
-pub fn max_context(settings: &Settings) -> u64 {
+/// The longest context the card holds for Inkling: the one it starts with when none is picked.
+pub fn fits_context(settings: &Settings) -> u64 {
     if !full_card(settings) {
         SMALL_CONTEXT
     } else if settings.mantissa_drafter {
@@ -1094,11 +1099,10 @@ pub fn max_context(settings: &Settings) -> u64 {
     }
 }
 
-/// The context Inkling starts with: the one picked (0: the most the card takes).
+/// The context Inkling starts with: the one picked, up to 1M (0: the most the card holds).
 pub fn context(settings: &Settings) -> u64 {
-    let max = max_context(settings);
-    let picked = if settings.mantissa_context == 0 { max } else { settings.mantissa_context };
-    picked.clamp(MIN_CONTEXT, max)
+    let picked = if settings.mantissa_context == 0 { fits_context(settings) } else { settings.mantissa_context };
+    picked.clamp(MIN_CONTEXT, MAX_CONTEXT)
 }
 
 fn path_str(p: &Path) -> String {
@@ -1834,14 +1838,14 @@ mod tests {
     }
 
     #[test]
-    fn the_context_is_the_one_picked_within_what_the_card_takes() {
-        assert_eq!(context(&with("24", 0, true)), 262_144);
+    fn the_context_is_the_one_picked_up_to_1m_else_what_the_card_holds() {
+        assert_eq!(context(&with("24", 0, true)), 262_144, "unpicked: the drafter takes room");
         assert_eq!(context(&with("24", 0, false)), 344_064);
         assert_eq!(context(&with("24", 32_768, true)), 32_768);
-        assert_eq!(context(&with("24", 344_064, true)), 262_144, "the drafter takes room: 262K at most");
-        assert_eq!(context(&with("8", 0, false)), 131_072, "unpicked: the most a smaller card takes");
+        assert_eq!(context(&with("8", 0, false)), 131_072, "unpicked: the most a smaller card holds");
         assert_eq!(context(&with("16", 131_072, false)), 131_072);
-        assert_eq!(context(&with("8", 262_144, false)), 131_072, "a smaller card: 128K at most");
+        assert_eq!(context(&with("8", 1_048_576, false)), 1_048_576, "1M on any card, as Mantissa offers it");
+        assert_eq!(context(&with("24", 2_000_000, true)), 1_048_576, "1M at most");
         assert_eq!(context(&with("12", 1, false)), 4_096);
     }
 
@@ -2016,7 +2020,7 @@ mod tests {
         assert_eq!(cfg["vision"]["gpu"], false);
         assert_eq!(cfg["model_name"], INKLING);
         assert_eq!(cfg["log"], path_str(&engine_log_path()));
-        // An 8 GB card leaves the drafter out even when it's on, and takes 128K at most.
+        // An 8 GB card leaves the drafter out even when it's on, and takes 128K when none is picked.
         let small = Settings { mantissa_vram: "8".into(), ..s.clone() };
         let cfg = inkling_config(&small, &dir, &found);
         let args: Vec<&str> = cfg["args"].as_array().unwrap().iter().map(|a| a.as_str().unwrap()).collect();

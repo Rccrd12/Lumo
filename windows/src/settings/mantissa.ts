@@ -47,6 +47,8 @@ const STRINGS = {
   card24: N_("24 GB or more: everything on the card"),
   context: N_("Context"),
   contextHint: N_("More context leaves less of the card's memory for the experts, so answers come a little slower."),
+  /** A context past what the card holds (mantissa.rs fits_context): offered, as Mantissa's setup offers it. */
+  contextPast: N_("{size} · a chat past {fits} stops the model"),
   vision: N_("Images"),
   visionHint: N_("Inkling reads pictures with its image encoder, on the processor: it takes nothing from the card, and a new picture takes a few seconds."),
   /** The encoder was built for the graphics card (mantissa.rs vision_on_card). */
@@ -83,14 +85,16 @@ const STRINGS = {
   restart: N_("Restart now"),
 };
 
-/** The contexts Mantissa's setup offers Qwen4 (mantissa.py QWEN4_CONTEXTS). */
-const QWEN4_CONTEXTS = [16_384, 32_768, 65_536, 131_072, 262_144];
+/** The contexts Mantissa's setup offers Qwen4 (mantissa.py QWEN4_CONTEXTS), up to the 1M it was trained for. */
+const QWEN4_CONTEXTS = [16_384, 32_768, 65_536, 131_072, 262_144, 524_288, 1_048_576];
+/** The most Lumo asks Inkling for, as Mantissa's setup offers it on every card (mantissa.rs MAX_CONTEXT). */
+const MAX_CONTEXT = 1_048_576;
 /** Automatic: no --context, so the setup offers the one it recommends for this PC's card (or the one it set before). */
 const QWEN4_AUTO_CONTEXT = 0;
 
-/** "16K", "262K": a context as people say it. */
+/** "16K", "256K", "1M": a context as people say it. */
 function size(tokens: number): string {
-  return `${Math.round(tokens / 1024)}K`;
+  return tokens % 1_048_576 === 0 ? `${tokens / 1_048_576}M` : `${Math.round(tokens / 1024)}K`;
 }
 
 /** This PC's graphics card in GB, as the folder's last check read it (mantissa.rs card_gb). */
@@ -109,24 +113,28 @@ function fullCard(): boolean {
   return vram === "24";
 }
 
-/** The contexts offered Inkling, as mantissa.rs context() takes them. */
-function contexts(): [number, string][] {
-  if (!fullCard()) {
-    // (no speeds beside them: on an 8 GB card they hang on the desktop's share of
-    //  the card and the chat's length more than on the context)
-    return [16_384, 32_768, 65_536, 131_072].map((n) => [n, size(n)]);
-  }
-  const all = [32_768, 65_536, 131_072, 262_144, ...(settings.mantissaDrafter ? [] : [344_064])];
-  return all.map((n) => [n, size(n)]);
+/** The longest context the card holds for Inkling, its context when none is picked (mantissa.rs fits_context). */
+function fitsContext(): number {
+  if (!fullCard()) return 131_072;
+  return settings.mantissaDrafter ? 262_144 : 344_064;
 }
 
-/** The context picked, within what the card takes (mantissa.rs context). */
+/** The contexts offered Inkling, up to 1M as Mantissa's setup offers them: past what the card holds, it says so. */
+function contexts(): [number, string][] {
+  const fits = fitsContext();
+  // (no speeds beside them: on an 8 GB card they hang on the desktop's share of
+  //  the card and the chat's length more than on the context)
+  const all = fullCard() ? [32_768, 65_536, 131_072, 262_144, 344_064, 524_288, MAX_CONTEXT] : [16_384, 32_768, 65_536, 131_072, 262_144, 524_288, MAX_CONTEXT];
+  return all
+    .filter((n) => n !== 344_064 || fits === 344_064)
+    .map((n) => [n, n > fits ? t(STRINGS.contextPast, { size: size(n), fits: size(fits) }) : size(n)]);
+}
+
+/** The context picked, up to 1M (mantissa.rs context): unpicked, the most the card holds. */
 function pickedContext(): number {
   const offered = contexts().map(([n]) => n);
-  const max = offered[offered.length - 1];
-  // (unpicked: the most the card takes, as mantissa.rs SMALL_CONTEXT and FULL_CONTEXT)
-  const picked = settings.mantissaContext || max;
-  return offered.find((n) => n >= Math.min(picked, max)) ?? max;
+  const picked = Math.min(settings.mantissaContext || fitsContext(), MAX_CONTEXT);
+  return offered.find((n) => n >= picked) ?? MAX_CONTEXT;
 }
 
 /** The model the chat runs on Mantissa: the one picked, else the first ready, else Inkling (mantissa.rs picked). */

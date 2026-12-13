@@ -841,7 +841,8 @@ setup, `START-MANTISSA.bat --setup`, in a console window of its own, with the
 files picked under **Qwen4's files** (unsloth's quants, the size of each
 beside it) and the context picked (on **Automatic** the setup offers the one
 it recommends for this PC's card); Qwen4 then runs with the config the setup
-wrote. Its **Drafting** is the same setting as Drafting on Mantissa's Models
+wrote; its context goes up to 1M, the most Qwen4 was trained for, as
+Mantissa's setup offers it. Its **Drafting** is the same setting as Drafting on Mantissa's Models
 page, kept in that config and changed through Mantissa's own code
 (`serve/models.py`, run with the folder's Python), so the two always agree:
 **DFlash 2** (the default, as Mantissa's setup has it since 2.0.2), **Auto**
@@ -866,7 +867,10 @@ PC's card with `nvidia-smi`; 24 GB or more keeps every expert on the card and
 allows the drafter; below that the engine's plug and play fits Inkling to the
 card, the experts in the PC's memory with a cache on the card, and the drafter
 stays off),
-**Context**, **Images** (its image encoder, on the processor; on the card when
+**Context** (up to 1M on any card, as Mantissa's setup offers it: unpicked,
+the most the card holds, 128K under 24 GB and 344K above, 256K with the
+drafter; a longer one costs nothing until a chat gets past what the card holds,
+and the menu says so, because there the engine stops), **Images** (its image encoder, on the processor; on the card when
 it was built for it and the card has room for its 1.3 GB: 24 GB or more, no
 drafter, up to 256K) and **Drafter** (Thinking Machines' `mtp.safetensors`),
 in `%LOCALAPPDATA%\com.rccrd12.lumo\mantissa`, with the server's log beside it
