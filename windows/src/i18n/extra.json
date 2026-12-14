@@ -25855,18 +25855,6 @@
    "id": "Di folder bersama proyek",
    "it": "Nella cartella condivisa del progetto"
   },
-  "This file wasn't copied from the computer.": {
-   "zh-Hans": "此文件不是从电脑复制过来的。",
-   "hi": "यह फ़ाइल कंप्यूटर से कॉपी नहीं की गई थी।",
-   "es": "Este archivo no se copió desde el ordenador.",
-   "ar": "لم يتم نسخ هذا الملف من الكمبيوتر.",
-   "fr": "Ce fichier n'a pas été copié depuis l'ordinateur.",
-   "bn": "এই ফাইলটি কম্পিউটার থেকে কপি করা হয়নি।",
-   "pt-BR": "Este arquivo não foi copiado do computador.",
-   "ru": "Этот файл не был скопирован с компьютера.",
-   "id": "File ini tidak disalin dari komputer.",
-   "it": "Questo file non è stato copiato dal computer."
-  },
   "This file wasn't copied from the computer: there's nowhere to put it back.": {
    "zh-Hans": "此文件不是从电脑复制过来的：没有原位置可以放回。",
    "hi": "यह फ़ाइल कंप्यूटर से कॉपी नहीं की गई थी: इसे वापस रखने की कोई जगह नहीं है।",
