@@ -25,6 +25,8 @@ test("Antigravity CLI over ACP: the ring is the chat's context, about, never Ask
   // Before agy answered in this chat, another chat's, or the option off: no ring.
   assert.equal(agyContextLine(on(), undefined, "c1", 1_000_000), null);
   assert.equal(agyContextLine(on(), seen("c2", 10), "c1", 1_000_000), null);
+  // A chat that moved to agy from a local model: that model's count and window aren't agy's.
+  assert.equal(agyContextLine(on(), { ...seen("c1", 49_400, 262_100), provider: "mantissa" }, "c1", 1_000_000), null);
   assert.equal(agyContextLine({ ...DEFAULT_SETTINGS, chatProvider: "antigravity-cli" }, seen("c1", 10), "c1", 1_000_000), null);
   // A model whose window the island doesn't know: none, unless agy said it.
   assert.equal(agyContextLine(on(), seen("c1", 10), "c1", null), null);
@@ -150,4 +152,12 @@ test("The agy chat's usage menu offers Refresh only with the quotas refreshed in
   setAgyHeadless(true);
   assert.equal(agyQuotaRefreshable(on({ agyPlanRelayInstalled: true, agyQuotaBackground: true })), false);
   setAgyHeadless(false);
+});
+
+test("A chat that moved from Mantissa to Claude Code: Mantissa's count and window stay Mantissa's", async () => {
+  const { ownContext } = await import("../src/core/chat-usage.ts");
+  const mantissa = { provider: "mantissa", context: { chat: "c1", used: 49_400, total: 262_100 }, at: 0 };
+  assert.equal(ownContext(mantissa, "claude-code"), undefined);
+  assert.deepEqual(ownContext(mantissa, "mantissa"), mantissa.context);
+  assert.equal(ownContext(undefined, "claude-code"), undefined);
 });

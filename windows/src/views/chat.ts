@@ -106,7 +106,7 @@ import { setFileLinkHost } from "./file-links";
 import { addChatFile, chatCopies, chatFiles, dropChatFiles, inboxCopies, isProjectChat, keptCopies, moveChatPaths, noteSentCopies, filesByKind, removeChatFile, rewindChatFiles, samePath, withdrawAttached, type ChatFile } from "../core/chat-files";
 import { agyQuotaRefreshable, agyQuotaUsed, refreshAgyQuotaNow, refreshAntigravityPlanUsage, refreshClaudePlanOnline } from "./usage";
 import { agyHeadless } from "../core/terms";
-import { OPENROUTER_STALE_MS, USAGE_TEXT, agyContextLine, usageLine, type ChatUsage, type SeenUsage, type UsageLine } from "../core/chat-usage";
+import { OPENROUTER_STALE_MS, USAGE_TEXT, agyContextLine, ownContext, usageLine, type ChatUsage, type SeenUsage, type UsageLine } from "../core/chat-usage";
 import { PREVIEW_STRINGS, SCREEN_STRINGS, withSelection, emptyScreen, filePreview, itemPreview, keepShots, afterSent, autoShare, folderPicks, foldersByThemselves, nextScreen, noImagesReason, screenItems, screenLabel, screenPayload, seesImages, short, screenWaits, shotPaths, tabPicks, tabsByThemselves, windowPicks, withFolders, withTabs, withWindows, withoutItem, type ExplorerPeek, type PickEntry, type PendingScreen, type PreviewBlock, type ScreenItem } from "../core/screen";
 import { MAX_PASTE_BYTES, PASTE_STRINGS, pasteAction, pastedFiles, pastedName } from "../core/paste";
 import { closePicture } from "./picture";
@@ -1127,8 +1127,8 @@ export function buildPrompt(
     // else the one Lumo asked by itself as the menu opened, while no answer came since.
     const messages = scope.orchestra ? orchestra.memberMessages() : State.chatHistory;
     const report = lastContextReport(messages) ?? askedContext(chatId, messages);
-    // Claude Code's answers say how full the conversation is (claude_code.rs, chat-usage).
-    const filled = local ? null : seenContext.get(chatId)?.context ?? null;
+    // Claude Code's answers say how full the conversation is (claude_code.rs, chat-usage): only its own.
+    const filled = local ? null : ownContext(seenContext.get(chatId), providerDef(settings.chatProvider).id) ?? null;
     // Antigravity CLI says only the tokens: its model's window comes from its name, and the figure is about.
     const agy = settings.chatProvider === "antigravity-cli";
     const total = filled ? (filled.total > 0 ? filled.total : agy ? agyContextWindow(activeModel(settings)) ?? 0 : 0) : 0;

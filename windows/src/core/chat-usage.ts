@@ -60,6 +60,14 @@ export interface SeenUsage extends ChatUsage {
   at: number;
 }
 
+/**
+ * How full a chat is, as `provider` itself said: a chat that moved from
+ * another model still holds that one's count and window, which are not this one's.
+ */
+export function ownContext(seen: SeenUsage | undefined, provider: string): ChatUsage["context"] {
+  return seen?.provider === provider ? seen.context : undefined;
+}
+
 export const USAGE_TEXT = {
   pctLeft: (label: string, pct: number) => t("{label}: {pct}% left", { label, pct }),
   plenty: (label: string) => t("{label}: plenty left", { label }),
@@ -253,9 +261,9 @@ export function agyContextLine(
   const quota = plan && plan.buckets.length > 0 ? antigravityLine(plan, now) : null;
   // Refreshed by opening agy in the background: nothing for the user to do.
   const note = quota && !settings.agyQuotaBackground ? t("They update when you open agy in a terminal.") : undefined;
-  const c = seen?.context;
-  const total = c && isNum(c.total) && c.total > 0 ? c.total : window ?? 0;
   const provider = "antigravity-cli";
+  const c = ownContext(seen, provider);
+  const total = c && isNum(c.total) && c.total > 0 ? c.total : window ?? 0;
   const line = seen && c && c.chat === chatId && isNum(c.used) && total > 0
     ? contextLine({ ...seen, provider, context: { ...c, total, estimate: true } }, provider, chatId)
     : null;
@@ -294,7 +302,7 @@ function rateLine(seen: SeenUsage, now: number): UsageLine | null {
  * what the model is loaded with (its longest when the server doesn't say).
  */
 function contextLine(seen: SeenUsage | undefined, provider: string, chatId: string): UsageLine | null {
-  const c = seen?.provider === provider ? seen.context : undefined;
+  const c = ownContext(seen, provider);
   if (!c || c.chat !== chatId || !isNum(c.used)) return null;
   const live = liveText(c);
   if (!isNum(c.total) || c.total <= 0) {
