@@ -49,10 +49,12 @@ pub const WRITE: &str = "pc_write";
 pub const EDIT: &str = "pc_edit";
 pub const RUN: &str = "pc_run";
 pub const STOP: &str = "pc_stop";
+pub const GLOB: &str = "pc_glob";
+pub const GREP: &str = "pc_grep";
 
-pub const NAMES: [&str; 5] = [READ, WRITE, EDIT, RUN, STOP];
+pub const NAMES: [&str; 7] = [READ, WRITE, EDIT, RUN, STOP, GLOB, GREP];
 /// The ones that change nothing: Plan only keeps them.
-pub const READS: [&str; 1] = [READ];
+pub const READS: [&str; 3] = [READ, GLOB, GREP];
 /// The ones that change a file, by its `path` (orchestra.rs: who holds which file).
 pub const CHANGES: [&str; 2] = [WRITE, EDIT];
 
@@ -72,6 +74,17 @@ const MAX_READ: usize = 20_000;
 const MAX_LIST: usize = 300;
 /// The biggest file read whole.
 const MAX_FILE: u64 = 20 * 1024 * 1024;
+/// The biggest image read as base64 (5 MB).
+const MAX_IMAGE_FILE: u64 = 5 * 1024 * 1024;
+/// Folders skipped by pc_glob and pc_grep.
+const SKIP_DIRS: [&str; 3] = [".git", "node_modules", "target"];
+/// Max entries walked by pc_glob / pc_grep so a huge drive never hangs.
+const MAX_WALK_ENTRIES: usize = 100_000;
+const MAX_GLOB_RESULTS: usize = 1_000;
+const DEFAULT_GLOB_RESULTS: usize = 200;
+const MAX_GREP_RESULTS: usize = 500;
+const DEFAULT_GREP_RESULTS: usize = 100;
+const MAX_GREP_CONTEXT: usize = 10;
 
 /// The tools, as the chat's API providers take them: id, the words the model
 /// reads, and the schema of the input. What they say of this PC is in their
@@ -83,11 +96,11 @@ pub fn api_tools() -> Vec<(String, String, Value)> {
         (
             READ.into(),
             format!(
-                "Reads a file on the user's Windows PC by its full path, with line numbers (a long file in parts: give the line to start from), or lists a folder with its sizes. A PDF is read as its text.{}",
+                "Reads a file on the user's Windows PC by its full or relative path, with line numbers (a long file in parts: give the line to start from), or lists a folder with its sizes. A PDF is read as its text; images (png, jpg, jpeg, webp, gif up to 5 MB) are returned visually.{}",
                 crate::workspace::folders_note()
             ),
             json!({ "type": "object", "properties": {
-                "path": path("The file or folder's full path (C:\\Users\\…)."),
+                "path": path("The file or folder's full path (C:\\Users\\…) or path relative to the chat's working folder."),
                 "from_line": { "type": "integer", "description": "The first line to read (1 is the first)." },
                 "lines": { "type": "integer", "description": "How many lines." }
             }, "required": ["path"] }),
@@ -134,6 +147,27 @@ pub fn api_tools() -> Vec<(String, String, Value)> {
             "Stops a command pc_run started in the background in this chat, with everything it started, by its id. Without an id: lists those still running.".into(),
             json!({ "type": "object", "properties": { "id": { "type": "integer", "description": "The id pc_run gave." } } }),
         ),
+        (
+            GLOB.into(),
+            "Finds files matching a glob pattern (e.g. \"**/*.rs\", \"src/*.ts\") recursively under a folder (the chat's working folder by default), skipping .git, node_modules and target, sorted by modification time (newest first).".into(),
+            json!({ "type": "object", "properties": {
+                "pattern": { "type": "string", "description": "Glob pattern to match files (supports *, **, ?, {a,b}, [abc])." },
+                "path": path("Folder to search in (full or relative path; defaults to the chat's working folder)."),
+                "max_results": { "type": "integer", "description": "Maximum number of files to return (default 200, at most 1000)." }
+            }, "required": ["pattern"] }),
+        ),
+        (
+            GREP.into(),
+            "Searches for text or a regular expression in files recursively under a folder (or in a single file), skipping binary files, .git, node_modules and target.".into(),
+            json!({ "type": "object", "properties": {
+                "pattern": { "type": "string", "description": "Text or regular expression to search for." },
+                "path": path("File or folder to search in (full or relative path; defaults to the chat's working folder)."),
+                "glob": { "type": "string", "description": "Only search files matching this glob pattern (e.g. \"*.rs\", \"**/*.ts\")." },
+                "case_insensitive": { "type": "boolean", "description": "Match without regard to letter case." },
+                "context": { "type": "integer", "description": "Number of context lines before and after each match (default 0, at most 10)." },
+                "max_results": { "type": "integer", "description": "Maximum number of matching lines to return (default 100, at most 500)." }
+            }, "required": ["pattern"] }),
+        ),
     ]
 }
 
@@ -146,6 +180,10 @@ pub fn activity(id: &str, input: &Value) -> crate::claude_code::Activity {
     match id {
         READ => crate::claude_code::Activity::new("read", named()),
         WRITE | EDIT => crate::claude_code::Activity::new("edit", named()),
+        GLOB | GREP => {
+            let pattern: String = input.get("pattern").and_then(Value::as_str).unwrap_or("").trim().chars().take(80).collect();
+            crate::claude_code::Activity::new("search", pattern)
+        }
         RUN => {
             let reason: String = input.get("reason").and_then(Value::as_str).unwrap_or("").trim().chars().take(80).collect();
             crate::claude_code::Activity::new("command", reason)
@@ -169,6 +207,9 @@ pub enum Kind {
 /// folder (always, never kept for the chat); `chat_allowed`: "Allow for this
 /// session" for that kind in this chat.
 pub fn needs_card(kind: Kind, asking: Asking, guarded: bool, chat_allowed: bool) -> bool {
+    if asking == Asking::Never {
+        return false;
+    }
     if guarded {
         return true;
     }
@@ -195,6 +236,9 @@ pub enum Step {
 /// automatically, as Claude Code's Auto: one that only looks (`looks`) runs,
 /// and the chat's model judges the others.
 pub fn command_step(asking: Asking, secret: bool, chat_allowed: bool, looks: bool) -> Step {
+    if asking == Asking::Never {
+        return Step::Run;
+    }
     if secret {
         return Step::Card { keep: false };
     }
@@ -219,8 +263,33 @@ fn allow(chat: &str, kind: Kind) {
     ALLOWED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashSet::new).insert((chat.to_string(), kind));
 }
 
-/// The chat is gone: what it was allowed, what its model judged and what it
-/// left running go with it.
+/// Default working folder per chat, used by pc_run, pc_glob, pc_grep and
+/// relative paths in pc_read/pc_write/pc_edit.
+static CHAT_CWD: Mutex<Option<HashMap<String, PathBuf>>> = Mutex::new(None);
+
+/// Sets the default working folder for `chat`.
+pub fn set_chat_cwd(chat: &str, dir: impl AsRef<Path>) {
+    CHAT_CWD
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(HashMap::new)
+        .insert(chat.to_string(), dir.as_ref().to_path_buf());
+}
+
+/// The default working folder for `chat`, or the user's home when none is set
+/// (or the folder no longer exists).
+pub fn chat_cwd(chat: &str) -> PathBuf {
+    CHAT_CWD
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .and_then(|m| m.get(chat).cloned())
+        .filter(|p| p.is_dir())
+        .unwrap_or_else(crate::platform::home_dir)
+}
+
+/// The chat is gone: what it was allowed, what its model judged, its cwd and
+/// what it left running go with it.
 pub fn forget(chat: &str) {
     if let Some(set) = ALLOWED.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
         set.retain(|(c, _)| c != chat);
@@ -229,6 +298,9 @@ pub fn forget(chat: &str) {
         set.retain(|(c, _, _)| c != chat);
     }
     if let Some(map) = MODELS.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        map.remove(chat);
+    }
+    if let Some(map) = CHAT_CWD.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
         map.remove(chat);
     }
     let gone: Vec<Background> = {
@@ -436,8 +508,8 @@ fn is_network(path: &str) -> bool {
     (p.starts_with("\\\\") && !p.starts_with(r"\\?\") && !p.starts_with(r"\\.\")) || p.to_ascii_uppercase().starts_with(r"\\?\UNC\") || p.starts_with(r"\\.\")
 }
 
-/// A path as the model gave it: a full one, or one under the user's home.
-pub fn full_path(given: &str) -> Result<PathBuf, String> {
+/// A path as the model gave it: a full one, or one relative to `base`.
+pub fn full_path_in(given: &str, base: &Path) -> Result<PathBuf, String> {
     let given = given.trim().trim_matches('"');
     if given.is_empty() {
         return Err("Give the file or folder's full path.".into());
@@ -446,23 +518,44 @@ pub fn full_path(given: &str) -> Result<PathBuf, String> {
         return Err(format!("{given}: network paths are never opened."));
     }
     let p = Path::new(given);
-    Ok(if p.is_absolute() { p.to_path_buf() } else { crate::platform::home_dir().join(p) })
+    Ok(if p.is_absolute() { p.to_path_buf() } else { base.join(p) })
+}
+
+/// A path as the model gave it: a full one, or one under the user's home.
+#[cfg(test)]
+pub fn full_path(given: &str) -> Result<PathBuf, String> {
+    full_path_in(given, &crate::platform::home_dir())
 }
 
 // ── The calls ─────────────────────────────────────────────────────────────────
 
 /// A call of one of these tools from chat `chat_id`: asked as `asking`
-/// says, done, and said in the chat. The answer for the model and whether it failed.
-pub async fn call(app: &AppHandle, chat_id: &str, id: &str, input: &Value, asking: Asking) -> (String, bool) {
+/// says, done, and said in the chat. The answer for the model, whether it
+/// failed, and an optional base64 image (from pc_read on an image file).
+pub async fn call(app: &AppHandle, chat_id: &str, id: &str, input: &Value, asking: Asking) -> (String, bool, Option<String>) {
     match id {
         READ | WRITE | EDIT => file_call(app, chat_id, id, input, asking).await,
-        RUN => run_call(app, chat_id, input, asking).await,
+        GLOB => {
+            let (text, failed) = glob_call(app, chat_id, input, asking).await;
+            (text, failed, None)
+        }
+        GREP => {
+            let (text, failed) = grep_call(app, chat_id, input, asking).await;
+            (text, failed, None)
+        }
+        RUN => {
+            let (text, failed) = run_call(app, chat_id, input, asking).await;
+            (text, failed, None)
+        }
         STOP => {
             let chat = chat_id.to_string();
             let wanted = input.get("id").and_then(Value::as_u64);
-            tauri::async_runtime::spawn_blocking(move || stop(&chat, wanted)).await.unwrap_or_else(|_| ("Failed.".into(), true))
+            let (text, failed) = tauri::async_runtime::spawn_blocking(move || stop(&chat, wanted))
+                .await
+                .unwrap_or_else(|_| ("Failed.".into(), true));
+            (text, failed, None)
         }
-        _ => (crate::tools::not_offered(id), true),
+        _ => (crate::tools::not_offered(id), true, None),
     }
 }
 
@@ -484,11 +577,12 @@ async fn ask(app: &AppHandle, chat_id: &str, kind: Kind, mut card: Value, keep: 
     }
 }
 
-async fn file_call(app: &AppHandle, chat_id: &str, id: &str, input: &Value, asking: Asking) -> (String, bool) {
+async fn file_call(app: &AppHandle, chat_id: &str, id: &str, input: &Value, asking: Asking) -> (String, bool, Option<String>) {
     let text = |key: &str| input.get(key).and_then(Value::as_str).unwrap_or("").to_string();
-    let path = match full_path(&text("path")) {
+    let base = chat_cwd(chat_id);
+    let path = match full_path_in(&text("path"), &base) {
         Ok(p) => p,
-        Err(e) => return (e, true),
+        Err(e) => return (e, true, None),
     };
     let kind = if id == READ { Kind::Read } else { Kind::Change };
     let guard = guarded(&path, kind == Kind::Change);
@@ -500,36 +594,51 @@ async fn file_call(app: &AppHandle, chat_id: &str, id: &str, input: &Value, aski
             _ => json!({ "tool_name": "Edit", "tool_input": { "file_path": shown, "old_string": text("old"), "new_string": text("new") } }),
         };
         if let Err(e) = ask(app, chat_id, kind, card, !guard).await {
-            return (e, true);
+            return (e, true, None);
         }
     }
     let (tool, input) = (id.to_string(), input.clone());
     let done = tauri::async_runtime::spawn_blocking(move || match tool.as_str() {
-        READ => read(&path, &input).map(|t| (t, None)),
-        WRITE => write(&path, input.get("content").and_then(Value::as_str).unwrap_or("")).map(|(t, k)| (t, Some((k, path)))),
-        _ => edit(&path, &input).map(|t| (t, Some(("edited", path)))),
+        READ => read_with_image(&path, &input).map(|(t, img)| (t, None, img)),
+        WRITE => write(&path, input.get("content").and_then(Value::as_str).unwrap_or("")).map(|(t, k)| (t, Some((k, path)), None)),
+        _ => edit(&path, &input).map(|t| (t, Some(("edited", path)), None)),
     })
     .await
     .unwrap_or_else(|_| Err("Failed.".into()));
     match done {
-        Ok((text, touched)) => {
+        Ok((text, touched, image)) => {
             if let Some((kind, path)) = touched {
                 let path = path.to_string_lossy().to_string();
                 crate::chat_files::remember(&path);
                 let _ = app.emit_to(crate::island::WINDOW_LABEL, "chat-file", json!({ "chat": chat_id, "kind": kind, "path": path }));
             }
-            (text, false)
+            (text, false, image)
         }
-        Err(e) => (e, true),
+        Err(e) => (e, true, None),
     }
 }
 
-/// A folder's entries, or a file's text with its line numbers from `from_line`.
-fn read(path: &Path, input: &Value) -> Result<String, String> {
+/// Whether `path` has an image extension pc_read returns visually.
+fn is_image_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif"))
+}
+
+/// A folder's entries, a file's text with line numbers, or an image as base64.
+fn read_with_image(path: &Path, input: &Value) -> Result<(String, Option<String>), String> {
     let shown = path.display();
     let meta = std::fs::metadata(path).map_err(|_| format!("{shown} doesn't exist, or can't be read."))?;
     if meta.is_dir() {
-        return list(path);
+        return list(path).map(|t| (t, None));
+    }
+    if is_image_path(path) {
+        if meta.len() > MAX_IMAGE_FILE {
+            return Err(format!("{shown} is {} MB: images up to 5 MB can be read.", meta.len() / (1024 * 1024)));
+        }
+        let bytes = std::fs::read(path).map_err(|e| format!("{shown} can't be read: {e}"))?;
+        let b64 = crate::claude::base64_for(&bytes);
+        return Ok((format!("Image {shown} ({} bytes).", bytes.len()), Some(b64)));
     }
     let from = input.get("from_line").and_then(Value::as_u64).unwrap_or(1).max(1) as usize;
     let lines = input.get("lines").and_then(Value::as_u64).map(|n| n.max(1) as usize);
@@ -545,7 +654,13 @@ fn read(path: &Path, input: &Value) -> Result<String, String> {
         }
         String::from_utf8_lossy(&bytes).into_owned()
     };
-    Ok(numbered(&text, from, lines))
+    Ok((numbered(&text, from, lines), None))
+}
+
+/// A folder's entries, or a file's text with its line numbers from `from_line`.
+#[cfg(test)]
+fn read(path: &Path, input: &Value) -> Result<String, String> {
+    read_with_image(path, input).map(|(t, _)| t)
 }
 
 /// `text` from line `from` (`lines` of them), each with its number, MAX_READ at most.
@@ -713,9 +828,10 @@ async fn run_call(app: &AppHandle, chat_id: &str, input: &Value, asking: Asking)
     };
     let reason = input.get("reason").and_then(Value::as_str).unwrap_or("").trim().to_string();
     let shell = if input.get("shell").and_then(Value::as_str).is_some_and(|s| s.trim().eq_ignore_ascii_case("powershell")) { Shell::PowerShell } else { Shell::Cmd };
+    let base = chat_cwd(chat_id);
     let cwd = match input.get("cwd").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
-        None => crate::platform::home_dir(),
-        Some(given) => match full_path(given) {
+        None => base,
+        Some(given) => match full_path_in(given, &base) {
             Ok(p) if p.is_dir() => p,
             Ok(p) => return (format!("{} isn't a folder on this PC.", p.display()), true),
             Err(e) => return (e, true),
@@ -963,6 +1079,786 @@ fn stop(chat: &str, id: Option<u64>) -> (String, bool) {
     }
 }
 
+// ── Glob & Grep ───────────────────────────────────────────────────────────────
+
+fn skip_dir_name(name: &std::ffi::OsStr) -> bool {
+    let s = name.to_string_lossy();
+    SKIP_DIRS.iter().any(|d| s.eq_ignore_ascii_case(d))
+}
+
+/// Expands simple brace alternatives `{a,b,c}` in a glob pattern.
+fn expand_braces(pattern: &str) -> Vec<String> {
+    if let Some(open) = pattern.find('{') {
+        if let Some(rel_close) = pattern[open + 1..].find('}') {
+            let close = open + 1 + rel_close;
+            let prefix = &pattern[..open];
+            let suffix = &pattern[close + 1..];
+            let mut out = Vec::new();
+            for alt in pattern[open + 1..close].split(',') {
+                for expanded in expand_braces(&format!("{prefix}{alt}{suffix}")) {
+                    out.push(expanded);
+                }
+            }
+            return out;
+        }
+    }
+    vec![pattern.to_string()]
+}
+
+/// Matches a normalized `/`-separated path against a single glob pattern
+/// (supporting `*`, `**`, `?`, `[abc]`, `[!abc]`, `[a-z]`), case-insensitive.
+fn glob_match_single(pattern: &str, text: &str) -> bool {
+    let p: Vec<char> = pattern.to_lowercase().chars().collect();
+    let t: Vec<char> = text.to_lowercase().chars().collect();
+    fn rec(p: &[char], t: &[char], pi: usize, ti: usize, memo: &mut Vec<u8>, stride: usize) -> bool {
+        let key = pi * stride + ti;
+        if memo[key] != 0 {
+            return memo[key] == 2;
+        }
+        let res = if pi == p.len() {
+            ti == t.len()
+        } else if p[pi] == '*' {
+            if pi + 1 < p.len() && p[pi + 1] == '*' {
+                // `**/` can match zero directories (e.g. `**/a.rs` matches `a.rs`).
+                let skip_slash = if pi + 2 < p.len() && p[pi + 2] == '/' { pi + 3 } else { pi + 2 };
+                rec(p, t, skip_slash, ti, memo, stride) || (ti < t.len() && rec(p, t, pi, ti + 1, memo, stride))
+            } else {
+                // `*` matches anything except `/`.
+                rec(p, t, pi + 1, ti, memo, stride) || (ti < t.len() && t[ti] != '/' && rec(p, t, pi, ti + 1, memo, stride))
+            }
+        } else if ti < t.len() && p[pi] == '?' && t[ti] != '/' {
+            rec(p, t, pi + 1, ti + 1, memo, stride)
+        } else if ti < t.len() && p[pi] == '[' && t[ti] != '/' {
+            if let Some(close) = p[pi + 1..].iter().position(|&c| c == ']').map(|i| pi + 1 + i) {
+                let neg = pi + 1 < close && (p[pi + 1] == '!' || p[pi + 1] == '^');
+                let mut idx = if neg { pi + 2 } else { pi + 1 };
+                let mut matched = false;
+                while idx < close {
+                    if idx + 2 < close && p[idx + 1] == '-' {
+                        if t[ti] >= p[idx] && t[ti] <= p[idx + 2] {
+                            matched = true;
+                        }
+                        idx += 3;
+                    } else {
+                        if t[ti] == p[idx] {
+                            matched = true;
+                        }
+                        idx += 1;
+                    }
+                }
+                if neg {
+                    matched = !matched;
+                }
+                matched && rec(p, t, close + 1, ti + 1, memo, stride)
+            } else {
+                t[ti] == '[' && rec(p, t, pi + 1, ti + 1, memo, stride)
+            }
+        } else if ti < t.len() && p[pi] == t[ti] {
+            rec(p, t, pi + 1, ti + 1, memo, stride)
+        } else {
+            false
+        };
+        memo[key] = if res { 2 } else { 1 };
+        res
+    }
+    let stride = t.len() + 1;
+    let mut memo = vec![0u8; (p.len() + 1) * stride];
+    rec(&p, &t, 0, 0, &mut memo, stride)
+}
+
+/// Matches a relative path (with `/` separators) against a glob pattern.
+/// When the pattern has no `/`, it matches the file name alone too.
+fn glob_matches(pattern: &str, rel_path: &str) -> bool {
+    let norm_pat = pattern.trim().replace('\\', "/");
+    let norm_pat = norm_pat.trim_start_matches("./");
+    let norm_rel = rel_path.replace('\\', "/");
+    let file_name = norm_rel.rsplit('/').next().unwrap_or(&norm_rel);
+    expand_braces(norm_pat).iter().any(|pat| {
+        if pat.contains('/') {
+            glob_match_single(pat, &norm_rel)
+        } else {
+            glob_match_single(pat, file_name) || glob_match_single(pat, &norm_rel)
+        }
+    })
+}
+
+/// Walks `root` recursively, collecting files (skipping `.git`, `node_modules`, `target`).
+fn walk_files(root: &Path, out: &mut Vec<PathBuf>, visited: &mut usize) {
+    if *visited >= MAX_WALK_ENTRIES {
+        return;
+    }
+    let Ok(rd) = std::fs::read_dir(root) else { return };
+    for entry in rd.flatten() {
+        if *visited >= MAX_WALK_ENTRIES {
+            break;
+        }
+        *visited += 1;
+        let Ok(ft) = entry.file_type() else { continue };
+        if ft.is_symlink() {
+            continue;
+        }
+        let path = entry.path();
+        if ft.is_dir() {
+            if !skip_dir_name(&entry.file_name()) {
+                walk_files(&path, out, visited);
+            }
+        } else if ft.is_file() {
+            out.push(path);
+        }
+    }
+}
+
+async fn glob_call(app: &AppHandle, chat_id: &str, input: &Value, asking: Asking) -> (String, bool) {
+    let pattern = input.get("pattern").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    if pattern.is_empty() {
+        return ("Give the glob pattern to search for.".into(), true);
+    }
+    let base = chat_cwd(chat_id);
+    let root = match input.get("path").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+        None => base,
+        Some(given) => match full_path_in(given, &base) {
+            Ok(p) => p,
+            Err(e) => return (e, true),
+        },
+    };
+    let guard = guarded(&root, false);
+    if needs_card(Kind::Read, asking, guard, allowed(chat_id, Kind::Read)) {
+        let card = json!({ "tool_name": "Read", "tool_input": { "file_path": root.to_string_lossy() } });
+        if let Err(e) = ask(app, chat_id, Kind::Read, card, !guard).await {
+            return (e, true);
+        }
+    }
+    let max_results = input
+        .get("max_results")
+        .and_then(Value::as_u64)
+        .map(|n| (n as usize).clamp(1, MAX_GLOB_RESULTS))
+        .unwrap_or(DEFAULT_GLOB_RESULTS);
+    match tauri::async_runtime::spawn_blocking(move || glob_search(&root, &pattern, max_results))
+        .await
+        .unwrap_or_else(|_| Err("Failed.".into()))
+    {
+        Ok(text) => (text, false),
+        Err(e) => (e, true),
+    }
+}
+
+fn glob_search(root: &Path, pattern: &str, max_results: usize) -> Result<String, String> {
+    if !root.is_dir() {
+        return Err(format!("{} isn't a folder on this PC.", root.display()));
+    }
+    let mut files = Vec::new();
+    let mut visited = 0;
+    walk_files(root, &mut files, &mut visited);
+    let mut matched: Vec<(PathBuf, std::time::SystemTime)> = files
+        .into_iter()
+        .filter(|p| {
+            let rel = p.strip_prefix(root).unwrap_or(p).to_string_lossy();
+            glob_matches(pattern, &rel)
+        })
+        .map(|p| {
+            let mtime = std::fs::metadata(&p).and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
+            (p, mtime)
+        })
+        .collect();
+    if matched.is_empty() {
+        return Ok(format!("No files matched {pattern} in {}.", root.display()));
+    }
+    // Newest first, alphabetical tiebreaker.
+    matched.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let total = matched.len();
+    let mut out = String::new();
+    let mut shown = 0usize;
+    for (path, _) in matched.into_iter().take(max_results) {
+        let line = format!("{}\n", path.display());
+        if out.len() + line.len() > MAX_READ {
+            break;
+        }
+        out.push_str(&line);
+        shown += 1;
+    }
+    if shown < total {
+        out.push_str(&format!("… showing {shown} of {total} files."));
+    }
+    Ok(out.trim_end().to_string())
+}
+
+// ── Lightweight Thompson NFA regex for pc_grep ────────────────────────────────
+
+#[derive(Clone, Debug)]
+enum CharMatcher {
+    Any,
+    Literal(char),
+    Class { negated: bool, items: Vec<ClassItem> },
+}
+
+#[derive(Clone, Debug)]
+enum ClassItem {
+    Single(char),
+    Range(char, char),
+    Digit(bool),
+    Word(bool),
+    Space(bool),
+}
+
+impl CharMatcher {
+    fn matches(&self, c: char, ci: bool) -> bool {
+        let eq = |a: char, b: char| if ci { a.to_lowercase().eq(b.to_lowercase()) } else { a == b };
+        match self {
+            CharMatcher::Any => c != '\n' && c != '\r',
+            CharMatcher::Literal(ch) => eq(c, *ch),
+            CharMatcher::Class { negated, items } => {
+                let hit = items.iter().any(|item| match item {
+                    ClassItem::Single(ch) => eq(c, *ch),
+                    ClassItem::Range(lo, hi) => {
+                        if ci {
+                            let cl = c.to_ascii_lowercase();
+                            cl >= lo.to_ascii_lowercase() && cl <= hi.to_ascii_lowercase()
+                        } else {
+                            c >= *lo && c <= *hi
+                        }
+                    }
+                    ClassItem::Digit(pos) => c.is_ascii_digit() == *pos,
+                    ClassItem::Word(pos) => (c.is_alphanumeric() || c == '_') == *pos,
+                    ClassItem::Space(pos) => c.is_whitespace() == *pos,
+                });
+                if *negated { !hit } else { hit }
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+enum Anchor {
+    Start,
+    End,
+    WordBoundary,
+    NotWordBoundary,
+}
+
+#[derive(Clone, Debug)]
+enum Inst {
+    Match,
+    Char(CharMatcher, usize),
+    Anchor(Anchor, usize),
+    Jump(usize),
+    Split(usize, usize),
+}
+
+#[derive(Clone, Debug)]
+enum RegexAst {
+    Empty,
+    Char(CharMatcher),
+    Anchor(Anchor),
+    Concat(Vec<RegexAst>),
+    Alt(Vec<RegexAst>),
+    Repeat { inner: Box<RegexAst>, min: usize, max: Option<usize> },
+}
+
+struct RegexParser<'a> {
+    chars: Vec<char>,
+    pos: usize,
+    _raw: &'a str,
+}
+
+impl<'a> RegexParser<'a> {
+    fn new(raw: &'a str) -> Self {
+        Self { chars: raw.chars().collect(), pos: 0, _raw: raw }
+    }
+
+    fn peek(&self) -> Option<char> {
+        self.chars.get(self.pos).copied()
+    }
+
+    fn next(&mut self) -> Option<char> {
+        let c = self.peek()?;
+        self.pos += 1;
+        Some(c)
+    }
+
+    fn parse(mut self) -> Result<RegexAst, String> {
+        let ast = self.parse_alt()?;
+        if self.peek().is_some() {
+            return Err("Unmatched ')' in regex pattern.".into());
+        }
+        Ok(ast)
+    }
+
+    fn parse_alt(&mut self) -> Result<RegexAst, String> {
+        let mut branches = vec![self.parse_concat()?];
+        while self.peek() == Some('|') {
+            self.next();
+            branches.push(self.parse_concat()?);
+        }
+        Ok(if branches.len() == 1 { branches.pop().unwrap() } else { RegexAst::Alt(branches) })
+    }
+
+    fn parse_concat(&mut self) -> Result<RegexAst, String> {
+        let mut items = Vec::new();
+        while let Some(c) = self.peek() {
+            if c == ')' || c == '|' {
+                break;
+            }
+            items.push(self.parse_quantified()?);
+        }
+        Ok(match items.len() {
+            0 => RegexAst::Empty,
+            1 => items.pop().unwrap(),
+            _ => RegexAst::Concat(items),
+        })
+    }
+
+    fn parse_quantified(&mut self) -> Result<RegexAst, String> {
+        let mut atom = self.parse_atom()?;
+        while let Some(c) = self.peek() {
+            let (min, max) = match c {
+                '*' => {
+                    self.next();
+                    (0, None)
+                }
+                '+' => {
+                    self.next();
+                    (1, None)
+                }
+                '?' => {
+                    self.next();
+                    (0, Some(1))
+                }
+                '{' => {
+                    if let Some(bounds) = self.try_parse_braces() {
+                        bounds
+                    } else {
+                        break;
+                    }
+                }
+                _ => break,
+            };
+            // Optional lazy modifier (`*?`, `+?`, `??`).
+            if self.peek() == Some('?') {
+                self.next();
+            }
+            atom = RegexAst::Repeat { inner: Box::new(atom), min, max };
+        }
+        Ok(atom)
+    }
+
+    fn try_parse_braces(&mut self) -> Option<(usize, Option<usize>)> {
+        let saved = self.pos;
+        self.next()?; // '{'
+        let num = |p: &mut Self| -> Option<usize> {
+            let start = p.pos;
+            while p.peek().is_some_and(|c| c.is_ascii_digit()) {
+                p.next();
+            }
+            if p.pos == start {
+                return None;
+            }
+            p.chars[start..p.pos].iter().collect::<String>().parse().ok()
+        };
+        let Some(min) = num(self) else {
+            self.pos = saved;
+            return None;
+        };
+        let max = if self.peek() == Some(',') {
+            self.next();
+            if self.peek() == Some('}') {
+                None
+            } else {
+                let Some(m) = num(self) else {
+                    self.pos = saved;
+                    return None;
+                };
+                if m < min {
+                    self.pos = saved;
+                    return None;
+                }
+                Some(m)
+            }
+        } else {
+            Some(min)
+        };
+        if self.peek() == Some('}') {
+            self.next();
+            Some((min.min(64), max.map(|m| m.min(64))))
+        } else {
+            self.pos = saved;
+            None
+        }
+    }
+
+    fn parse_atom(&mut self) -> Result<RegexAst, String> {
+        let c = self.next().ok_or("Unexpected end of regex pattern.")?;
+        match c {
+            '.' => Ok(RegexAst::Char(CharMatcher::Any)),
+            '^' => Ok(RegexAst::Anchor(Anchor::Start)),
+            '$' => Ok(RegexAst::Anchor(Anchor::End)),
+            '(' => {
+                // Support non-capturing `(?:...)`.
+                if self.peek() == Some('?') && self.chars.get(self.pos + 1) == Some(&':') {
+                    self.pos += 2;
+                }
+                let inner = self.parse_alt()?;
+                if self.next() != Some(')') {
+                    return Err("Unclosed '(' in regex pattern.".into());
+                }
+                Ok(inner)
+            }
+            '[' => self.parse_class(),
+            '\\' => self.parse_escape(),
+            '*' | '+' | '?' => Err(format!("Nothing to repeat before '{c}'.")),
+            other => Ok(RegexAst::Char(CharMatcher::Literal(other))),
+        }
+    }
+
+    fn parse_escape(&mut self) -> Result<RegexAst, String> {
+        let c = self.next().ok_or("Trailing '\\' in regex pattern.")?;
+        Ok(match c {
+            'd' => RegexAst::Char(CharMatcher::Class { negated: false, items: vec![ClassItem::Digit(true)] }),
+            'D' => RegexAst::Char(CharMatcher::Class { negated: false, items: vec![ClassItem::Digit(false)] }),
+            'w' => RegexAst::Char(CharMatcher::Class { negated: false, items: vec![ClassItem::Word(true)] }),
+            'W' => RegexAst::Char(CharMatcher::Class { negated: false, items: vec![ClassItem::Word(false)] }),
+            's' => RegexAst::Char(CharMatcher::Class { negated: false, items: vec![ClassItem::Space(true)] }),
+            'S' => RegexAst::Char(CharMatcher::Class { negated: false, items: vec![ClassItem::Space(false)] }),
+            'b' => RegexAst::Anchor(Anchor::WordBoundary),
+            'B' => RegexAst::Anchor(Anchor::NotWordBoundary),
+            't' => RegexAst::Char(CharMatcher::Literal('\t')),
+            'n' => RegexAst::Char(CharMatcher::Literal('\n')),
+            'r' => RegexAst::Char(CharMatcher::Literal('\r')),
+            other => RegexAst::Char(CharMatcher::Literal(other)),
+        })
+    }
+
+    fn parse_class(&mut self) -> Result<RegexAst, String> {
+        let negated = if self.peek() == Some('^') {
+            self.next();
+            true
+        } else {
+            false
+        };
+        let mut items = Vec::new();
+        let mut first = true;
+        while let Some(c) = self.next() {
+            if c == ']' && !first {
+                return Ok(RegexAst::Char(CharMatcher::Class { negated, items }));
+            }
+            first = false;
+            if c == '\\' {
+                let esc = self.next().ok_or("Unclosed '[' in regex pattern.")?;
+                match esc {
+                    'd' => items.push(ClassItem::Digit(true)),
+                    'D' => items.push(ClassItem::Digit(false)),
+                    'w' => items.push(ClassItem::Word(true)),
+                    'W' => items.push(ClassItem::Word(false)),
+                    's' => items.push(ClassItem::Space(true)),
+                    'S' => items.push(ClassItem::Space(false)),
+                    't' => items.push(ClassItem::Single('\t')),
+                    'n' => items.push(ClassItem::Single('\n')),
+                    'r' => items.push(ClassItem::Single('\r')),
+                    other => items.push(ClassItem::Single(other)),
+                }
+            } else if self.peek() == Some('-') && self.chars.get(self.pos + 1).is_some_and(|&n| n != ']') {
+                self.next(); // '-'
+                let end = self.next().ok_or("Unclosed '[' in regex pattern.")?;
+                items.push(ClassItem::Range(c, end));
+            } else {
+                items.push(ClassItem::Single(c));
+            }
+        }
+        Err("Unclosed '[' in regex pattern.".into())
+    }
+}
+
+struct SimpleRegex {
+    prog: Vec<Inst>,
+    ci: bool,
+}
+
+impl SimpleRegex {
+    fn compile(pattern: &str, ci: bool) -> Result<Self, String> {
+        let ast = RegexParser::new(pattern).parse()?;
+        let mut prog = Vec::new();
+        Self::emit(&ast, &mut prog);
+        prog.push(Inst::Match);
+        Ok(Self { prog, ci })
+    }
+
+    fn emit(ast: &RegexAst, prog: &mut Vec<Inst>) {
+        match ast {
+            RegexAst::Empty => {}
+            RegexAst::Char(m) => {
+                let next = prog.len() + 1;
+                prog.push(Inst::Char(m.clone(), next));
+            }
+            RegexAst::Anchor(a) => {
+                let next = prog.len() + 1;
+                prog.push(Inst::Anchor(a.clone(), next));
+            }
+            RegexAst::Concat(items) => {
+                for item in items {
+                    Self::emit(item, prog);
+                }
+            }
+            RegexAst::Alt(branches) => {
+                let mut jumps = Vec::new();
+                for (i, b) in branches.iter().enumerate() {
+                    if i + 1 < branches.len() {
+                        let split_at = prog.len();
+                        prog.push(Inst::Split(0, 0));
+                        let left_start = prog.len();
+                        Self::emit(b, prog);
+                        let jmp_at = prog.len();
+                        prog.push(Inst::Jump(0));
+                        jumps.push(jmp_at);
+                        let right_start = prog.len();
+                        prog[split_at] = Inst::Split(left_start, right_start);
+                    } else {
+                        Self::emit(b, prog);
+                    }
+                }
+                let end = prog.len();
+                for j in jumps {
+                    prog[j] = Inst::Jump(end);
+                }
+            }
+            RegexAst::Repeat { inner, min, max } => {
+                for _ in 0..*min {
+                    Self::emit(inner, prog);
+                }
+                match max {
+                    Some(m) => {
+                        for _ in *min..*m {
+                            let split_at = prog.len();
+                            prog.push(Inst::Split(0, 0));
+                            let body = prog.len();
+                            Self::emit(inner, prog);
+                            let after = prog.len();
+                            prog[split_at] = Inst::Split(body, after);
+                        }
+                    }
+                    None => {
+                        let split_at = prog.len();
+                        prog.push(Inst::Split(0, 0));
+                        let body = prog.len();
+                        Self::emit(inner, prog);
+                        prog.push(Inst::Jump(split_at));
+                        let after = prog.len();
+                        prog[split_at] = Inst::Split(body, after);
+                    }
+                }
+            }
+        }
+    }
+
+    fn is_match(&self, line: &str) -> bool {
+        let chars: Vec<char> = line.chars().collect();
+        let is_word = |i: Option<usize>| i.and_then(|idx| chars.get(idx)).is_some_and(|c| c.is_alphanumeric() || *c == '_');
+        let anchor_ok = |a: &Anchor, pos: usize| match a {
+            Anchor::Start => pos == 0,
+            Anchor::End => pos == chars.len(),
+            Anchor::WordBoundary => is_word(pos.checked_sub(1)) != is_word(Some(pos)),
+            Anchor::NotWordBoundary => is_word(pos.checked_sub(1)) == is_word(Some(pos)),
+        };
+
+        let add_state = |pc: usize, pos: usize, list: &mut Vec<usize>, seen: &mut [u32], gen: u32| {
+            let mut stack = vec![pc];
+            while let Some(s) = stack.pop() {
+                if seen[s] == gen {
+                    continue;
+                }
+                seen[s] = gen;
+                match &self.prog[s] {
+                    Inst::Jump(to) => stack.push(*to),
+                    Inst::Split(a, b) => {
+                        stack.push(*b);
+                        stack.push(*a);
+                    }
+                    Inst::Anchor(a, next) => {
+                        if anchor_ok(a, pos) {
+                            stack.push(*next);
+                        }
+                    }
+                    _ => list.push(s),
+                }
+            }
+        };
+
+        let mut seen = vec![0u32; self.prog.len()];
+        let mut gen = 0u32;
+        let mut cur = Vec::new();
+        let mut next = Vec::new();
+        for start in 0..=chars.len() {
+            cur.clear();
+            gen = gen.wrapping_add(1).max(1);
+            add_state(0, start, &mut cur, &mut seen, gen);
+            if cur.iter().any(|&s| matches!(self.prog[s], Inst::Match)) {
+                return true;
+            }
+            for pos in start..chars.len() {
+                if cur.is_empty() {
+                    break;
+                }
+                next.clear();
+                gen = gen.wrapping_add(1).max(1);
+                let c = chars[pos];
+                for &s in &cur {
+                    if let Inst::Char(m, to) = &self.prog[s] {
+                        if m.matches(c, self.ci) {
+                            add_state(*to, pos + 1, &mut next, &mut seen, gen);
+                        }
+                    }
+                }
+                std::mem::swap(&mut cur, &mut next);
+                if cur.iter().any(|&s| matches!(self.prog[s], Inst::Match)) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+}
+
+async fn grep_call(app: &AppHandle, chat_id: &str, input: &Value, asking: Asking) -> (String, bool) {
+    let pattern = input.get("pattern").and_then(Value::as_str).unwrap_or("").to_string();
+    if pattern.is_empty() {
+        return ("Give the pattern to search for.".into(), true);
+    }
+    let base = chat_cwd(chat_id);
+    let target = match input.get("path").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+        None => base,
+        Some(given) => match full_path_in(given, &base) {
+            Ok(p) => p,
+            Err(e) => return (e, true),
+        },
+    };
+    let guard = guarded(&target, false);
+    if needs_card(Kind::Read, asking, guard, allowed(chat_id, Kind::Read)) {
+        let card = json!({ "tool_name": "Read", "tool_input": { "file_path": target.to_string_lossy() } });
+        if let Err(e) = ask(app, chat_id, Kind::Read, card, !guard).await {
+            return (e, true);
+        }
+    }
+    let file_glob = input.get("glob").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+    let case_insensitive = input.get("case_insensitive").and_then(Value::as_bool) == Some(true);
+    let context = input.get("context").and_then(Value::as_u64).map(|n| (n as usize).min(MAX_GREP_CONTEXT)).unwrap_or(0);
+    let max_results = input
+        .get("max_results")
+        .and_then(Value::as_u64)
+        .map(|n| (n as usize).clamp(1, MAX_GREP_RESULTS))
+        .unwrap_or(DEFAULT_GREP_RESULTS);
+    match tauri::async_runtime::spawn_blocking(move || grep_search(&target, &pattern, file_glob.as_deref(), case_insensitive, context, max_results))
+        .await
+        .unwrap_or_else(|_| Err("Failed.".into()))
+    {
+        Ok(text) => (text, false),
+        Err(e) => (e, true),
+    }
+}
+
+fn grep_search(
+    target: &Path,
+    pattern: &str,
+    file_glob: Option<&str>,
+    case_insensitive: bool,
+    context: usize,
+    max_results: usize,
+) -> Result<String, String> {
+    let re = SimpleRegex::compile(pattern, case_insensitive)?;
+    let meta = std::fs::metadata(target).map_err(|_| format!("{} doesn't exist, or can't be read.", target.display()))?;
+    let mut files = Vec::new();
+    let root = if meta.is_file() {
+        files.push(target.to_path_buf());
+        target.parent().unwrap_or(target)
+    } else {
+        let mut visited = 0;
+        walk_files(target, &mut files, &mut visited);
+        files.sort();
+        target
+    };
+
+    let mut out = String::new();
+    let mut matches = 0usize;
+    let mut truncated = false;
+
+    'files: for file in files {
+        if let Some(pat) = file_glob {
+            let rel = file.strip_prefix(root).unwrap_or(&file).to_string_lossy();
+            if !glob_matches(pat, &rel) {
+                continue;
+            }
+        }
+        let Ok(fmeta) = std::fs::metadata(&file) else { continue };
+        if fmeta.len() > MAX_FILE {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(&file) else { continue };
+        // Skip binary files.
+        if bytes.iter().take(8_000).any(|b| *b == 0) {
+            continue;
+        }
+        let text = String::from_utf8_lossy(&bytes);
+        let lines: Vec<&str> = text.lines().collect();
+        let hit_indices: Vec<usize> = lines.iter().enumerate().filter_map(|(i, l)| re.is_match(l).then_some(i)).collect();
+        if hit_indices.is_empty() {
+            continue;
+        }
+        let path_str = file.display().to_string();
+        if context == 0 {
+            for idx in hit_indices {
+                if matches >= max_results {
+                    truncated = true;
+                    break 'files;
+                }
+                let snippet = cut(lines[idx], 500);
+                let row = format!("{path_str}:{}: {snippet}\n", idx + 1);
+                if out.len() + row.len() > MAX_READ {
+                    truncated = true;
+                    break 'files;
+                }
+                out.push_str(&row);
+                matches += 1;
+            }
+        } else {
+            let mut printed_up_to: Option<usize> = None;
+            let hit_set: HashSet<usize> = hit_indices.iter().copied().collect();
+            for &idx in &hit_indices {
+                if matches >= max_results {
+                    truncated = true;
+                    break 'files;
+                }
+                let start = idx.saturating_sub(context);
+                let end = (idx + context + 1).min(lines.len());
+                if let Some(prev) = printed_up_to {
+                    if start > prev && !out.is_empty() {
+                        out.push_str("--\n");
+                    }
+                }
+                let from = printed_up_to.map_or(start, |prev| start.max(prev));
+                for i in from..end {
+                    let sep = if hit_set.contains(&i) { ':' } else { '-' };
+                    let snippet = cut(lines[i], 500);
+                    let row = format!("{path_str}{sep}{}{sep} {snippet}\n", i + 1);
+                    if out.len() + row.len() > MAX_READ {
+                        truncated = true;
+                        break 'files;
+                    }
+                    out.push_str(&row);
+                    if hit_set.contains(&i) {
+                        matches += 1;
+                    }
+                }
+                printed_up_to = Some(end);
+            }
+        }
+    }
+
+    if out.is_empty() {
+        return Ok("No matches found.".into());
+    }
+    if truncated {
+        out.push_str(&format!("… stopped at {matches} matches."));
+    }
+    Ok(out.trim_end().to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1144,5 +2040,117 @@ mod tests {
         assert!(!allowed("pc-t2", Kind::Command));
         forget("pc-t1");
         assert!(!allowed("pc-t1", Kind::Command));
+    }
+
+    #[test]
+    fn asking_never_skips_cards_and_judge_while_blocking_network_paths() {
+        for kind in [Kind::Read, Kind::Change, Kind::Command] {
+            for guarded in [false, true] {
+                for chat_allowed in [false, true] {
+                    assert!(!needs_card(kind, Asking::Never, guarded, chat_allowed));
+                }
+            }
+        }
+        for secret in [false, true] {
+            for chat_allowed in [false, true] {
+                for looks in [false, true] {
+                    assert_eq!(command_step(Asking::Never, secret, chat_allowed, looks), Step::Run);
+                }
+            }
+        }
+        assert!(full_path(r"\\server\share\secret.txt").is_err());
+    }
+
+    #[test]
+    fn chat_cwd_is_used_for_relative_paths_and_cleared_on_forget() {
+        let dir = std::env::temp_dir().join(format!("lumo-pc-cwd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let chat = "pc-cwd-chat";
+        assert_eq!(chat_cwd(chat), crate::platform::home_dir());
+        set_chat_cwd(chat, &dir);
+        assert_eq!(chat_cwd(chat), dir);
+        assert_eq!(full_path_in("sub/file.txt", &chat_cwd(chat)).unwrap(), dir.join("sub/file.txt"));
+        assert_eq!(full_path_in(r"C:\abs\file.txt", &chat_cwd(chat)).unwrap(), PathBuf::from(r"C:\abs\file.txt"));
+        forget(chat);
+        assert_eq!(chat_cwd(chat), crate::platform::home_dir());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pc_read_supports_images_up_to_5mb() {
+        let dir = std::env::temp_dir().join(format!("lumo-pc-img-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = dir.join("tiny.png");
+        let raw = b"\x89PNG\r\n\x1a\nfake-png-bytes";
+        std::fs::write(&png, raw).unwrap();
+        let (text, image) = read_with_image(&png, &json!({})).unwrap();
+        assert!(text.contains("Image") && text.contains("tiny.png"), "{text}");
+        assert_eq!(image.as_deref(), Some(crate::claude::base64_for(raw).as_str()));
+        // Too big (> 5 MB) is rejected.
+        let big = dir.join("huge.jpg");
+        std::fs::write(&big, vec![0u8; (MAX_IMAGE_FILE + 1) as usize]).unwrap();
+        assert!(read_with_image(&big, &json!({})).unwrap_err().contains("5 MB"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pc_glob_finds_files_skips_ignored_dirs_and_sorts_by_mtime() {
+        let dir = std::env::temp_dir().join(format!("lumo-pc-glob-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        std::fs::create_dir_all(dir.join("node_modules/pkg")).unwrap();
+        std::fs::create_dir_all(dir.join("target/debug")).unwrap();
+        let old = dir.join("src/old.rs");
+        std::fs::write(&old, "fn old() {}").unwrap();
+        std::thread::sleep(Duration::from_millis(30));
+        let newer = dir.join("src/new.rs");
+        std::fs::write(&newer, "fn new() {}").unwrap();
+        std::fs::write(dir.join(".git/hidden.rs"), "ignored").unwrap();
+        std::fs::write(dir.join("node_modules/pkg/index.rs"), "ignored").unwrap();
+        std::fs::write(dir.join("target/debug/out.rs"), "ignored").unwrap();
+        std::fs::write(dir.join("README.md"), "hi").unwrap();
+
+        let res = glob_search(&dir, "**/*.rs", 50).unwrap();
+        let lines: Vec<&str> = res.lines().collect();
+        assert_eq!(lines.len(), 2, "{res}");
+        assert!(lines[0].ends_with("new.rs"), "newest first: {res}");
+        assert!(lines[1].ends_with("old.rs"), "{res}");
+        assert!(!res.contains(".git") && !res.contains("node_modules") && !res.contains("target"));
+
+        let braces = glob_search(&dir, "*.{rs,md}", 50).unwrap();
+        assert!(braces.contains("README.md") && braces.contains("new.rs"), "{braces}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pc_grep_searches_regex_with_glob_ci_context_and_skips_binaries() {
+        let dir = std::env::temp_dir().join(format!("lumo-pc-grep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::create_dir_all(dir.join("target")).unwrap();
+        std::fs::write(dir.join("src/lib.rs"), "line1\nfn Hello_World() {}\nline3\nline4\nfn other() {}\n").unwrap();
+        std::fs::write(dir.join("src/note.txt"), "hello_world in txt\n").unwrap();
+        std::fs::write(dir.join("src/bin.dat"), b"hello_world\x00binary").unwrap();
+        std::fs::write(dir.join("target/gen.rs"), "fn hello_world() {}\n").unwrap();
+
+        let res = grep_search(&dir, r"^fn\s+hello_\w+", Some("*.rs"), true, 1, 10).unwrap();
+        assert!(res.contains("lib.rs:2: fn Hello_World() {}"), "{res}");
+        assert!(res.contains("lib.rs-1- line1") && res.contains("lib.rs-3- line3"), "{res}");
+        assert!(!res.contains("note.txt") && !res.contains("bin.dat") && !res.contains("target"), "{res}");
+
+        let limited = grep_search(&dir, "hello_world", None, true, 0, 1).unwrap();
+        assert!(limited.contains("stopped at 1 matches"), "{limited}");
+
+        // Names, reads, api_tools and activity include pc_glob and pc_grep.
+        assert!(NAMES.contains(&GLOB) && NAMES.contains(&GREP));
+        assert!(READS.contains(&GLOB) && READS.contains(&GREP));
+        let tools = api_tools();
+        assert!(tools.iter().any(|t| t.0 == GLOB) && tools.iter().any(|t| t.0 == GREP));
+        assert_eq!(activity(GLOB, &json!({ "pattern": "**/*.rs" })), crate::claude_code::Activity::new("search", "**/*.rs"));
+        assert_eq!(activity(GREP, &json!({ "pattern": "fn main" })), crate::claude_code::Activity::new("search", "fn main"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

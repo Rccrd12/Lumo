@@ -1194,12 +1194,17 @@ macro_rules! listen_tool_note {
 }
 pub(crate) use listen_tool_note;
 
-/// What the chat's API providers (claude.rs, openai_compat.rs, local_chat.rs)
-/// are told of their tools besides the timer: listening, and Lumo's email
-/// tools when Security lets the AI have them (`mail`, mail.rs ai_tools).
-pub fn api_tools_note(mail: &str) -> String {
+/// What the chat's API providers (claude.rs, openai_compat.rs) are told of
+/// their tools besides the timer: listening, plan tracking, PC/CLI tools with
+/// active working folder (`cwd`), GitHub, and email tools.
+pub fn api_tools_note(chat_id: &str, mail: &str) -> String {
     let mut note = listen_tool_note!().to_string();
     note.push_str(" Before starting a task of more than one step, call update_plan with the steps (first step in_progress, the rest pending), and call update_plan again as each step finishes so Lumo's Plan island tracks your progress.");
+    note.push_str(" On this Windows PC you have full CLI-grade tools: pc_read (read files with line numbers, list folders, read PDFs, and inspect images png/jpg/jpeg/webp/gif visually), pc_write (write whole files), pc_edit (targeted edits), pc_glob (find files by glob pattern), pc_grep (search text/regex across files), pc_run (run cmd or PowerShell commands, including background jobs), and pc_stop (stop or list background commands).");
+    if !chat_id.is_empty() {
+        let cwd = crate::pc_tools::chat_cwd(chat_id);
+        note.push_str(&format!(" Active working folder (cwd) for relative paths, pc_glob, pc_grep and pc_run: {}.", cwd.display()));
+    }
     if crate::github_tools::enabled() {
         note.push_str(crate::github_tools::NOTE);
     }
@@ -1794,6 +1799,44 @@ fn stopped_before_sent(chat: &Chat) -> ChatReply {
     reply
 }
 
+/// Resolves the working folder (`cwd`) for an API provider turn, matching CLI
+/// behavior: File Explorer shared folder → project/repo folder (if orchestra)
+/// → folder of attached/open file.
+fn resolve_api_cwd(chat_id: &str, screen: Option<&ScreenContext>, context: Option<&ChatContext>) -> Option<std::path::PathBuf> {
+    if let Some(s) = screen {
+        for f in s.folder.iter().chain(s.folders.iter()) {
+            if crate::explorer::was_shared(&f.path) {
+                let p = std::path::PathBuf::from(&f.path);
+                if p.is_dir() {
+                    return Some(p);
+                }
+            }
+        }
+    }
+    if let Some(dir) = crate::orchestra::member_cwd(chat_id) {
+        return Some(dir);
+    }
+    if let Some(ChatContext::File { path, .. }) = context {
+        if let Some(dir) = std::path::Path::new(path).parent().filter(|p| p.is_dir()) {
+            return Some(dir.to_path_buf());
+        }
+    }
+    if let Some(s) = screen {
+        let paths = s
+            .files
+            .iter()
+            .map(|f| f.path.as_str())
+            .chain(s.documents.iter().map(|d| d.path.as_str()))
+            .chain(s.shared_windows.iter().map(|w| w.document.as_str()));
+        for path in paths.filter(|p| !p.is_empty()) {
+            if let Some(dir) = std::path::Path::new(path).parent().filter(|p| p.is_dir()) {
+                return Some(dir.to_path_buf());
+            }
+        }
+    }
+    None
+}
+
 async fn send_to(
     app: &AppHandle,
     chat: &Chat,
@@ -1860,8 +1903,11 @@ async fn send_to(
     // them all made chat_send's future as large, and the debug build (the
     // end-to-end tests') ran out of stack spawning it.
     if provider == ANTHROPIC || provider.is_empty() {
+        if let Some(cwd) = resolve_api_cwd(chat.id(), screen.as_ref(), context.as_ref()) {
+            crate::pc_tools::set_chat_cwd(chat.id(), &cwd);
+        }
         let effort = settings.chat_effort.as_str();
-        return Box::pin(claude::send(app, chat, &model, effort, &settings.chat_permission_mode, &settings.local_sandbox, query, context, &images, usage)).await;
+        return Box::pin(claude::send(app, chat, &model, effort, &settings.chat_permission_mode, &settings.local_sandbox, settings.chat_computer_use, query, context, &images, usage)).await;
     }
     if is_cli(provider) {
         // A folder shared from File Explorer: the CLI may read the rest of it itself.
@@ -1920,8 +1966,12 @@ async fn send_to(
         return Box::pin(claude_code::send(app, chat, &model, &settings.chat_effort, &settings.chat_permission_mode, computer, browser, query, context, folder, attached)).await;
     }
     if let Some(p) = openai_compat::provider(provider) {
+        if let Some(cwd) = resolve_api_cwd(chat.id(), screen.as_ref(), context.as_ref()) {
+            crate::pc_tools::set_chat_cwd(chat.id(), &cwd);
+        }
         let effort = settings.chat_effort.as_str();
-        return Box::pin(openai_compat::send(app, chat, p, &model, effort, &settings.chat_permission_mode, &settings.local_sandbox, query, context, &images, usage)).await;
+        let computer = matches!(p.id, "openai" | "google") && settings.chat_computer_use;
+        return Box::pin(openai_compat::send(app, chat, p, &model, effort, &settings.chat_permission_mode, &settings.local_sandbox, computer, query, context, &images, usage)).await;
     }
     if let Some(server) = local {
         return Box::pin(local_chat::send(app, chat, &server, &model, &caps, &settings.chat_effort, &settings.chat_permission_mode, &settings.local_sandbox, query, context, &images, usage)).await;
@@ -3044,5 +3094,36 @@ mod tests {
         assert_eq!(c2.plain.len(), 2);
         assert_eq!(c2.plain[0], json!({ "role": "user", "content": "Q1\n\nQ2" }));
         assert_eq!(c2.plain[1], json!({ "role": "assistant", "content": "A1" }));
+    }
+
+    #[test]
+    fn screenshots_are_enabled_for_google_openai_anthropic_and_clis() {
+        assert!(sees_images("google"));
+        assert!(sees_images("openai"));
+        assert!(sees_images("anthropic"));
+        assert!(sees_images("claude-code"));
+        assert!(sees_images("openrouter"));
+    }
+
+    #[test]
+    fn api_tools_note_lists_cli_pc_tools_and_active_cwd() {
+        let dir = std::env::temp_dir().join(format!("lumo-chat-cwd-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let chat_id = format!("test-api-note-{}", std::process::id());
+        crate::pc_tools::set_chat_cwd(&chat_id, &dir);
+        let note = api_tools_note(&chat_id, "");
+        for tool in ["pc_read", "pc_write", "pc_edit", "pc_glob", "pc_grep", "pc_run", "pc_stop"] {
+            assert!(note.contains(tool), "missing {tool} in api_tools_note_for");
+        }
+        assert!(note.contains("images"), "pc_read image support should be mentioned");
+        assert!(note.contains(&dir.to_string_lossy().to_string()), "active cwd should be in note");
+
+        let file = dir.join("sample.txt");
+        std::fs::write(&file, "hi").unwrap();
+        let ctx = ChatContext::File { name: "sample.txt".into(), path: file.to_string_lossy().to_string() };
+        assert_eq!(resolve_api_cwd("plain-chat", None, Some(&ctx)), Some(dir.clone()));
+
+        crate::pc_tools::forget(&chat_id);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

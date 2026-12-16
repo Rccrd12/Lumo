@@ -1639,16 +1639,16 @@ export function buildPrompt(
   // What Claude Code or Antigravity CLI may do without a card, from the next
   // message on: each turn starts the CLI again with that mode. A local model,
   // and a provider called by its API, whose actions are Lumo's tools run on
-  // this computer, have a fourth mode, and the sandbox's level behind the
-  // chip in the title.
+  // this computer, have a fourth mode; local models also have the sandbox's
+  // level behind the chip in the title.
 
-  /** What the panel shows with a local model or an API provider: the modes, or the sandbox's levels. */
+  /** What the panel shows with a local model: the modes, or the sandbox's levels. */
   let permView: "modes" | "sandbox" = "modes";
 
   function drawPermissions() {
     clear(permList);
     const p = providerDef(State.settings.chatProvider);
-    if (usesLumoTools(p.id) && permView === "sandbox") {
+    if (p.urlField !== null && permView === "sandbox") {
       drawSandbox(p);
       return;
     }
@@ -1708,10 +1708,10 @@ export function buildPrompt(
     return permissionsFor(State.chatId, State.settings);
   }
 
-  /** The panel's title: with a local model or an API provider, the sandbox's chip beside it. */
+  /** The panel's title: with a local model, the sandbox's chip beside it. */
   function drawPermHead(p: ProviderDef) {
     clear(permHead);
-    if (!usesLumoTools(p.id)) {
+    if (p.urlField === null) {
       permHead.className = "picker-title";
       permHead.textContent = t(STRINGS.permissions);
       return;
@@ -5564,11 +5564,11 @@ export function buildPrompt(
   }
 
   /**
-   * A local model's chat over 80 % full, with "Compact by itself" on: how full
-   * (%) when it should be compacted before the next question, else null.
+   * A local model's or API provider's chat over 80 % full, with "Compact by itself" on:
+   * how full (%) when it should be compacted before the next question, else null.
    */
   function autoCompactAt(): number | null {
-    if (State.settings.chatAutoCompact === false || !providerDef(State.settings.chatProvider).urlField) return null;
+    if (State.settings.chatAutoCompact === false || !usesLumoTools(State.settings.chatProvider)) return null;
     const c = seenContext.get(State.chatId)?.context;
     if (!c || c.estimate || c.live || !(c.total > 0) || State.chatHistory.length === 0) return null;
     const pct = Math.round((c.used / c.total) * 100);

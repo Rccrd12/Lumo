@@ -31,7 +31,7 @@ import {
   type OrchestraAnswer, type OrchestraAttached, type OrchestraFile, type ProjectFields, type OrchestraMember, type OrchestraMessage, type OrchestraSnapshot, type OrchestraStep, type OrchestraSummary,
 } from "../core/orchestra-bridge";
 import type { OrchestraThreadNote } from "../core/orchestra-bridge";
-import { isCliProvider, providerDef } from "../core/providers";
+import { isCliProvider, providerDef, usesLumoTools } from "../core/providers";
 import { ORCHESTRA_ACCENT, resolvePick } from "../core/orchestra-picks";
 import { saveSettings } from "./chat-attach";
 import { buildModelMenu, buildProjectForm, buildProjectList, modelName, projectsCard, type ProjectForm } from "./projects";
@@ -2077,10 +2077,10 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
         void Orchestra.keepContext(snap.id, m.id, used, total).catch(() => undefined);
       }
       const pct = Math.round((used / total) * 100);
-      // Asked once while it stays this full; a local model only, as a chat's auto-compaction.
+      // Asked once while it stays this full; local models and API providers, as a chat's auto-compaction.
       if (pct < AUTO_COMPACT_PCT) compactAsked.delete(chat);
       if (pct < AUTO_COMPACT_PCT || compactAsked.has(chat) || State.settings.chatAutoCompact === false) return;
-      if (!providerDef(pickOf(m).provider).urlField) return;
+      if (!usesLumoTools(pickOf(m).provider)) return;
       compactAsked.add(chat);
       void Orchestra.compact(snap.id, m.id).catch(() => compactAsked.delete(chat));
     },

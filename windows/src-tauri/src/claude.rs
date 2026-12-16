@@ -39,9 +39,12 @@ const REVIEW_MAX_TOKENS: u32 = 4096;
 const FALLBACK_MAX_TOKENS: u64 = 32_000;
 /// Asked again with this room when the model refuses the one it was given.
 const SMALL_MAX_TOKENS: u64 = 8_192;
-/// Rounds of the user's tools (or of a paused web search) one answer may
-/// take before it must answer.
-const MAX_TOOL_ROUNDS: usize = 25;
+/// The most of one tool result kept in conversation history between turns.
+const KEPT_RESULT_CHARS: usize = 12_000;
+/// Tool results shorter than this are not pruned on context overflow.
+const PRUNE_MIN_CHARS: usize = 400;
+/// What replaces an old tool result when pruning mid-turn to avoid context overflow.
+const PRUNED_RESULT: &str = "(Earlier tool result pruned to free context space. Re-run the tool if needed.)";
 /// The answer streams in: no limit on the whole of it, only on this long with
 /// nothing from the API, which sends a `ping` every few seconds while it works.
 const SILENCE: Duration = Duration::from_secs(180);
@@ -161,6 +164,42 @@ fn without_cache(body: &mut Value) {
     if let Some(text) = b.get("system").and_then(|s| s.pointer("/0/text")).and_then(Value::as_str).map(str::to_string) {
         b.insert("system".into(), json!(text));
     }
+    if let Some(messages) = b.get_mut("messages").and_then(Value::as_array_mut) {
+        for m in messages {
+            if let Some(blocks) = m.get_mut("content").and_then(Value::as_array_mut) {
+                for block in blocks {
+                    if let Some(obj) = block.as_object_mut() {
+                        obj.remove("cache_control");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Moves the message-level `cache_control` breakpoint to the last content block
+/// of the last message so prompt caching stays warm across long tool loops.
+fn refresh_cache_control(body: &mut Value) {
+    if !cached(body) {
+        return;
+    }
+    let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else { return };
+    for m in messages.iter_mut() {
+        if let Some(blocks) = m.get_mut("content").and_then(Value::as_array_mut) {
+            for block in blocks {
+                if let Some(obj) = block.as_object_mut() {
+                    obj.remove("cache_control");
+                }
+            }
+        }
+    }
+    if let Some(last) = messages.last_mut() {
+        if let Some(blocks) = last.get_mut("content").and_then(Value::as_array_mut) {
+            if let Some(obj) = blocks.last_mut().and_then(Value::as_object_mut) {
+                obj.insert("cache_control".into(), json!({ "type": "ephemeral" }));
+            }
+        }
+    }
 }
 
 /// The request asks for the cache.
@@ -207,12 +246,57 @@ const TOO_LARGE: &str = "(The screenshot is too large to send: use browser_read 
 /// What an earlier screenshot, left out of the request, leaves in its place.
 const EARLIER: &str = "(Its screenshot was left out to keep the request small: take another to see the page now.)";
 
+/// Removes `thinking` and `redacted_thinking` blocks from every assistant
+/// message at index `>= from_index`. Keeps all other blocks (`text`,
+/// `tool_use`, …); if an assistant message would become empty, puts a short
+/// non-empty text block in its place so the API never rejects it.
+/// Returns `true` if at least one block was removed.
+fn strip_thinking_from(messages: &mut [Value], from_index: usize) -> bool {
+    let mut removed = false;
+    for msg in messages.iter_mut().skip(from_index).filter(|m| m["role"] == "assistant") {
+        let Some(blocks) = msg.get_mut("content").and_then(Value::as_array_mut) else { continue };
+        let before = blocks.len();
+        blocks.retain(|b| !matches!(b.get("type").and_then(Value::as_str), Some("thinking" | "redacted_thinking")));
+        if blocks.len() < before {
+            removed = true;
+            if blocks.is_empty() {
+                blocks.push(json!({ "type": "text", "text": "..." }));
+            }
+        }
+    }
+    removed
+}
+
+/// Removes all `thinking` and `redacted_thinking` blocks from `body["messages"]`.
+fn strip_thinking_all(body: &mut Value) -> bool {
+    body.get_mut("messages")
+        .and_then(Value::as_array_mut)
+        .is_some_and(|msgs| strip_thinking_from(msgs, 0))
+}
+
+/// Whether a 400 error from Anthropic reports an invalid/mismatched `thinking`
+/// block signature (prefix changed after the block was created).
+fn is_thinking_signature_error(error: &str) -> bool {
+    let e = error.to_ascii_lowercase();
+    (e.contains("signature") && e.contains("thinking"))
+        || e.contains("block_binding")
+        || e.contains("prefix_mismatch")
+        || e.contains("bound to a different conversation")
+}
+
 /// Only the newest `keep` screenshots of the tools' answers stay in the
 /// request, so a long turn stays under the API's limits (its size, and the
 /// size each picture may have past 20); the older ones are said in words.
+/// Any `thinking` / `redacted_thinking` blocks in assistant messages after the
+/// first modified message are stripped so Anthropic's signature binding stays valid.
 fn keep_last_screenshots(body: &mut Value, keep: usize) {
+    let Some(messages) = body["messages"].as_array_mut() else { return };
     let mut kept = 0;
-    for message in body["messages"].as_array_mut().into_iter().flatten().rev().filter(|m| m["role"] == "user") {
+    let mut first_changed: Option<usize> = None;
+    for (idx, message) in messages.iter_mut().enumerate().rev() {
+        if message["role"] != "user" {
+            continue;
+        }
         for block in message["content"].as_array_mut().into_iter().flatten().rev().filter(|b| b["type"] == "tool_result") {
             let Some(parts) = block["content"].as_array_mut() else { continue };
             if !parts.iter().any(|p| p["type"] == "image") {
@@ -224,13 +308,189 @@ fn keep_last_screenshots(body: &mut Value, keep: usize) {
             }
             parts.retain(|p| p["type"] != "image");
             parts.push(json!({ "type": "text", "text": EARLIER }));
+            first_changed = Some(first_changed.map_or(idx, |prev| prev.min(idx)));
         }
     }
+    if let Some(first) = first_changed {
+        strip_thinking_from(messages, first + 1);
+    }
+}
+
+/// Whether an API error message indicates the request exceeded the context window.
+pub(crate) fn is_context_overflow(error: &str) -> bool {
+    let e = error.to_ascii_lowercase();
+    e.contains("prompt is too long")
+        || e.contains("context_length_exceeded")
+        || e.contains("context length")
+        || e.contains("maximum context")
+        || e.contains("too many tokens")
+        || e.contains("exceeds the maximum")
+        || e.contains("token limit")
+        || e.contains("input is too long")
+        || e.contains("request too large")
+}
+
+/// Replaces large `tool_result` contents in older rounds with a short
+/// placeholder, keeping the newest `keep_recent` tool-result messages intact.
+/// Returns `true` if any block was pruned.
+fn prune_old_tool_results(body: &mut Value, keep_recent: usize) -> bool {
+    let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else { return false };
+    let tool_msg_indices: Vec<usize> = messages
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| {
+            m["role"] == "user"
+                && m["content"].as_array().is_some_and(|blocks| blocks.iter().any(|b| b["type"] == "tool_result"))
+        })
+        .map(|(i, _)| i)
+        .collect();
+    let prune_count = tool_msg_indices.len().saturating_sub(keep_recent);
+    if prune_count == 0 {
+        return false;
+    }
+    let mut changed = false;
+    let mut first_changed: Option<usize> = None;
+    for &idx in &tool_msg_indices[..prune_count] {
+        let Some(blocks) = messages[idx]["content"].as_array_mut() else { continue };
+        for block in blocks.iter_mut().filter(|b| b["type"] == "tool_result") {
+            let should_prune = match &block["content"] {
+                Value::String(s) => s.chars().count() > PRUNE_MIN_CHARS && s != PRUNED_RESULT,
+                Value::Array(parts) => {
+                    parts.iter().any(|p| p["type"] == "image")
+                        || parts
+                            .iter()
+                            .filter_map(|p| p["text"].as_str())
+                            .map(|t| t.chars().count())
+                            .sum::<usize>()
+                            > PRUNE_MIN_CHARS
+                }
+                _ => false,
+            };
+            if should_prune {
+                block["content"] = json!(PRUNED_RESULT);
+                changed = true;
+                first_changed = Some(first_changed.map_or(idx, |prev| prev.min(idx)));
+            }
+        }
+    }
+    if let Some(first) = first_changed {
+        strip_thinking_from(messages, first + 1);
+    }
+    changed
+}
+
+/// Extracts the tool rounds appended after `from` in `messages` for cross-turn
+/// memory (`Chat::commit_with_rounds`), keeping only complete `(assistant, user)`
+/// tool pairs, stripping images, and truncating very large tool outputs.
+fn kept_rounds(messages: &[Value], from: usize) -> Vec<Value> {
+    let slice = messages.get(from..).unwrap_or_default();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + 1 < slice.len() {
+        let a = &slice[i];
+        let u = &slice[i + 1];
+        let is_tool_use = a["role"] == "assistant"
+            && a["content"].as_array().is_some_and(|b| b.iter().any(|x| x["type"] == "tool_use"));
+        let is_tool_res = u["role"] == "user"
+            && u["content"].as_array().is_some_and(|b| b.iter().any(|x| x["type"] == "tool_result"));
+        if is_tool_use && is_tool_res {
+            let mut a = a.clone();
+            // Strip thinking/redacted_thinking from saved tool rounds so cross-turn
+            // truncation or image stripping never invalidates thinking signatures.
+            if let Some(blocks) = a["content"].as_array_mut() {
+                blocks.retain(|b| !matches!(b.get("type").and_then(Value::as_str), Some("thinking" | "redacted_thinking")));
+                if blocks.is_empty() {
+                    blocks.push(json!({ "type": "text", "text": "..." }));
+                }
+            }
+            out.push(a);
+            let mut u = u.clone();
+            if let Some(blocks) = u["content"].as_array_mut() {
+                for block in blocks.iter_mut().filter(|b| b["type"] == "tool_result") {
+                    if let Some(obj) = block.as_object_mut() {
+                        obj.remove("cache_control");
+                    }
+                    match &mut block["content"] {
+                        Value::String(s) if s.chars().count() > KEPT_RESULT_CHARS => {
+                            let head: String = s.chars().take(KEPT_RESULT_CHARS).collect();
+                            *s = format!("{head}\n\n(Lumo: the rest of this result was left out of the conversation. Run the tool again if you need it.)");
+                        }
+                        Value::Array(parts) => {
+                            let text: String = parts
+                                .iter()
+                                .filter(|p| p["type"] == "text")
+                                .filter_map(|p| p["text"].as_str())
+                                .collect::<Vec<_>>()
+                                .join("\n");
+                            let text = if text.chars().count() > KEPT_RESULT_CHARS {
+                                let head: String = text.chars().take(KEPT_RESULT_CHARS).collect();
+                                format!("{head}\n\n(Lumo: the rest of this result was left out of the conversation. Run the tool again if you need it.)")
+                            } else if text.is_empty() {
+                                EARLIER.to_string()
+                            } else {
+                                text
+                            };
+                            block["content"] = json!(text);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            out.push(u);
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Read-only tools that can safely execute in parallel within a single round.
+pub(crate) fn is_parallel_read_only(name: &str) -> bool {
+    matches!(
+        name,
+        crate::pc_tools::READ
+            | crate::pc_tools::GLOB
+            | crate::pc_tools::GREP
+            | crate::web_search::SEARCH
+            | crate::web_search::FETCH
+    )
+}
+
+/// Polls all futures concurrently in the current task (no spawn, so borrowed
+/// references work and dropping this cancels all of them) and returns their
+/// outputs in original order.
+pub(crate) async fn join_all<T>(futs: Vec<std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + '_>>>) -> Vec<T> {
+    let mut futs: Vec<Option<std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + '_>>>> = futs.into_iter().map(Some).collect();
+    let mut done: Vec<Option<T>> = (0..futs.len()).map(|_| None).collect();
+    std::future::poll_fn(|cx| {
+        let mut all_done = true;
+        for i in 0..futs.len() {
+            if let Some(f) = futs[i].as_mut() {
+                match f.as_mut().poll(cx) {
+                    std::task::Poll::Ready(v) => {
+                        done[i] = Some(v);
+                        futs[i] = None;
+                    }
+                    std::task::Poll::Pending => all_done = false,
+                }
+            }
+        }
+        if all_done {
+            std::task::Poll::Ready(())
+        } else {
+            std::task::Poll::Pending
+        }
+    })
+    .await;
+    done.into_iter().map(|d| d.expect("every future completed")).collect()
 }
 
 /// The island says which tool runs, in place of Thinking….
 fn tool_activity(name: &str, input: &Value) -> crate::claude_code::Activity {
-    if crate::github_tools::NAMES.contains(&name) {
+    if crate::web_search::NAMES.contains(&name) {
+        crate::web_search::activity(name)
+    } else if crate::github_tools::NAMES.contains(&name) {
         crate::github_tools::activity(name, input)
     } else if crate::browser::NAMES.contains(&name) {
         crate::browser::activity(input)
@@ -244,7 +504,8 @@ fn tool_activity(name: &str, input: &Value) -> crate::claude_code::Activity {
 }
 
 /// The tool calls of an answer that stopped for them, as the next user turn's
-/// tool_result blocks: each call of the user's tools asks on the island (tools.rs).
+/// tool_result blocks: consecutive read-only calls run in parallel, while
+/// side-effect calls run sequentially in order.
 async fn run_user_tools(
     app: &AppHandle,
     chat: &Chat,
@@ -254,8 +515,43 @@ async fn run_user_tools(
     sandbox_high: bool,
     launch: &Launch,
 ) -> Vec<Value> {
-    let mut results = Vec::new();
-    for b in blocks.iter().filter(|b| b["type"] == "tool_use") {
+    let calls: Vec<&Value> = blocks.iter().filter(|b| b["type"] == "tool_use").collect();
+    let mut results = Vec::with_capacity(calls.len());
+    let mut i = 0;
+    while i < calls.len() {
+        // Batch consecutive read-only offered calls and run them in parallel.
+        let mut end = i;
+        while end < calls.len() {
+            let name = calls[end]["name"].as_str().unwrap_or_default();
+            if name != "web_search" && crate::tools::offered_in(offered, name) && is_parallel_read_only(name) {
+                end += 1;
+            } else {
+                break;
+            }
+        }
+        if end > i + 1 {
+            let batch = &calls[i..end];
+            if let Some(first) = batch.first() {
+                chat.events().activity(app, tool_activity(first["name"].as_str().unwrap_or_default(), &first["input"]));
+            }
+            let futs = batch
+                .iter()
+                .map(|b| {
+                    let id = b["id"].as_str().unwrap_or_default().to_string();
+                    let name = b["name"].as_str().unwrap_or_default().to_string();
+                    let input = b["input"].clone();
+                    Box::pin(async move {
+                        let (text, failed, image) = crate::tools::call_for_chat(app, chat.id(), crate::chat::ANTHROPIC, None, &name, input, asking, sandbox_high).await;
+                        tool_result(&id, text, failed, image)
+                    }) as std::pin::Pin<Box<dyn std::future::Future<Output = Value> + Send + '_>>
+                })
+                .collect();
+            results.extend(join_all(futs).await);
+            i = end;
+            continue;
+        }
+        let b = calls[i];
+        i += 1;
         let id = b["id"].as_str().unwrap_or_default();
         let name = b["name"].as_str().unwrap_or_default();
         // Only a tool offered in this turn runs (its web search is the API's own).
@@ -290,16 +586,17 @@ struct Launch {
     key: String,
     model: String,
     max_tokens: u64,
+    context: u64,
     effort: Option<String>,
     tools: Vec<(String, String, Value)>,
     asking: crate::tools::Asking,
     sandbox_high: bool,
-    /// What the answer has left of api_agents.rs MAX_ANSWER_AGENTS.
+    /// Tracks how many agents this answer has started (unlimited).
     budget: crate::api_agents::Budget,
 }
 
 /// One agent's whole turn: its task alone, the chat's tools (no more
-/// agents), its rounds of tools, and its last word as the report.
+/// agents), unlimited rounds of tools, and its last word as the report.
 async fn agent_turn(app: &AppHandle, chat_id: &str, l: &Launch, task: crate::api_agents::Task, sink: crate::api_agents::Sink) -> Result<String, String> {
     let user = json!({ "role": "user", "content": task.task });
     let mut body = with_user_tools(request_body(&l.model, crate::api_agents::SYSTEM, &[], &user, l.max_tokens), &l.tools);
@@ -311,8 +608,9 @@ async fn agent_turn(app: &AppHandle, chat_id: &str, l: &Launch, task: crate::api
         body["output_config"] = json!({ "effort": effort });
     }
     let mut said: Vec<String> = Vec::new();
-    let (mut rounds, mut smaller, mut retried, mut limited) = (0, false, false, 0);
+    let (mut smaller, mut retried, mut limited) = (false, false, 0);
     loop {
+        refresh_cache_control(&mut body);
         let response = match stream_call(&l.endpoint, &l.key, &body, &mut None, |_| sink.chunk(), || sink.chunk()).await {
             Ok(response) => response,
             Err(Failed::Status(400, e)) if !smaller && e.contains("max_tokens") => {
@@ -329,6 +627,14 @@ async fn agent_turn(app: &AppHandle, chat_id: &str, l: &Launch, task: crate::api
                 NO_CACHE.store(true, Ordering::Relaxed);
                 crate::log::line("agents: the Claude endpoint refused cache_control: asked without the cache");
                 without_cache(&mut body);
+                continue;
+            }
+            Err(Failed::Status(400 | 413, e)) if is_context_overflow(&e) && (prune_old_tool_results(&mut body, 2) || prune_old_tool_results(&mut body, 1) || prune_old_tool_results(&mut body, 0)) => {
+                crate::log::line("agents: Claude context overflow mid-turn: pruned old tool results and retrying");
+                continue;
+            }
+            Err(Failed::Status(400, e)) if is_thinking_signature_error(&e) && strip_thinking_all(&mut body) => {
+                crate::log::line("agents: Claude refused thinking signature: stripped thinking blocks and retrying");
                 continue;
             }
             // Agents at once may meet the rate limit: each waits it out a few times.
@@ -348,6 +654,9 @@ async fn agent_turn(app: &AppHandle, chat_id: &str, l: &Launch, task: crate::api
         };
         if let Some(n) = chat_usage::context_tokens(&response["usage"]) {
             sink.tokens(n);
+            if l.context > 0 && n >= l.context * 85 / 100 {
+                prune_old_tool_results(&mut body, 2);
+            }
         }
         let stop = response["stop_reason"].as_str().unwrap_or_default();
         let blocks = response["content"].as_array().cloned().unwrap_or_default();
@@ -357,13 +666,45 @@ async fn agent_turn(app: &AppHandle, chat_id: &str, l: &Launch, task: crate::api
             let report = said.join("\n\n");
             return if report.trim().is_empty() { Err(t("No response text.")) } else { Ok(report) };
         }
-        if rounds == crate::api_agents::MAX_AGENT_ROUNDS {
-            return Ok(capped_answer(said, response_text(&blocks), rounds));
-        }
-        rounds += 1;
         said.extend(response_text(&blocks));
-        let mut results = Vec::new();
-        for b in blocks.iter().filter(|b| for_tools && b["type"] == "tool_use") {
+        let calls: Vec<&Value> = blocks.iter().filter(|b| for_tools && b["type"] == "tool_use").collect();
+        let mut results = Vec::with_capacity(calls.len());
+        let mut i = 0;
+        while i < calls.len() {
+            let mut end = i;
+            while end < calls.len() {
+                let name = calls[end]["name"].as_str().unwrap_or_default();
+                if name != "web_search" && crate::tools::offered_in(&l.tools, name) && is_parallel_read_only(name) {
+                    end += 1;
+                } else {
+                    break;
+                }
+            }
+            if end > i + 1 {
+                let batch = &calls[i..end];
+                if let Some(first) = batch.first() {
+                    sink.step(tool_activity(first["name"].as_str().unwrap_or_default(), &first["input"]));
+                }
+                let futs = batch
+                    .iter()
+                    .map(|b| {
+                        let id = b["id"].as_str().unwrap_or_default().to_string();
+                        let name = b["name"].as_str().unwrap_or_default().to_string();
+                        let input = b["input"].clone();
+                        let sink_ref = sink.clone();
+                        Box::pin(async move {
+                            let call = crate::tools::call_for_chat(app, chat_id, crate::chat::ANTHROPIC, Some(sink_ref.id()), &name, input, l.asking, l.sandbox_high);
+                            let (text, failed, image) = sink_ref.alive_while(Box::pin(call)).await;
+                            tool_result(&id, text, failed, image)
+                        }) as std::pin::Pin<Box<dyn std::future::Future<Output = Value> + Send + '_>>
+                    })
+                    .collect();
+                results.extend(join_all(futs).await);
+                i = end;
+                continue;
+            }
+            let b = calls[i];
+            i += 1;
             let id = b["id"].as_str().unwrap_or_default();
             let name = b["name"].as_str().unwrap_or_default();
             if name == "web_search" || !crate::tools::offered_in(&l.tools, name) {
@@ -466,6 +807,7 @@ pub async fn send(
     effort: &str,
     mode: &str,
     sandbox: &str,
+    computer: bool,
     query: String,
     context: Option<ChatContext>,
     images: &[String],
@@ -482,12 +824,19 @@ pub async fn send(
     let mail = crate::mail::ai_tools(app);
     let _mail = (!mail.is_empty()).then(crate::mail::agent_turn);
     let mode = crate::tools::chat_mode(mode);
-    let asking = crate::tools::Asking::for_local(mode);
+    let asking = crate::tools::Asking::for_api(mode);
     let sandbox_high = sandbox != "low";
+    let use_computer = computer && mode != "plan" && cfg!(windows);
+    let grid = crate::computer::uses_grid(chat::ANTHROPIC, model);
     let browser = tauri::async_runtime::spawn_blocking(crate::browser::enabled).await.unwrap_or(false);
     let mut all = tauri::async_runtime::spawn_blocking(move || crate::tools::chat_tools(mail, false, false, browser)).await.unwrap_or_default();
+    // web_fetch for Anthropic in addition to its native web_search tool.
+    all.extend(crate::web_search::api_tools().into_iter().filter(|(id, _, _)| id == crate::web_search::FETCH));
     // The user's files and commands on this PC, as a CLI has them; this model judges its own commands (pc_tools.rs).
     all.extend(crate::pc_tools::api_tools());
+    if use_computer {
+        all.extend(crate::computer::api_tools());
+    }
     crate::pc_tools::turn_model(chat.id(), chat::ANTHROPIC, model);
     let mut tools = crate::tools::tools_for_mode(all, mode);
     let plan = if mode == "plan" { crate::tools::PLAN_ONLY_NOTE } else { "" };
@@ -498,6 +847,7 @@ pub async fn send(
         key: key.clone(),
         model: model.to_string(),
         max_tokens: known.max_tokens,
+        context: known.context,
         effort: known.efforts.iter().any(|e| e == effort).then(|| effort.to_string()),
         tools: crate::api_agents::sub_tools(&tools),
         asking,
@@ -508,7 +858,15 @@ pub async fn send(
     // A member of an orchestra: its role's tools and words (orchestra.rs).
     crate::orchestra::shape_tools(chat.id(), &mut tools);
     let browsing = if browser && mode != "plan" { crate::browser::note() } else { String::new() };
-    let system = format!("{}{}{browsing}{plan}{}{}", chat::system_prompt_in(chat, true, true), chat::api_tools_note(mail), crate::api_agents::NOTE, crate::orchestra::note(chat.id(), true));
+    let system = format!(
+        "{}{}{browsing}{plan}{}{}",
+        chat::system_prompt_in(chat, true, true),
+        chat::api_tools_note(chat.id(), mail),
+        crate::api_agents::NOTE,
+        crate::orchestra::note(chat.id(), true)
+    );
+    let system = if use_computer { crate::computer::with_note(&system, grid, true) } else { system };
+    let computer_turn = use_computer.then(|| crate::computer::OtherTurn::begin(app, chat::ANTHROPIC, chat.id(), "anthropic", mode, grid));
     let mut body = with_user_tools(request_body(model, &system, &turn.history, &user, known.max_tokens), &tools);
     if NO_CACHE.load(Ordering::Relaxed) {
         without_cache(&mut body);
@@ -524,11 +882,17 @@ pub async fn send(
     let shown = Mutex::new(String::new());
     let events = chat.events();
     let mut said: Vec<String> = Vec::new();
+    let rounds_from = turn.history.len() + 1;
+    let body_cell = Mutex::new(body);
     let answer = async {
-        let mut rounds = 0;
         let mut smaller = false;
         let mut retried = false;
         loop {
+            let req = {
+                let mut b = body_cell.lock().unwrap_or_else(|p| p.into_inner());
+                refresh_cache_control(&mut b);
+                b.clone()
+            };
             // Each request is news (the first, a retry, the round after the tools).
             events.signal(app);
             let before = said.join("\n\n");
@@ -540,25 +904,46 @@ pub async fn send(
                 }
                 *shown.lock().unwrap_or_else(|p| p.into_inner()) = all;
             };
-            let response = match stream_call(&endpoint, &key, &body, usage, show, || events.signal(app)).await {
+            let response = match stream_call(&endpoint, &key, &req, usage, show, || events.signal(app)).await {
                 Ok(response) => response,
                 // A model with a smaller ceiling than its list said (or a gateway's).
                 Err(Failed::Status(400, e)) if !smaller && e.contains("max_tokens") => {
                     smaller = true;
-                    body["max_tokens"] = json!(SMALL_MAX_TOKENS);
+                    body_cell.lock().unwrap_or_else(|p| p.into_inner())["max_tokens"] = json!(SMALL_MAX_TOKENS);
                     continue;
                 }
                 // A model that takes no effort, or not this one: at its own.
-                Err(Failed::Status(400, e)) if body.get("output_config").is_some() && e.contains("effort") => {
-                    body.as_object_mut().map(|b| b.remove("output_config"));
+                Err(Failed::Status(400, e)) if req.get("output_config").is_some() && e.contains("effort") => {
+                    body_cell.lock().unwrap_or_else(|p| p.into_inner()).as_object_mut().map(|b| b.remove("output_config"));
                     continue;
                 }
                 // A gateway (LUMO_ANTHROPIC_BASE_URL) that doesn't take the cache: without it, from now on.
-                Err(Failed::Status(400, e)) if refuses_cache(&body, &e) => {
+                Err(Failed::Status(400, e)) if refuses_cache(&req, &e) => {
                     NO_CACHE.store(true, Ordering::Relaxed);
                     crate::log::line("chat: the Claude endpoint refused cache_control: asked without the cache");
-                    without_cache(&mut body);
+                    without_cache(&mut body_cell.lock().unwrap_or_else(|p| p.into_inner()));
                     continue;
+                }
+                // Mid-turn context overflow: prune older tool results and continue automatically.
+                Err(Failed::Status(400 | 413, e)) if is_context_overflow(&e) => {
+                    let pruned = {
+                        let mut b = body_cell.lock().unwrap_or_else(|p| p.into_inner());
+                        prune_old_tool_results(&mut b, 2) || prune_old_tool_results(&mut b, 1) || prune_old_tool_results(&mut b, 0)
+                    };
+                    if pruned {
+                        crate::log::line("chat: Claude context overflow mid-turn: pruned old tool results and retrying");
+                        continue;
+                    }
+                    return Err(Failed::Status(400, e).to_string());
+                }
+                // Invalid thinking signature (prefix changed): strip thinking blocks and retry once.
+                Err(Failed::Status(400, e)) if is_thinking_signature_error(&e) => {
+                    let stripped = strip_thinking_all(&mut body_cell.lock().unwrap_or_else(|p| p.into_inner()));
+                    if stripped {
+                        crate::log::line("chat: Claude refused thinking signature: stripped thinking blocks and retrying");
+                        continue;
+                    }
+                    return Err(Failed::Status(400, e).to_string());
                 }
                 // The API failed on its side, or is overloaded (529): asked once more, a moment later.
                 Err(Failed::Status(500 | 502 | 503 | 504 | 529, _)) if !retried => {
@@ -571,51 +956,56 @@ pub async fn send(
             // How full the context is: this request and its answer, the last round's.
             if let Some(n) = chat_usage::context_tokens(&response["usage"]) {
                 chat_usage::with_context(usage, chat::ANTHROPIC, chat.id(), n, known.context);
+                if known.context > 0 && n >= known.context * 85 / 100 {
+                    let mut b = body_cell.lock().unwrap_or_else(|p| p.into_inner());
+                    if prune_old_tool_results(&mut b, 2) {
+                        crate::log::line("chat: Claude context above 85% mid-turn: pruned older tool results");
+                    }
+                }
             }
             let stop = response["stop_reason"].as_str().unwrap_or_default();
             let stopped_for_tools = stop == "tool_use" && !tools.is_empty();
             // A long web search hands the turn back halfway: sent again as it is, it goes on.
             let paused = stop == "pause_turn";
             if !(stopped_for_tools || paused) {
-                return Ok::<_, String>((response, false));
+                return Ok::<_, String>(response);
             }
-            // Still at its tools after all its rounds: what it said is the answer.
-            if rounds == MAX_TOOL_ROUNDS {
-                return Ok((response, true));
-            }
-            rounds += 1;
             let blocks = response["content"].as_array().cloned().unwrap_or_default();
             if let Some(text) = response_text(&blocks) {
                 said.push(text);
             }
             let results = if stopped_for_tools { Box::pin(run_user_tools(app, chat, &blocks, &tools, asking, sandbox_high, &launch)).await } else { Vec::new() };
-            if let Some(messages) = body["messages"].as_array_mut() {
-                messages.push(json!({ "role": "assistant", "content": blocks }));
-                if !results.is_empty() {
-                    messages.push(json!({ "role": "user", "content": results }));
+            {
+                let mut b = body_cell.lock().unwrap_or_else(|p| p.into_inner());
+                if let Some(messages) = b["messages"].as_array_mut() {
+                    messages.push(json!({ "role": "assistant", "content": blocks }));
+                    if !results.is_empty() {
+                        messages.push(json!({ "role": "user", "content": results }));
+                    }
                 }
+                keep_last_screenshots(&mut b, lumo_local::guard::KEEP_PICTURES);
             }
-            keep_last_screenshots(&mut body, lumo_local::guard::KEEP_PICTURES);
         }
     };
     let plain = chat::plain_question(turn.first, context.as_ref(), &query);
     let Some(response) = chat.unless_stopped(answer).await else {
         // Stopped: what showed stays, in the chat and in the conversation.
+        let computer = computer_turn.and_then(|t| t.finish(true));
         let shown = shown.into_inner().unwrap_or_else(|p| p.into_inner()).trim().to_string();
-        if !shown.is_empty() {
-            chat.commit(&turn, user, json!({ "role": "assistant", "content": shown }), &plain, &shown);
+        let kept = body_cell
+            .into_inner()
+            .unwrap_or_else(|p| p.into_inner())["messages"]
+            .as_array()
+            .map(|m| kept_rounds(m, rounds_from))
+            .unwrap_or_default();
+        if !shown.is_empty() || !kept.is_empty() {
+            let text = if shown.is_empty() { "(Stopped.)".to_string() } else { shown.clone() };
+            chat.commit_with_rounds(&turn, user, kept, json!({ "role": "assistant", "content": text }), &plain, &shown);
         }
-        return Ok(ChatReply::stopped(shown, None));
+        return Ok(ChatReply { computer, ..ChatReply::stopped(shown, None) });
     };
-    let (response, capped) = response?;
-    if capped {
-        // Its last answer asks for tools that won't run: kept as its text,
-        // with no tool_use left unanswered in the conversation.
-        let blocks = response["content"].as_array().cloned().unwrap_or_default();
-        let text = capped_answer(said, response_text(&blocks), MAX_TOOL_ROUNDS);
-        chat.commit(&turn, user, json!({ "role": "assistant", "content": text }), &plain, &text);
-        return Ok(ChatReply { capped: Some(MAX_TOOL_ROUNDS), ..ChatReply::answer(text, None) });
-    }
+    let computer = computer_turn.and_then(|t| t.finish(false));
+    let response = response?;
     let (blocks, text) = match interpret(&response) {
         // An empty last word after the tools: what was said before them stays.
         Err(_) if !said.is_empty() && response["stop_reason"] != "refusal" => (Vec::new(), String::new()),
@@ -623,25 +1013,33 @@ pub async fn send(
     };
     let said_now = text.clone();
     let text = with_cut_note(text, &response);
+    let kept = body_cell
+        .into_inner()
+        .unwrap_or_else(|p| p.into_inner())["messages"]
+        .as_array()
+        .map(|m| kept_rounds(m, rounds_from))
+        .unwrap_or_default();
 
     // Store the whole content — tool_use / tool_result blocks included — so the
-    // next turn has the right context. After the user's tools, the answer is
-    // kept as its text: the calls and their results stay with this turn.
-    if said.is_empty() {
+    // next turn has the right context. When tools ran, their rounds stay with
+    // the conversation via commit_with_rounds.
+    if said.is_empty() && kept.is_empty() {
         // An answer cut while it was still writing a tool call keeps only its
         // text: the call never ran, and left open it would break the chat.
         let content = if calls_left_open(&blocks) { json!(said_now) } else { json!(blocks) };
         chat.commit(&turn, user, json!({ "role": "assistant", "content": content }), &plain, &text);
-        return Ok(ChatReply::answer(text, None));
+        return Ok(ChatReply { computer, ..ChatReply::answer(text, None) });
     }
     said.push(text);
     let text = said.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
-    chat.commit(&turn, user, json!({ "role": "assistant", "content": text }), &plain, &text);
-    Ok(ChatReply::answer(text, None))
+    let final_msg = if said_now.trim().is_empty() { text.clone() } else { said_now };
+    chat.commit_with_rounds(&turn, user, kept, json!({ "role": "assistant", "content": final_msg }), &plain, &text);
+    Ok(ChatReply { computer, ..ChatReply::answer(text, None) })
 }
 
 /// The answer of a turn whose tools ran for all of MAX_TOOL_ROUNDS: what
 /// was said along the way and in the last answer, then why it ends there.
+#[cfg(test)]
 pub(crate) fn capped_answer(mut said: Vec<String>, last: Option<String>, rounds: usize) -> String {
     said.extend(last.map(|t| t.trim().to_string()).filter(|t| !t.is_empty()));
     said.push(capped_note(rounds));
@@ -1627,5 +2025,182 @@ mod tests {
         assert_eq!(body["messages"][3]["content"][0]["content"][0]["source"]["data"], "P3");
         keep_last_screenshots(&mut body, 2);
         assert_eq!(body["messages"][1]["content"][0]["content"].as_array().unwrap().len(), 2, "said once");
+    }
+
+    #[test]
+    fn tool_result_detects_real_image_mime_types() {
+        assert_eq!(tool_result("t1", "img".into(), false, Some("iVBORw0KGgo=".into()))["content"][0]["source"]["media_type"], "image/png");
+        assert_eq!(tool_result("t2", "img".into(), false, Some("/9j/4AAQSkZJRg==".into()))["content"][0]["source"]["media_type"], "image/jpeg");
+        assert_eq!(tool_result("t3", "img".into(), false, Some("UklGRh4AAABXRUJQ".into()))["content"][0]["source"]["media_type"], "image/webp");
+        assert_eq!(tool_result("t4", "img".into(), false, Some("R0lGODlhAQAB".into()))["content"][0]["source"]["media_type"], "image/gif");
+    }
+
+    #[test]
+    fn refresh_cache_control_moves_breakpoint_to_last_round_and_without_cache_clears_all() {
+        let mut body = request_body("claude-x", "sys", &[], &json!({"role":"user","content":[{"type":"text","text":"q"}]}), 1000);
+        refresh_cache_control(&mut body);
+        assert_eq!(body["messages"][0]["content"][0]["cache_control"], json!({"type":"ephemeral"}));
+        body["messages"].as_array_mut().unwrap().push(json!({"role":"assistant","content":[{"type":"tool_use","id":"1","name":"pc_read","input":{}}]}));
+        body["messages"].as_array_mut().unwrap().push(json!({"role":"user","content":[tool_result("1", "ok".into(), false, None)]}));
+        refresh_cache_control(&mut body);
+        assert!(body["messages"][0]["content"][0].get("cache_control").is_none(), "moved off older message");
+        assert_eq!(body["messages"][2]["content"][0]["cache_control"], json!({"type":"ephemeral"}));
+        without_cache(&mut body);
+        assert!(body["messages"][2]["content"][0].get("cache_control").is_none(), "without_cache strips message breakpoints too");
+    }
+
+    #[test]
+    fn prune_old_tool_results_and_context_overflow_detection() {
+        assert!(is_context_overflow("prompt is too long: 210000 tokens > 200000 maximum"));
+        assert!(is_context_overflow("context_length_exceeded"));
+        assert!(!is_context_overflow("invalid_api_key"));
+        let big = "x".repeat(PRUNE_MIN_CHARS + 50);
+        let mut body = json!({
+            "messages": [
+                {"role": "user", "content": [{"type": "text", "text": "go"}]},
+                {"role": "assistant", "content": [{"type": "tool_use", "id": "1", "name": "pc_read", "input": {}}]},
+                {"role": "user", "content": [tool_result("1", big.clone(), false, None)]},
+                {"role": "assistant", "content": [{"type": "tool_use", "id": "2", "name": "pc_read", "input": {}}]},
+                {"role": "user", "content": [tool_result("2", big.clone(), false, None)]},
+                {"role": "assistant", "content": [{"type": "tool_use", "id": "3", "name": "pc_read", "input": {}}]},
+                {"role": "user", "content": [tool_result("3", big.clone(), false, None)]},
+            ]
+        });
+        assert!(prune_old_tool_results(&mut body, 2));
+        assert_eq!(body["messages"][2]["content"][0]["content"], PRUNED_RESULT);
+        assert_eq!(body["messages"][4]["content"][0]["content"], big);
+        assert_eq!(body["messages"][6]["content"][0]["content"], big);
+        assert!(!prune_old_tool_results(&mut body, 2), "already pruned");
+        assert!(prune_old_tool_results(&mut body, 1));
+        assert_eq!(body["messages"][4]["content"][0]["content"], PRUNED_RESULT);
+    }
+
+    #[test]
+    fn kept_rounds_preserves_pairs_truncates_large_results_and_strips_images() {
+        let huge = "a".repeat(KEPT_RESULT_CHARS + 100);
+        let messages = vec![
+            json!({"role": "user", "content": "q"}),
+            json!({"role": "assistant", "content": [{"type": "tool_use", "id": "1", "name": "pc_read", "input": {}}]}),
+            json!({"role": "user", "content": [tool_result("1", huge, false, None)]}),
+            json!({"role": "assistant", "content": [{"type": "tool_use", "id": "2", "name": "pc_read", "input": {}}]}),
+            json!({"role": "user", "content": [tool_result("2", "caption".into(), false, Some("iVBOR".into()))]}),
+        ];
+        let kept = kept_rounds(&messages, 1);
+        assert_eq!(kept.len(), 4);
+        let first_text = kept[1]["content"][0]["content"].as_str().unwrap();
+        assert!(first_text.contains("left out of the conversation"));
+        assert!(first_text.chars().count() < KEPT_RESULT_CHARS + 200);
+        assert_eq!(kept[3]["content"][0]["content"], "caption", "images stripped in cross-turn memory");
+    }
+
+    #[test]
+    fn parallel_read_only_classification_and_join_all_order() {
+        assert!(is_parallel_read_only(crate::pc_tools::READ));
+        assert!(is_parallel_read_only(crate::pc_tools::GLOB));
+        assert!(is_parallel_read_only(crate::pc_tools::GREP));
+        assert!(is_parallel_read_only(crate::web_search::SEARCH));
+        assert!(is_parallel_read_only(crate::web_search::FETCH));
+        assert!(!is_parallel_read_only(crate::pc_tools::WRITE));
+        assert!(!is_parallel_read_only(crate::pc_tools::EDIT));
+        assert!(!is_parallel_read_only(crate::pc_tools::RUN));
+
+        let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+        let active = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let peak = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let out = rt.block_on(async {
+            let futs: Vec<std::pin::Pin<Box<dyn std::future::Future<Output = usize> + Send>>> = (0..3usize)
+                .map(|i| {
+                    let (a, p) = (active.clone(), peak.clone());
+                    Box::pin(async move {
+                        let now = a.fetch_add(1, Ordering::SeqCst) + 1;
+                        p.fetch_max(now, Ordering::SeqCst);
+                        tokio::time::sleep(Duration::from_millis((3 - i as u64) * 10)).await;
+                        a.fetch_sub(1, Ordering::SeqCst);
+                        i
+                    }) as std::pin::Pin<Box<dyn std::future::Future<Output = usize> + Send>>
+                })
+                .collect();
+            join_all(futs).await
+        });
+        assert_eq!(out, vec![0, 1, 2], "original order preserved");
+        assert_eq!(peak.load(Ordering::SeqCst), 3, "all ran concurrently");
+    }
+
+    #[test]
+    fn keep_last_screenshots_and_pruning_strip_subsequent_thinking_blocks() {
+        // After keep_last_screenshots modifies message 2, thinking/redacted_thinking in
+        // later assistant messages (3, 5) are stripped, while earlier assistant message 1 keeps its thinking.
+        let mut body = json!({
+            "messages": [
+                {"role": "user", "content": [{"type": "text", "text": "go"}]},
+                {"role": "assistant", "content": [
+                    {"type": "thinking", "thinking": "early", "signature": "sig0"},
+                    {"type": "tool_use", "id": "1", "name": "screenshot", "input": {}}
+                ]},
+                {"role": "user", "content": [tool_result("1", "s1".into(), false, Some("iVBOR1".into()))]},
+                {"role": "assistant", "content": [
+                    {"type": "thinking", "thinking": "mid", "signature": "sig1"},
+                    {"type": "redacted_thinking", "data": "enc"},
+                    {"type": "tool_use", "id": "2", "name": "screenshot", "input": {}}
+                ]},
+                {"role": "user", "content": [tool_result("2", "s2".into(), false, Some("iVBOR2".into()))]},
+                {"role": "assistant", "content": [
+                    {"type": "thinking", "thinking": "only-thought", "signature": "sig2"}
+                ]},
+            ]
+        });
+        keep_last_screenshots(&mut body, 1);
+        assert_eq!(body["messages"][1]["content"].as_array().unwrap().len(), 2, "earlier thinking stays");
+        let mid = body["messages"][3]["content"].as_array().unwrap();
+        assert_eq!(mid.len(), 1);
+        assert_eq!(mid[0]["type"], "tool_use", "thinking & redacted_thinking stripped after changed message");
+        let last = body["messages"][5]["content"].as_array().unwrap();
+        assert_eq!(last, &vec![json!({"type": "text", "text": "..."})], "empty assistant replaced with non-empty text");
+
+        // prune_old_tool_results strips thinking in subsequent assistant messages too.
+        let big = "x".repeat(PRUNE_MIN_CHARS + 50);
+        let mut body2 = json!({
+            "messages": [
+                {"role": "user", "content": [{"type": "text", "text": "go"}]},
+                {"role": "assistant", "content": [{"type": "thinking", "thinking": "t0", "signature": "s0"}, {"type": "tool_use", "id": "1", "name": "pc_read", "input": {}}]},
+                {"role": "user", "content": [tool_result("1", big.clone(), false, None)]},
+                {"role": "assistant", "content": [{"type": "thinking", "thinking": "t1", "signature": "s1"}, {"type": "tool_use", "id": "2", "name": "pc_read", "input": {}}]},
+                {"role": "user", "content": [tool_result("2", big, false, None)]},
+            ]
+        });
+        assert!(prune_old_tool_results(&mut body2, 1));
+        assert_eq!(body2["messages"][1]["content"].as_array().unwrap().len(), 2, "before first_changed stays");
+        let after = body2["messages"][3]["content"].as_array().unwrap();
+        assert_eq!(after.len(), 1);
+        assert_eq!(after[0]["type"], "tool_use");
+
+        // kept_rounds strips thinking blocks from saved assistant messages.
+        let kept = kept_rounds(body2["messages"].as_array().unwrap(), 1);
+        assert_eq!(kept[0]["content"].as_array().unwrap().len(), 1);
+        assert_eq!(kept[0]["content"][0]["type"], "tool_use");
+    }
+
+    #[test]
+    fn thinking_signature_400_detection_and_strip_all_fallback() {
+        let real_err = "messages.43.content.0: Invalid 'signature' in 'thinking' block. The block is bound to a different conversation. Remove the block, or set 'thinking.block_binding.prefix_mismatch_behavior' to \"drop_block\".";
+        assert!(is_thinking_signature_error(real_err));
+        assert!(is_thinking_signature_error("thinking.block_binding error"));
+        assert!(is_thinking_signature_error("prefix_mismatch_behavior"));
+        assert!(is_thinking_signature_error("The block is bound to a different conversation"));
+        assert!(!is_thinking_signature_error("max_tokens: too large"));
+
+        let mut body = json!({
+            "messages": [
+                {"role": "user", "content": [{"type": "text", "text": "hi"}]},
+                {"role": "assistant", "content": [
+                    {"type": "thinking", "thinking": "hmm", "signature": "bad"},
+                    {"type": "redacted_thinking", "data": "abc"},
+                    {"type": "text", "text": "hello"}
+                ]}
+            ]
+        });
+        assert!(strip_thinking_all(&mut body));
+        assert_eq!(body["messages"][1]["content"], json!([{"type": "text", "text": "hello"}]));
+        assert!(!strip_thinking_all(&mut body), "no thinking blocks left: never loops");
     }
 }

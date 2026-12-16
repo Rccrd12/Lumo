@@ -552,6 +552,126 @@ fn thumbnails(app: &AppHandle, steps: Vec<String>) {
 /// The overlay's window (computer.html).
 pub const OVERLAY: &str = "computer";
 
+/// Every computer-use tool name, matching `windows/hook/src/mcp.rs::NAMES`.
+pub const NAMES: [&str; 14] = [
+    "screenshot", "zoom", "left_click", "right_click", "middle_click", "double_click", "triple_click",
+    "mouse_move", "left_click_drag", "scroll", "type", "key", "wait", "cursor_position",
+];
+
+/// The computer-use tools as the chat's API providers take them: id,
+/// description, and JSON input schema (the same tools exposed in
+/// `windows/hook/src/mcp.rs::tools`).
+pub fn api_tools() -> Vec<(String, String, Value)> {
+    let tool = |name: &str, description: &str, properties: Value, required: &[&str]| {
+        (
+            name.to_string(),
+            description.to_string(),
+            json!({
+                "type": "object",
+                "properties": properties,
+                "required": required,
+                "additionalProperties": false,
+            }),
+        )
+    };
+    let coordinate = |what: &str| {
+        json!({
+            "type": "array",
+            "items": { "type": "integer", "minimum": 0 },
+            "minItems": 2,
+            "maxItems": 2,
+            "description": format!("[x, y] {what}, in the pixels of the last screenshot: one array of two numbers, e.g. [562, 790], not x and y apart."),
+        })
+    };
+    let modifiers = || json!({ "type": "string", "description": "Keys to hold during the action, e.g. \"shift\" or \"ctrl+shift\"." });
+    let click = |name: &str, what: &str| {
+        tool(
+            name,
+            &format!("{what} at a point of the screen, given as coordinate: [x, y] (without a coordinate: where the mouse already is)."),
+            json!({ "coordinate": coordinate("where to click"), "text": modifiers() }),
+            &[],
+        )
+    };
+    vec![
+        tool(
+            "screenshot",
+            "Takes a screenshot of the screen Claude is working on. Lumo's own island is left out of it. \
+Coordinates for every other tool are in this screenshot's pixels.",
+            json!({ "display": { "type": "integer", "minimum": 1, "description": "Which screen, from 1, when there are several. Keeps the one in use when left out." } }),
+            &[],
+        ),
+        tool(
+            "zoom",
+            "A closer, sharper look at a region of the screen, to read small text. Coordinates stay those of the full screenshot.",
+            json!({
+                "region": {
+                    "type": "array",
+                    "items": { "type": "integer", "minimum": 0 },
+                    "minItems": 4,
+                    "maxItems": 4,
+                    "description": "[x0, y0, x1, y1]: top left and bottom right, in the pixels of the last screenshot.",
+                },
+            }),
+            &["region"],
+        ),
+        click("left_click", "Left click"),
+        click("right_click", "Right click"),
+        click("middle_click", "Middle click"),
+        click("double_click", "Double click"),
+        click("triple_click", "Triple click (selects a line or a paragraph)"),
+        tool(
+            "mouse_move",
+            "Moves the mouse without clicking, e.g. to show a tooltip or open a menu on hover.",
+            json!({ "coordinate": coordinate("where to move the mouse") }),
+            &["coordinate"],
+        ),
+        tool(
+            "left_click_drag",
+            "Presses the left button at one point, drags to another and lets go.",
+            json!({ "start_coordinate": coordinate("where the drag starts"), "coordinate": coordinate("where it ends") }),
+            &["start_coordinate", "coordinate"],
+        ),
+        tool(
+            "scroll",
+            "Turns the mouse wheel at a point (or where the mouse is).",
+            json!({
+                "coordinate": coordinate("where to scroll"),
+                "scroll_direction": { "type": "string", "enum": ["up", "down", "left", "right"] },
+                "scroll_amount": { "type": "integer", "minimum": 1, "maximum": 30, "description": "Wheel clicks, 3 is about a few lines." },
+                "text": modifiers(),
+            }),
+            &["scroll_direction"],
+        ),
+        tool(
+            "type",
+            "Types text where the keyboard is (click the field first). A line break presses Enter.",
+            json!({ "text": { "type": "string", "maxLength": 5000 } }),
+            &["text"],
+        ),
+        tool(
+            "key",
+            "Presses a key or a combination: \"Return\", \"Tab\", \"Escape\", \"ctrl+s\", \"alt+tab\", \"Page_Down\", \"super\".",
+            json!({
+                "text": { "type": "string" },
+                "repeat": { "type": "integer", "minimum": 1, "maximum": 100, "description": "How many times, 1 by default." },
+            }),
+            &["text"],
+        ),
+        tool(
+            "wait",
+            "Waits, e.g. for a page or an app to load, then go on with a screenshot.",
+            json!({ "duration": { "type": "number", "minimum": 0, "maximum": 60, "description": "Seconds." } }),
+            &["duration"],
+        ),
+        tool("cursor_position", "Where the mouse is, in the pixels of the last screenshot.", json!({}), &[]),
+    ]
+}
+
+/// Whether `chat` currently has an active computer-use turn.
+pub fn has_turn(chat: &str) -> bool {
+    TURN.load(Ordering::SeqCst) > 0 && job().part(chat).is_some()
+}
+
 /// What an agent with Lumo's computer tools is told (Claude Code and
 /// Antigravity CLI, in the chat or helping Gemini Live). Plain words only: it
 /// goes on Claude Code's command line.
@@ -807,10 +927,10 @@ pub enum Asks {
 }
 
 impl Asks {
-    /// From the chat's permission mode ("default", "auto", "plan"; agy's "turbo").
+    /// From the chat's permission mode ("default", "auto", "off", "plan"; agy's "turbo").
     pub fn of(mode: &str) -> Asks {
         match mode.trim() {
-            "auto" | "turbo" | "bypassPermissions" | "acceptEdits" => Asks::Free,
+            "auto" | "off" | "turbo" | "bypassPermissions" | "acceptEdits" => Asks::Free,
             "plan" => Asks::LookOnly,
             _ => Asks::Card,
         }
@@ -3980,5 +4100,21 @@ mod tests {
         assert_eq!(app_label("", "notepad"), Some("notepad".into()));
         assert_eq!(app_label("", ""), None);
         assert_eq!(app_label(&"x".repeat(80), "").unwrap().chars().count(), 40);
+    }
+
+    #[test]
+    fn asks_off_is_free_and_api_tools_match_names() {
+        assert_eq!(Asks::of("off"), Asks::Free);
+        assert_eq!(Asks::of("auto"), Asks::Free);
+        assert_eq!(Asks::of("plan"), Asks::LookOnly);
+        assert_eq!(Asks::of("default"), Asks::Card);
+        let tools = api_tools();
+        assert_eq!(tools.len(), NAMES.len());
+        let names: Vec<&str> = tools.iter().map(|t| t.0.as_str()).collect();
+        assert_eq!(names, NAMES);
+        for (name, desc, schema) in &tools {
+            assert!(!desc.is_empty(), "{name}");
+            assert_eq!(schema["type"], "object", "{name}");
+        }
     }
 }

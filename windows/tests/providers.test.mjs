@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import {
   PERMISSION_MODES, PROVIDERS, activeModel, effortFor, effortsFor, isCliProvider, parsePermissionMode, parseSandboxLevel, permissionModesFor, isLoopbackHost, pickModel, providerDef, urlExposure,
   visibleProviders, withModel, anyProviderReady, capsContext, capsWords, contextSize, localCapsOf, setLocalCaps,
-  apiCaps, hasPermissions, isApiProvider, usesLumoTools,
+  apiCaps, hasComputerUse, hasPermissions, isApiProvider, usesLumoTools,
 } from "../src/core/providers.ts";
 import { DEFAULT_SETTINGS } from "../src/core/state.ts";
 
@@ -173,6 +173,15 @@ test("the model servers and the API providers add Run automatically; with a CLI 
   }
   assert.equal(parsePermissionMode("turbo", "ollama"), "default");
   assert.equal(parsePermissionMode("acceptEdits", "ollama"), "auto");
+});
+
+test("Computer Use is available for Claude Code, Antigravity CLI, Anthropic, Google and OpenAI", () => {
+  for (const id of ["claude-code", "antigravity-cli", "anthropic", "google", "openai"]) {
+    assert.equal(hasComputerUse(id), true, id);
+  }
+  for (const id of ["codex", "copilot-cli", "cursor-cli", "openrouter", "ollama", "lmstudio", "unsloth", "mantissa", "custom"]) {
+    assert.equal(hasComputerUse(id), false, id);
+  }
 });
 
 test("the local sandbox is High unless Low was picked", () => {

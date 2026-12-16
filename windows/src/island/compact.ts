@@ -18,7 +18,7 @@ import { islandAgents } from "../core/chat-agents";
 import { planKey } from "../core/agent-plan";
 import { byEffort } from "../core/energy";
 import { Bridge, onEvent, type MailMessage, type ReminderDue } from "../core/bridge";
-import { isCliProvider } from "../core/providers";
+import { isApiProvider, isCliProvider } from "../core/providers";
 import { Sound } from "../core/sound";
 import { State, aiSends, isSessionTask, type AgentTask } from "../core/state";
 import { COMPACT_SIZES } from "../core/layout";
@@ -601,11 +601,11 @@ export class CompactStrip {
 
 /**
  * What the reply button asks: with Security → Email letting the AI send and a
- * CLI in the chat (which has mail_reply), the reply itself, in the email's
- * conversation, on its card before it goes; otherwise a draft to paste.
+ * CLI or API provider in the chat (which has mail_reply), the reply itself, in
+ * the email's conversation, on its card before it goes; otherwise a draft to paste.
  */
 export function replyQuestion(m: MailPeek): string {
-  const send = aiSends(State.settings.aiMailAccess) && isCliProvider(State.settings.chatProvider) && !!m.address;
+  const send = aiSends(State.settings.aiMailAccess) && (isCliProvider(State.settings.chatProvider) || isApiProvider(State.settings.chatProvider)) && !!m.address;
   if (!send) return t(MAIL_TEXT.askReply);
   // The inbox's emails come as "server:uid" (mail.rs), or "account/server:uid" for
   // a second account: mail_reply takes "inbox:uid", or "account:inbox:uid" for

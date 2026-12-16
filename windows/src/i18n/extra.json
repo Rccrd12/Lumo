@@ -4841,17 +4841,17 @@
    "id": "Kirim ini ke obrolan?",
    "it": "Inviare questo alla chat?"
   },
-  "Screenshots need the Claude Code or Anthropic provider.": {
-   "zh-Hans": "截图需要使用 Claude Code 或 Anthropic 提供方。",
-   "hi": "स्क्रीनशॉट के लिए Claude Code या Anthropic प्रदाता चाहिए।",
-   "es": "Las capturas de pantalla necesitan el proveedor Claude Code o Anthropic.",
-   "ar": "تتطلب لقطات الشاشة مزوّد Claude Code أو Anthropic.",
-   "fr": "Les captures d'écran nécessitent le fournisseur Claude Code ou Anthropic.",
-   "bn": "স্ক্রিনশটের জন্য Claude Code বা Anthropic প্রোভাইডার প্রয়োজন।",
-   "pt-BR": "Capturas de tela precisam do provedor Claude Code ou Anthropic.",
-   "ru": "Для снимков экрана нужен провайдер Claude Code или Anthropic.",
-   "id": "Tangkapan layar memerlukan penyedia Claude Code atau Anthropic.",
-   "it": "Gli screenshot richiedono il provider Claude Code o Anthropic."
+  "Screenshots need a provider that supports images (Claude Code, Anthropic, Google or OpenAI).": {
+   "zh-Hans": "截图需要支持图像的提供方（Claude Code、Anthropic、Google 或 OpenAI）。",
+   "hi": "स्क्रीनशॉट के लिए इमेज सपोर्ट करने वाला प्रदाता चाहिए (Claude Code, Anthropic, Google या OpenAI)।",
+   "es": "Las capturas de pantalla necesitan un proveedor compatible con imágenes (Claude Code, Anthropic, Google u OpenAI).",
+   "ar": "تتطلب لقطات الشاشة مزوّدًا يدعم الصور (Claude Code أو Anthropic أو Google أو OpenAI).",
+   "fr": "Les captures d'écran nécessitent un fournisseur compatible avec les images (Claude Code, Anthropic, Google ou OpenAI).",
+   "bn": "স্ক্রিনশটের জন্য ছবি সমর্থন করে এমন প্রোভাইডার প্রয়োজন (Claude Code, Anthropic, Google বা OpenAI)।",
+   "pt-BR": "Capturas de tela precisam de um provedor compatível com imagens (Claude Code, Anthropic, Google ou OpenAI).",
+   "ru": "Для снимков экрана нужен провайдер с поддержкой изображений (Claude Code, Anthropic, Google или OpenAI).",
+   "id": "Tangkapan layar memerlukan penyedia yang mendukung gambar (Claude Code, Anthropic, Google, atau OpenAI).",
+   "it": "Gli screenshot richiedono un provider che supporti le immagini (Claude Code, Anthropic, Google o OpenAI)."
   },
   "Couldn't list the windows: {error}": {
    "zh-Hans": "无法列出窗口：{error}",
@@ -8089,17 +8089,17 @@
    "id": "Gulir ke kanan",
    "it": "Scorri a destra"
   },
-  "In the chat, pick Claude Code or Antigravity CLI as the provider to use it.": {
-   "zh-Hans": "在聊天中，请将 Claude Code 或 Antigravity CLI 设为提供方以使用它。",
-   "hi": "चैट में इसे इस्तेमाल करने के लिए प्रदाता के रूप में Claude Code या Antigravity CLI चुनें।",
-   "es": "En el chat, elige Claude Code o Antigravity CLI como proveedor para usarlo.",
-   "ar": "في الدردشة، اختر Claude Code أو Antigravity CLI كمزوّد لاستخدامه.",
-   "fr": "Dans le chat, choisissez Claude Code ou Antigravity CLI comme fournisseur pour l'utiliser.",
-   "bn": "চ্যাটে এটি ব্যবহার করতে প্রদানকারী হিসেবে Claude Code বা Antigravity CLI বেছে নিন।",
-   "pt-BR": "No chat, escolha o Claude Code ou o Antigravity CLI como provedor para usá-lo.",
-   "ru": "Чтобы пользоваться этим в чате, выберите поставщиком Claude Code или Antigravity CLI.",
-   "id": "Di chat, pilih Claude Code atau Antigravity CLI sebagai penyedia untuk memakainya.",
-   "it": "Nella chat, scegli Claude Code o Antigravity CLI come provider per usarlo."
+  "In the chat, pick Claude Code, Antigravity CLI, Anthropic, Google or OpenAI as the provider to use it.": {
+   "zh-Hans": "在聊天中，请将 Claude Code、Antigravity CLI、Anthropic、Google 或 OpenAI 设为提供方以使用它。",
+   "hi": "चैट में इसे इस्तेमाल करने के लिए प्रदाता के रूप में Claude Code, Antigravity CLI, Anthropic, Google या OpenAI चुनें।",
+   "es": "En el chat, elige Claude Code, Antigravity CLI, Anthropic, Google u OpenAI como proveedor para usarlo.",
+   "ar": "في الدردشة، اختر Claude Code أو Antigravity CLI أو Anthropic أو Google أو OpenAI كمزوّد لاستخدامه.",
+   "fr": "Dans le chat, choisissez Claude Code, Antigravity CLI, Anthropic, Google ou OpenAI comme fournisseur pour l'utiliser.",
+   "bn": "চ্যাটে এটি ব্যবহার করতে প্রদানকারী হিসেবে Claude Code, Antigravity CLI, Anthropic, Google বা OpenAI বেছে নিন।",
+   "pt-BR": "No chat, escolha Claude Code, Antigravity CLI, Anthropic, Google ou OpenAI como provedor para usá-lo.",
+   "ru": "Чтобы пользоваться этим в чате, выберите поставщиком Claude Code, Antigravity CLI, Anthropic, Google или OpenAI.",
+   "id": "Di chat, pilih Claude Code, Antigravity CLI, Anthropic, Google, atau OpenAI sebagai penyedia untuk memakainya.",
+   "it": "Nella chat, scegli Claude Code, Antigravity CLI, Anthropic, Google o OpenAI come provider per usarlo."
   },
   "No page is open in Edge or Chrome.": {
    "zh-Hans": "Edge 或 Chrome 中没有打开的网页。",
@@ -16075,17 +16075,17 @@
    "id": "Tidak pernah bertanya. Kode tetap di sandbox.",
    "it": "Non chiede mai. Il codice resta nella sandbox."
   },
-  "Asks only for risky commands. Your tools run in the sandbox without asking.": {
-   "zh-Hans": "只在有风险的命令前询问。你的工具在沙盒中运行，无需询问。",
-   "hi": "केवल जोखिम भरे कमांड के लिए पूछता है। आपके टूल बिना पूछे सैंडबॉक्स में चलते हैं।",
-   "es": "Solo pregunta por los comandos arriesgados. Tus herramientas se ejecutan en el sandbox sin preguntar.",
-   "ar": "يسأل فقط عن الأوامر الخطرة. تعمل أدواتك داخل بيئة العزل دون سؤال.",
-   "fr": "Ne demande que pour les commandes risquées. Vos outils tournent dans la sandbox sans demander.",
-   "bn": "শুধু ঝুঁকিপূর্ণ কমান্ডের জন্য জিজ্ঞাসা করে। আপনার টুলগুলো জিজ্ঞাসা ছাড়াই স্যান্ডবক্সে চলে।",
-   "pt-BR": "Só pergunta nos comandos arriscados. Suas ferramentas rodam na sandbox sem perguntar.",
-   "ru": "Спрашивает только о рискованных командах. Ваши инструменты работают в песочнице без вопросов.",
-   "id": "Hanya bertanya untuk perintah berisiko. Alat Anda berjalan di sandbox tanpa bertanya.",
-   "it": "Chiede solo per i comandi rischiosi. I tuoi strumenti girano nella sandbox senza chiedere."
+  "Runs commands, edits and tools automatically without asking.": {
+   "zh-Hans": "自动执行命令、编辑和工具，无需询问。",
+   "hi": "बिना पूछे कमांड, बदलाव और टूल अपने आप चलाता है।",
+   "es": "Ejecuta comandos, cambios y herramientas automáticamente sin preguntar.",
+   "ar": "ينفّذ الأوامر والتعديلات والأدوات تلقائيًا دون سؤال.",
+   "fr": "Exécute automatiquement les commandes, modifications et outils sans demander.",
+   "bn": "জিজ্ঞাসা না করেই স্বয়ংক্রিয়ভাবে কমান্ড, পরিবর্তন ও টুল চালায়।",
+   "pt-BR": "Executa comandos, edições e ferramentas automaticamente sem perguntar.",
+   "ru": "Автоматически выполняет команды, правки и инструменты без подтверждения.",
+   "id": "Menjalankan perintah, suntingan, dan alat secara otomatis tanpa bertanya.",
+   "it": "Esegue comandi, modifiche e strumenti automaticamente senza chiedere conferme."
   },
   "Gets none of your tools: it only answers and plans.": {
    "zh-Hans": "不使用你的任何工具：只回答和规划。",
@@ -27348,6 +27348,18 @@
    "ru": "Ещё не загружена: загрузите её в Mantissa или в Настройках → Локальные модели.",
    "id": "Belum diunduh: unduh di Mantissa atau di Pengaturan → Model lokal.",
    "it": "Non ancora scaricato: scaricalo in Mantissa o in Impostazioni → Modelli locali."
+  },
+  "Screenshots need the Claude Code or Anthropic provider.": {
+   "zh-Hans": "截图需要使用 Claude Code 或 Anthropic 提供方。",
+   "hi": "स्क्रीनशॉट के लिए Claude Code या Anthropic प्रदाता चाहिए।",
+   "es": "Las capturas de pantalla necesitan el proveedor Claude Code o Anthropic.",
+   "ar": "تتطلب لقطات الشاشة مزوّد Claude Code أو Anthropic.",
+   "fr": "Les captures d'écran nécessitent le fournisseur Claude Code ou Anthropic.",
+   "bn": "স্ক্রিনশটের জন্য Claude Code বা Anthropic প্রোভাইডার প্রয়োজন।",
+   "pt-BR": "Capturas de tela precisam do provedor Claude Code ou Anthropic.",
+   "ru": "Для снимков экрана нужен провайдер Claude Code или Anthropic.",
+   "id": "Tangkapan layar memerlukan penyedia Claude Code atau Anthropic.",
+   "it": "Gli screenshot richiedono il provider Claude Code o Anthropic."
   }
  }
 }

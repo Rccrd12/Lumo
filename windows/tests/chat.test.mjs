@@ -159,13 +159,20 @@ test("Claude Code's effort is one row: a filled slider, its level, and Auto at t
 });
 
 test("the shield picks what Claude Code and Antigravity CLI may do without asking", () => {
-  // An API provider runs Lumo's tools on this computer: the local models' shield, sandbox and all.
+  // An API provider runs Lumo's tools directly on the PC: four modes, no local sandbox chip.
   assert.equal($(".perm-btn").hidden, false);
   $(".perm-btn").fire("click");
   assert.deepEqual(view.el.find(".perm-row").map((r) => r.querySelector(".picker-model-name").textContent), ["Ask for approval", "Approve for me", "Run automatically", "Plan only"]);
-  assert.ok($(".sandbox-chip"), "the sandbox's level beside the title");
+  assert.equal(view.el.find(".perm-row")[2].querySelector(".perm-note").textContent, "Runs commands, edits and tools automatically without asking.");
+  assert.equal($(".sandbox-chip"), null, "API providers work directly on the PC, no sandbox chip");
   $(".perm-btn").fire("click");
   assert.ok(!$(".chat-body").classList.contains("authorizing"));
+  // A local model shows the sandbox's level beside the title.
+  State.settings = { ...State.settings, chatProvider: "ollama" };
+  view.sync();
+  $(".perm-btn").fire("click");
+  assert.ok($(".sandbox-chip"), "local models show the sandbox's level beside the title");
+  $(".perm-btn").fire("click");
   State.settings = { ...State.settings, chatProvider: "claude-code" };
   view.sync();
   const shield = $(".perm-btn");

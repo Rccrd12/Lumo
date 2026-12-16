@@ -201,10 +201,10 @@ const LOCAL_TEXT: Record<PermissionMode, { name: string; note: string }> = {
 };
 
 /**
- * Run automatically with a provider called by its API: its commands on this PC
- * run outside the sandbox, and the risky ones still ask (pc_tools.rs).
+ * Run automatically with a provider called by its API: runs commands, edits
+ * and tools directly on this PC without asking for confirmation.
  */
-const API_OFF_NOTE = N_("Asks only for risky commands. Your tools run in the sandbox without asking.");
+const API_OFF_NOTE = N_("Runs commands, edits and tools automatically without asking.");
 
 /** A mode's name and note with `provider`. */
 export function modeText(provider: ProviderDef, mode: PermissionMode): { name: string; note: string } {
