@@ -128,6 +128,8 @@ export interface OrchestraView {
   compactMember(): boolean;
   /** A member's chat: the answer its agents belong to (the one being written while it works); null for any other chat. */
   anchorOf(chat: string): number | null;
+  /** The provider playing a member's chat; null for any other chat. */
+  providerOf(chat: string): string | null;
   /** Its conversation drawn again (an agent came). */
   redraw(): void;
   /** A message being edited: `text` replaces it and it goes again. True when it was one. */
@@ -2136,6 +2138,10 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
       if (!m) return null;
       const answers = m.messages.filter((x) => x.kind === "assistant").length;
       return m.state === "working" ? answers : Math.max(0, answers - 1);
+    },
+    providerOf(chat) {
+      const m = snap ? memberByChat(snap, chat) : undefined;
+      return m ? (m.pick?.provider || pickOf(m).provider) : null;
     },
     redraw() {
       if (on() && page === "project") drawLog(false, true);

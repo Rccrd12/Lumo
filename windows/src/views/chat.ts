@@ -5007,16 +5007,40 @@ export function buildPrompt(
       if (stop.source === "github.pr") void Bridge.listenCancel(stop.repo, stop.number);
       else void Bridge.listenCancelLocal(stop.source, stop.target);
     }
-    // What it asked to listen for waits for the user's Listen, over the field.
+    // What it asked to listen for starts at once when permissions avoid asking;
+    // otherwise it waits for the user's Listen, over the field.
     if (answered.listens.length) {
-      listenAsks.set(chatId, [...(listenAsks.get(chatId) ?? []), ...answered.listens].slice(-MAX_LISTEN_ASKS));
-      drawListenAsk();
+      if (autoStartsListen(chatId)) {
+        void startListens(chatId, answered.listens);
+      } else {
+        listenAsks.set(chatId, [...(listenAsks.get(chatId) ?? []), ...answered.listens].slice(-MAX_LISTEN_ASKS));
+        drawListenAsk();
+      }
     }
     // A line Lumo could not read is said, never just dropped.
     const unheard = answered.unread;
     return unheard.length
       ? `${answered.text}\n\n_${t(LISTEN_STRINGS.unread, { what: unheard.join(", ") })}_`.trim()
       : answered.text;
+  }
+
+  /** The provider playing `chatId`: an active run's, an orchestra member's, a saved chat's, else the current setting. */
+  function providerFor(chatId: string): string {
+    return runs.get(chatId)?.provider
+      ?? orchestra.providerOf(chatId)
+      ?? chatModelOf(chatId)?.provider
+      ?? State.settings.chatProvider;
+  }
+
+  /**
+   * Whether `chatId`'s active permission mode avoids asking the user (Auto /
+   * Turbo / Run automatically): watches requested by its answers start at once
+   * instead of waiting on the confirmation card.
+   */
+  function autoStartsListen(chatId: string): boolean {
+    const provider = providerFor(chatId);
+    const mode = parsePermissionMode(storedPermissionMode(permissionsFor(chatId, State.settings), provider), provider);
+    return mode === "auto" || mode === "off";
   }
 
   /** The watches the user said Listen to, for chat `chatId`: what can't start is said on the island. */

@@ -28,8 +28,9 @@
 //   * reads ask for nothing else, as Claude Code's;
 //   * Plan only: pc_read alone (tools.rs tools_for_mode).
 // Network paths are never opened (they hand the server the user's login).
-// What a change or a command made shows in the chat's files and under the
-// answer, as a CLI's (chat-file, chat-command).
+// What a file change made shows in the chat's files, as a CLI's (chat-file);
+// commands show only live activity while running, with no terminal rows under
+// the answer.
 
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
@@ -62,8 +63,6 @@ pub const CHANGES: [&str; 2] = [WRITE, EDIT];
 const MAX_COMMAND: usize = 8_000;
 /// What goes back to the model of what a command printed, at most.
 const MAX_OUTPUT: usize = 32 * 1024;
-/// What the chat keeps of it under the answer: its end, at most.
-const SHOWN_OUTPUT: usize = 2 * 1024;
 /// A command's time when the model gives none, and the longest it may give, in seconds.
 const DEFAULT_TIMEOUT: u64 = 120;
 const MAX_TIMEOUT: u64 = 600;
@@ -869,19 +868,6 @@ async fn run_call(app: &AppHandle, chat_id: &str, input: &Value, asking: Asking)
     let ran = tauri::async_runtime::spawn_blocking(move || run(shell, &line, &at, timeout))
         .await
         .unwrap_or_else(|_| Ran { not_started: Some("The command couldn't be started.".into()), ..Default::default() });
-    let _ = app.emit_to(
-        crate::island::WINDOW_LABEL,
-        "chat-command",
-        json!({
-            "chat": chat_id,
-            "command": command,
-            "code": ran.code,
-            "ok": ran.ok(),
-            "ms": ran.ms,
-            "stopped": ran.timed_out,
-            "output": crate::terminal::tail(&ran.output, SHOWN_OUTPUT),
-        }),
-    );
     (ran.for_model(timeout), !ran.ok())
 }
 
@@ -890,7 +876,6 @@ async fn run_call(app: &AppHandle, chat_id: &str, input: &Value, asking: Asking)
 struct Ran {
     code: Option<i32>,
     output: String,
-    ms: u64,
     timed_out: bool,
     not_started: Option<String>,
 }
@@ -992,7 +977,7 @@ fn run(shell: Shell, command: &str, cwd: &Path, timeout: u64) -> Ran {
     let stdout = collect(out);
     let stderr = collect(err);
     let output = [stdout.trim_end(), stderr.trim_end()].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n");
-    Ran { code: status.flatten(), output, ms: started.elapsed().as_millis() as u64, timed_out: status.is_none(), not_started: None }
+    Ran { code: status.flatten(), output, timed_out: status.is_none(), not_started: None }
 }
 
 /// A command left running in the background, for its chat.

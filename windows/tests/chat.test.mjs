@@ -1941,3 +1941,81 @@ test("the model for names: the chat's own when Settings says so; a name that doe
   assert.deepEqual(sent("chat_title").map((a) => a.light), [false, false], "twice at most");
   assert.equal(loadChats().find((c) => c.id === "retry-chat").title, "summarise the March invoice for me", "no name: the first question");
 });
+
+test("listen requests ask confirmation in default and plan modes, and auto-start in auto and off modes", async () => {
+  const { setChatPermissions } = await import("../src/core/chats.ts");
+  const listenReply = "Monitoro la PR.\n[[listen Rccrd12/Lumo#466 ready: merge it]]";
+
+  // default -> shows listenAsk card, does not call listen_add
+  freshStorage();
+  calls.length = 0;
+  State.chatId = "listen-default";
+  State.settings = { ...State.settings, chatProvider: "anthropic", chatPermissionMode: "default", chatAiTitles: false };
+  answers.chat_send = { text: listenReply };
+  answers.listen_add = { id: 1 };
+  await askNamed("watch pr 466");
+  assert.equal($(".listen-ask").hidden, false, "default shows confirmation card");
+  assert.equal(sent("listen_add").length, 0, "default does not auto-start listen");
+
+  // plan -> shows listenAsk card, does not call listen_add
+  freshStorage();
+  calls.length = 0;
+  State.chatId = "listen-plan";
+  State.settings = { ...State.settings, chatProvider: "anthropic", chatPermissionMode: "plan", chatAiTitles: false };
+  answers.chat_send = { text: listenReply };
+  await askNamed("watch pr 466");
+  assert.equal($(".listen-ask").hidden, false, "plan shows confirmation card");
+  assert.equal(sent("listen_add").length, 0, "plan does not auto-start listen");
+
+  // auto -> auto-starts listen, keeps listenAsk hidden
+  freshStorage();
+  calls.length = 0;
+  State.chatId = "listen-auto";
+  State.settings = { ...State.settings, chatProvider: "anthropic", chatPermissionMode: "auto", chatAiTitles: false };
+  answers.chat_send = { text: listenReply };
+  await askNamed("watch pr 466");
+  assert.equal($(".listen-ask").hidden, true, "auto hides confirmation card");
+  assert.equal(sent("listen_add").length, 1, "auto starts listen immediately");
+  assert.equal(sent("listen_add")[0].chatId, "listen-auto");
+
+  // off on API provider -> auto-starts listen
+  freshStorage();
+  calls.length = 0;
+  State.chatId = "listen-off-api";
+  State.settings = { ...State.settings, chatProvider: "anthropic", chatPermissionMode: "off", chatAiTitles: false };
+  answers.chat_send = { text: listenReply };
+  await askNamed("watch pr 466");
+  assert.equal($(".listen-ask").hidden, true, "off on API hides confirmation card");
+  assert.equal(sent("listen_add").length, 1, "off on API starts listen immediately");
+
+  // off on CLI provider -> falls back to default, shows listenAsk card
+  freshStorage();
+  calls.length = 0;
+  State.chatId = "listen-off-cli";
+  State.settings = { ...State.settings, chatProvider: "claude-code", chatPermissionMode: "off", chatAiTitles: false };
+  answers.chat_send = { text: listenReply };
+  await askNamed("watch pr 466");
+  assert.equal($(".listen-ask").hidden, false, "off on CLI falls back to default and asks");
+  assert.equal(sent("listen_add").length, 0, "off on CLI does not auto-start listen");
+
+  // antigravity-cli respects chatPermissionModeAgy
+  freshStorage();
+  calls.length = 0;
+  State.chatId = "listen-agy-auto";
+  State.settings = { ...State.settings, chatProvider: "antigravity-cli", chatPermissionMode: "default", chatPermissionModeAgy: "auto", chatAiTitles: false };
+  answers.chat_send = { text: listenReply };
+  await askNamed("watch pr 466");
+  assert.equal($(".listen-ask").hidden, true, "agy auto hides confirmation card");
+  assert.equal(sent("listen_add").length, 1, "agy auto starts listen immediately");
+
+  // per-chat saved permission overrides State.settings
+  freshStorage();
+  calls.length = 0;
+  State.chatId = "listen-per-chat";
+  State.settings = { ...State.settings, chatProvider: "anthropic", chatPermissionMode: "default", chatAiTitles: false };
+  setChatPermissions("listen-per-chat", { chatPermissionMode: "auto", chatPermissionModeAgy: "" });
+  answers.chat_send = { text: listenReply };
+  await askNamed("watch pr 466");
+  assert.equal($(".listen-ask").hidden, true, "per-chat auto hides confirmation card");
+  assert.equal(sent("listen_add").length, 1, "per-chat auto starts listen immediately");
+});

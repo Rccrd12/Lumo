@@ -1113,6 +1113,50 @@ test("project answers strip [[listen]]/[[timer]] in streaming and inkInto, show 
   assert.equal($(".listen-badge").textContent, "2");
 });
 
+test("project answers auto-start listens when the member's permission mode avoids asking", async () => {
+  await flush();
+  view.sync();
+  calls.length = 0;
+  answers.listen_add = { id: 10 };
+
+  // Coordinator on claude-code with chatPermissionMode = "auto" starts listens immediately.
+  State.settings = { ...State.settings, chatPermissionMode: "auto", chatPermissionModeAgy: "" };
+  const autoSnap = structuredClone(SNAP);
+  autoSnap.coordinator.state = "idle";
+  autoSnap.coordinator.activity = null;
+  autoSnap.coordinator.messages.push({
+    id: "c11",
+    at: 13,
+    kind: "assistant",
+    from: "coordinator",
+    text: "Monitoro.\n[[listen Rccrd12/Lumo#466 checks: avvisami]]",
+  });
+  emit("orchestra-update", autoSnap);
+  await flush();
+  assert.equal($(".listen-ask").hidden, true, "auto mode does not show listenAsk card");
+  assert.equal(sent("listen_add").length, 1, "auto mode starts listen immediately");
+  assert.equal(sent("listen_add")[0].chatId, SNAP.coordinator.chat);
+
+  // Thread on antigravity-cli uses chatPermissionModeAgy even when chatPermissionMode is default.
+  calls.length = 0;
+  State.settings = { ...State.settings, chatPermissionMode: "default", chatPermissionModeAgy: "auto" };
+  const agySnap = structuredClone(autoSnap);
+  agySnap.threads[0].pick = { provider: "antigravity-cli", model: "default", effort: "" };
+  agySnap.threads[0].state = "idle";
+  agySnap.threads[0].messages.push({
+    id: "t1-listen",
+    at: 14,
+    kind: "assistant",
+    from: "t1",
+    text: "Aspetto.\n[[listen Rccrd12/Lumo#466 ready: segnala]]",
+  });
+  emit("orchestra-update", agySnap);
+  await flush();
+  assert.equal($(".listen-ask").hidden, true, "agy auto thread does not show listenAsk card");
+  assert.equal(sent("listen_add").length, 1, "agy auto thread starts listen immediately");
+  assert.equal(sent("listen_add")[0].chatId, SNAP.threads[0].chat);
+});
+
 test("buildOrchestra passes cleaned text to writeLive and inkInto and invokes lumoLines after snap updates", async () => {
   const { buildOrchestra } = await import("../src/views/orchestra.ts");
   const seenHooks = { writeLive: [], inkInto: [], lumoLines: [] };
