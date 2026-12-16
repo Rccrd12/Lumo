@@ -1092,6 +1092,7 @@ async fn stream_post(
     stream_post_with_retries(p, endpoint, key, body, usage, on_text, on_chunk, &NETWORK_RETRIES).await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn stream_post_with_retries(
     p: &Provider,
     endpoint: &Url,

@@ -333,3 +333,32 @@ test("a watch on the rest of GitHub is called by what it listens to, and speaks 
   assert.equal(amountOf("github.stars", "star"), null);
   assert.ok(takesText("github.workflow", "finished") && takesText("github.issue", "opened") && !takesText("github.issue", "comment") && !takesText("github.stars", "star"));
 });
+
+test("takeListens parses combined PR every-checks and github.workflow finished markers cleanly", () => {
+  const text = [
+    "Monitoro la PR #466 e la beta.",
+    "[[listen Rccrd12/Lumo#466 every checks: Se i check della PR #466 falliscono, analizza i log di errore, correggi il problema sul branch api-cli-parity e fai push; se passano, conferma che la CI è verde e che sta partendo Windows beta.]]",
+    '[[listen github.workflow "Rccrd12/Lumo" finished "Windows beta"]]',
+  ].join("\n");
+  const got = takeListens(text);
+  assert.equal(got.text, "Monitoro la PR #466 e la beta.");
+  assert.deepEqual(got.unread, []);
+  assert.equal(got.listens.length, 2);
+  assert.equal(got.listens[0].source, "github.pr");
+  assert.equal(got.listens[0].repo, "Rccrd12/Lumo");
+  assert.equal(got.listens[0].number, 466);
+  assert.equal(got.listens[0].mode, "every");
+  assert.equal(got.listens[0].until, "checks");
+  assert.match(got.listens[0].task, /PR #466/);
+  assert.deepEqual(got.listens[1], {
+    source: "github.workflow",
+    target: "Rccrd12/Lumo",
+    text: "Windows beta",
+    amount: 0,
+    until: "finished",
+    mode: "once",
+    task: "",
+    repo: "",
+    number: 0,
+  });
+});

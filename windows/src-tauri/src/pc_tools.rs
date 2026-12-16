@@ -1692,13 +1692,12 @@ impl SimpleRegex {
             if cur.iter().any(|&s| matches!(self.prog[s], Inst::Match)) {
                 return true;
             }
-            for pos in start..chars.len() {
+            for (pos, &c) in chars.iter().enumerate().skip(start) {
                 if cur.is_empty() {
                     break;
                 }
                 next.clear();
                 gen = gen.wrapping_add(1).max(1);
-                let c = chars[pos];
                 for &s in &cur {
                     if let Inst::Char(m, to) = &self.prog[s] {
                         if m.matches(c, self.ci) {
@@ -1832,9 +1831,9 @@ fn grep_search(
                     }
                 }
                 let from = printed_up_to.map_or(start, |prev| start.max(prev));
-                for i in from..end {
+                for (i, &line) in lines.iter().enumerate().take(end).skip(from) {
                     let sep = if hit_set.contains(&i) { ':' } else { '-' };
-                    let snippet = cut(lines[i], 500);
+                    let snippet = cut(line, 500);
                     let row = format!("{path_str}{sep}{}{sep} {snippet}\n", i + 1);
                     if out.len() + row.len() > MAX_READ {
                         truncated = true;

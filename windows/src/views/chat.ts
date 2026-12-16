@@ -662,7 +662,7 @@ export function buildPrompt(
   function drawListenAsk() {
     // In a project, the member on screen's: what its answers asked to listen for.
     const askChat = filesChat();
-    const asks = State.chatSlot !== "forge" ? listenAsks.get(askChat) ?? [] : [];
+    const asks = State.chatSlot !== "forge" && (!orchestra.on() || orchestra.inProject()) ? listenAsks.get(askChat) ?? [] : [];
     const key = asks.length ? `${askChat}:${JSON.stringify(asks)}` : "";
     if (key === listenAskShownFor) return;
     listenAskShownFor = key;
@@ -773,7 +773,11 @@ export function buildPrompt(
   const orchestra = buildOrchestra(() => {
     drawIslandActivity();
     // The member on screen answering or done: the send button is its Stop or the arrow again.
-    if (orchestraBuilt) drawSend();
+    if (orchestraBuilt) {
+      drawSend();
+      drawListenAsk();
+      drawListening();
+    }
   }, {
     openSent: (msg, item) => void openSent(msg, item),
     openAgents: () => openAgents(),
@@ -798,9 +802,10 @@ export function buildPrompt(
       input.setSelectionRange(input.value.length, input.value.length);
     },
     inkInto: (chat, into, text, scope) => {
+      const clean = takeListens(takeTimers(text).text).text;
       if (ink && inkChat === chat && ink.behind) {
-        ink.update(text, true);
-        ink.mount(into, (el, words) => drawReply(el, words, false, scope, words.length < text.length));
+        ink.update(clean, true);
+        ink.mount(into, (el, words) => drawReply(el, words, false, scope, words.length < clean.length));
       } else if (inkChat === chat) dropInk();
     },
   });
@@ -873,6 +878,7 @@ export function buildPrompt(
   const usagePanel = h("div", { class: "picker usage-panel usage-new" }, usageTitle, usageList);
   // What Lumo is listening to, and what it heard; a row of another chat opens it.
   const listening = buildListeningPanel({
+    activeChat: () => listeningChat(),
     goToChat: (chatId) => {
       const saved = loadChats().find((c) => c.id === chatId);
       if (!saved) return;
@@ -2002,11 +2008,18 @@ export function buildPrompt(
   /** What the waves were last drawn for. */
   let listenKey = "";
 
+  /** Whose watches the waves button and panel treat as "this chat": the chat's, or in a project the member's on screen. */
+  function listeningChat(): string {
+    if (State.chatSlot !== "chat") return "";
+    if (orchestra.on()) return orchestra.inProject() ? orchestra.memberChat() ?? "" : "";
+    return State.chatId;
+  }
+
   /** The waves: lit, with how many in this chat, while it listens or another chat waits; the panel redrawn. */
   function drawListening() {
     // Lit while something listens for the chat on screen, or another chat
     // heard something not seen yet; the count is this chat's.
-    const here = State.chatSlot === "chat" ? State.chatId : "";
+    const here = listeningChat();
     const on = activeWatches(State.listening).filter((w) => w.chatId === here).length;
     listenBtn.classList.toggle("listening", wavesLit(State.listening, State.listenPending, here));
     listenBadge.textContent = on > 0 ? String(on) : "";
@@ -5843,7 +5856,7 @@ export function buildPrompt(
       }
       // The waves, the bar, the clock's badge and the Listening panel follow
       // the watches, what waits to be seen and the chat on screen.
-      const heardKey = `${State.chatId}\n${State.chatSlot}\n${JSON.stringify(State.listening)}\n${State.listenPending.map((p) => p.id).join(",")}`;
+      const heardKey = `${listeningChat()}\n${State.chatSlot}\n${JSON.stringify(State.listening)}\n${State.listenPending.map((p) => p.id).join(",")}`;
       if (heardKey !== listenKey) {
         listenKey = heardKey;
         drawListening();

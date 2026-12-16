@@ -242,12 +242,17 @@ export interface OrchestraHooks {
   unqueued?: (text: string) => void;
 }
 
+/** An answer's words without the lines it wrote for Lumo (a timer, what to listen for). */
+function cleanAnswer(text: string): string {
+  return takeListens(takeTimers(text).text).text;
+}
+
 /** A member's message as a chat's: drawn by the same bubble, with its actions, its time and what went with it. */
 function asChatMessage(msg: OrchestraMessage, role: "user" | "assistant"): ChatMessage {
   let id = 0;
   for (const c of msg.id) id = (Math.imul(id, 31) + c.charCodeAt(0)) | 0;
   // An answer's lines for Lumo (a timer, what to listen for) are not shown, as in a chat.
-  const content = role === "assistant" ? takeListens(takeTimers(msg.text).text).text : msg.text;
+  const content = role === "assistant" ? cleanAnswer(msg.text) : msg.text;
   return { id, role, content, ...(msg.at ? { at: msg.at } : {}), ...(msg.sent?.length ? { sent: msg.sent } : {}), ...(msg.answer ?? {}) };
 }
 
@@ -264,8 +269,9 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
   const turnExtras = new Map<string, OrchestraAnswer>();
   /** The answer being written, as a chat writes it (in ink when the chat lends it). */
   function writeLive(m: OrchestraMember, into: HTMLElement, text: string, fresh: boolean) {
-    if (hooks.writeLive) hooks.writeLive(m.chat, into, text, fresh, scope(m, "live"));
-    else renderMarkdown(into, text, { streaming: true, scope: scope(m, "live") });
+    const shown = cleanAnswer(text);
+    if (hooks.writeLive) hooks.writeLive(m.chat, into, shown, fresh, scope(m, "live"));
+    else renderMarkdown(into, shown, { streaming: true, scope: scope(m, "live") });
   }
 
   /**
@@ -1141,7 +1147,7 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
       const lastAnswer = m.messages.filter((x) => x.kind === "assistant").at(-1);
       const replies = log.querySelectorAll<HTMLElement>(".reply");
       const reply = replies[replies.length - 1];
-      if (lastAnswer && reply) hooks.inkInto?.(m.chat, reply, lastAnswer.text, scope(m, lastAnswer.id));
+      if (lastAnswer && reply) hooks.inkInto?.(m.chat, reply, cleanAnswer(lastAnswer.text), scope(m, lastAnswer.id));
     }
     if (error) log.append(h("div", { class: "orc-error", text: error }));
     log.scrollTop = atEnd ? log.scrollHeight : kept;
@@ -1878,6 +1884,7 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
   function show(s: OrchestraSnapshot) {
     noteSummary(s);
     const other = !snap || snap.id !== s.id;
+    const arrived: { chat: string; text: string }[] = [];
     if (other) {
       selected = COORDINATOR;
       live.clear();
@@ -1893,17 +1900,19 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
       for (const m of membersOf(s)) {
         const before = memberOf(snap, m.id);
         const answers = (x: OrchestraMember | undefined) => x?.messages.filter((y) => y.kind === "assistant").length ?? 0;
+        const prevCount = answers(before);
+        const nowAnswers = m.messages.filter((x) => x.kind === "assistant");
         // Its turn ended, or its answer came whole: the streamed text gives way.
-        if (m.state !== "working" || answers(m) > answers(before)) live.delete(m.chat);
-        // Its answer came: what it asked Lumo for (a timer, a watch) is done once, as a chat's.
-        if (answers(m) > answers(before)) {
-          const came = m.messages.filter((x) => x.kind === "assistant").at(-1);
-          if (came) hooks.lumoLines?.(m.chat, came.text);
+        if (m.state !== "working" || nowAnswers.length > prevCount) live.delete(m.chat);
+        // Its answer came: what it asked Lumo for (a timer, a watch) is done once, as a chat's,
+        // right after `snap` and `selected` reflect `s`.
+        if (nowAnswers.length > prevCount) {
+          for (const came of nowAnswers.slice(prevCount)) arrived.push({ chat: m.chat, text: came.text });
         }
         // Its answer came: what the turn did goes with it, as with a chat's answer, kept by Rust.
         const extras = turnExtras.get(m.chat);
-        if (extras && answers(m) > answers(before)) {
-          const last = m.messages.filter((x) => x.kind === "assistant").at(-1);
+        if (extras && nowAnswers.length > prevCount) {
+          const last = nowAnswers.at(-1);
           if (last && Object.keys(extras).length > 0) {
             last.answer = { ...(last.answer ?? {}), ...extras };
             void Orchestra.keepAnswer(s.id, m.id, last.id, extras).catch(() => {});
@@ -1924,6 +1933,7 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
     snap = s;
     if (!memberOf(s, selected)) selected = COORDINATOR;
     draw(other);
+    for (const item of arrived) hooks.lumoLines?.(item.chat, item.text);
     // A card that comes while the island is open on its member is seen at once.
     markCardsSeen();
     changed();

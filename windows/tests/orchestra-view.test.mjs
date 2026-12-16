@@ -1042,3 +1042,108 @@ test("background thread updates and lock changes keep the visible log, dots, hea
   assert.equal($(".orc-log").querySelector(".orc-now"), null);
   assert.ok($(".orc-log").find(".reply").some((el) => el.textContent.includes("All done.")));
 });
+
+test("project answers strip [[listen]]/[[timer]] in streaming and inkInto, show listenAsk, and light up the Listening button for the active member", async () => {
+  await flush();
+  view.sync();
+
+  const answerText = [
+    "Monitoro la PR #466 e il workflow.",
+    "[[timer 5m: check beta]]",
+    "[[listen Rccrd12/Lumo#466 every checks: Se i check della PR #466 falliscono, analizza i log di errore, correggi il problema sul branch api-cli-parity e fai push; se passano, conferma che la CI è verde e che sta partendo Windows beta.]]",
+    '[[listen github.workflow "Rccrd12/Lumo" finished "Windows beta"]]',
+  ].join("\n");
+
+  // Streaming deltas containing partial and full markers never render raw markers.
+  emit("chat-delta", { chat: SNAP.coordinator.chat, text: `${answerText}\n[[listen Rccrd12/Lumo#` });
+  const liveReplies = $(".orc-log").find(".reply").map((el) => el.textContent).join("\n");
+  assert.ok(liveReplies.includes("Monitoro la PR #466 e il workflow."));
+  assert.ok(!liveReplies.includes("[[listen"), "streaming bubble must not show raw [[listen]]");
+  assert.ok(!liveReplies.includes("[[timer"), "streaming bubble must not show raw [[timer]]");
+
+  // Whole answer arrives in the project: markers stay stripped and listenAsk shows both watches.
+  const doneSnap = structuredClone(SNAP);
+  doneSnap.coordinator.state = "idle";
+  doneSnap.coordinator.activity = null;
+  doneSnap.coordinator.messages.push({ id: "c10", at: 12, kind: "assistant", from: "coordinator", text: answerText });
+  emit("orchestra-update", doneSnap);
+  await flush();
+
+  const finalText = $(".orc-log").find(".reply").at(-1).textContent;
+  assert.ok(finalText.includes("Monitoro la PR #466 e il workflow."));
+  assert.ok(!finalText.includes("[[listen"), "final bubble must not show raw [[listen]]");
+  assert.ok(!finalText.includes("[[timer"), "final bubble must not show raw [[timer]]");
+
+  const listenAsk = $(".listen-ask");
+  assert.equal(listenAsk.hidden, false, "listenAsk card is visible in project view");
+  assert.equal(listenAsk.find(".listen-ask-row").length, 2);
+
+  // Active watches on the coordinator's chat light up the Listening button and badge.
+  emit("listen-changed", [
+    { id: 1, source: "github.pr", repo: "Rccrd12/Lumo", number: 466, target: "", text: "", until: "checks", mode: "every", task: "fix or confirm", chatId: SNAP.coordinator.chat, startedAt: 100 },
+    { id: 2, source: "github.workflow", repo: "", number: 0, target: "Rccrd12/Lumo", text: "Windows beta", until: "finished", mode: "once", task: "", chatId: SNAP.coordinator.chat, startedAt: 101 },
+  ]);
+  await flush();
+  view.sync();
+
+  const listenBtn = $(".listen-btn");
+  assert.equal(listenBtn.classList.contains("listening"), true, "waves button lights up for active project member watches");
+  assert.equal($(".listen-badge").textContent, "2");
+
+  // Opening the Listening panel and expanding a watch while on the coordinator labels it as "This chat".
+  listenBtn.fire("click");
+  await flush();
+  $(".listen-card").fire("click");
+  const panelText = $(".listen-panel").textContent;
+  assert.ok(panelText.includes("This chat"), "project member watches show as This chat in the Listening panel");
+  listenBtn.fire("click");
+
+  // Switching to a thread without watches turns off the waves light and clears the badge.
+  item("t1").fire("click");
+  await flush();
+  view.sync();
+  assert.equal(listenBtn.classList.contains("listening"), false, "waves button dims on a thread with no watches");
+  assert.equal($(".listen-badge").textContent, "");
+
+  // Switching back to the coordinator lights it up again.
+  item("coordinator").fire("click");
+  await flush();
+  view.sync();
+  assert.equal(listenBtn.classList.contains("listening"), true);
+  assert.equal($(".listen-badge").textContent, "2");
+});
+
+test("buildOrchestra passes cleaned text to writeLive and inkInto and invokes lumoLines after snap updates", async () => {
+  const { buildOrchestra } = await import("../src/views/orchestra.ts");
+  const seenHooks = { writeLive: [], inkInto: [], lumoLines: [] };
+  const direct = buildOrchestra(() => {}, {
+    writeLive: (_chat, _into, text) => seenHooks.writeLive.push(text),
+    inkInto: (_chat, _into, text) => seenHooks.inkInto.push(text),
+    lumoLines: (chat, text) => seenHooks.lumoLines.push({ chat, text, memberChat: direct.memberChat() }),
+  });
+  const host = document.createElement("div");
+  host.append(direct.log);
+  direct.sync(host);
+  await flush();
+
+  const answerText = [
+    "Monitoro la PR #466 e il workflow.",
+    "[[timer 5m: check beta]]",
+    "[[listen Rccrd12/Lumo#466 every checks: fix or confirm]]",
+    '[[listen github.workflow "Rccrd12/Lumo" finished "Windows beta"]]',
+  ].join("\n");
+
+  direct.delta(SNAP.coordinator.chat, answerText);
+  assert.equal(seenHooks.writeLive.at(-1), "Monitoro la PR #466 e il workflow.");
+
+  const doneSnap = structuredClone(SNAP);
+  doneSnap.coordinator.state = "idle";
+  doneSnap.coordinator.activity = null;
+  doneSnap.coordinator.messages.push({ id: "c10", at: 12, kind: "assistant", from: "coordinator", text: answerText });
+  emit("orchestra-update", doneSnap);
+  await flush();
+
+  assert.equal(seenHooks.inkInto.at(-1), "Monitoro la PR #466 e il workflow.");
+  assert.equal(seenHooks.lumoLines.length, 1);
+  assert.equal(seenHooks.lumoLines[0].memberChat, SNAP.coordinator.chat);
+});
