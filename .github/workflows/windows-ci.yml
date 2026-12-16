@@ -76,7 +76,7 @@ jobs:
       # request after they are published. Here it only warns, so an advisory
       # that has nothing to do with a pull request keeps none out of the beta;
       # the release (windows.yml) stops on one.
-      - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-audit
 

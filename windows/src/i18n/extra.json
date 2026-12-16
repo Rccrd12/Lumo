@@ -4841,6 +4841,18 @@
    "id": "Kirim ini ke obrolan?",
    "it": "Inviare questo alla chat?"
   },
+  "Screenshots need the Claude Code or Anthropic provider.": {
+   "zh-Hans": "截图需要使用 Claude Code 或 Anthropic 提供方。",
+   "hi": "स्क्रीनशॉट के लिए Claude Code या Anthropic प्रदाता चाहिए।",
+   "es": "Las capturas de pantalla necesitan el proveedor Claude Code o Anthropic.",
+   "ar": "تتطلب لقطات الشاشة مزوّد Claude Code أو Anthropic.",
+   "fr": "Les captures d'écran nécessitent le fournisseur Claude Code ou Anthropic.",
+   "bn": "স্ক্রিনশটের জন্য Claude Code বা Anthropic প্রোভাইডার প্রয়োজন।",
+   "pt-BR": "Capturas de tela precisam do provedor Claude Code ou Anthropic.",
+   "ru": "Для снимков экрана нужен провайдер Claude Code или Anthropic.",
+   "id": "Tangkapan layar memerlukan penyedia Claude Code atau Anthropic.",
+   "it": "Gli screenshot richiedono il provider Claude Code o Anthropic."
+  },
   "Screenshots need a provider that supports images (Claude Code, Anthropic, Google or OpenAI).": {
    "zh-Hans": "截图需要支持图像的提供方（Claude Code、Anthropic、Google 或 OpenAI）。",
    "hi": "स्क्रीनशॉट के लिए इमेज सपोर्ट करने वाला प्रदाता चाहिए (Claude Code, Anthropic, Google या OpenAI)।",
@@ -27348,18 +27360,6 @@
    "ru": "Ещё не загружена: загрузите её в Mantissa или в Настройках → Локальные модели.",
    "id": "Belum diunduh: unduh di Mantissa atau di Pengaturan → Model lokal.",
    "it": "Non ancora scaricato: scaricalo in Mantissa o in Impostazioni → Modelli locali."
-  },
-  "Screenshots need the Claude Code or Anthropic provider.": {
-   "zh-Hans": "截图需要使用 Claude Code 或 Anthropic 提供方。",
-   "hi": "स्क्रीनशॉट के लिए Claude Code या Anthropic प्रदाता चाहिए।",
-   "es": "Las capturas de pantalla necesitan el proveedor Claude Code o Anthropic.",
-   "ar": "تتطلب لقطات الشاشة مزوّد Claude Code أو Anthropic.",
-   "fr": "Les captures d'écran nécessitent le fournisseur Claude Code ou Anthropic.",
-   "bn": "স্ক্রিনশটের জন্য Claude Code বা Anthropic প্রোভাইডার প্রয়োজন।",
-   "pt-BR": "Capturas de tela precisam do provedor Claude Code ou Anthropic.",
-   "ru": "Для снимков экрана нужен провайдер Claude Code или Anthropic.",
-   "id": "Tangkapan layar memerlukan penyedia Claude Code atau Anthropic.",
-   "it": "Gli screenshot richiedono il provider Claude Code o Anthropic."
   }
  }
 }
