@@ -9,7 +9,7 @@ import { installFakeDom } from "./fakedom.mjs";
 
 installFakeDom();
 const calcModule = await import("../src/views/rich/calc.ts");
-const { parseCalc, parsePlot, renderCalc, renderPlot, parseInput, parseRange, niceStep, formatNumber, formatValue, texName, tracePlot, autoRange, evaluateCalc } = calcModule;
+const { parseCalc, parsePlot, renderCalc, renderPlot, parseInput, parseRange, niceStep, formatNumber, formatValue, texName, tracePlot, autoRange, evaluateCalc, hairline, canvasPixels } = calcModule;
 const markdownModule = await import("../src/views/markdown.ts");
 const { renderMarkdown } = markdownModule;
 const { keyOf } = await import("../src/views/rich/index.ts");
@@ -383,6 +383,30 @@ test("many results lie in two columns, so the card stays low", () => {
   const el = renderCalc(parseCalc("", body), ctx, keyOf({ type: "calc", title: "", body }));
   assert.ok(el.querySelector(".rc-calc-out.two"));
   assert.equal(el.querySelector(".rc-head-tex"), null, "no formula, nothing on the right");
+});
+
+test("the chart is drawn one pixel for each of the screen's, so nothing is stretched", () => {
+  // 125 %: 915.8 CSS pixels laid on 1145 of the screen's, not the 1145 or 1144 a rounding guesses.
+  assert.deepEqual(canvasPixels(915.8, 150, 1.25, { w: 1145, h: 188 }), [1145, 188]);
+  assert.deepEqual(canvasPixels(916.33, 150, 1.5, { w: 1375, h: 225 }), [1375, 225]);
+  // Not known yet, or known for another size (the card was just resized): rounded.
+  assert.deepEqual(canvasPixels(915.8, 150, 1.25, null), [1145, 188]);
+  assert.deepEqual(canvasPixels(915.8, 200, 1.25, { w: 1145, h: 188 }), [1145, 250]);
+  // Past three times, three times at the most.
+  assert.deepEqual(canvasPixels(100, 50, 4, { w: 400, h: 200 }), [300, 150]);
+});
+
+test("a line of the grid covers whole pixels of the screen at every scale", () => {
+  for (const scale of [1, 1.25, 1.5, 1.75, 2, 2.5, 1145 / 915.8]) {
+    const line = hairline(scale);
+    const d = line.width * scale;
+    assert.ok(Math.abs(d - Math.round(d)) < 1e-9 && d >= 1, `${scale}: ${d} pixels wide`);
+    for (const v of [0, 0.3, 10.5, 77.25, 433.7]) {
+      const left = (line.at(v) - line.width / 2) * scale;
+      assert.ok(Math.abs(left - Math.round(left)) < 1e-6, `${scale}, ${v}: starts at ${left}`);
+      assert.ok(Math.abs(line.at(v) - v) <= 1 / scale + 1e-9, `${scale}, ${v}: moved to ${line.at(v)}`);
+    }
+  }
 });
 
 test("the chart: a canvas over its sliders, quiet without a 2D context", () => {
