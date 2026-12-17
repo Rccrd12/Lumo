@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use crate::guard::{
-    announces, answer_room, asks_change, call_input, claims_change, claims_done, has_pictures, keep_last_pictures, pictures_in, pictures_message, without_images, without_pictures, written_call, KEEP_PICTURES, MAX_PICTURES, NO_PICTURES,
+    announces, answer_room, asks_change, call_input, claims_change, claims_done, claims_file, has_pictures, keep_last_pictures, pictures_in, pictures_message, without_images, without_pictures, written_call, KEEP_PICTURES, MAX_PICTURES, NO_PICTURES,
 };
 use crate::native::{calls_in_text, without_cut_call};
 use crate::plan::{self, Plan};
@@ -616,16 +616,18 @@ pub async fn run<H: Hooks>(to: &Endpoint, body: &mut Value, rules: &Rules<'_>, h
                 continue;
             }
         }
-        // "I changed the file" with no tool that changed one: the model is
-        // told once. Its answer stays shown (it may be right, or say much
-        // else of use): the call it makes then, or the sentence that says
-        // nothing was done, comes under it.
-        if answer.calls.is_empty() && !claimed && rules.workspace && !changed && asks_change(rules.query) && claims_change(&answer.text) {
+        // "I changed the file", or "the file is ready" with a script only in
+        // the answer, and no tool that wrote one: the model is told once.
+        // Its answer stays shown (it may be right, or say much else of use):
+        // the call it makes then, or the sentence that says nothing was
+        // done, comes under it.
+        let said_written = claims_change(&answer.text) || claims_file(&answer.text);
+        if answer.calls.is_empty() && !claimed && rules.workspace && !changed && asks_change(rules.query) && said_written {
             claimed = true;
             fixes.push("change said, not made");
             push(body, [
                 json!({ "role": "assistant", "content": answer.text }),
-                json!({ "role": "user", "content": "(Lumo: you said a file was changed, but no tool changed one in this answer: nothing changed. The user still sees your answer, so don't repeat it. Call workspace_write or workspace_edit on the copy now, or write only one short sentence telling the user plainly that it wasn't done.)" }),
+                json!({ "role": "user", "content": "(Lumo: you said a file was made or changed, but no tool wrote or changed one in this answer: no file was saved. Code in your answer is not a file. The user still sees your answer, so don't repeat it. Call workspace_write (a new file, or a whole one) or workspace_edit now, or write only one short sentence telling the user plainly that it wasn't done.)" }),
             ]);
             keep(&mut said, &answer.text);
             next = Some(Doing::Correcting(Correction::SaidDone));
@@ -635,7 +637,8 @@ pub async fn run<H: Hooks>(to: &Endpoint, body: &mut Value, rules: &Rules<'_>, h
         // it first" and nothing more: the model is told once.
         // So is a change asked for, a file copied or read, and the answer
         // ending with nothing changed ("I copied it, now I'll read it").
-        let nothing_ran = rounds == 0 && !claims_change(&answer.text);
+        // Once told about a file, never twice in a turn.
+        let nothing_ran = rounds == 0 && !claimed && !claims_change(&answer.text);
         let left_undone = rules.workspace && on_copy && !changed && asks_change(rules.query);
         if answer.calls.is_empty() && tools && !stopped && !answer.cut && ((nothing_ran && claims_done(&answer.text)) || announces(&answer.text) || left_undone) {
             stopped = true;

@@ -531,7 +531,7 @@ fn a_change_said_but_not_made_sends_the_model_back_once() {
     let (outcome, requests) = turn(replies, &mut question(query, &["workspace_edit"]), &rules("claimed", query), &mut island);
     let outcome = outcome.unwrap();
     assert_eq!(outcome.fixes, ["change said, not made"]);
-    assert!(last_said(&requests[1]).contains("no tool changed one"));
+    assert!(last_said(&requests[1]).contains("no tool wrote or changed one"));
     assert!(last_said(&requests[1]).contains("don't repeat it"));
     assert_eq!((island.ran.len(), requests.len()), (1, 3));
     // The answer sent back stays shown, never wiped: what the model did then comes under it.
@@ -560,6 +560,32 @@ fn a_change_said_but_not_made_sends_the_model_back_once() {
     let no_workspace = Rules { workspace: false, ..rules("claimed3", query) };
     let (_, requests) = turn(vec![answer("Ho modificato il file.")], &mut question(query, &["workspace_edit"]), &no_workspace, &mut island);
     assert_eq!(requests.len(), 1);
+}
+
+#[test]
+fn a_file_said_ready_but_only_in_the_answer_sends_the_model_back_once() {
+    // Qwen4 35B A3B, asked for a script: the code in its answer, "the file is
+    // ready in the chat's folder", no tool called, and the chat's files empty.
+    let query = "Mi crei un file python che da in output il numero di righe di un file python?";
+    let said = "```python\nimport sys\n```\n\nIl file è pronto nella cartella della chat (`conta_righe.py`).";
+    let mut island = Island::default();
+    let write = "{\"path\":\"conta_righe.py\",\"content\":\"import sys\\n\"}";
+    let replies = vec![answer(said), calls("c1", "workspace_write", write), answer("Ora c'è davvero.")];
+    let (outcome, requests) = turn(replies, &mut question(query, &["workspace_write"]), &rules("file-said", query), &mut island);
+    let outcome = outcome.unwrap();
+    assert_eq!(outcome.fixes, ["change said, not made"]);
+    assert!(last_said(&requests[1]).contains("Code in your answer is not a file"));
+    // The file is written: the chat's files list it.
+    assert_eq!((island.ran.len(), requests.len()), (1, 3));
+    assert_eq!(outcome.answer(), format!("{said}\n\nOra c'è davvero."));
+    // Said again with no tool: once is enough, the answer stays.
+    let replies = vec![answer(said), answer("Il file è pronto.")];
+    let (outcome, requests) = turn(replies, &mut question(query, &["workspace_write"]), &rules("file-said-again", query), &mut Island::default());
+    assert_eq!((outcome.unwrap().fixes.as_slice(), requests.len()), (["change said, not made"].as_slice(), 2));
+    // Asked in other words, no tool called: told once all the same.
+    let replies = vec![answer(said), calls("c1", "workspace_write", write), answer("Fatto.")];
+    let (outcome, _) = turn(replies, &mut question("Mi serve uno script per contare le righe", &["workspace_write"]), &rules("file-said-other", ""), &mut Island::default());
+    assert_eq!(outcome.unwrap().fixes, ["done said, not made"]);
 }
 
 #[test]

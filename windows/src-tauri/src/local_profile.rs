@@ -447,7 +447,7 @@ Lumo may give you the windows and documents open on the user's computer: use the
         out.push_str(" For a timer or a reminder in some time, call set_timer, only when asked.");
     }
     if p.workspace {
-        out.push_str(" You can't open or change the user's files yourself: copy a file or folder into your own folder with workspace_copy (its full path), then read and change the copy with the other workspace tools. The original never changes, so say that the copy changed, never their file; the user can write it over the original with a click.");
+        out.push_str(" You can't open or change the user's files yourself: copy a file or folder into your own folder with workspace_copy (its full path), then read and change the copy with the other workspace tools. The original never changes, so say that the copy changed, never their file; the user can write it over the original with a click. When the user asks for a new file (a script, a document), write it there with workspace_write: code in your answer is not a file, so never say a file is ready or saved unless workspace_write wrote it.");
         out.push_str(&crate::workspace::folders_note());
     }
     if p.terminal {
@@ -535,6 +535,30 @@ mod tests {
             assert!(p.contains(limit), "{limit}");
         }
         assert!(p.contains("never inside another fenced block"));
+    }
+
+    #[test]
+    fn a_local_model_is_told_to_write_the_file_asked_for() {
+        // Qwen4 35B A3B wrote a script in its answer and said the file was
+        // ready in the chat's folder, with no tool called.
+        let prompt = |workspace| {
+            system_prompt(&Prompt {
+                today: "",
+                tools: true,
+                web: false,
+                timer: false,
+                workspace,
+                terminal: false,
+                groups: &[],
+                catalog: "",
+                mail: "",
+                plan: false,
+                workshop: false,
+            })
+        };
+        assert!(prompt(true).contains("When the user asks for a new file (a script, a document), write it there with workspace_write"));
+        assert!(prompt(true).contains("never say a file is ready or saved unless workspace_write wrote it"));
+        assert!(!prompt(false).contains("workspace_write"));
     }
 
     fn tool(id: &str) -> (String, String, Value) {

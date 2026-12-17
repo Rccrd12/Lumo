@@ -3,12 +3,14 @@
 
 use serde_json::{json, Value};
 
-/// Whether the user asks for a change to a file (or for something written).
+/// Whether the user asks for a change to a file (or for something written,
+/// a new file included: "Mi crei un file python che…").
 /// A word said not to be done ("Non modificare niente") asks for nothing.
 pub fn asks_change(query: &str) -> bool {
     said(query, &[
         "modific", "scriv", "aggiung", "cambi", "cancell", "rimuov", "togli", "salva", "corregg", "sistem", "aggiorn", "riscriv", "allung", "accorc",
-        "edit", "write", "add ", "change", "delete", "remove", "save", "fix", "update", "rewrite", "modif", "écri", "ajout", "escrib", "añad", "cambia",
+        "crea", "crei", "genera", "un file", "uno script", "edit", "write", "add ", "change", "delete", "remove", "save", "fix", "update", "rewrite",
+        "creat", "generat", "a file", "a script", "modif", "écri", "ajout", "crée", "créer", "escrib", "añad", "cambia",
     ])
 }
 
@@ -23,10 +25,25 @@ pub fn claims_change(text: &str) -> bool {
     ])
 }
 
+/// Whether an answer says that a file was made, in any person: Qwen wrote a
+/// script in its answer, then "Il file è pronto nella cartella della chat",
+/// with no tool called and no file anywhere.
+pub fn claims_file(text: &str) -> bool {
+    said_words(text, &[
+        "il file è pronto", "lo script è pronto", "file è pronto nella", "è pronto nella cartella", "è pronta nella cartella", "è stato creato",
+        "è stata creata", "è stato salvato", "è stata salvata", "è stato scritto", "è stato generato", "file creato", "file salvato", "l'ho creato",
+        "l'ho salvato", "l'ho scritto", "ho creato il file", "ho creato lo script", "ho salvato il file", "ho scritto il file", "the file is ready",
+        "the script is ready", "is ready in the chat", "has been created", "has been saved", "has been written", "file created", "file saved",
+        "i've created the file", "i created the file", "i've saved the file", "i saved the file", "i've written the file", "i wrote the file",
+        "le fichier est prêt", "el archivo está listo",
+    ])
+}
+
 /// Whether an answer says, in the first person, that something was done:
-/// a file changed, a timer set, a folder listened to, a mail written.
+/// a file changed or made, a timer set, a folder listened to, a mail written.
 pub fn claims_done(text: &str) -> bool {
     claims_change(text)
+        || claims_file(text)
         || said_words(text, &[
             "ho impostato", "ho attivato", "ho messo", "ho creato", "ho programmato", "ho iniziato", "ho avviato", "ho preparato", "ho inviato", "ho mandato",
             "ti avviserò", "ti avviso io", "i've set", "i have set", "i set up", "i've created", "i created", "i've started", "i started", "i'll let you know",
@@ -354,6 +371,24 @@ mod tests {
         assert!(claims_done("Non serviva altro; ho impostato il timer."));
         // A word with a negation inside it is no negation.
         assert!(claims_change("Nonostante tutto ho modificato il file."));
+    }
+
+    #[test]
+    fn a_file_said_made_is_noticed() {
+        // What Qwen4 35B A3B said, a script in its answer and no tool called.
+        let qwen = "Il file è pronto nella cartella della chat (`conta_righe.py`). Per usarlo:";
+        assert!(asks_change("Mi crei un file python che da in output il numero di righe di un file python?"));
+        assert!(asks_change("Fammi uno script che rinomina le foto"));
+        assert!(asks_change("Create a script that counts the lines"));
+        assert!(claims_file(qwen) && claims_done(qwen));
+        assert!(claims_file("The file is ready: run it with python count.py."));
+        assert!(claims_file("Il file `note.md` è stato creato."));
+        assert!(claims_file("Ecco lo script, l'ho salvato come conta.py."));
+        // Said not made, or not about a file: no claim.
+        assert!(!claims_file("Il file non è stato creato: non ho strumenti per scrivere."));
+        assert!(!claims_file("Ecco lo script: copialo in un file conta.py e lancialo."));
+        assert!(!claims_file("La cena è pronta in dieci minuti."));
+        assert!(!asks_change("Non creare niente, spiegami solo come si fa."));
     }
 
     #[test]
