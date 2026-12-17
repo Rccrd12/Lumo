@@ -15,7 +15,7 @@
 
 import { claudeToken } from "./terms";
 import {
-  PLAN_TEXT, ageLabel, antigravityGroupName, dominantPct, effectivePct, planColor, resetLabel,
+  PLAN_TEXT, ageLabel, antigravityGroupName, dominantPct, effectivePct, isOutdated, planColor, resetLabel,
   type AntigravityPlanUsage, type PlanUsage, type PlanWindow,
 } from "./plan";
 import { isApiProvider, providerDef } from "./providers";
@@ -167,6 +167,12 @@ function planLine(settings: Settings, plan: PlanUsage | null, now: number): Usag
   const parts: string[] = [];
   const rows: UsageRow[] = [];
   const add = (label: string, w: PlanWindow, weekly: boolean) => {
+    if (isOutdated(w, now)) {
+      // Reset a while ago, nothing newer: unknown, not 0 %.
+      parts.push(`${label}: ${PLAN_TEXT.none}`);
+      rows.push({ label, value: PLAN_TEXT.none, pct: 0, reset: "" });
+      return;
+    }
     const plenty = w.low && w.resetsAt > now;
     const used = effectivePct(w, now);
     const left = plenty ? USAGE_TEXT.plenty(label) : USAGE_TEXT.pctLeft(label, Math.round(100 - used));
@@ -213,6 +219,11 @@ export function antigravityLine(plan: AntigravityPlanUsage | null, now: number):
     const weekly = b.window === "weekly";
     const window = weekly ? PLAN_TEXT.week : b.window === "5h" ? PLAN_TEXT.fiveHours : b.window;
     const label = groups.size > 1 ? `${antigravityGroupName(b.group)} · ${window}` : window;
+    if (isOutdated(b.w, now)) {
+      parts.push(`${label}: ${PLAN_TEXT.none}`);
+      rows.push({ label, value: PLAN_TEXT.none, pct: 0, reset: "" });
+      continue;
+    }
     const used = effectivePct(b.w, now);
     parts.push(`${USAGE_TEXT.pctLeft(label, Math.round(100 - used))} (${resetLabel(b.w, weekly, now)})`);
     rows.push({

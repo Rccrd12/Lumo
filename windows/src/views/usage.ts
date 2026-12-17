@@ -12,7 +12,7 @@ import { Bridge } from "../core/bridge";
 import { agyHeadless, askAnthropicOn, claudeToken } from "../core/terms";
 import {
   agentPlanOn, mergeWindow, parseClaudePlan, PLAN_AGENT, PLAN_TEXT, claudeSubtitle, codexIsStale, codexResetsLabel, codexSubtitle, dominantPct,
-  effectivePct, parseCodexPlan, pillLabel, planColor, resetLabel, parseAntigravityPlan, antigravityGroupName,
+  effectivePct, isOutdated, parseCodexPlan, pillLabel, planColor, resetLabel, parseAntigravityPlan, antigravityGroupName,
   antigravitySubtitle, claudeUsageOfText, antigravityPlanOfStatusLine,
   type AntigravityPlanUsage, type CodexPlanUsage, type PlanKind, type PlanUsage, type PlanWindow,
 } from "../core/plan";
@@ -147,8 +147,10 @@ export function claudePlanAsked(s: Settings = State.settings): boolean {
 function askClaudePlan(): Promise<unknown> {
   if (askAnthropicOn(State.settings)) return Bridge.planUsageFetch();
   return Bridge.claudeUsageText().then((text) => {
-    const limits = typeof text === "string" ? claudeUsageOfText(text) : null;
-    if (!limits) throw new Error(t("Claude Code did not answer"));
+    if (typeof text !== "string") throw new Error(t("Claude Code did not answer"));
+    // It answered, in words Lumo doesn't know (a new version of /usage).
+    const limits = claudeUsageOfText(text);
+    if (!limits) throw new Error(t("Lumo couldn't read Claude Code's answer"));
     return limits;
   });
 }
@@ -478,7 +480,8 @@ function gaugeRow(label: string, w: PlanWindow | undefined, weekly: boolean, now
     );
     return block;
   }
-  if (!w) {
+  if (!w || isOutdated(w, now)) {
+    // None, or one that reset a while ago with nothing newer: unknown, not 0 %.
     top.append(h("span", { class: "plan-none", text: PLAN_TEXT.none }));
     return block;
   }

@@ -93,6 +93,12 @@ class FakeElement {
     this.attributes.delete(k);
     if (k === "style") this.readStyle("");
   }
+  toggleAttribute(k, force) {
+    const on = force ?? !this.attributes.has(k);
+    if (on) this.setAttribute(k, "");
+    else this.removeAttribute(k);
+    return on;
+  }
   addEventListener(type, fn) {
     this.listeners.set(type, [...(this.listeners.get(type) ?? []), fn]);
   }
