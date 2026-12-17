@@ -1098,7 +1098,7 @@ fn sync_settled(counts: &[(Instant, i64)], settled: Duration) -> bool {
         return false;
     }
     // When the count last changed.
-    let changed = counts.windows(2).filter(|w| w[0].1 != w[1].1).map(|w| w[1].0).last().unwrap_or(first_at);
+    let changed = counts.windows(2).rev().find(|w| w[0].1 != w[1].1).map_or(first_at, |w| w[1].0);
     last_at.saturating_duration_since(changed) >= settled
 }
 
