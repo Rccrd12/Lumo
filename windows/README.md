@@ -458,7 +458,11 @@ two sources, each with its switch, one or both on:
   installed, and shown there only while Outlook is one of the Email pill's
   sources): then it
   starts it once, in the background with no window, when Lumo starts; if you
-  close Outlook, Lumo doesn't start it again until it next starts. Outlook
+  close Outlook, Lumo doesn't start it again until it next starts. An Outlook
+  with no window never fetches the mail by itself, so Lumo asks it to send and
+  receive every 5 minutes (15 in Energy saver), and before an agent or the
+  Email view reads, waiting up to 8 seconds for the new emails; an Outlook
+  with its window open keeps itself in sync. Outlook
   closed only pauses its emails. The new Outlook for Windows can't be read by
   other apps: with it, use IMAP. The sender, the text and the headers, which
   Outlook guards ("A program is trying to access e-mail address

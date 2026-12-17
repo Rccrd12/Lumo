@@ -29,6 +29,14 @@
 // information" at each look. Writing an email still goes through the
 // automation: Outlook may ask then, only after the user's click.
 //
+// An Outlook with no window of its own (the one Lumo starts, or one another
+// program started) never sends and receives by itself: only its main window
+// runs Outlook's schedule, so its mail would stay as old as the last time the
+// user opened it. Lumo asks it to send and receive (Session.SendAndReceive) at
+// its first look, every few minutes after, and before an agent or the Email view
+// reads, waiting a few seconds for what comes in. An Outlook with a window
+// keeps itself in sync and is left alone.
+//
 // The "new Outlook" for Windows has no automation: with it, only IMAP works.
 
 use std::collections::HashMap;
@@ -76,6 +84,15 @@ const MOST_FOLDERS: usize = 200;
 const MOST_SEARCHED: usize = 60;
 /// How deep folders are walked.
 const DEPTH: usize = 6;
+/// Before an agent or the Email view reads, an Outlook with no window that
+/// last sent and received longer ago than this is asked to again.
+const FRESH: Duration = Duration::from_secs(60);
+/// How long a read waits, at most, for the emails that sync brings in.
+const SYNC_WAIT: Duration = Duration::from_secs(8);
+/// How often the inboxes are counted while waiting, and how long they must
+/// stay as they are, once new emails came in, for the sync to count as done.
+const SYNC_POLL: Duration = Duration::from_millis(500);
+const SYNC_SETTLED: Duration = Duration::from_millis(1500);
 
 // Outlook's own numbers (the OlDefaultFolders, OlObjectClass… enumerations).
 const FOLDER_DELETED: i32 = 3;
@@ -403,6 +420,7 @@ pub async fn running() -> bool {
 pub async fn newest(count: usize, unread_only: bool, folder: Option<String>) -> Result<Vec<Found>, String> {
     with_outlook(SLOW_STEP, move |s| {
         let app = s.running()?;
+        s.fresh(&app);
         let places = match folder.as_deref() {
             None => inboxes(&app)?,
             Some(asked) => places_named(&app, asked)?,
@@ -424,6 +442,7 @@ pub async fn search(query: String, count: usize, folder: Option<String>) -> Resu
     let filter = dasl_filter(&query).ok_or_else(|| "Say what to search for.".to_string())?;
     with_outlook(SLOW_STEP, move |s| {
         let app = s.running()?;
+        s.fresh(&app);
         let places = match folder.as_deref() {
             Some(asked) => places_named(&app, asked)?,
             None => all_places(&app)?
@@ -1052,6 +1071,41 @@ struct Session {
     mapi: Option<Option<Mapi>>,
     /// Whether each unread email (by its EntryID) is a promotion, as found.
     promotions: HashMap<String, bool>,
+    /// When Lumo last asked an Outlook with no window to send and receive.
+    synced: Option<Instant>,
+}
+
+/// How often an Outlook with no window is asked to send and receive while
+/// the island watches it: as often as Outlook's own default schedule, less
+/// often in the lighter energy modes.
+fn sync_every() -> Duration {
+    Duration::from_secs(crate::energy::pick(5, 5, 15) * 60)
+}
+
+/// Whether it's time to ask Outlook to send and receive again.
+fn sync_due(last: Option<Instant>, now: Instant, every: Duration) -> bool {
+    last.is_none_or(|at| now.saturating_duration_since(at) >= every)
+}
+
+/// While waiting for a sync: whether to stop, from the inboxes' counts seen
+/// so far (the first before the sync was asked). Once new emails came in, the
+/// wait ends when the count stayed the same for `settled`; if none come, it
+/// lasts the whole wait, as a slow server may still be on its way.
+fn sync_settled(counts: &[(Instant, i64)], settled: Duration) -> bool {
+    let Some(&(first_at, first)) = counts.first() else { return false };
+    let Some(&(last_at, last)) = counts.last() else { return false };
+    if last == first {
+        return false;
+    }
+    // When the count last changed.
+    let changed = counts.windows(2).filter(|w| w[0].1 != w[1].1).map(|w| w[1].0).last().unwrap_or(first_at);
+    last_at.saturating_duration_since(changed) >= settled
+}
+
+/// Whether Outlook shows a main window (Explorers holds them; one started by
+/// Lumo has none).
+fn has_window(app: &Disp) -> bool {
+    app.obj("Explorers").and_then(|e| e.int("Count")).is_ok_and(|n| n > 0)
 }
 
 impl Session {
@@ -1088,6 +1142,9 @@ impl Session {
         let _ = app.call("GetNamespace", vec!["MAPI".into()]);
         self.app = Some(app);
         self.started = true;
+        // With no window it never fetches the mail by itself: whatever reads
+        // it next (the watch, the Email view, an agent) asks it to first.
+        self.synced = None;
         Ok(true)
     }
 
@@ -1099,6 +1156,49 @@ impl Session {
         self.mapi = None;
         self.app = None;
         self.started = false;
+        self.synced = None;
+    }
+
+    /// Asks an Outlook with no window to send and receive, as its main
+    /// window's schedule would, when the last ask is `every` old or more.
+    /// Whether it asked. An Outlook with a window syncs by itself.
+    fn sync(&mut self, app: &Disp, every: Duration) -> bool {
+        let now = Instant::now();
+        if has_window(app) || !sync_due(self.synced, now, every) {
+            return false;
+        }
+        self.synced = Some(now);
+        // false: no progress window.
+        match app.obj("Session").and_then(|s| s.call("SendAndReceive", vec![false.into()])) {
+            Ok(_) => true,
+            Err(e) => {
+                log::line(format!("[outlook] send and receive: {e}"));
+                false
+            }
+        }
+    }
+
+    /// Before an agent or the Email view reads: an Outlook with no window that
+    /// hasn't synced in the last minute is asked to, and Lumo waits a few
+    /// seconds for the emails it brings in, so one that came a minute ago is
+    /// there. The inboxes' count tells when they're in.
+    fn fresh(&mut self, app: &Disp) {
+        if !self.sync(app, FRESH) {
+            return;
+        }
+        let count = || -> i64 {
+            watched(app)
+                .map(|places| places.iter().map(|p| p.folder.obj("Items").and_then(|i| i.int("Count")).unwrap_or(0) as i64).sum::<i64>())
+                .unwrap_or(0)
+        };
+        let start = Instant::now();
+        let mut counts = vec![(start, count())];
+        while start.elapsed() < SYNC_WAIT && !sync_settled(&counts, SYNC_SETTLED) {
+            std::thread::sleep(SYNC_POLL);
+            counts.push((Instant::now(), count()));
+        }
+        let came = counts.last().map(|c| c.1).unwrap_or(0) - counts[0].1;
+        log::line(format!("[outlook] sent and received before reading: {came} new in {:.1} s", start.elapsed().as_secs_f32()));
     }
 
     /// What Outlook guards of an email, read through MAPI (no prompt): the
@@ -1112,6 +1212,8 @@ impl Session {
     /// The unread emails of every account's inbox; None while Outlook is closed.
     fn look(&mut self, hide_promotions: bool, known: HashMap<String, (Message, f64)>) -> Result<Option<Inbox>, String> {
         let Some(app) = self.app()? else { return Ok(None) };
+        // What this brings in shows at the next look.
+        self.sync(&app, sync_every());
         let mut unread = 0usize;
         let mut all: Vec<(Message, f64)> = Vec::new();
         let mut entries = HashMap::new();
@@ -1183,8 +1285,7 @@ impl Session {
         if self.promotions.len() > 2_000 {
             self.promotions.clear();
         }
-        // An Outlook started by Lumo has none (Explorers holds its main windows).
-        let windows = app.obj("Explorers").and_then(|e| e.int("Count")).is_ok_and(|n| n > 0);
+        let windows = has_window(&app);
         Ok(Some(Inbox { unread, windows, messages: all, entries }))
     }
 }
@@ -2059,6 +2160,37 @@ mod tests {
         let (text, _) = view_error(NO_ANSWER, true, None);
         assert!(!text.contains("the user"), "{text}");
         crate::i18n::set_for_test("en");
+    }
+
+    #[test]
+    fn an_outlook_with_no_window_is_asked_to_sync_every_few_minutes() {
+        let asked = Instant::now();
+        let every = Duration::from_secs(300);
+        // Never asked (just started): at once.
+        assert!(sync_due(None, asked, every));
+        assert!(!sync_due(Some(asked), asked + Duration::from_secs(299), every));
+        assert!(sync_due(Some(asked), asked + Duration::from_secs(300), every));
+        let now = asked;
+        // Duration::ZERO asks whenever.
+        assert!(sync_due(Some(now), now, Duration::ZERO));
+    }
+
+    #[test]
+    fn a_read_waits_for_the_new_emails_until_they_stop_coming() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let settled = Duration::from_millis(1500);
+        // Nothing came yet: keep waiting (the whole wait, at most).
+        assert!(!sync_settled(&[(at(0), 120), (at(500), 120), (at(3000), 120)], settled));
+        // Two came at 1 s, still coming at 1.5 s, then still for 1.5 s: done.
+        let counts = [(at(0), 120), (at(500), 120), (at(1000), 122), (at(1500), 123), (at(2000), 123), (at(2500), 123)];
+        assert!(!sync_settled(&counts, settled));
+        let mut more = counts.to_vec();
+        more.push((at(3000), 123));
+        assert!(sync_settled(&more, settled));
+        // An email deleted elsewhere counts as a change too.
+        assert!(sync_settled(&[(at(0), 120), (at(500), 119), (at(2000), 119)], settled));
+        assert!(!sync_settled(&[], settled));
     }
 
     #[test]
