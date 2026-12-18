@@ -1977,9 +1977,8 @@ async fn send_to(
                 chat.cli_dirs(Some(dir.to_string_lossy().to_string()));
             }
         }
-        // Computer use: Claude Code's as it always was; Antigravity CLI's
-        // each action asked for by Lumo (computer.rs OtherTurn). Codex,
-        // Copilot CLI and Cursor CLI don't get it.
+        // Computer use: Claude Code's as it always was; the other CLIs'
+        // each action asked for by Lumo (computer.rs OtherTurn).
         let computer = settings.chat_computer_use;
         // Lumo's browser for agents (browser.rs): every CLI's. Claude Code asks
         // for its own calls; the others' wait for Lumo's card (AskTurn).
@@ -1994,10 +1993,10 @@ async fn send_to(
             return Box::pin(acp_chat::send(app, chat, provider, &model, "", &mode, computer, browser, query, context, folder)).await;
         }
         if provider == codex_chat::PROVIDER {
-            return Box::pin(codex_chat::send(app, chat, &model, &settings.chat_effort, &settings.chat_permission_mode, browser, query, context, folder)).await;
+            return Box::pin(codex_chat::send(app, chat, &model, &settings.chat_effort, &settings.chat_permission_mode, computer, browser, query, context, folder)).await;
         }
         if acp_chat::Agent::of(provider).is_some() {
-            return Box::pin(acp_chat::send(app, chat, provider, &model, &settings.chat_effort, &settings.chat_permission_mode, false, browser, query, context, folder)).await;
+            return Box::pin(acp_chat::send(app, chat, provider, &model, &settings.chat_effort, &settings.chat_permission_mode, computer, browser, query, context, folder)).await;
         }
         // A project's coordinator opens no file: what the user attached goes in its message.
         let attached: Vec<String> = if crate::orchestra::is_coordinator_chat(chat.id()) {
@@ -2017,7 +2016,7 @@ async fn send_to(
             crate::pc_tools::set_chat_cwd(chat.id(), &cwd);
         }
         let effort = settings.chat_effort.as_str();
-        let computer = matches!(p.id, "openai" | "google") && settings.chat_computer_use;
+        let computer = settings.chat_computer_use;
         return Box::pin(openai_compat::send(app, chat, p, &model, effort, &settings.chat_permission_mode, &settings.local_sandbox, computer, query, context, &images, usage)).await;
     }
     if let Some(server) = local {

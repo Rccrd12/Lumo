@@ -1,7 +1,7 @@
 // Settings → Security: what the AI may read and do, and what it asks first.
 
 import { Bridge } from "../../core/bridge";
-import { hasComputerUse, parsePermissionMode, permissionModesFor } from "../../core/providers";
+import { parsePermissionMode, permissionModesFor } from "../../core/providers";
 import { aiReads } from "../../core/state";
 import { h } from "../../views/dom";
 import { group, sectionHead, setting, statusDot } from "../parts";
@@ -158,7 +158,6 @@ const MAIL_IMAGES = {
 
 const COMPUTER_SETTINGS = {
   get label() { return t("Let Claude use the computer"); },
-  get claudeOnly() { return t("In the chat, pick Claude Code, Antigravity CLI, Anthropic, Google, OpenAI or a local model as the provider to use it."); },
 };
 
 /** The agents' own hidden browser tabs (browser.rs), for every chat provider. */
@@ -238,11 +237,6 @@ export function securitySection(): HTMLElement {
   void showAccounts();
   declaredViews.push(() => void showAccounts());
   whileShown(githubRow, "focus", () => void showAccounts());
-  const note = h("p", { class: "hint", text: COMPUTER_SETTINGS.claudeOnly });
-  const showNote = () => {
-    note.hidden = !(settings.chatComputerUse && !hasComputerUse(settings.chatProvider));
-  };
-  showNote();
   // The models the chat hands its work on the screen to, only while computer use is on.
   const computerModels = computerModelRows();
   const showComputerModels = () => {
@@ -283,12 +277,10 @@ export function securitySection(): HTMLElement {
     setting(COMPUTER_SETTINGS.label, SECURITY.computerHint,
       toggle(settings.chatComputerUse === true, (on) => {
         settings.chatComputerUse = on;
-        showNote();
         showComputerModels();
         void save();
       }),
     ),
-    note,
     ...computerModels,
     setting(BROWSER_SETTINGS.label, BROWSER_SETTINGS.hint,
       toggle(settings.chatBrowser === true, (on) => {

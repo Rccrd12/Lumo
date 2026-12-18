@@ -24,12 +24,13 @@ const LISTED = [
   { id: "claude-haiku-5-5", label: "Haiku 5.5" },
 ];
 const plainInvoke = internals.invoke;
-// Set up: Claude Code, Google with its key, and Codex, which can't take a part yet.
+// Set up: Claude Code, Google with its key, Codex, and Antigravity CLI, which can't take a part.
 const GOOGLE = [{ id: "gemini-3.8-flash", label: "gemini-3.8-flash", reasoning: ["low", "high"] }];
+const CODEX = [{ id: "gpt-5.5-codex", label: "GPT-5.5 Codex" }];
 internals.invoke = async (cmd, args) => {
   const result = await plainInvoke(cmd, args);
-  if (cmd === "chat_providers") return ["claude-code", "google", "codex"];
-  if (cmd === "chat_models") return args.provider === "google" ? GOOGLE : LISTED;
+  if (cmd === "chat_providers") return ["claude-code", "google", "codex", "antigravity-cli"];
+  if (cmd === "chat_models") return args.provider === "google" ? GOOGLE : args.provider === "codex" ? CODEX : LISTED;
   return result;
 };
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -59,11 +60,11 @@ test("a model and its effort picked from the menu, then back to none", async () 
   assert.ok(menu, "the menu opens under the field");
   await flush();
   // Claude Code's own models, not its "Default", after the chat's choice; then
-  // each provider Lumo runs itself, never another CLI.
+  // each provider Lumo runs itself, Codex too, never Antigravity CLI.
   const names = () => menu.find(".cm-opt-name").map((n) => n.textContent);
   await flush();
-  assert.deepEqual(names(), ["The one that plans", "Opus 5.5", "Haiku 5.5", "gemini-3.8-flash"]);
-  assert.deepEqual(menu.find(".cm-grp").map((g) => g.textContent), ["Default", "Claude Code", "Google"]);
+  assert.deepEqual(names(), ["The one that plans", "Opus 5.5", "Haiku 5.5", "GPT-5.5 Codex", "gemini-3.8-flash"]);
+  assert.deepEqual(menu.find(".cm-grp").map((g) => g.textContent), ["Default", "Claude Code", "Codex", "Google"]);
   assert.ok(menu.find(".cm-effort")[0].hidden, "no effort without a model");
 
   menu.find(".cm-opt")[2].fire("click");
@@ -86,7 +87,7 @@ test("a model and its effort picked from the menu, then back to none", async () 
   input.fire("input");
 
   // A model of another provider, with the efforts it takes.
-  menu.find(".cm-opt")[3].fire("click");
+  menu.find(".cm-opt")[4].fire("click");
   assert.deepEqual(store.settings.computerExecutor, { provider: "google", model: "gemini-3.8-flash", effort: "" });
   assert.equal(shows(carries), "gemini-3.8-flash");
   assert.equal(carries.find(".cm-sub")[0].textContent, "Google");

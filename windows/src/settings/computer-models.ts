@@ -7,7 +7,7 @@
 // them. None picked: the chat's own model.
 
 import { Bridge, type ModelInfo } from "../core/bridge";
-import { EFFORTS, apiCaps, hasComputerUse, isCliProvider, providerDef, visibleProviders, type ProviderDef } from "../core/providers";
+import { apiCaps, effortsFor, isCliProvider, providerDef, visibleProviders, type ProviderDef } from "../core/providers";
 import { shortModel } from "../core/orchestra-picks";
 import type { OrchestraPick } from "../core/state";
 import { t } from "../i18n/i18n";
@@ -36,7 +36,7 @@ export const COMPUTER_MODELS = {
   get carriesOutHint() { return t("Clicks and types through the whole plan, without stopping."); },
   get chatsModel() { return t("The chat's model"); },
   get samePlanner() { return t("The one that plans"); },
-  get which() { return t("Claude Code, Anthropic, Google, OpenAI or a local model that sees images."); },
+  get which() { return t("Every provider but Antigravity CLI, with a model that sees images."); },
 };
 
 type Role = "computerPlanner" | "computerExecutor";
@@ -45,10 +45,11 @@ const NONE: OrchestraPick = { provider: "", model: "", effort: "" };
 
 /**
  * Who can take a part: Claude Code, with its own agents, and every provider
- * Lumo calls itself and lets use the screen (computer_handoff.rs by_lumo).
+ * Lumo runs in a chat of its own, but Antigravity CLI, which Google's terms
+ * keep from running unasked (computer_handoff.rs by_lumo).
  */
 export function takesPart(id: string): boolean {
-  return id === CLAUDE_CODE || (!isCliProvider(id) && hasComputerUse(id));
+  return id !== "antigravity-cli" && providerDef(id).id === id;
 }
 
 /** The providers set up on this computer, asked once while the page is open. */
@@ -83,7 +84,7 @@ export function pickName(role: Role, pick: OrchestraPick, known: ModelInfo[] = K
   return pick.provider === CLAUDE_CODE || !pick.provider ? pick.model : shortModel(pick.provider, pick.model);
 }
 
-/** The efforts `pick`'s model takes, "" for its own first: Claude Code's, an API model's list, a local server's word. */
+/** The efforts `pick`'s model takes, "" for its own first: a CLI's, an API model's list, a local server's word. */
 const levelsKnown = new Map<string, string[]>();
 async function levelsOf(pick: OrchestraPick): Promise<string[]> {
   if (!pick.model) return [];
@@ -93,7 +94,7 @@ async function levelsOf(pick: OrchestraPick): Promise<string[]> {
   if (known) return known;
   let levels: string[] = [];
   try {
-    if (provider === CLAUDE_CODE) levels = [...EFFORTS];
+    if (isCliProvider(provider)) levels = [...effortsFor(provider)];
     else if (providerDef(provider).urlField) levels = (await Bridge.localCaps(provider, pick.model))?.reasoning ?? [];
     else levels = apiCaps((await models(provider)).find((m) => m.id === pick.model))?.reasoning ?? [];
   } catch {

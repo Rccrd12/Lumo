@@ -1606,7 +1606,15 @@ plan, with no API key.
   it, then as a short reminder. Its Gemini models give and read points on a
   0–999 grid over the screenshot, the way Gemini counts them: Lumo turns them
   into the screenshot's pixels and back, so a click lands where the model
-  meant. Codex, Copilot CLI and Cursor CLI don't get the computer.
+  meant.
+
+- **Every other provider** gets the same tools too: Codex, Copilot CLI and
+  Cursor CLI through Lumo's server in their own MCP configuration for the
+  chat's runs, each action asked by Lumo as for Antigravity CLI (a Codex plan
+  of its own counts as the plan); the API providers (Anthropic, Google AI,
+  OpenAI, OpenRouter) and the local models as tools of their own, the local
+  ones only with a model that takes tools and sees pictures. A model that
+  doesn't see pictures can't use the screenshots.
 
 - **Gemini Live** hands what is to be done on the screen ("click Send", "open
   the display settings and turn on night light") to Claude Code with its own
@@ -1708,10 +1716,11 @@ plan, with no API key.
   model is also told to keep the plan short, a step being a goal, never a
   click or a key.
 - **A model that plans, one that carries out**: under Let Claude use the
-  computer, Settings → Security has Plans and Carries out, each a Claude Code
-  model and its effort picked from a menu like the projects' one. The chat's
-  Claude Code then hands its work on the screen to them, as agents of its own
-  (`--agents`): Plans gets the whole job, writes the plan the island shows and
+  computer, Settings → Security has Plans and Carries out, each a model and
+  its effort picked from a menu like the projects' one, of any provider but
+  Antigravity CLI, which Google's terms keep from running unasked. The chat's
+  Claude Code hands its work on the screen to Claude Code picks as agents of
+  its own (`--agents`): Plans gets the whole job, writes the plan the island shows and
   checks the result; Carries out is started once for the whole plan and does
   every step in a row, with only the computer's tools and update_plan, marking
   each step as it goes, then says what the screen shows. Only Plans: it does
@@ -1720,7 +1729,11 @@ plan, with no API key.
   done in update_plan in the same message as its next action, so the work
   never stops for the plan the island shows. An agent that starts
   another and waits for it lends it the computer at once, so a step never
-  waits for the one that handed it over. Antigravity CLI's chat goes on as it is.
+  waits for the one that handed it over. A pick of another provider runs in
+  a chat of its own you don't see (`computer_handoff.rs`), reached with one
+  more tool: `carry_out` hands it the plan's steps, `computer_task` the whole
+  job, and its plan shows on the chat's island. Every chat, whatever its
+  provider, hands its work on the same way; Stop stops the hidden one too.
 - One screen at a time: the one under the mouse at the first screenshot (or
   the one Claude asks for). Screenshots are sent at 1456 px on the long edge
   at most, about 1.15 megapixels; Lumo turns Claude's coordinates back into

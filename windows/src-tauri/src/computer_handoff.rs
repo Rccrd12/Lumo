@@ -59,10 +59,38 @@ pub fn shown_chat(chat: &str) -> &str {
     part_of(chat).map_or(chat, |(parent, _)| parent)
 }
 
-/// A provider whose model Lumo calls itself and lets use the screen
-/// (chat.rs send): Anthropic, Google, OpenAI or a local one, never a CLI.
+/// A provider Lumo runs in a chat of its own for a part, on the screen
+/// through Lumo's tools (chat.rs send): every API one, every local one,
+/// Codex, Copilot CLI and Cursor CLI. Not Claude Code, whose own agents take
+/// the parts (claude_code.rs computer_agents), nor Antigravity CLI, which
+/// Google's terms keep from running unasked (antigravity_cli.rs).
 pub fn by_lumo(provider: &str) -> bool {
-    matches!(provider, crate::chat::ANTHROPIC | "google" | "openai") || crate::local_chat::is_local(provider)
+    matches!(provider, crate::chat::ANTHROPIC | "google" | "openai" | "openrouter" | crate::codex_chat::PROVIDER | crate::acp_chat::COPILOT | crate::acp_chat::CURSOR)
+        || crate::local_chat::is_local(provider)
+}
+
+/// lumo-hook's hand-off tool for a CLI's chat on the screen (`--tools=`,
+/// hook/src/mcp.rs Kit), as it hands the work on (`hands`), none for its own hands.
+pub fn cli_kit(hands: Hands) -> &'static str {
+    match hands {
+        Hands::Own => "",
+        Hands::CarryOut => "carryout",
+        Hands::Task => "computertask",
+    }
+}
+
+/// A CLI's question with the hand-off's note (`note`) in front of it, under the computer's.
+pub fn before(note: &str, text: &str) -> String {
+    if note.is_empty() {
+        text.to_string()
+    } else {
+        format!("{}\n\n{text}", note.trim())
+    }
+}
+
+/// `--tools=` lists joined: `a` then `b`, either of them empty.
+pub fn kits(a: &str, b: &str) -> String {
+    [a, b].into_iter().filter(|k| !k.is_empty()).collect::<Vec<_>>().join(",")
 }
 
 /// What the chat's model does with work on the screen.
@@ -325,10 +353,18 @@ mod tests {
         assert_eq!(hands("anthropic", &local, &cc), Hands::Task);
         // None picked to carry out: the one that plans does.
         assert_eq!(hands("openai", &google, &none), Hands::Task);
-        // A CLI Lumo can't run yet, or Claude Code for a chat of another provider: the chat does it itself.
-        assert_eq!(hands("openai", &none, &codex), Hands::Own);
+        // A CLI Lumo runs takes its part too; Claude Code for a chat of another provider doesn't.
+        assert_eq!(hands("openai", &none, &codex), Hands::CarryOut);
+        assert_eq!(hands("codex", &codex, &none), Hands::Task);
+        assert_eq!(cli_kit(Hands::Own), "");
+        assert_eq!(kits("computer", cli_kit(Hands::CarryOut)), "computer,carryout");
+        assert_eq!(kits(cli_kit(Hands::Task), "mail"), "computertask,mail");
+        assert_eq!(kits("", ""), "");
+        assert_eq!(before("", "q"), "q");
+        assert_eq!(before(TASK_NOTE, "q"), format!("{}\n\nq", TASK_NOTE.trim()));
         assert_eq!(hands("openai", &cc, &none), Hands::Own);
-        assert!(by_lumo("anthropic") && by_lumo("google") && by_lumo("ollama") && !by_lumo("openrouter") && !by_lumo("claude-code") && !by_lumo("antigravity-cli") && !by_lumo(""));
+        assert!(["anthropic", "google", "openai", "openrouter", "ollama", "codex", "copilot-cli", "cursor-cli"].iter().all(|p| by_lumo(p)));
+        assert!(!by_lumo("claude-code") && !by_lumo("antigravity-cli") && !by_lumo(""));
     }
 
     #[test]
