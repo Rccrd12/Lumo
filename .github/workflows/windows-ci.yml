@@ -76,9 +76,20 @@ jobs:
       # request after they are published. Here it only warns, so an advisory
       # that has nothing to do with a pull request keeps none out of the beta;
       # the release (windows.yml) stops on one.
-      - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2.88.0
-        with:
-          tool: cargo-audit
+      # cargo-audit's own Windows build, checked against its SHA-256 (the hash
+      # taiki-e/install-action's manifest has for it). install-action unpacked it
+      # with unzip, which the Windows runner image no longer has.
+      - name: Install cargo-audit
+        shell: pwsh
+        run: |
+          $v = "0.22.2"
+          $name = "cargo-audit-x86_64-pc-windows-msvc-v$v"
+          $zip = Join-Path $env:RUNNER_TEMP "$name.zip"
+          Invoke-WebRequest "https://github.com/rustsec/rustsec/releases/download/cargo-audit/v$v/$name.zip" -OutFile $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne "0a7316540862c13d954f648917ceacca593747baed6eec180fafa590be2710ab") { throw "cargo-audit: unexpected SHA-256 $hash" }
+          Expand-Archive $zip -DestinationPath $env:RUNNER_TEMP -Force
+          Copy-Item (Join-Path $env:RUNNER_TEMP "$name\cargo-audit.exe") (Join-Path $env:USERPROFILE ".cargo\bin\cargo-audit.exe")
 
       - name: Rust advisories
         continue-on-error: true
