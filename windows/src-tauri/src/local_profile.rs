@@ -59,7 +59,11 @@ pub fn group_of(id: &str) -> Option<Group> {
         Some(Group::Listen)
     } else if crate::browser::NAMES.contains(&id) {
         Some(Group::Browser)
-    } else if crate::web_search::NAMES.contains(&id) || crate::workspace::NAMES.contains(&id) || crate::terminal::NAMES.contains(&id) {
+    } else if crate::web_search::NAMES.contains(&id)
+        || crate::workspace::NAMES.contains(&id)
+        || crate::terminal::NAMES.contains(&id)
+        || crate::computer_tool_defs::COMPUTER_NAMES.contains(&id)
+    {
         None
     } else {
         Some(Group::User)

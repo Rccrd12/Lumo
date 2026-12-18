@@ -892,7 +892,8 @@ struct Other {
     chat: String,
     /// The chat provider, for its permission mode now (settings.rs permission_mode_for).
     provider: &'static str,
-    /// The agent's tag (`lumo_agent`), for the card.
+    /// The agent's tag (`lumo_agent`), for the card: "" for the chat's own
+    /// model, which Lumo calls itself (`api_turn`).
     agent: &'static str,
     /// How Lumo asked when the turn started.
     started: Asks,
@@ -910,6 +911,45 @@ fn others() -> MutexGuard<'static, Vec<Other>> {
 /// The other agent's turn the chat `chat` is in, if it is in one.
 fn other_of(chat: &str) -> Option<Other> {
     others().iter().find(|o| o.chat == chat).cloned()
+}
+
+/// The chat `chat` has a turn that may use the computer now (`OtherTurn`).
+pub fn in_turn(chat: &str) -> bool {
+    !chat.is_empty() && others().iter().any(|o| o.chat == chat)
+}
+
+/// A turn of a chat whose model Lumo calls itself (claude.rs,
+/// openai_compat.rs, local_chat.rs): the computer's, with the note its system
+/// prompt takes, while Security lets the AI use it, the chat may change
+/// things (`mode`, tools.rs chat_mode: not Plan only) and its model sees
+/// pictures (`sees`). A project's chats keep to their own tools.
+pub fn api_turn(app: &AppHandle, provider: &'static str, chat: &str, mode: &str, model: &str, sees: bool) -> Option<(OtherTurn, String)> {
+    let on = app.state::<crate::Shared>().settings.lock().unwrap_or_else(|e| e.into_inner()).chat_computer_use;
+    if !on || !sees || mode == "plan" || chat.is_empty() || crate::orchestra::parse_chat(chat).is_some() {
+        return None;
+    }
+    let grid = uses_grid(provider, model);
+    Some((OtherTurn::begin(app, provider, chat, "", mode, grid), system_note(grid)))
+}
+
+/// A reply of a turn `api_turn` began, with what it did on the screen under
+/// it; the turn ends here (an error, a Stop included).
+pub fn with_recap(turn: Option<OtherTurn>, reply: Result<crate::chat::ChatReply, String>) -> Result<crate::chat::ChatReply, String> {
+    let Some(turn) = turn else { return reply };
+    let stopped = reply.as_ref().is_ok_and(|r| r.stopped);
+    let recap = turn.finish(stopped);
+    reply.map(|mut r| {
+        if r.computer.is_none() {
+            r.computer = recap;
+        }
+        r
+    })
+}
+
+/// The whole computer note, for a model whose system prompt Lumo writes
+/// each turn (the API providers, local models): no message of the user's.
+pub fn system_note(grid: bool) -> String {
+    format!("\n\n{}", with_note("", grid, true).trim_end())
 }
 
 /// Another agent's chat turn that may use the computer: the computer is
@@ -2263,13 +2303,16 @@ pub async fn serve(app: &AppHandle, request: &Value) -> Value {
         Err(refused) => return refused,
     };
     if let Some(agent) = ask {
-        let card = json!({
+        let mut card = json!({
             "hook_event_name": "PermissionRequest",
             "lumo_island": true,
-            "lumo_agent": agent,
             "tool_name": format!("mcp__lumo__{tool}"),
             "tool_input": card_input(&input),
         });
+        // A CLI's pill; none for the chat's own model (an API provider's, a local one's).
+        if !agent.is_empty() {
+            card["lumo_agent"] = json!(agent);
+        }
         match crate::pipe::ask(app, card).await.as_deref() {
             Some("allow") => {}
             Some(_) => return refuse(DENIED_TEXT),
@@ -2295,14 +2338,8 @@ pub async fn serve(app: &AppHandle, request: &Value) -> Value {
 
 /// Lumo's tool that does several actions in a row (lumo-hook mcp.rs `act`).
 pub const ACT: &str = "act";
-/// The actions `act` may do: those of the single tools that change the
-/// screen, and a wait (lumo-hook mcp.rs ACT_ACTIONS).
-const ACT_ACTIONS: &[&str] = &[
-    "left_click", "right_click", "middle_click", "double_click", "triple_click", "mouse_move", "left_click_drag", "scroll", "type", "key",
-    "wait",
-];
-/// At most this many actions in one `act` (lumo-hook mcp.rs ACT_MAX).
-const ACT_MAX: usize = 12;
+/// The actions `act` may do, and at most how many: the very list lumo-hook's `act` offers.
+use crate::computer_tool_defs::{ACT_ACTIONS, ACT_MAX};
 /// How long an act started while it was written waits for its call once
 /// written whole: past it, Claude Code never made it.
 const EARLY_UNCLAIMED: Duration = Duration::from_secs(20);
@@ -3827,6 +3864,16 @@ mod tests {
         let view = View { display: 0, rect: (0, 0, 2560, 1440), w: 1430, h: 804 };
         let on_grid = parse_act(&json!({ "actions": [{ "action": "left_click", "coordinate": [500, 500] }] }), Some(view)).unwrap();
         assert_eq!(on_grid[0], parse("left_click", &from_grid(&json!({ "coordinate": [500, 500] }), Some(view))).unwrap());
+    }
+
+    #[test]
+    fn a_model_lumo_calls_itself_gets_the_whole_note_in_its_system_prompt() {
+        let pixels = system_note(false);
+        assert!(pixels.starts_with("\n\n<lumo_computer>") && pixels.ends_with("</lumo_computer>"), "{pixels}");
+        assert!(pixels.contains("update_plan") && pixels.contains("one act call") && pixels.contains("in pixels"), "{pixels}");
+        assert!(system_note(true).contains("0–999 grid"));
+        // No chat, no turn on the screen.
+        assert!(!in_turn(""));
     }
 
     #[test]

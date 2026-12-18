@@ -471,6 +471,28 @@ pub async fn send(
     images: &[String],
     usage: &mut Option<ChatUsage>,
 ) -> Result<ChatReply, String> {
+    // The screen, when Security lets the AI use it: every Claude model sees pictures.
+    let screen = crate::computer::api_turn(app, chat::ANTHROPIC, chat.id(), crate::tools::chat_mode(mode), model, true);
+    let note = screen.as_ref().map(|(_, note)| note.clone());
+    let reply = Box::pin(send_turn(app, chat, model, effort, mode, sandbox, query, context, images, usage, note.as_deref())).await;
+    crate::computer::with_recap(screen.map(|(turn, _)| turn), reply)
+}
+
+/// `send`'s turn; `screen`: the computer note, when the turn may use it.
+#[allow(clippy::too_many_arguments)]
+async fn send_turn(
+    app: &AppHandle,
+    chat: &Chat,
+    model: &str,
+    effort: &str,
+    mode: &str,
+    sandbox: &str,
+    query: String,
+    context: Option<ChatContext>,
+    images: &[String],
+    usage: &mut Option<ChatUsage>,
+    screen: Option<&str>,
+) -> Result<ChatReply, String> {
     let key = secrets::get(KEY).ok_or_else(|| t("API key missing. Open settings."))?;
     let endpoint = endpoint()?;
 
@@ -485,7 +507,8 @@ pub async fn send(
     let asking = crate::tools::Asking::for_local(mode);
     let sandbox_high = sandbox != "low";
     let browser = tauri::async_runtime::spawn_blocking(crate::browser::enabled).await.unwrap_or(false);
-    let mut all = tauri::async_runtime::spawn_blocking(move || crate::tools::chat_tools(mail, false, false, browser)).await.unwrap_or_default();
+    let computer = screen.is_some();
+    let mut all = tauri::async_runtime::spawn_blocking(move || crate::tools::chat_tools(mail, false, false, browser, computer)).await.unwrap_or_default();
     // The user's files and commands on this PC, as a CLI has them; this model judges its own commands (pc_tools.rs).
     all.extend(crate::pc_tools::api_tools());
     crate::pc_tools::turn_model(chat.id(), chat::ANTHROPIC, model);
@@ -508,7 +531,8 @@ pub async fn send(
     // A member of an orchestra: its role's tools and words (orchestra.rs).
     crate::orchestra::shape_tools(chat.id(), &mut tools);
     let browsing = if browser && mode != "plan" { crate::browser::note() } else { String::new() };
-    let system = format!("{}{}{browsing}{plan}{}{}", chat::system_prompt_in(chat, true, true), chat::api_tools_note(mail), crate::api_agents::NOTE, crate::orchestra::note(chat.id(), true));
+    let screen = screen.unwrap_or_default();
+    let system = format!("{}{}{browsing}{screen}{plan}{}{}", chat::system_prompt_in(chat, true, true), chat::api_tools_note(mail), crate::api_agents::NOTE, crate::orchestra::note(chat.id(), true));
     let mut body = with_user_tools(request_body(model, &system, &turn.history, &user, known.max_tokens), &tools);
     if NO_CACHE.load(Ordering::Relaxed) {
         without_cache(&mut body);

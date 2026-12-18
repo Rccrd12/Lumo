@@ -33,6 +33,7 @@ use serde_json::Value;
 mod agy_rules;
 mod background;
 mod browser_tools;
+mod computer_tools;
 mod island_tools;
 mod mail_tools;
 mod mcp;

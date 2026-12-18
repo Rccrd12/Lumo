@@ -1072,6 +1072,32 @@ pub async fn send(
     shared: &[String],
     usage: &mut Option<crate::chat_usage::ChatUsage>,
 ) -> Result<ChatReply, String> {
+    // The screen, when Security lets the AI use it, for a model that takes
+    // tools and sees pictures.
+    let sees = caps.tools != Some(false) && caps.vision != Some(false);
+    let screen = if model.is_empty() { None } else { crate::computer::api_turn(app, server.id, chat.id(), crate::tools::chat_mode(mode), model, sees) };
+    let note = screen.as_ref().map(|(_, note)| note.clone());
+    let reply = Box::pin(send_turn(app, chat, server, model, caps, effort, mode, sandbox, query, context, shared, usage, note.as_deref())).await;
+    crate::computer::with_recap(screen.map(|(turn, _)| turn), reply)
+}
+
+/// `send`'s turn; `screen`: the computer note, when the turn may use it.
+#[allow(clippy::too_many_arguments)]
+async fn send_turn(
+    app: &AppHandle,
+    chat: &Chat,
+    server: &Server,
+    model: &str,
+    caps: &Caps,
+    effort: &str,
+    mode: &str,
+    sandbox: &str,
+    query: String,
+    context: Option<ChatContext>,
+    shared: &[String],
+    usage: &mut Option<crate::chat_usage::ChatUsage>,
+    screen: Option<&str>,
+) -> Result<ChatReply, String> {
     let base = base_url(server)?;
     if model.is_empty() {
         return Err(t("Pick a model above the chat box first."));
@@ -1099,8 +1125,9 @@ pub async fn send(
         Vec::new()
     } else {
         let sandbox_high = sandbox != "low";
+        let computer = screen.is_some();
         let all = tauri::async_runtime::spawn_blocking(move || {
-            let mut all = crate::tools::chat_tools(mail, web, true, browser);
+            let mut all = crate::tools::chat_tools(mail, web, true, browser, computer);
             // Commands in its folder, in the Windows sandbox, when the user let it (terminal.rs).
             if crate::terminal::offered(sandbox_high) {
                 all.push(crate::terminal::api_tool());
@@ -1160,6 +1187,10 @@ pub async fn send(
         }
         // A member of an orchestra: its role (orchestra.rs).
         prompt.push_str(&orchestra_note);
+        // The screen, for a turn that may use it (computer.rs).
+        if tools {
+            prompt.push_str(screen.unwrap_or_default());
+        }
         prompt
     };
     let mut system = prompt_for(&loaded, !tools.is_empty());

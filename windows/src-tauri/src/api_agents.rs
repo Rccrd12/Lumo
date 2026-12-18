@@ -78,7 +78,12 @@ pub fn tool() -> (String, String, Value) {
 pub fn sub_tools(tools: &[(String, String, Value)]) -> Vec<(String, String, Value)> {
     tools
         .iter()
-        .filter(|(id, _, _)| id != RUN && id != crate::island_tools::UPDATE_PLAN && !crate::island_tools::NAMES.contains(&id.as_str()))
+        .filter(|(id, _, _)| {
+            id != RUN
+                && id != crate::island_tools::UPDATE_PLAN
+                && !crate::island_tools::NAMES.contains(&id.as_str())
+                && !crate::computer_tool_defs::COMPUTER_NAMES.contains(&id.as_str())
+        })
         .cloned()
         .collect()
 }

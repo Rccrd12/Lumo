@@ -1395,11 +1395,15 @@ pub const PLAN_ONLY_NOTE: &str = " The user picked Plan only: read and plan, and
 /// openai_compat.rs, local_chat.rs): the island's own (island_tools.rs: the
 /// timer and listening), Lumo's email tools as Security lets the AI have
 /// them (`mail`, mail.rs ai_tools), Lumo's web search when `web`
-/// (web_search.rs), the agents' browser when `browser` (browser.rs), then the
-/// user's that are on: id, the words the model reads, and the JSON schema of the input.
-pub fn chat_tools(mail: &str, web: bool, workspace: bool, browser: bool) -> Vec<(String, String, Value)> {
+/// (web_search.rs), the agents' browser when `browser` (browser.rs), the
+/// computer's for a turn that may use it (`computer`, computer_tools.rs), then
+/// the user's that are on: id, the words the model reads, and the JSON schema of the input.
+pub fn chat_tools(mail: &str, web: bool, workspace: bool, browser: bool, computer: bool) -> Vec<(String, String, Value)> {
     let mut all = crate::island_tools::api_tools(true);
     all.push(crate::island_tools::plan_tool());
+    if computer {
+        all.extend(computer_api_tools());
+    }
     all.extend(mail_api_tools(mail));
     if crate::github_tools::enabled() {
         all.extend(crate::github_tools::api_tools());
@@ -1432,6 +1436,7 @@ pub fn chat_tools(mail: &str, web: bool, workspace: bool, browser: bool) -> Vec<
                     && !crate::terminal::NAMES.contains(&id)
                     && !crate::pc_tools::NAMES.contains(&id)
                     && !crate::browser::NAMES.contains(&id)
+                    && !crate::computer_tool_defs::COMPUTER_NAMES.contains(&id)
             })
             .map(|t| {
                 let v = mcp_tool(&t.manifest);
@@ -1439,6 +1444,14 @@ pub fn chat_tools(mail: &str, web: bool, workspace: bool, browser: bool) -> Vec<
             }),
     );
     all
+}
+
+/// Lumo's computer tools as the API providers take them: id, words, schema.
+pub fn computer_api_tools() -> Vec<(String, String, Value)> {
+    crate::computer_tool_defs::computer_tools()
+        .into_iter()
+        .map(|v| (v["name"].as_str().unwrap_or("").to_string(), v["description"].as_str().unwrap_or("").to_string(), v["inputSchema"].clone()))
+        .collect()
 }
 
 /// Shows chat `chat_id`'s plan (`update_plan`'s input) on the Plan island,
@@ -1605,6 +1618,19 @@ async fn call_in_chat(
             ),
         };
     }
+    // The screen, for a turn that may use it (computer.rs OtherTurn): Lumo
+    // asks for each action as for the CLIs', and a picture goes back.
+    if crate::computer_tool_defs::COMPUTER_NAMES.contains(&id) {
+        let answer = crate::computer::serve(app, &json!({ "tool": id, "input": input, "chat": chat_id })).await;
+        return match answer.get("error").and_then(Value::as_str) {
+            Some(e) => (e.to_string(), true, None),
+            None => (
+                answer.get("text").and_then(Value::as_str).unwrap_or("Done.").to_string(),
+                false,
+                answer.get("image").and_then(Value::as_str).filter(|d| !d.is_empty()).map(str::to_string),
+            ),
+        };
+    }
     let (text, failed) = call_plain(app, chat_id, provider, id, input, asking, sandbox_high).await;
     (text, failed, None)
 }
@@ -1617,7 +1643,16 @@ async fn call_plain(app: &AppHandle, chat_id: &str, provider: &str, id: &str, in
     if id == crate::island_tools::UPDATE_PLAN {
         let (text, failed) = crate::island_tools::plan_answer(&input);
         if !failed {
-            show_plan(app, chat_id, provider, &input);
+            // A turn on the screen: the plan its gate waits for, the island's and the chat's.
+            if crate::computer::in_turn(chat_id) {
+                crate::island_tools::remember_plan(chat_id, &input);
+                let noted = crate::computer::note_plan(app, &json!({ "input": input, "chat": chat_id }));
+                if let Some(e) = noted.get("error").and_then(Value::as_str) {
+                    return (e.to_string(), true);
+                }
+            } else {
+                show_plan(app, chat_id, provider, &input);
+            }
         }
         return (text, failed);
     }
@@ -2106,18 +2141,35 @@ mod tests {
         }
         assert!(!is_mail_tool("set_timer"));
         // The island's listening is offered too, with the timer.
-        let all: Vec<String> = chat_tools("mail", false, false, false).into_iter().map(|t| t.0).collect();
+        let all: Vec<String> = chat_tools("mail", false, false, false, false).into_iter().map(|t| t.0).collect();
         for name in [crate::island_tools::SET_TIMER, crate::island_tools::LISTEN, "mail_read"] {
             assert!(all.iter().any(|n| n == name), "{name}");
         }
         // The agents' browser only when the user let them browse, plan only excluded.
         assert!(!all.iter().any(|n| crate::browser::NAMES.contains(&n.as_str())));
-        let browsing = chat_tools("", false, false, true);
+        let browsing = chat_tools("", false, false, true, false);
         for name in crate::browser::NAMES {
             let tool = browsing.iter().find(|t| t.0 == name).unwrap_or_else(|| panic!("{name}"));
             assert!(!tool.1.is_empty() && tool.2["type"] == "object", "{name}");
         }
         assert!(tools_for_mode(browsing, "plan").iter().all(|t| !crate::browser::NAMES.contains(&t.0.as_str())));
+    }
+
+    #[test]
+    fn the_screen_is_offered_to_an_api_model_only_for_a_turn_that_may_use_it() {
+        let screen = |on: bool| chat_tools("", false, false, false, on).into_iter().map(|t| t.0).collect::<Vec<String>>();
+        assert!(!screen(false).iter().any(|n| crate::computer_tool_defs::COMPUTER_NAMES.contains(&n.as_str())));
+        let with = chat_tools("", false, false, false, true);
+        for name in crate::computer_tool_defs::COMPUTER_NAMES {
+            let tool = with.iter().find(|t| t.0 == *name).unwrap_or_else(|| panic!("{name}"));
+            assert!(!tool.1.is_empty() && tool.2["type"] == "object", "{name}");
+        }
+        // Its plan comes first, as for the CLIs; Plan only keeps none of it; an agent of its own gets none.
+        assert!(with.iter().any(|t| t.0 == crate::island_tools::UPDATE_PLAN));
+        assert!(tools_for_mode(with.clone(), "plan").iter().all(|t| !crate::computer_tool_defs::COMPUTER_NAMES.contains(&t.0.as_str())));
+        assert!(crate::api_agents::sub_tools(&with).iter().all(|t| !crate::computer_tool_defs::COMPUTER_NAMES.contains(&t.0.as_str())));
+        // A local model has them all at once, never behind a group it must load first.
+        assert!(crate::computer_tool_defs::COMPUTER_NAMES.iter().all(|n| crate::local_profile::group_of(n).is_none()));
     }
 
     #[test]

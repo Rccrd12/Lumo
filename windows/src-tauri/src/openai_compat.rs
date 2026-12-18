@@ -342,6 +342,30 @@ pub async fn send(
     images: &[String],
     usage: &mut Option<ChatUsage>,
 ) -> Result<ChatReply, String> {
+    // The screen, when Security lets the AI use it; a model that turns out
+    // not to see pictures is told so by the screenshot's answer.
+    let screen = if model.is_empty() { None } else { crate::computer::api_turn(app, p.id, chat.id(), crate::tools::chat_mode(mode), model, true) };
+    let note = screen.as_ref().map(|(_, note)| note.clone());
+    let reply = Box::pin(send_turn(app, chat, p, model, effort, mode, sandbox, query, context, images, usage, note.as_deref())).await;
+    crate::computer::with_recap(screen.map(|(turn, _)| turn), reply)
+}
+
+/// `send`'s turn; `screen`: the computer note, when the turn may use it.
+#[allow(clippy::too_many_arguments)]
+async fn send_turn(
+    app: &AppHandle,
+    chat: &Chat,
+    p: &'static Provider,
+    model: &str,
+    effort: &str,
+    mode: &str,
+    sandbox: &str,
+    query: String,
+    context: Option<ChatContext>,
+    images: &[String],
+    usage: &mut Option<ChatUsage>,
+    screen: Option<&str>,
+) -> Result<ChatReply, String> {
     let key = secrets::get(p.key).ok_or_else(|| tf("{name} API key missing. Add it in Settings.", &[("name", p.name)]))?;
     if model.is_empty() {
         return Err(tf("Pick a {name} model above the chat box.", &[("name", p.name)]));
@@ -361,8 +385,10 @@ pub async fn send(
     // Lumo's browser, when agents may browse (browser.rs).
     let browser = tauri::async_runtime::spawn_blocking(crate::browser::enabled).await.unwrap_or(false);
     let browsing = if browser && mode != "plan" { crate::browser::note() } else { String::new() };
+    let computer = screen.is_some();
+    let screen = screen.unwrap_or_default();
     let system = format!(
-        "{}{}{}{browsing}{plan}{}",
+        "{}{}{}{browsing}{screen}{plan}{}",
         chat::system_prompt_in(chat, web, true),
         chat::api_tools_note(mail),
         if web { crate::web_search::NOTE } else { "" },
@@ -371,7 +397,7 @@ pub async fn send(
     // A member of an orchestra: its role's words, and below its tools (orchestra.rs).
     let system = format!("{system}{}", crate::orchestra::note(chat.id(), true));
     let mut body = request_body(model, &system, &turn.history, &user);
-    let mut all = tauri::async_runtime::spawn_blocking(move || crate::tools::chat_tools(mail, web, false, browser)).await.unwrap_or_default();
+    let mut all = tauri::async_runtime::spawn_blocking(move || crate::tools::chat_tools(mail, web, false, browser, computer)).await.unwrap_or_default();
     // The user's files and commands on this PC, as a CLI has them; this model judges its own commands (pc_tools.rs).
     all.extend(crate::pc_tools::api_tools());
     crate::pc_tools::turn_model(chat.id(), p.id, model);

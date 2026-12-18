@@ -158,7 +158,7 @@ const MAIL_IMAGES = {
 
 const COMPUTER_SETTINGS = {
   get label() { return t("Let Claude use the computer"); },
-  get claudeOnly() { return t("In the chat, pick Claude Code or Antigravity CLI as the provider to use it."); },
+  get notThese() { return t("Codex, Copilot CLI and Cursor CLI don't use it yet."); },
 };
 
 /** The agents' own hidden browser tabs (browser.rs), for every chat provider. */
@@ -238,11 +238,11 @@ export function securitySection(): HTMLElement {
   void showAccounts();
   declaredViews.push(() => void showAccounts());
   whileShown(githubRow, "focus", () => void showAccounts());
-  const note = h("p", { class: "hint", text: COMPUTER_SETTINGS.claudeOnly });
+  const note = h("p", { class: "hint", text: COMPUTER_SETTINGS.notThese });
   const showNote = () => {
-    // The two providers that use it.
-    const cli = ["claude-code", "antigravity-cli"].includes(settings.chatProvider);
-    note.hidden = !(settings.chatComputerUse && !cli);
+    // Every provider uses it but three CLIs (the API ones and local models through Lumo, tools.rs).
+    const without = ["codex", "copilot-cli", "cursor-cli"].includes(settings.chatProvider);
+    note.hidden = !(settings.chatComputerUse && without);
   };
   showNote();
   // The models the chat hands its work on the screen to, only while computer use is on.
