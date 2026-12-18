@@ -1086,6 +1086,23 @@ async fn mantissa_stop(app: AppHandle) -> Result<bool, String> {
     Ok(mantissa::stop_owned(&app).await)
 }
 
+/// Settings → Local models → Mantissa → Qwen4's Context: the one it runs with
+/// (else its config's), and whether a change reloads it now.
+#[tauri::command]
+async fn mantissa_qwen_context(shared: State<'_, Shared>) -> Result<mantissa::QwenContext, String> {
+    let settings = shared.settings.lock().unwrap().clone();
+    Ok(mantissa::qwen_context(&settings).await)
+}
+
+/// Settings → Local models → Mantissa → Qwen4's Context changed: a Qwen4 that
+/// runs reloads with it (progress: `mantissa-server` events), else its config
+/// takes it for the next start. Whether it reloads now.
+#[tauri::command]
+async fn mantissa_set_qwen_context(app: AppHandle, shared: State<'_, Shared>, context: u64) -> Result<bool, String> {
+    let settings = shared.settings.lock().unwrap().clone();
+    mantissa::set_qwen_context(&app, &settings, context).await
+}
+
 /// Settings → Local models → Mantissa → Set up (Qwen4, with its files and
 /// context) or Download (Inkling): Mantissa's own tools in a window of their own.
 #[tauri::command]
@@ -1893,6 +1910,8 @@ pub fn run() {
             mantissa_drafting,
             mantissa_dflash2_download,
             mantissa_setup,
+            mantissa_qwen_context,
+            mantissa_set_qwen_context,
             chat_reset,
             chat_close,
             chat_permissions,
