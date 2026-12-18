@@ -158,21 +158,68 @@ function open(btn: HTMLElement, role: Role, changed: () => void) {
   let shown = true;
   void models().then((m) => { known = m; if (shown) drawList(); });
 
-  // Under the field, as wide as it; above it when there is no room below.
+  // Under the field; above it when there is more room there. Its list as
+  // tall as the room allows, so the effort under it is always in sight.
   btn.parentElement?.append(menu);
   btn.classList.add("open");
+  const place = () => placeMenu(btn, menu, list);
+  // The model picked in sight, at once and when the effort shows under it.
+  const fit = () => { place(); showPicked(list); };
+  fit();
+  const observer = typeof ResizeObserver === "function" ? new ResizeObserver(fit) : null;
+  observer?.observe(effort);
+  // Placed again when the page scrolls, not when its own list does.
+  const scrolled = (e: Event) => { if (!menu.contains(e.target as Node)) place(); };
   const outside = (e: Event) => { if (!menu.contains(e.target as Node) && e.target !== btn) close(); };
   const esc = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
   const close = () => {
     shown = false;
     menu.remove();
     btn.classList.remove("open");
+    observer?.disconnect();
     document.removeEventListener("pointerdown", outside, true);
     document.removeEventListener("keydown", esc, true);
+    window.removeEventListener("resize", place);
+    window.removeEventListener("scroll", scrolled, true);
     if (openMenu?.el === menu) openMenu = null;
   };
   document.addEventListener("pointerdown", outside, true);
   document.addEventListener("keydown", esc, true);
+  window.addEventListener("resize", place);
+  window.addEventListener("scroll", scrolled, true);
   openMenu = { el: menu, close };
   queueMicrotask(() => input.focus?.());
+}
+
+/** The tallest the list gets, and the least it keeps when room is short. */
+const LIST_MAX = 236;
+const LIST_MIN = 96;
+/** Kept free between the menu and the window's edge or the bar on top. */
+const EDGE = 8;
+
+/** `menu` under `btn`, or over it when there is more room above; `list` cut
+ * to the room left, so the whole menu, its effort included, is on screen. */
+export function placeMenu(btn: HTMLElement, menu: HTMLElement, list: HTMLElement) {
+  const r = btn.getBoundingClientRect();
+  // The search and the sections stay on top of the page in the island.
+  const bar = document.querySelector<HTMLElement>(".sidebar");
+  const barRect = bar && getComputedStyle(bar).position === "sticky" ? bar.getBoundingClientRect() : null;
+  const top = barRect && barRect.width > window.innerWidth / 2 ? barRect.bottom : 0;
+  const below = window.innerHeight - r.bottom - 6 - EDGE;
+  const above = r.top - top - 6 - EDGE;
+  const rest = menu.offsetHeight - list.offsetHeight;
+  const whole = rest + Math.min(LIST_MAX, list.scrollHeight);
+  const up = whole > below && above > below;
+  menu.classList.toggle("up", up);
+  list.style.maxHeight = `${Math.max(LIST_MIN, Math.min(LIST_MAX, (up ? above : below) - rest))}px`;
+}
+
+/** `list` scrolled just enough for its picked model to be whole in sight. */
+function showPicked(list: HTMLElement) {
+  const on = list.querySelector<HTMLElement>(".cm-opt.on");
+  if (!on) return;
+  const l = list.getBoundingClientRect();
+  const o = on.getBoundingClientRect();
+  if (o.bottom > l.bottom) list.scrollTop += o.bottom - l.bottom + 4;
+  else if (o.top < l.top) list.scrollTop -= l.top - o.top + 4;
 }

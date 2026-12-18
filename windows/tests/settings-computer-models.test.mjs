@@ -9,7 +9,12 @@ import { internals, sent, calls } from "./tauri.mjs";
 
 installFakeDom();
 document.removeEventListener = () => {};
-const { computerModelRows, pickName } = await import("../src/settings/computer-models.ts");
+// The menu is placed in the window: no bar on top, room below.
+document.querySelector = () => null;
+globalThis.innerHeight = 900;
+globalThis.addEventListener ??= () => {};
+globalThis.removeEventListener ??= () => {};
+const { computerModelRows, pickName, placeMenu } = await import("../src/settings/computer-models.ts");
 const store = await import("../src/settings/store.ts");
 const { DEFAULT_SETTINGS } = await import("../src/core/state.ts");
 
@@ -75,4 +80,31 @@ test("a model and its effort picked from the menu, then back to none", async () 
   menu.find(".cm-opt")[0].fire("click");
   assert.deepEqual(store.settings.computerExecutor, { provider: "", model: "", effort: "" });
   assert.equal(shows(carries), "The one that plans");
+});
+
+test("the menu opens above the field when there is more room there, its effort always in sight", () => {
+  const field = (top) => ({ getBoundingClientRect: () => ({ top, bottom: top + 32 }) });
+  const parts = () => {
+    const list = { style: { maxHeight: "" }, offsetHeight: 236, scrollHeight: 400 };
+    const classes = new Set();
+    const menu = { classList: { toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)) }, offsetHeight: 236 + 110 };
+    return { list, menu, classes };
+  };
+  // Room below: under the field, the list at its tallest.
+  let p = parts();
+  placeMenu(field(100), p.menu, p.list);
+  assert.equal(p.classes.has("up"), false);
+  assert.equal(p.list.style.maxHeight, "236px");
+  // Near the window's bottom: above it.
+  p = parts();
+  placeMenu(field(760), p.menu, p.list);
+  assert.equal(p.classes.has("up"), true);
+  assert.equal(p.list.style.maxHeight, "236px");
+  // Little room either way: on the roomier side, the list shorter so the effort stays on screen.
+  globalThis.innerHeight = 420;
+  p = parts();
+  placeMenu(field(250), p.menu, p.list);
+  assert.equal(p.classes.has("up"), true);
+  assert.equal(p.list.style.maxHeight, `${250 - 6 - 8 - 110}px`);
+  globalThis.innerHeight = 900;
 });

@@ -1712,6 +1712,11 @@ html.look-new body.embedded .searching .content {
   color: var(--ink);
 }
 
+.cm-pop.up {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+
 .cm-list {
   max-height: 236px;
   overflow-y: auto;
