@@ -31,7 +31,7 @@ import { FORGE_STRINGS, draftChip } from "./forge";
 import { COMPACT_STRINGS, STRINGS } from "./chat-strings";
 import { fixCard } from "./chat-fix";
 import { changedCopy, type ReplyFile } from "../core/file-names";
-import { linkFiles, replyFilesBox } from "./file-links";
+import { FILE_LINK_STRINGS, linkFiles, replyFilesBox } from "./file-links";
 
 let nextId = 1;
 
@@ -753,11 +753,20 @@ function copyChanges(chat: string, file: ReplyFile, card: HTMLElement): HTMLElem
 
 async function showDiff(copy: { chat: string; path: string }, detail: HTMLElement, card: HTMLElement) {
   clear(detail);
-  let diff: CopyDiff;
+  let diff: CopyDiff | null;
   try {
     diff = await Bridge.workspaceDiff(copy.chat, copy.path);
   } catch (err) {
     detail.append(h("div", { class: "reply-copy-note", text: String(err) }));
+    return;
+  }
+  // A file the AI made in the folder, saved as edited before Lumo told them
+  // apart (workspace.rs kind_for): no original, so nothing under its card,
+  // and its card says only where it is.
+  if (!diff) {
+    detail.remove();
+    const where = card.querySelector(".attach-path");
+    if (where) where.textContent = t(FILE_LINK_STRINGS.copies);
     return;
   }
   const { added, removed } = counts(diff);
@@ -874,6 +883,8 @@ export const ACTIVITY_STRINGS = {
   // loading it, then reading the prompt.
   starting: N_("Starting Unsloth Studio…"),
   startingMantissa: N_("Starting Mantissa…"),
+  /** Mantissa loading Qwen4 again with the context picked in Settings (mantissa.rs set_qwen_context): the question waits. */
+  reloadingMantissa: N_("Mantissa is reloading the model…"),
   loading: N_("Loading the model…"),
   loadingAt: N_("Loading the model: {percent}%"),
   prompt: N_("Processing the prompt…"),
@@ -896,7 +907,7 @@ const ISLAND_ACTIVITY_STRINGS = {
 };
 
 /** What is timed next to the dots: the seconds it has been at it. */
-export const TIMED = new Set(["starting", "prompt", "reasoning", "thinking", "retry", "whole"]);
+export const TIMED = new Set(["starting", "reloading", "prompt", "reasoning", "thinking", "retry", "whole"]);
 
 export const THINKING: ChatActivity = { kind: "thinking", detail: "" };
 
@@ -1038,6 +1049,8 @@ export function activityLabel(activity: ChatActivity | null): string {
     case "starting":
       // The server the chat started: Unsloth Studio (unsloth_studio.rs) or Mantissa (mantissa.rs).
       return t(State.settings.chatProvider === "mantissa" ? ACTIVITY_STRINGS.startingMantissa : ACTIVITY_STRINGS.starting);
+    case "reloading":
+      return t(ACTIVITY_STRINGS.reloadingMantissa);
     case "loading":
       return /^\d{1,3}$/.test(detail) ? t(ACTIVITY_STRINGS.loadingAt, { percent: detail }) : t(ACTIVITY_STRINGS.loading);
     case "prompt":
@@ -1103,7 +1116,7 @@ export function promptRead(detail: string): { read: number; total: number; cache
  * its seconds, as the picker shows them, not from 0.
  */
 export function activitySince(activity: ChatActivity, now = Date.now()): number {
-  const seconds = activity.kind === "starting" && /^\d{1,4}$/.test(activity.detail) ? Number(activity.detail) : 0;
+  const seconds = (activity.kind === "starting" || activity.kind === "reloading") && /^\d{1,4}$/.test(activity.detail) ? Number(activity.detail) : 0;
   return now - seconds * 1000;
 }
 
@@ -1137,6 +1150,7 @@ export function islandActivityLabel(activity: ChatActivity | null): string {
     case "screen":
     case "computer":
     case "starting":
+    case "reloading":
     case "loading":
     case "prompt":
       return activityLabel(activity);

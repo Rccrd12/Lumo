@@ -25,3 +25,13 @@ test("a reply names the email's own account, so it never answers another email",
   assert.doesNotMatch(other, /inbox:42/);
   assert.match(other, /ada@example\.com with mail_send/);
 });
+
+test("API providers reply in thread like CLIs; local models draft instead", () => {
+  State.settings.aiMailAccess = "send";
+  for (const id of ["anthropic", "google", "openai", "openrouter"]) {
+    State.settings.chatProvider = id;
+    assert.match(replyQuestion(mail("imap.gmail.com:42")), /its id is inbox:42\)/, id);
+  }
+  State.settings.chatProvider = "ollama";
+  assert.doesNotMatch(replyQuestion(mail("imap.gmail.com:42")), /mail_reply|inbox:42/);
+});

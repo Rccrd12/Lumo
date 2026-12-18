@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use crate::guard::{
-    announces, answer_room, asks_change, call_input, claims_change, claims_done, has_pictures, keep_last_pictures, pictures_in, pictures_message, without_images, without_pictures, written_call, KEEP_PICTURES, MAX_PICTURES, NO_PICTURES,
+    announces, answer_room, asks_change, call_input, claims_change, claims_done, claims_file, has_pictures, keep_last_pictures, pictures_in, pictures_message, without_images, without_pictures, written_call, KEEP_PICTURES, MAX_PICTURES, NO_PICTURES,
 };
 use crate::native::{calls_in_text, without_cut_call};
 use crate::plan::{self, Plan};
@@ -197,6 +197,10 @@ pub struct Rules<'a> {
     /// The model's context, in tokens (0: not known): each request's
     /// `max_tokens` fits what it leaves as the turn goes (`fit_answer`).
     pub context: u64,
+    /// A line put at the end of each round's last tool result, where the
+    /// model reads last before it writes again: the language to answer in
+    /// (local_profile.rs `after_tools`). None: nothing added.
+    pub after_tools: Option<String>,
 }
 
 /// How the turn ended.
@@ -321,14 +325,23 @@ fn push(body: &mut Value, messages: impl IntoIterator<Item = Value>) {
 }
 
 /// What the rounds before made (`before`) with this round's (`round`) added,
-/// as of now. The prompt's tokens are the last round's that says them (each
-/// round reads the whole conversation again).
+/// as of now. The prompt's tokens add up where the server said what it read
+/// each round, its cache aside (Mantissa, llama.cpp): the conversation's
+/// whole size at the last round, over the seconds of every read, made a
+/// speed of 250 tok/s from reads of 2,400. Elsewhere they are the last
+/// round's that says them (each round reads the whole conversation again).
 fn added(before: &Made, round: &Made, began: Instant) -> Made {
+    let read = round.prompt_read && (before.prompt_read || before.prompt_tokens.is_none());
+    let prompt_tokens = match (before.prompt_tokens, round.prompt_tokens) {
+        (Some(b), Some(r)) if read => Some(b + r),
+        (b, r) => r.or(b),
+    };
     Made {
         tokens: before.tokens + round.tokens,
         reasoning: before.reasoning + round.reasoning,
         secs: before.secs + round.secs,
-        prompt_tokens: round.prompt_tokens.or(before.prompt_tokens),
+        prompt_tokens,
+        prompt_read: if round.prompt_tokens.is_some() { read } else { before.prompt_read },
         prompt_secs: before.prompt_secs + round.prompt_secs,
         total_secs: began.elapsed().as_secs_f64(),
     }
@@ -616,16 +629,18 @@ pub async fn run<H: Hooks>(to: &Endpoint, body: &mut Value, rules: &Rules<'_>, h
                 continue;
             }
         }
-        // "I changed the file" with no tool that changed one: the model is
-        // told once. Its answer stays shown (it may be right, or say much
-        // else of use): the call it makes then, or the sentence that says
-        // nothing was done, comes under it.
-        if answer.calls.is_empty() && !claimed && rules.workspace && !changed && asks_change(rules.query) && claims_change(&answer.text) {
+        // "I changed the file", or "the file is ready" with a script only in
+        // the answer, and no tool that wrote one: the model is told once.
+        // Its answer stays shown (it may be right, or say much else of use):
+        // the call it makes then, or the sentence that says nothing was
+        // done, comes under it.
+        let said_written = claims_change(&answer.text) || claims_file(&answer.text);
+        if answer.calls.is_empty() && !claimed && rules.workspace && !changed && asks_change(rules.query) && said_written {
             claimed = true;
             fixes.push("change said, not made");
             push(body, [
                 json!({ "role": "assistant", "content": answer.text }),
-                json!({ "role": "user", "content": "(Lumo: you said a file was changed, but no tool changed one in this answer: nothing changed. The user still sees your answer, so don't repeat it. Call workspace_write or workspace_edit on the copy now, or write only one short sentence telling the user plainly that it wasn't done.)" }),
+                json!({ "role": "user", "content": "(Lumo: you said a file was made or changed, but no tool wrote or changed one in this answer: no file was saved. Code in your answer is not a file. The user still sees your answer, so don't repeat it. Call workspace_write (a new file, or a whole one) or workspace_edit now, or write only one short sentence telling the user plainly that it wasn't done.)" }),
             ]);
             keep(&mut said, &answer.text);
             next = Some(Doing::Correcting(Correction::SaidDone));
@@ -635,7 +650,8 @@ pub async fn run<H: Hooks>(to: &Endpoint, body: &mut Value, rules: &Rules<'_>, h
         // it first" and nothing more: the model is told once.
         // So is a change asked for, a file copied or read, and the answer
         // ending with nothing changed ("I copied it, now I'll read it").
-        let nothing_ran = rounds == 0 && !claims_change(&answer.text);
+        // Once told about a file, never twice in a turn.
+        let nothing_ran = rounds == 0 && !claimed && !claims_change(&answer.text);
         let left_undone = rules.workspace && on_copy && !changed && asks_change(rules.query);
         if answer.calls.is_empty() && tools && !stopped && !answer.cut && ((nothing_ran && claims_done(&answer.text)) || announces(&answer.text) || left_undone) {
             stopped = true;
@@ -793,6 +809,15 @@ pub async fn run<H: Hooks>(to: &Endpoint, body: &mut Value, rules: &Rules<'_>, h
                 *content = json!(format!("{}\n\n{NO_PICTURES}", content.as_str().unwrap_or_default()));
             }
         }
+        // The language to answer in, last: after a web search the rule at the
+        // top of the instructions sits behind thousands of words of results,
+        // and a small model went on in their language. Each round keeps its
+        // line: taking one out would make the server read the rest again.
+        if let Some(line) = rules.after_tools.as_deref() {
+            if let Some(content) = replies.iter_mut().rev().find(|r| r["role"] == "tool").and_then(|r| r.get_mut("content")) {
+                *content = json!(format!("{}\n\n{line}", content.as_str().unwrap_or_default()));
+            }
+        }
         push(body, replies);
         if pictures_in(body) > MAX_PICTURES {
             keep_last_pictures(body, KEEP_PICTURES);
@@ -909,6 +934,22 @@ fn offer<H: Hooks>(body: &mut Value, names: &mut Vec<String>, hooks: &mut H) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_turn_s_prompt_reads_add_up_where_the_server_said_what_its_cache_held() {
+        let began = Instant::now();
+        let round = |tokens: u64, read: bool, secs: f64| Made { prompt_tokens: Some(tokens), prompt_read: read, prompt_secs: secs, ..Made::default() };
+        // Mantissa: 20,000 read at first, then a tool's 1,200 and 800, the rest in its cache.
+        let mut turn = added(&Made::default(), &round(20_000, true, 8.0), began);
+        turn = added(&turn, &round(1_200, true, 0.5), began);
+        turn = added(&turn, &Made::default(), began);
+        turn = added(&turn, &round(800, true, 0.4), began);
+        assert_eq!((turn.prompt_tokens, turn.prompt_read), (Some(22_000), true));
+        assert!((turn.prompt_secs - 8.9).abs() < 1e-9);
+        // A server that says only the whole prompt: its last round's, as before.
+        let whole = added(&added(&Made::default(), &round(20_000, false, 8.0), began), &round(21_200, false, 2.0), began);
+        assert_eq!((whole.prompt_tokens, whole.prompt_read), (Some(21_200), false));
+    }
 
     #[test]
     fn a_full_context_is_told_apart() {

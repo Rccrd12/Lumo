@@ -705,6 +705,14 @@ fn open_url(chat: &str, tool: &str, input: &Value) -> Option<Url> {
     (tool == "browser_open").then(|| open_target(chat, input.get("url").and_then(Value::as_str).unwrap_or("")).ok()).flatten()
 }
 
+/// Allows chat `chat` to open the local host targeted by `browser_open`
+/// without a confirmation card (used when API permission mode is "off").
+pub fn allow_local_target(chat: &str, tool: &str, input: &Value) {
+    if let Some(url) = open_url(chat, tool, input) {
+        allow_local(chat, &url);
+    }
+}
+
 // ── What the hook and the island ask ────────────────────────────────────────
 
 /// An agent of `chat` is about to open `url` (the chat's PreToolUse hook,
@@ -3039,8 +3047,24 @@ mod tests {
         // The hook's list and the app's are the same.
         assert_eq!(crate::browser_tool_defs::BROWSER_NAMES, NAMES);
         assert_eq!(Asks::of("auto"), Asks::Free);
+        assert_eq!(Asks::of("off"), Asks::Free);
         assert_eq!(Asks::of("plan"), Asks::LookOnly);
         assert_eq!(Asks::of("default"), Asks::Card);
+    }
+
+    #[test]
+    fn allow_local_target_skips_localhost_prompt_without_allowing_lumo_pages() {
+        let chat = "chat-allow-local-off";
+        let localhost = Url::parse("http://localhost:3000/").unwrap();
+        assert!(!local_allowed(chat, &localhost));
+        allow_local_target(chat, "browser_click", &json!({ "url": "http://localhost:3000/" }));
+        assert!(!local_allowed(chat, &localhost), "only browser_open targets local hosts");
+        allow_local_target(chat, "browser_open", &json!({ "url": "http://localhost:3000/" }));
+        assert!(local_allowed(chat, &localhost));
+        // Lumo's own tauri.localhost stays blocked by open_target/allowed.
+        let lumo = Url::parse("https://tauri.localhost/").unwrap();
+        allow_local_target(chat, "browser_open", &json!({ "url": "https://tauri.localhost/" }));
+        assert!(!local_allowed(chat, &lumo));
     }
 
     #[test]

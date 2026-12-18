@@ -4,7 +4,7 @@
 // another provider, an API one's or a local one's, Lumo runs itself, in a
 // chat of its own the user never sees: `{chat}#plans` for the one that plans,
 // `{chat}#carries-out` for the one that carries the plan out. Each is a turn
-// on the screen like the chat's (computer.rs api_turn), with only the tools
+// on the screen like the chat's (chat.rs send), with only the tools
 // its part needs, and its plan shows in the chat it works for.
 //
 // Two tools reach them, for the chat's model or the one that plans:
@@ -59,9 +59,10 @@ pub fn shown_chat(chat: &str) -> &str {
     part_of(chat).map_or(chat, |(parent, _)| parent)
 }
 
-/// A provider whose model Lumo calls itself: an API one or a local one, never a CLI.
+/// A provider whose model Lumo calls itself and lets use the screen
+/// (chat.rs send): Anthropic, Google, OpenAI or a local one, never a CLI.
 pub fn by_lumo(provider: &str) -> bool {
-    !provider.trim().is_empty() && !crate::chat::is_cli(provider)
+    matches!(provider, crate::chat::ANTHROPIC | "google" | "openai") || crate::local_chat::is_local(provider)
 }
 
 /// What the chat's model does with work on the screen.
@@ -327,7 +328,7 @@ mod tests {
         // A CLI Lumo can't run yet, or Claude Code for a chat of another provider: the chat does it itself.
         assert_eq!(hands("openai", &none, &codex), Hands::Own);
         assert_eq!(hands("openai", &cc, &none), Hands::Own);
-        assert!(by_lumo("anthropic") && by_lumo("ollama") && !by_lumo("claude-code") && !by_lumo("antigravity-cli") && !by_lumo(""));
+        assert!(by_lumo("anthropic") && by_lumo("google") && by_lumo("ollama") && !by_lumo("openrouter") && !by_lumo("claude-code") && !by_lumo("antigravity-cli") && !by_lumo(""));
     }
 
     #[test]

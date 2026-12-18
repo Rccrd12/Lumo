@@ -443,6 +443,23 @@ impl Chat {
         *c = Conversation { epoch, plain, cli, compact, ..Default::default() };
     }
 
+    /// Whether this conversation is the one the island saved, `turns` and
+    /// `compact` as `restore` takes them: the same questions and answers,
+    /// and the same summary. Rust's then knows more than the saved text (a
+    /// local model's tool rounds, a dropped file's text), and is kept.
+    pub fn holds(&self, turns: &[(String, String)], compact: &Option<(usize, String)>) -> bool {
+        let c = self.inner.lock().unwrap();
+        let saved: Vec<&(String, String)> = turns.iter().filter(|(role, _)| role == "user" || role == "assistant").collect();
+        if saved.is_empty() || saved.len() != c.plain.len() || compact != &c.compact {
+            return false;
+        }
+        saved.iter().zip(&c.plain).all(|((role, text), turn)| {
+            let held = turn["content"].as_str().unwrap_or("");
+            // A question with a file or a window keeps it in front ("File: notes.txt", plain_question).
+            turn["role"] == role.as_str() && (held.trim() == text.trim() || (role == "user" && held.trim_end().ends_with(&format!("\n\n{}", text.trim()))))
+        })
+    }
+
     /// An edited message: the conversation goes back to its first `keep` turns
     /// and continues from there. What came after is forgotten, and so is the
     /// Claude Code session, which remembers every turn: the next one starts
@@ -489,9 +506,13 @@ impl Chat {
     /// How long the history sent to the model is, in characters (for the
     /// ring's estimate after a compaction).
     pub fn history_chars(&self) -> usize {
+        self.history().iter().map(|t| t.to_string().len()).sum()
+    }
+
+    /// The history the next question goes with, as the model is sent it.
+    fn history(&self) -> Vec<Value> {
         let c = self.inner.lock().unwrap();
-        let turns = if c.owner.is_some() { native_history(&c) } else { compacted(&c.plain, &c.compact) };
-        turns.iter().map(|t| t.to_string().len()).sum()
+        if c.owner.is_some() { native_history(&c) } else { compacted(&c.plain, &c.compact) }
     }
 
     /// How long the history sent to the model is now, and would be with the
@@ -1092,7 +1113,9 @@ impl ChatEvents {
         crate::chat_files::remember(&file.path);
         // A CLI member of an orchestra: who changes which file (orchestra.rs).
         crate::orchestra::touched(app, &self.chat, file.kind, &file.path);
-        let _ = app.emit_to(WINDOW_LABEL, "chat-file", json!({ "chat": self.chat, "kind": file.kind, "path": file.path }));
+        // In the chat's folder of copies, a file the AI made stays made (workspace.rs).
+        let kind = crate::workspace::kind_for(&self.chat, file.kind, &file.path);
+        let _ = app.emit_to(WINDOW_LABEL, "chat-file", json!({ "chat": self.chat, "kind": kind, "path": file.path }));
     }
 }
 
@@ -1107,7 +1130,15 @@ pub struct Chats {
     /// Chats loaded to be answered off screen (load), held until their
     /// message goes (unpin): another chat's focus meanwhile keeps them.
     pinned: Mutex<HashMap<String, Arc<Chat>>>,
+    /// The chats last on screen, newest first: kept when another one comes
+    /// on screen, so going back to one finds what a local model read and ran
+    /// for it (`Chat::holds`), not its plain text only.
+    recent: Mutex<std::collections::VecDeque<String>>,
 }
+
+/// How many chats that were on screen, besides the one there now, Rust keeps
+/// a conversation for. A local model's can hold a few hundred KB of tool rounds.
+const KEPT_CHATS: usize = 3;
 
 impl Chats {
     /// The chat with this id; a fresh one when Rust has none yet.
@@ -1123,12 +1154,19 @@ impl Chats {
 
     /// The chat on screen is now `id`: the others are forgotten once no
     /// answer holds them (an answer being written keeps its chat alive, and
-    /// commits to it, until it is done).
+    /// commits to it, until it is done), but for the `KEPT_CHATS` last on screen.
     pub fn focus(&self, id: &str) -> Arc<Chat> {
         // On screen now: no longer only held for a message off screen.
         self.unpin(id);
+        let recent = {
+            let mut recent = self.recent.lock().unwrap();
+            recent.retain(|k| k != id);
+            recent.push_front(id.to_string());
+            recent.truncate(KEPT_CHATS + 1);
+            recent.clone()
+        };
         let mut map = self.map.lock().unwrap();
-        map.retain(|k, chat| k == id || Arc::strong_count(chat) > 1);
+        map.retain(|k, chat| k == id || Arc::strong_count(chat) > 1 || recent.contains(k));
         map.entry(id.to_string()).or_insert_with(|| Arc::new(Chat::new(id))).clone()
     }
 
@@ -1196,12 +1234,17 @@ macro_rules! listen_tool_note {
 }
 pub(crate) use listen_tool_note;
 
-/// What the chat's API providers (claude.rs, openai_compat.rs, local_chat.rs)
-/// are told of their tools besides the timer: listening, and Lumo's email
-/// tools when Security lets the AI have them (`mail`, mail.rs ai_tools).
-pub fn api_tools_note(mail: &str) -> String {
+/// What the chat's API providers (claude.rs, openai_compat.rs) are told of
+/// their tools besides the timer: listening, plan tracking, PC/CLI tools with
+/// active working folder (`cwd`), GitHub, and email tools.
+pub fn api_tools_note(chat_id: &str, mail: &str) -> String {
     let mut note = listen_tool_note!().to_string();
     note.push_str(" Before starting a task of more than one step, call update_plan with the steps (first step in_progress, the rest pending), and call update_plan again as each step finishes so Lumo's Plan island tracks your progress.");
+    note.push_str(" On this Windows PC you have full CLI-grade tools: pc_read (read files with line numbers, list folders, read PDFs, and inspect images png/jpg/jpeg/webp/gif visually), pc_write (write whole files), pc_edit (targeted edits), pc_glob (find files by glob pattern), pc_grep (search text/regex across files), pc_run (run cmd or PowerShell commands, including background jobs), and pc_stop (stop or list background commands).");
+    if !chat_id.is_empty() {
+        let cwd = crate::pc_tools::chat_cwd(chat_id);
+        note.push_str(&format!(" Active working folder (cwd) for relative paths, pc_glob, pc_grep and pc_run: {}.", cwd.display()));
+    }
     if crate::github_tools::enabled() {
         note.push_str(crate::github_tools::NOTE);
     }
@@ -1370,7 +1413,7 @@ pub(crate) use math_note;
 /// command line when its instructions can't go in a file.
 macro_rules! rich_note {
     () => {
-        " Lumo draws rich blocks: use them on your own, unasked, wherever one makes the answer clearer, usually one or two per answer, never one inside another. Callouts: GitHub alerts, a quote whose first line is [!NOTE], [!TIP], [!IMPORTANT], [!WARNING] or [!CAUTION], only these five, a title optional after it, then its text, every line a quote line. Checklists: GitHub task lists; a titled one goes in a fenced block whose language is lumo-checklist, the title after it; to update one, write it again with the same title; what the user ticked comes with their next message. Code changes: diff blocks, the file path after diff. Then fenced blocks whose language is one of these, a title after it. lumo-steps, a derivation or procedure: per step ## step name, then its Markdown, often one $$…$$ line. lumo-cards, 2 to 8 things side by side: per card ## name, optional sub: subtitle and icon: an emoji or 1-2 letters and a colour (blue green amber red pink indigo cyan gray #hex) or icon: planet colour, lines - key: value, a short line of text. lumo-calc, a formula to play with: formula: TeX, lines input: symbol, name, min..max, value, unit and output: symbol, name, expression, unit, each on one line, fields separated by vertical bars; step s may follow a range; expressions in plain arithmetic, never TeX, like V/R, A*sin(w*x)+x**2 or 2*pi. lumo-plot: formula: TeX, up to six y: expressions in x, x: min..max, optional yrange: min..max, inputs as in lumo-calc, region: only when an area is asked for, the points where all its conditions hold, as y ≥ 0 and y ≤ sin(x) for the area under a curve, or x*x+y*y ≤ 1; zeros, extrema and crossings are marked, never list them. lumo-quiz, at most 10 questions: per question a line ? question, lines - wrong answer and + right answer (exactly one right), a quote line explaining it, = a few words naming it. lumo-chart, bar or line before the title: optional unit: and series: A, B, then a line per label, as Q1: 1200, 1450, the label, a colon and its values in the order of the series. lumo-timeline: lines date name: detail, dates as 1947, 1971-11 or 2026-11-08; a from..to range makes it a plan, its single dates deadlines. A picture: a line ![what it shows](https://…), the real address of an image file on any site, one a search found or one you are sure of (Wikimedia Commons is the surest), never one made up."
+        " Lumo draws rich blocks: use them on your own, unasked, wherever one makes the answer clearer, usually one or two per answer, never one inside another. Callouts: GitHub alerts, a quote whose first line is [!NOTE], [!TIP], [!IMPORTANT], [!WARNING] or [!CAUTION], only these five, a title optional after it, then its text, every line a quote line. Checklists: GitHub task lists; a titled one goes in a fenced block whose language is lumo-checklist, the title after it; to update one, write it again with the same title; what the user ticked comes with their next message. Code changes: diff blocks, the file path after diff. Then fenced blocks whose language is one of these, a title after it. lumo-steps, a derivation or procedure: per step ## step name, then its Markdown, often one $$…$$ line. lumo-cards, 2 to 8 things side by side: per card ## name, optional sub: subtitle and icon: an emoji or 1-2 letters and a colour (blue green amber red pink indigo cyan gray #hex) or icon: planet colour, lines - key: value, a short line of text. lumo-calc, a formula to play with: formula: TeX, lines input: symbol, name, min..max, value, unit and output: symbol, name, expression, unit, each on one line, fields separated by vertical bars; step s may follow a range; expressions in plain arithmetic, never TeX, like V/R, A*sin(w*x)+x**2 or 2*pi. lumo-plot: formula: TeX, up to six y: lines, one expression in x each, x: min..max, optional yrange: min..max, inputs as in lumo-calc, region: only when an area is asked for, the points where all its conditions hold, as y ≥ 0 and y ≤ sin(x) for the area under a curve, or x*x+y*y ≤ 1; zeros, extrema and crossings are marked, never list them. lumo-quiz, at most 10 questions: per question a line ? question, lines - wrong answer and + right answer (exactly one right), a quote line explaining it, = a few words naming it. lumo-chart, bar or line before the title: optional unit: and series: A, B, then a line per label, as Q1: 1200, 1450, the label, a colon and its values in the order of the series. lumo-timeline: lines date name: detail, dates as 1947, 1971-11 or 2026-11-08; mostly from..to ranges make it a plan, its single dates deadlines; in a history a range is an event that lasted. A picture: a line ![what it shows](https://…), the real address of an image file on any site, one a search found or one you are sure of (Wikimedia Commons is the surest), never one made up."
     };
 }
 pub(crate) use rich_note;
@@ -1803,6 +1846,44 @@ fn stopped_before_sent(chat: &Chat) -> ChatReply {
     reply
 }
 
+/// Resolves the working folder (`cwd`) for an API provider turn, matching CLI
+/// behavior: File Explorer shared folder → project/repo folder (if orchestra)
+/// → folder of attached/open file.
+fn resolve_api_cwd(chat_id: &str, screen: Option<&ScreenContext>, context: Option<&ChatContext>) -> Option<std::path::PathBuf> {
+    if let Some(s) = screen {
+        for f in s.folder.iter().chain(s.folders.iter()) {
+            if crate::explorer::was_shared(&f.path) {
+                let p = std::path::PathBuf::from(&f.path);
+                if p.is_dir() {
+                    return Some(p);
+                }
+            }
+        }
+    }
+    if let Some(dir) = crate::orchestra::member_cwd(chat_id) {
+        return Some(dir);
+    }
+    if let Some(ChatContext::File { path, .. }) = context {
+        if let Some(dir) = std::path::Path::new(path).parent().filter(|p| p.is_dir()) {
+            return Some(dir.to_path_buf());
+        }
+    }
+    if let Some(s) = screen {
+        let paths = s
+            .files
+            .iter()
+            .map(|f| f.path.as_str())
+            .chain(s.documents.iter().map(|d| d.path.as_str()))
+            .chain(s.shared_windows.iter().map(|w| w.document.as_str()));
+        for path in paths.filter(|p| !p.is_empty()) {
+            if let Some(dir) = std::path::Path::new(path).parent().filter(|p| p.is_dir()) {
+                return Some(dir.to_path_buf());
+            }
+        }
+    }
+    None
+}
+
 async fn send_to(
     app: &AppHandle,
     chat: &Chat,
@@ -1841,9 +1922,9 @@ async fn send_to(
     let _mantissa = if provider == crate::mantissa::PROVIDER {
         let (app_for_start, settings, events, stop) = (app.clone(), settings.clone(), chat.events(), chat.stopper());
         let start = tauri::async_runtime::spawn(async move {
-            crate::mantissa::ensure(&app_for_start, &settings, |seconds| {
+            crate::mantissa::ensure(&app_for_start, &settings, |kind, seconds| {
                 if !stop.is_stopped() {
-                    events.activity(&app_for_start, crate::claude_code::Activity::new("starting", seconds.to_string()));
+                    events.activity(&app_for_start, crate::claude_code::Activity::new(kind, seconds.to_string()));
                 }
             })
             .await
@@ -1869,8 +1950,11 @@ async fn send_to(
     // them all made chat_send's future as large, and the debug build (the
     // end-to-end tests') ran out of stack spawning it.
     if provider == ANTHROPIC || provider.is_empty() {
+        if let Some(cwd) = resolve_api_cwd(chat.id(), screen.as_ref(), context.as_ref()) {
+            crate::pc_tools::set_chat_cwd(chat.id(), &cwd);
+        }
         let effort = settings.chat_effort.as_str();
-        return Box::pin(claude::send(app, chat, &model, effort, &settings.chat_permission_mode, &settings.local_sandbox, query, context, &images, usage)).await;
+        return Box::pin(claude::send(app, chat, &model, effort, &settings.chat_permission_mode, &settings.local_sandbox, settings.chat_computer_use, query, context, &images, usage)).await;
     }
     if is_cli(provider) {
         // A folder shared from File Explorer: the CLI may read the rest of it itself.
@@ -1929,8 +2013,12 @@ async fn send_to(
         return Box::pin(claude_code::send(app, chat, &model, &settings.chat_effort, &settings.chat_permission_mode, computer, browser, query, context, folder, attached)).await;
     }
     if let Some(p) = openai_compat::provider(provider) {
+        if let Some(cwd) = resolve_api_cwd(chat.id(), screen.as_ref(), context.as_ref()) {
+            crate::pc_tools::set_chat_cwd(chat.id(), &cwd);
+        }
         let effort = settings.chat_effort.as_str();
-        return Box::pin(openai_compat::send(app, chat, p, &model, effort, &settings.chat_permission_mode, &settings.local_sandbox, query, context, &images, usage)).await;
+        let computer = matches!(p.id, "openai" | "google") && settings.chat_computer_use;
+        return Box::pin(openai_compat::send(app, chat, p, &model, effort, &settings.chat_permission_mode, &settings.local_sandbox, computer, query, context, &images, usage)).await;
     }
     if let Some(server) = local {
         return Box::pin(local_chat::send(app, chat, &server, &model, &caps, &settings.chat_effort, &settings.chat_permission_mode, &settings.local_sandbox, query, context, &images, usage)).await;
@@ -2004,7 +2092,13 @@ pub async fn compact(chat: &Chat, settings: &Settings) -> Result<Option<Compacte
     if !chat.set_compact_since(epoch, upto, summary.clone()) {
         return Err(crate::i18n::t("The chat changed while it was being summed up. Send /compact again."));
     }
-    Ok(Some(Compacted { upto, summary, before, after: chat.history_chars() }))
+    // A local model: what its next question will start from, the system
+    // message and the tools as its last turn sent them, then the summary and
+    // the turns after it, as local_chat.rs counts a prompt.
+    let next = local_chat::server(settings, provider)
+        .and_then(|_| local_chat::fixed_chars(chat.id()))
+        .map(|fixed| ((fixed + chat.history().iter().map(local_chat::chars_of).sum::<usize>()) / 3) as u64);
+    Ok(Some(Compacted { upto, summary, before, after: chat.history_chars(), next }))
 }
 
 /// A compaction done: what it sums up, and the history's length around it.
@@ -2015,6 +2109,10 @@ pub struct Compacted {
     /// The history sent to the model before and after, in characters.
     pub before: usize,
     pub after: usize,
+    /// A local model's: about how many tokens the next question starts from.
+    /// None for the others, and before the chat's first answer since Lumo started.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<u64>,
 }
 
 pub async fn models(settings: &Settings, provider: &str) -> Result<Vec<ModelInfo>, String> {
@@ -2656,10 +2754,55 @@ mod tests {
         chats.stop("a");
         assert!(answering.stopper().is_stopped());
         assert!(!other.stopper().is_stopped());
-        // Done and off screen: forgotten when another chat comes on screen.
+        // Done and off screen: forgotten when another chat comes on screen,
+        // as it never was on screen; the last ones that were stay.
         drop((a, answering, other));
         chats.focus("d");
-        assert_eq!(chats.map.lock().unwrap().len(), 1);
+        assert!(chats.find("a").is_none());
+        let mut held: Vec<String> = chats.map.lock().unwrap().keys().cloned().collect();
+        held.sort();
+        assert_eq!(held, ["b", "c", "d"]);
+    }
+
+    #[test]
+    fn going_back_to_a_chat_keeps_what_a_local_model_read_and_ran() {
+        let chats = Chats::default();
+        let chat = chats.focus("game");
+        let t = chat.begin("mantissa");
+        let call = json!({"role":"assistant","content":"","tool_calls":[{"id":"c1","type":"function","function":{"name":"read_file","arguments":"{}"}}]});
+        let result = json!({"role":"tool","tool_call_id":"c1","content":"the whole of game.html"});
+        chat.commit_with_rounds(&t, json!({"role":"user","content":"File: game.html\n\nFix the jump"}), vec![call, result], json!({"role":"assistant","content":"Fixed."}), "File: game.html\n\nFix the jump", "Fixed.");
+        drop(chat);
+        // Another chat on screen, then this one again, as the island saved it.
+        chats.focus("other");
+        let saved: Vec<(String, String)> = vec![("user".into(), "Fix the jump".into()), ("assistant".into(), "Fixed.".into())];
+        let chat = chats.focus("game");
+        assert!(chat.holds(&saved, &None), "the island's turns are Rust's own");
+        // What it read goes with the next question, and a compaction measures it.
+        let next = chat.begin("mantissa");
+        assert!(next.history.iter().any(|m| m["role"] == "tool"), "{:?}", next.history);
+        // Turns that are not its own (another text, a summary it doesn't have) are restored.
+        assert!(!chat.holds(&[("user".into(), "Fix the jump".into()), ("assistant".into(), "Done.".into())], &None));
+        assert!(!chat.holds(&saved, &Some((2, "A summary".into()))));
+        assert!(!chat.holds(&saved[..1], &None));
+        assert!(!Chat::new("empty").holds(&[], &None));
+    }
+
+    #[test]
+    fn only_the_last_chats_on_screen_are_kept() {
+        let chats = Chats::default();
+        chats.focus("first").restore(vec![("user".into(), "q".into()), ("assistant".into(), "a".into())], None, None, None);
+        for id in ["b", "c", "d"] {
+            chats.focus(id);
+        }
+        assert_eq!(chats.find("first").map(|c| c.turns()), Some(2), "{KEPT_CHATS} kept besides the one on screen");
+        chats.focus("e");
+        assert!(chats.find("first").is_none());
+        // Back on screen, an old one moves to the front again.
+        chats.focus("b");
+        chats.focus("f");
+        assert!(chats.find("b").is_some());
+        assert!(chats.find("c").is_none());
     }
 
     #[test]
@@ -3053,5 +3196,36 @@ mod tests {
         assert_eq!(c2.plain.len(), 2);
         assert_eq!(c2.plain[0], json!({ "role": "user", "content": "Q1\n\nQ2" }));
         assert_eq!(c2.plain[1], json!({ "role": "assistant", "content": "A1" }));
+    }
+
+    #[test]
+    fn screenshots_are_enabled_for_google_openai_anthropic_and_clis() {
+        assert!(sees_images("google"));
+        assert!(sees_images("openai"));
+        assert!(sees_images("anthropic"));
+        assert!(sees_images("claude-code"));
+        assert!(sees_images("openrouter"));
+    }
+
+    #[test]
+    fn api_tools_note_lists_cli_pc_tools_and_active_cwd() {
+        let dir = std::env::temp_dir().join(format!("lumo-chat-cwd-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let chat_id = format!("test-api-note-{}", std::process::id());
+        crate::pc_tools::set_chat_cwd(&chat_id, &dir);
+        let note = api_tools_note(&chat_id, "");
+        for tool in ["pc_read", "pc_write", "pc_edit", "pc_glob", "pc_grep", "pc_run", "pc_stop"] {
+            assert!(note.contains(tool), "missing {tool} in api_tools_note_for");
+        }
+        assert!(note.contains("images"), "pc_read image support should be mentioned");
+        assert!(note.contains(&dir.to_string_lossy().to_string()), "active cwd should be in note");
+
+        let file = dir.join("sample.txt");
+        std::fs::write(&file, "hi").unwrap();
+        let ctx = ChatContext::File { name: "sample.txt".into(), path: file.to_string_lossy().to_string() };
+        assert_eq!(resolve_api_cwd("plain-chat", None, Some(&ctx)), Some(dir.clone()));
+
+        crate::pc_tools::forget(&chat_id);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

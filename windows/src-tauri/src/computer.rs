@@ -598,6 +598,24 @@ fn thumbnails(app: &AppHandle, steps: Vec<String>) {
 /// The overlay's window (computer.html).
 pub const OVERLAY: &str = "computer";
 
+/// Every computer-use tool name, as lumo-hook offers them.
+pub const NAMES: &[&str] = crate::computer_tool_defs::COMPUTER_NAMES;
+
+/// The computer-use tools as the chat's API providers take them: id,
+/// description, and JSON input schema, the same as lumo-hook's
+/// (`windows/hook/src/computer_tools.rs`).
+pub fn api_tools() -> Vec<(String, String, Value)> {
+    crate::computer_tool_defs::computer_tools()
+        .into_iter()
+        .map(|v| (v["name"].as_str().unwrap_or("").to_string(), v["description"].as_str().unwrap_or("").to_string(), v["inputSchema"].clone()))
+        .collect()
+}
+
+/// Whether `chat` currently has an active computer-use turn.
+pub fn has_turn(chat: &str) -> bool {
+    TURN.load(Ordering::SeqCst) > 0 && job().part(chat).is_some()
+}
+
 /// What an agent with Lumo's computer tools is told (Claude Code and
 /// Antigravity CLI, in the chat or helping Gemini Live). Plain words only: it
 /// goes on Claude Code's command line.
@@ -859,10 +877,10 @@ pub enum Asks {
 }
 
 impl Asks {
-    /// From the chat's permission mode ("default", "auto", "plan"; agy's "turbo").
+    /// From the chat's permission mode ("default", "auto", "off", "plan"; agy's "turbo").
     pub fn of(mode: &str) -> Asks {
         match mode.trim() {
-            "auto" | "turbo" | "bypassPermissions" | "acceptEdits" => Asks::Free,
+            "auto" | "off" | "turbo" | "bypassPermissions" | "acceptEdits" => Asks::Free,
             "plan" => Asks::LookOnly,
             _ => Asks::Card,
         }
@@ -913,13 +931,7 @@ fn other_of(chat: &str) -> Option<Other> {
     others().iter().find(|o| o.chat == chat).cloned()
 }
 
-/// The chat `chat` has a turn that may use the computer now (`OtherTurn`).
-pub fn in_turn(chat: &str) -> bool {
-    !chat.is_empty() && others().iter().any(|o| o.chat == chat)
-}
-
-/// A turn of a chat whose model Lumo calls itself (claude.rs,
-/// openai_compat.rs, local_chat.rs): the computer's, with the note its system
+/// A turn of a local model's chat (local_chat.rs): the computer's, with the note its system
 /// prompt takes, while Security lets the AI use it, the chat may change
 /// things (`mode`, tools.rs chat_mode: not Plan only) and its model sees
 /// pictures (`sees`). A project's chats keep to their own tools.
@@ -3873,7 +3885,7 @@ mod tests {
         assert!(pixels.contains("update_plan") && pixels.contains("one act call") && pixels.contains("in pixels"), "{pixels}");
         assert!(system_note(true).contains("0–999 grid"));
         // No chat, no turn on the screen.
-        assert!(!in_turn(""));
+        assert!(!has_turn(""));
     }
 
     #[test]
@@ -4587,5 +4599,21 @@ mod tests {
         assert_eq!(app_label("", "notepad"), Some("notepad".into()));
         assert_eq!(app_label("", ""), None);
         assert_eq!(app_label(&"x".repeat(80), "").unwrap().chars().count(), 40);
+    }
+
+    #[test]
+    fn asks_off_is_free_and_api_tools_match_names() {
+        assert_eq!(Asks::of("off"), Asks::Free);
+        assert_eq!(Asks::of("auto"), Asks::Free);
+        assert_eq!(Asks::of("plan"), Asks::LookOnly);
+        assert_eq!(Asks::of("default"), Asks::Card);
+        let tools = api_tools();
+        assert_eq!(tools.len(), NAMES.len());
+        let names: Vec<&str> = tools.iter().map(|t| t.0.as_str()).collect();
+        assert_eq!(names, NAMES);
+        for (name, desc, schema) in &tools {
+            assert!(!desc.is_empty(), "{name}");
+            assert_eq!(schema["type"], "object", "{name}");
+        }
     }
 }

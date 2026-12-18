@@ -73,3 +73,55 @@ test("while Lumo may not read Claude Code's sign-in, the island asks Claude Code
     internals.invoke = plainInvoke;
   }
 });
+
+// Claude Code 2.1.351's /usage, as `claude -p /usage` printed it on 17 Dec 2026:
+// how far each window has gone now stands between "% used" and "resets".
+const PANEL_2_1_351 = `You are currently using your subscription to power your Claude Code usage
+
+Current session: 42% used · 4h 34m of 5h · resets Dec 17, 6:40pm (Europe/Rome)
+Current week (all models): 24% used · day 1 of 7 · resets Dec 23, 10pm (Europe/Rome)
+Current week (Fable): 0% used · resets Dec 23, 10pm (Europe/Rome)
+
+What's contributing to your usage?
+Approximate · sessions on this machine only · shares overlap
+
+Last 24h · 439 requests · 12 sessions
+  50%  Start fresh when you switch tasks · run /clear`;
+
+test("Claude Code 2.1.351's /usage, with how far each window has gone, is still read", () => {
+  // 17 Dec 2026, 18:06 in Rome.
+  const now = Date.UTC(2026, 11, 17, 17, 6);
+  assert.deepEqual(claudeUsageOfText(PANEL_2_1_351, now), {
+    five_hour: { used_percentage: 42, resets_at: Date.UTC(2026, 11, 17, 17, 40) / 1000 },
+    seven_day: { used_percentage: 24, resets_at: Date.UTC(2026, 11, 23, 21, 0) / 1000 },
+  });
+  // Anything else between the two, in any order, is skipped; without "resets", nothing.
+  assert.equal(claudeUsageOfText("Current session: 5% used · 1h of 5h · new · resets 9pm (UTC)", now)?.five_hour?.used_percentage, 5);
+  assert.equal(claudeUsageOfText("Current session: 5% used · 1h of 5h", now), null);
+});
+
+test("an answer Lumo can't read says so, not that Claude Code did not answer", async () => {
+  const plainInvoke = internals.invoke;
+  const card = async (answer) => {
+    internals.invoke = async (cmd, args) => (cmd === "claude_usage_text" ? answer : plainInvoke(cmd, args));
+    refreshClaudePlanOnline(true);
+    for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 600));
+  };
+  // The ask before this test is still winding down (Refresh's half second).
+  await new Promise((r) => setTimeout(r, 600));
+  try {
+    setClaudeToken(false);
+    State.settings = { ...DEFAULT_SETTINGS, showPlanInNotch: true };
+    State.paused = false;
+    State.planDetail = "claude";
+    const { PlanCard } = await import("../src/views/usage.ts");
+    const text = () => { const c = new PlanCard(); c.sync(); return c.el.textContent; };
+    await card("Current session: 5% used · in a new shape");
+    assert.match(text(), /Lumo couldn't read Claude Code's answer/);
+    await card(null);
+    assert.match(text(), /Claude Code did not answer/);
+  } finally {
+    internals.invoke = plainInvoke;
+  }
+});

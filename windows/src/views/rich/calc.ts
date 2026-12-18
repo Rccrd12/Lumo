@@ -20,7 +20,7 @@
 // An input is `symbol | name | min..max | value | unit`, the unit optional, a
 // step after the range (`0..10 step 0.5`) or as a sixth field. An output is
 // `symbol | name | expression | unit`, its expression over the inputs and
-// the outputs above it. A chart draws one to three `y:` curves of x over
+// the outputs above it. A chart draws one to six `y:` curves of x over
 // `x: min..max` (else -10..10), between `yrange: min..max` or, without one,
 // what its curves span wherever its sliders go (see autoRange), so a
 // slider's change shows against a fixed frame. The formulas are read by
@@ -135,6 +135,8 @@ export interface Output {
   label: string;
   expr: Expr;
   unit: string;
+  /** The symbol as the model wrote it, shown instead of the name when it is no name of its own (`M-C`). */
+  shown?: string;
 }
 
 export interface Calc {
@@ -413,7 +415,13 @@ export function parseInput(text: string): Input | null {
  * `I | current | V / R | A`, or `I = V / R | current | A`, or `I | V / R`;
  * its formula read, null when it can't be.
  */
-function parseOutput(text: string): Output | null {
+/**
+ * An output's symbol that is no name (`M-C`, `V_out - V_in`, `ΔT`…), as models
+ * write a difference they want shown: kept to show, under a name of its own.
+ */
+const SHOWN_SYMBOL = /^[^|=]{1,24}$/;
+
+function parseOutput(text: string, index = 0): Output | null {
   const fields = fieldsOf(text);
   let name: string | null;
   let label = "";
@@ -431,7 +439,14 @@ function parseOutput(text: string): Output | null {
     name = normalizeName(fields[0]);
     source = fields[1];
   } else return null;
-  if (!name) return null;
+  if (!name) {
+    if (!SHOWN_SYMBOL.test(fields[0].trim())) return null;
+    try {
+      return { name: `_out${index}`, shown: fields[0].trim().replace(/^\$+|\$+$/g, ""), label, expr: compile(source), unit };
+    } catch {
+      return null;
+    }
+  }
   try {
     return { name, label, expr: compile(source), unit };
   } catch {
@@ -469,7 +484,7 @@ export function parseCalc(title: string, body: string): Calc | null {
   for (const line of found) {
     if (FORMULA_KEYS.has(line.key)) formula ||= formulaOf(line.value);
     if (!OUTPUT_KEYS.has(line.key)) continue;
-    const output = parseOutput(line.value);
+    const output = parseOutput(line.value, outputs.length);
     if (!output || known.has(output.name)) return null;
     // Only what is declared above it: an input, or an output before it.
     if (!output.expr.vars.every((v) => known.has(v))) return null;
@@ -504,14 +519,9 @@ export function parsePlot(title: string, body: string): Plot | null {
       if (!r) return null;
       y = [r.min, r.max];
     } else if (CURVE_KEYS.has(line.key)) {
-      let expr: Expr;
-      try {
-        expr = compile(line.value);
-      } catch {
-        return null;
-      }
-      if (!expr.vars.every((v) => known.has(v))) return null;
-      curves.push({ expr, source: line.value });
+      const found = curvesOf(line.value);
+      if (!found || !found.every((c) => c.expr.vars.every((v) => known.has(v)))) return null;
+      curves.push(...found);
     } else if (REGION_KEYS.has(line.key)) {
       // y is the plane's here, so no input may be called so.
       if (inputs.some((i) => i.name === "y")) return null;
@@ -537,6 +547,32 @@ export function parsePlot(title: string, body: string): Plot | null {
     plot.y = [...frame];
   }
   return plot;
+}
+
+/**
+ * A `y:` line's curves: its expression, or, when that can't be read, the
+ * ones its commas outside parentheses separate, as a model writes a curve
+ * and a threshold on one line (`y: V0*exp(-x/tau), 2`). A comma between two
+ * digits is a decimal one (`1,5*x`), never a separator: that line stays
+ * unread. Null when a curve can't be read.
+ */
+export function curvesOf(text: string): Plot["curves"] | null {
+  try {
+    return [{ expr: compile(text), source: text.trim() }];
+  } catch {
+    if (text.includes("|") || /\d,\d/.test(text)) return null;
+  }
+  const parts = fieldsOf(text);
+  if (parts.length < 2 || parts.some((p) => !p)) return null;
+  const curves: Plot["curves"] = [];
+  for (const source of parts) {
+    try {
+      curves.push({ expr: compile(source), source });
+    } catch {
+      return null;
+    }
+  }
+  return curves;
 }
 
 /** The auto frames of the charts read lately, by their block's text. */
@@ -850,7 +886,7 @@ export function renderCalc(calc: Calc, ctx: RichContext, key: string): HTMLEleme
   const outs = calc.outputs.map((o) => {
     const num = h("span", { class: "rc-out-num" });
     numbers.set(o.name, num);
-    const name = h("div", { class: "rc-out-name" }, h("span", { class: "rc-out-sym" }, ctx.math(texName(o.name))));
+    const name = h("div", { class: "rc-out-name" }, h("span", { class: "rc-out-sym" }, ctx.math(o.shown ?? texName(o.name))));
     if (o.label) name.append(h("span", { class: "rc-out-label", text: o.label, title: o.label }));
     const row = h("div", { class: "rc-out-row" }, num);
     if (o.unit) row.append(h("span", { class: "rc-out-unit", text: o.unit, title: o.unit }));
@@ -914,6 +950,23 @@ function scopeOf(plot: Plot, values: Record<string, number>): Record<string, num
  * from beyond one edge to beyond the other (tan at its poles), instead of a
  * line across.
  */
+/**
+ * Whether a curve jumps between two samples (sign(x), floor(x), a step): the
+ * gap is halved down to a sliver of x and stays as wide, where a steep but
+ * continuous curve (tanh(50x)) closes it. A jump is not drawn as a wall.
+ */
+function jumps(expr: Expr, scope: Record<string, number>, a: number, va: number, b: number, vb: number, span: number): boolean {
+  if (!(Math.abs(vb - va) > span / 50)) return false;
+  for (let k = 0; k < 40 && b - a > 1e-9 * Math.max(1, Math.abs(a)); k++) {
+    const m = (a + b) / 2;
+    scope.x = m;
+    const vm = safe(expr, scope);
+    if (!Number.isFinite(vm)) return true;
+    if (Math.abs(vm - va) > Math.abs(vb - vm)) { b = m; vb = vm; } else { a = m; va = vm; }
+  }
+  return Math.abs(vb - va) > span / 200;
+}
+
 export function tracePlot(plot: Plot, values: Record<string, number>, width: number, height: number, view: View = plot): [number, number][][][] {
   const [x0, x1] = view.x;
   const [y0, y1] = view.y;
@@ -923,20 +976,25 @@ export function tracePlot(plot: Plot, values: Record<string, number>, width: num
     const pieces: [number, number][][] = [];
     let piece: [number, number][] = [];
     let side = 0;
+    let px = NaN, pv = NaN;
     for (let i = 0; i <= n; i++) {
-      scope.x = x0 + ((x1 - x0) * i) / n;
+      const x = x0 + ((x1 - x0) * i) / n;
+      scope.x = x;
       const v = safe(curve.expr, scope);
       if (!Number.isFinite(v)) {
         if (piece.length) pieces.push(piece);
         piece = [];
+        px = pv = NaN;
         continue;
       }
       const now = v > y1 ? 1 : v < y0 ? -1 : 0;
-      if (piece.length && now && side === -now) {
+      if (piece.length && ((now && side === -now) || jumps(curve.expr, scope, px, pv, x, v, y1 - y0))) {
         pieces.push(piece);
         piece = [];
       }
       side = now;
+      px = x;
+      pv = v;
       // Far beyond the box is drawn just beyond it, which the canvas clips.
       const py = Math.min(2 * height, Math.max(-height, height - ((v - y0) / (y1 - y0)) * height));
       piece.push([(width * i) / n, py]);
@@ -1115,6 +1173,25 @@ function fontFamily(g: CanvasRenderingContext2D): string {
   }
 }
 
+/**
+ * A line one CSS pixel wide laid on whole pixels of the screen, for a
+ * canvas drawn at `scale` of its pixels to a CSS pixel: as wide as the
+ * nearest whole number of them, and where to put it for `v` so it covers
+ * them exactly. At 125 % or 150 % a line on half a CSS pixel falls across
+ * two or three of the screen's, and reads blurred.
+ */
+export function hairline(scale: number): { width: number; at: (v: number) => number } {
+  const s = scale > 0 ? scale : 1;
+  const d = Math.max(1, Math.round(s));
+  return { width: d / s, at: (v) => (Math.round(v * s - d / 2) + d / 2) / s };
+}
+
+/** How many of the canvas's pixels one CSS pixel is, across and down. */
+function scaleOf(g: CanvasRenderingContext2D): [number, number] {
+  const m = g.getTransform?.();
+  return m ? [m.a || 1, m.d || 1] : [1, 1];
+}
+
 /** Text with a dark rim, so it reads over a grid line or a curve. */
 function haloText(g: CanvasRenderingContext2D, text: string, x: number, y: number, color: string) {
   g.lineWidth = 3;
@@ -1136,7 +1213,9 @@ function drawGrid(g: CanvasRenderingContext2D, view: View, width: number, H: num
   const [y0, y1] = view.y;
   const X = (x: number) => ((x - x0) / (x1 - x0)) * width;
   const Y = (y: number) => H - ((y - y0) / (y1 - y0)) * H;
-  const crisp = (v: number) => Math.round(v) + 0.5;
+  const [sx, sy] = scaleOf(g);
+  const across = hairline(sx);
+  const down = hairline(sy);
   const xStep = gridStep(x0, x1, width, 80);
   const yStep = gridStep(y0, y1, H, 46);
 
@@ -1144,16 +1223,16 @@ function drawGrid(g: CanvasRenderingContext2D, view: View, width: number, H: num
     g.strokeStyle = style;
     g.beginPath();
     for (const t of multiples(x0, x1, stepX)) {
-      g.moveTo(crisp(X(t)), 0);
-      g.lineTo(crisp(X(t)), H);
+      g.moveTo(across.at(X(t)), 0);
+      g.lineTo(across.at(X(t)), H);
     }
     for (const t of multiples(y0, y1, stepY)) {
-      g.moveTo(0, crisp(Y(t)));
-      g.lineTo(width, crisp(Y(t)));
+      g.moveTo(0, down.at(Y(t)));
+      g.lineTo(width, down.at(Y(t)));
     }
     g.stroke();
   };
-  g.lineWidth = 1;
+  g.lineWidth = across.width;
   // 1, 5 and 10 split in five, 2 in four.
   const minor = (step: number) => step / (Math.round(step / 10 ** Math.floor(Math.log10(step) + 1e-9)) === 2 ? 4 : 5);
   const mx = minor(xStep);
@@ -1167,12 +1246,12 @@ function drawGrid(g: CanvasRenderingContext2D, view: View, width: number, H: num
   g.strokeStyle = "rgba(255, 255, 255, 0.32)";
   g.beginPath();
   if (ay >= 0 && ay <= H) {
-    g.moveTo(0, crisp(ay));
-    g.lineTo(width, crisp(ay));
+    g.moveTo(0, down.at(ay));
+    g.lineTo(width, down.at(ay));
   }
   if (ax >= 0 && ax <= width) {
-    g.moveTo(crisp(ax), 0);
-    g.lineTo(crisp(ax), H);
+    g.moveTo(across.at(ax), 0);
+    g.lineTo(across.at(ax), H);
   }
   g.stroke();
 
@@ -1429,17 +1508,16 @@ const SNAP_PX = 9;
 /**
  * Draws the chart on `canvas`, `width` × `H` CSS pixels showing `view`,
  * with what is under `hover` while the pointer is on it: a notable point
- * close by, or else the curves' values at its x.
+ * close by, or else the curves' values at its x. `device` is the canvas's
+ * size in the screen's pixels as the page laid it out, when known.
  */
-function drawPlot(canvas: HTMLCanvasElement, plot: Plot, values: Record<string, number>, view: View, width: number, H: number, hover: Pointer | null, points: NotablePoint[]) {
+function drawPlot(canvas: HTMLCanvasElement, plot: Plot, values: Record<string, number>, view: View, width: number, H: number, hover: Pointer | null, points: NotablePoint[], device: DeviceSize | null = null) {
   const g = canvas.getContext?.("2d");
   if (!g || width <= 0) return;
-  const dpr = Math.min(3, window.devicePixelRatio || 1);
-  const pw = Math.round(width * dpr);
-  const ph = Math.round(H * dpr);
+  const [pw, ph] = canvasPixels(width, H, window.devicePixelRatio || 1, device);
   if (canvas.width !== pw) canvas.width = pw;
   if (canvas.height !== ph) canvas.height = ph;
-  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.setTransform(pw / width, 0, 0, ph / H, 0, 0);
   g.clearRect(0, 0, width, H);
   drawGrid(g, view, width, H);
   drawRegions(g, canvas, plot, values, view, width, H);
@@ -1491,20 +1569,47 @@ function drawPlot(canvas: HTMLCanvasElement, plot: Plot, values: Record<string, 
   else if (hover !== null) drawReading(g, plot, values, view, traces, width, H, Math.min(width, Math.max(0, hover.x)));
 }
 
+/** A canvas's size in the screen's own pixels, as the page laid it out. */
+export interface DeviceSize {
+  w: number;
+  h: number;
+}
+
+/**
+ * How many pixels a `width` × `H` chart is drawn with: one for each of
+ * the screen's under it, so the page shows them as they are and nothing
+ * is stretched. A canvas that is 1143.75 of the screen's pixels wide at
+ * 125 %, or starts half of one down at 150 %, is laid on whole ones by
+ * the page (`device`); drawn at any other size, the page resamples it
+ * and the whole chart, numbers and grid too, comes out blurred. Without
+ * `device`, or with one for another size, the rounded size.
+ */
+export function canvasPixels(width: number, H: number, dpr: number, device: DeviceSize | null): [number, number] {
+  const r = Math.min(3, dpr > 0 ? dpr : 1);
+  const w = Math.round(width * r);
+  const h = Math.round(H * r);
+  if (device && dpr <= 3 && Math.abs(device.w - width * r) <= 1.5 && Math.abs(device.h - H * r) <= 1.5) return [device.w, device.h];
+  return [Math.max(1, w), Math.max(1, h)];
+}
+
 /** A label in a small dark box, its parts in their colours, at (left, top). */
 function drawLabel(g: CanvasRenderingContext2D, parts: { text: string; color: string }[], left: number, top: number, widths: number[], w: number) {
   const gap = 8;
+  const [sx, sy] = scaleOf(g);
+  const across = hairline(sx);
+  const x = across.at(left);
+  const y = hairline(sy).at(top);
   g.fillStyle = "#0e0f11";
   g.strokeStyle = "rgba(255, 255, 255, 0.08)";
-  g.lineWidth = 1;
+  g.lineWidth = across.width;
   g.beginPath();
-  if (g.roundRect) g.roundRect(Math.round(left) + 0.5, top + 0.5, w, 16, 5);
-  else g.rect(Math.round(left) + 0.5, top + 0.5, w, 16);
+  if (g.roundRect) g.roundRect(x, y, w, 16, 5);
+  else g.rect(x, y, w, 16);
   g.fill();
   g.stroke();
   g.textBaseline = "middle";
   g.textAlign = "left";
-  let at = Math.round(left) + 6.5;
+  let at = x + 6;
   parts.forEach((p, i) => {
     g.fillStyle = p.color;
     g.fillText(p.text, at, top + 8.5);
@@ -1556,11 +1661,12 @@ function drawReading(g: CanvasRenderingContext2D, plot: Plot, values: Record<str
   scope.x = x;
   const ys = plot.curves.map((c) => safe(c.expr, scope));
 
+  const line = hairline(scaleOf(g)[0]);
   g.strokeStyle = "rgba(255, 255, 255, 0.22)";
-  g.lineWidth = 1;
+  g.lineWidth = line.width;
   g.beginPath();
-  g.moveTo(Math.round(px) + 0.5, 0);
-  g.lineTo(Math.round(px) + 0.5, H);
+  g.moveTo(line.at(px), 0);
+  g.lineTo(line.at(px), H);
   g.stroke();
   ys.forEach((v, c) => {
     if (!Number.isFinite(v) || v < y0 || v > y1) return;
@@ -1660,9 +1766,30 @@ export function renderPlot(plot: Plot, ctx: RichContext, key: string): HTMLEleme
     if (found?.id !== id) found = { id, points: notablePoints(plot, values, v) };
     return found.points;
   };
+  // The canvas's size in the screen's pixels, as the page lays it out: the
+  // chart is drawn with as many, so it is as sharp as the text around it
+  // at any scale of Windows' display.
+  let device: DeviceSize | null = null;
   const draw = () => {
-    if (width > 0) drawPlot(canvas, plot, values, view(), width, height, hover, pointsNow());
+    if (width > 0) drawPlot(canvas, plot, values, view(), width, height, hover, pointsNow(), device);
   };
+  if (typeof ResizeObserver !== "undefined") {
+    try {
+      new ResizeObserver((entries) => {
+        const entry = entries[entries.length - 1];
+        const box = entry?.devicePixelContentBoxSize?.[0];
+        if (!box) return;
+        device = { w: box.inlineSize, h: box.blockSize };
+        // Only how it falls on the screen's pixels changed (the chart moved
+        // a fraction of one, or took the height it was just given): drawn
+        // again now. A new size waits for the card to fit itself to it.
+        const same = Math.abs(entry.contentRect.width - width) < 0.01 && Math.abs(entry.contentRect.height - height) < 0.01;
+        if (width > 0 && same && (canvas.width !== device.w || canvas.height !== device.h)) draw();
+      }).observe(canvas, { box: "device-pixel-content-box" });
+    } catch {
+      // No such box to watch: drawn at the rounded size.
+    }
+  }
 
   const reset = zoomButton(t(PLOT_STRINGS.reset), ICONS.arrowClockwise, () => setView(null));
   reset.hidden = kept.view === null;
@@ -1768,7 +1895,8 @@ export function renderPlot(plot: Plot, ctx: RichContext, key: string): HTMLEleme
       return;
     }
     if (!log && (log = el.closest(".chat-log"))) watch?.observe(log);
-    const w = Math.floor(canvas.getBoundingClientRect().width);
+    // Its width as laid out, fractions too: a chart drawn a fraction narrower is stretched to fit.
+    const w = canvas.getBoundingClientRect().width;
     const chrome = el.getBoundingClientRect().height - canvas.getBoundingClientRect().height;
     // On equal axes, the height that shows its frame at one scale.
     const want = plot.equal ? Math.max(idealHeight(plot), (w * (plot.y[1] - plot.y[0])) / (plot.x[1] - plot.x[0])) : idealHeight(plot);

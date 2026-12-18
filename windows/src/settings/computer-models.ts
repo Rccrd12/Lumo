@@ -7,7 +7,7 @@
 // them. None picked: the chat's own model.
 
 import { Bridge, type ModelInfo } from "../core/bridge";
-import { EFFORTS, apiCaps, isCliProvider, providerDef, visibleProviders, type ProviderDef } from "../core/providers";
+import { EFFORTS, apiCaps, hasComputerUse, isCliProvider, providerDef, visibleProviders, type ProviderDef } from "../core/providers";
 import { shortModel } from "../core/orchestra-picks";
 import type { OrchestraPick } from "../core/state";
 import { t } from "../i18n/i18n";
@@ -36,7 +36,7 @@ export const COMPUTER_MODELS = {
   get carriesOutHint() { return t("Clicks and types through the whole plan, without stopping."); },
   get chatsModel() { return t("The chat's model"); },
   get samePlanner() { return t("The one that plans"); },
-  get which() { return t("Claude Code, an API model or a local one that sees images."); },
+  get which() { return t("Claude Code, Anthropic, Google, OpenAI or a local model that sees images."); },
 };
 
 type Role = "computerPlanner" | "computerExecutor";
@@ -45,10 +45,10 @@ const NONE: OrchestraPick = { provider: "", model: "", effort: "" };
 
 /**
  * Who can take a part: Claude Code, with its own agents, and every provider
- * Lumo calls itself (no other CLI yet: computer_handoff.rs by_lumo).
+ * Lumo calls itself and lets use the screen (computer_handoff.rs by_lumo).
  */
 export function takesPart(id: string): boolean {
-  return id === CLAUDE_CODE || !isCliProvider(id);
+  return id === CLAUDE_CODE || (!isCliProvider(id) && hasComputerUse(id));
 }
 
 /** The providers set up on this computer, asked once while the page is open. */

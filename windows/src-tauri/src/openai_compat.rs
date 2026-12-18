@@ -88,8 +88,6 @@ pub fn provider(id: &str) -> Option<&'static Provider> {
 
 /// The room of a supervisor's review (`complete`): a short verdict.
 const REVIEW_MAX_TOKENS: u32 = 4096;
-/// Rounds of the user's tools one answer may take before it must answer.
-const MAX_TOOL_ROUNDS: usize = 25;
 /// A whole answer (a supervisor's review, or a model that may not stream):
 /// a reasoning model may think for minutes first, and a request ended before
 /// it answers is paid for all the same.
@@ -97,6 +95,16 @@ const WHOLE_ANSWER: Duration = Duration::from_secs(10 * 60);
 /// A chat answer streams in: no limit on the whole of it, only on this long
 /// with nothing from the server.
 const SILENCE: Duration = Duration::from_secs(180);
+/// Backoff delays when retrying transient network, 5xx, or 429 errors (aligned with claude.rs).
+const NETWORK_RETRIES: [Duration; 4] = [Duration::from_secs(2), Duration::from_secs(4), Duration::from_secs(8), Duration::from_secs(16)];
+/// Cap on a server's Retry-After header so one call never sleeps indefinitely.
+const MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
+/// The most of one tool result kept in conversation history between turns.
+const KEPT_RESULT_CHARS: usize = 12_000;
+/// Tool results shorter than this are not pruned on context overflow.
+const PRUNE_MIN_CHARS: usize = 400;
+/// What replaces an old tool result when pruning mid-turn to avoid context overflow.
+const PRUNED_RESULT: &str = "(Earlier tool result pruned to free context space. Re-run the tool if needed.)";
 /// The text shown while streaming goes out at most this often.
 const DELTA_INTERVAL: Duration = Duration::from_millis(1000 / 15);
 /// Ceilings on one event line and on a whole streamed answer.
@@ -327,7 +335,7 @@ fn status_error(p: &Provider, status: u16, detail: &str) -> String {
 /// One chat turn with a cloud provider. For OpenAI, `usage` gets the rate
 /// limits the answer came back with (chat_usage.rs); for each, how full the
 /// context is. `effort`: the reasoning effort picked ("" the model's own);
-/// `mode` and `sandbox`: the chat's permissions, as with a local model.
+/// `mode` and `sandbox`: the chat's permissions (tools.rs Asking::for_api).
 #[allow(clippy::too_many_arguments)]
 pub async fn send(
     app: &AppHandle,
@@ -337,34 +345,11 @@ pub async fn send(
     effort: &str,
     mode: &str,
     sandbox: &str,
+    computer: bool,
     query: String,
     context: Option<ChatContext>,
     images: &[String],
     usage: &mut Option<ChatUsage>,
-) -> Result<ChatReply, String> {
-    // The screen, when Security lets the AI use it; a model that turns out
-    // not to see pictures is told so by the screenshot's answer.
-    let screen = if model.is_empty() { None } else { crate::computer::api_turn(app, p.id, chat.id(), crate::tools::chat_mode(mode), model, true) };
-    let note = screen.as_ref().map(|(_, note)| note.clone());
-    let reply = Box::pin(send_turn(app, chat, p, model, effort, mode, sandbox, query, context, images, usage, note.as_deref())).await;
-    crate::computer::with_recap(screen.map(|(turn, _)| turn), reply)
-}
-
-/// `send`'s turn; `screen`: the computer note, when the turn may use it.
-#[allow(clippy::too_many_arguments)]
-async fn send_turn(
-    app: &AppHandle,
-    chat: &Chat,
-    p: &'static Provider,
-    model: &str,
-    effort: &str,
-    mode: &str,
-    sandbox: &str,
-    query: String,
-    context: Option<ChatContext>,
-    images: &[String],
-    usage: &mut Option<ChatUsage>,
-    screen: Option<&str>,
 ) -> Result<ChatReply, String> {
     let key = secrets::get(p.key).ok_or_else(|| tf("{name} API key missing. Add it in Settings.", &[("name", p.name)]))?;
     if model.is_empty() {
@@ -376,39 +361,44 @@ async fn send_turn(
     // Lumo's email tools, usable only while this turn runs.
     let mail = crate::mail::ai_tools(app);
     let _mail = (!mail.is_empty()).then(crate::mail::agent_turn);
-    // Lumo's own web search, when the user turned it on (web_search.rs).
-    let web = tauri::async_runtime::spawn_blocking(crate::web_search::enabled).await.unwrap_or(false);
+    // Web search & fetch: enabled by default for OpenAI and Google AI (CLI parity);
+    // OpenRouter still follows Settings → Security.
+    let web = matches!(p.id, "openai" | "google") || tauri::async_runtime::spawn_blocking(crate::web_search::enabled).await.unwrap_or(false);
     let mode = crate::tools::chat_mode(mode);
-    let asking = crate::tools::Asking::for_local(mode);
+    let asking = crate::tools::Asking::for_api(mode);
     let sandbox_high = sandbox != "low";
+    let use_computer = computer && mode != "plan" && cfg!(windows);
+    let grid = crate::computer::uses_grid(p.id, model);
     let plan = if mode == "plan" { crate::tools::PLAN_ONLY_NOTE } else { "" };
     // Lumo's browser, when agents may browse (browser.rs).
     let browser = tauri::async_runtime::spawn_blocking(crate::browser::enabled).await.unwrap_or(false);
     let browsing = if browser && mode != "plan" { crate::browser::note() } else { String::new() };
-    let computer = screen.is_some();
-    // The work on the screen handed to the models picked for it (computer_handoff.rs).
-    let hands = if computer { crate::computer_handoff::hands_now(app, chat.id(), p.id) } else { crate::computer_handoff::Hands::Own };
-    let screen = format!("{}{}", screen.unwrap_or_default(), if computer { crate::computer_handoff::note(chat.id(), hands) } else { "" });
     let system = format!(
-        "{}{}{}{browsing}{screen}{plan}{}",
+        "{}{}{}{browsing}{plan}{}{}",
         chat::system_prompt_in(chat, web, true),
-        chat::api_tools_note(mail),
+        chat::api_tools_note(chat.id(), mail),
         if web { crate::web_search::NOTE } else { "" },
-        crate::api_agents::NOTE
+        crate::api_agents::NOTE,
+        crate::orchestra::note(chat.id(), true)
     );
-    // A member of an orchestra: its role's words, and below its tools (orchestra.rs).
-    let system = format!("{system}{}", crate::orchestra::note(chat.id(), true));
+    // The work on the screen handed to the models picked for it (computer_handoff.rs).
+    let hands = if use_computer { crate::computer_handoff::hands_now(app, chat.id(), p.id) } else { crate::computer_handoff::Hands::Own };
+    let system = if use_computer { format!("{}{}", crate::computer::with_note(&system, grid, true), crate::computer_handoff::note(chat.id(), hands)) } else { system };
+    let computer_turn = use_computer.then(|| crate::computer::OtherTurn::begin(app, p.id, chat.id(), p.id, mode, grid));
     let mut body = request_body(model, &system, &turn.history, &user);
-    let mut all = tauri::async_runtime::spawn_blocking(move || crate::tools::chat_tools(mail, web, false, browser, computer)).await.unwrap_or_default();
+    let mut all = tauri::async_runtime::spawn_blocking(move || crate::tools::chat_tools(mail, web, false, browser)).await.unwrap_or_default();
     // The user's files and commands on this PC, as a CLI has them; this model judges its own commands (pc_tools.rs).
     all.extend(crate::pc_tools::api_tools());
+    if use_computer {
+        all.extend(crate::computer::api_tools());
+    }
     crate::pc_tools::turn_model(chat.id(), p.id, model);
     let mut tools = crate::tools::tools_for_mode(all, mode);
     // Agents of its own, with the chat's tools but none that start more (api_agents.rs).
     let launch = Launch { p, model: model.to_string(), effort: effort.to_string(), key: key.clone(), tools: crate::api_agents::sub_tools(&tools), asking, sandbox_high, budget: Default::default() };
     tools.push(crate::api_agents::tool());
     crate::orchestra::shape_tools(chat.id(), &mut tools);
-    if computer {
+    if use_computer {
         crate::computer_handoff::shape_tools(chat.id(), hands, &mut tools);
     }
     if !tools.is_empty() {
@@ -418,19 +408,22 @@ async fn send_turn(
     // The tokens of each answer come with its last piece, for the ring.
     body["stream_options"] = json!({ "include_usage": true });
     let endpoint = url(p, "chat/completions")?;
+    let model_context = context_of(p, &Value::Null, model);
 
     // Streamed: the text shows as it is written, and Stop keeps what showed.
     let shown = Mutex::new(String::new());
     let events = chat.events();
     let mut said: Vec<String> = Vec::new();
+    let rounds_from = 2 + turn.history.len();
+    let body_cell = Mutex::new(body);
     let answer = async {
-        let mut rounds = 0;
+        let mut rounds = 0usize;
         let mut capped = false;
         let mut streaming = true;
-        let mut retried = false;
         // The model refused the browser's screenshots: it gets none again.
         let mut blind = false;
         loop {
+            let req = body_cell.lock().unwrap_or_else(|p| p.into_inner()).clone();
             // Each request is news (the first, a retry, the round after the tools).
             events.signal(app);
             let before = said.join("\n\n");
@@ -445,9 +438,9 @@ async fn send_turn(
             // A whole answer tells nothing until it comes (a reasoning model:
             // minutes): alive all the same.
             let sent = if streaming {
-                stream_post(p, &endpoint, &key, &body, usage, show, || events.signal(app)).await
+                stream_post(p, &endpoint, &key, &req, usage, show, || events.signal(app)).await
             } else {
-                crate::chat_agents::alive_while(app, events.chat_id(), Box::pin(post(p, &endpoint, &key, &body, usage))).await
+                crate::chat_agents::alive_while(app, events.chat_id(), Box::pin(post(p, &endpoint, &key, &req, usage))).await
             };
             // A whole answer, or a refusal, is news too.
             events.signal(app);
@@ -456,56 +449,67 @@ async fn send_turn(
                 // organisations to be verified first): the whole answer, at once.
                 Err((400, e)) if streaming && mentions_streaming(&e) => {
                     // stream_options alone, when the server knows no such field: streamed all the same.
-                    if body.get("stream_options").is_some() && e.contains("stream_options") {
-                        body.as_object_mut().map(|b| b.remove("stream_options"));
+                    if req.get("stream_options").is_some() && e.contains("stream_options") {
+                        body_cell.lock().unwrap_or_else(|p| p.into_inner()).as_object_mut().map(|b| b.remove("stream_options"));
                         continue;
                     }
                     streaming = false;
-                    body.as_object_mut().map(|b| b.remove("stream_options"));
+                    body_cell.lock().unwrap_or_else(|p| p.into_inner()).as_object_mut().map(|b| b.remove("stream_options"));
                     continue;
                 }
                 // A model that doesn't reason, or not at this level: at its own.
-                Err((400 | 422, e)) if has_effort(&body) && e.to_lowercase().contains("reasoning") => {
-                    without_effort(&mut body);
+                Err((400 | 422, e)) if has_effort(&req) && e.to_lowercase().contains("reasoning") => {
+                    without_effort(&mut body_cell.lock().unwrap_or_else(|p| p.into_inner()));
                     continue;
                 }
-                // The server failed on its side (Google AI's "Internal error
-                // encountered" now and then): asked once more, a moment later.
-                Err((500 | 502 | 503 | 504, _)) if !retried => {
-                    retried = true;
-                    tokio::time::sleep(Duration::from_secs(2)).await;
-                    continue;
+                // Mid-turn context overflow: prune older tool results and continue automatically.
+                Err((400 | 413, e)) if crate::claude::is_context_overflow(&e) => {
+                    let pruned = {
+                        let mut b = body_cell.lock().unwrap_or_else(|p| p.into_inner());
+                        prune_old_tool_results(&mut b, 2) || prune_old_tool_results(&mut b, 1) || prune_old_tool_results(&mut b, 0)
+                    };
+                    if pruned {
+                        crate::log::line(format!("chat: {} {model} context overflow mid-turn: pruned old tool results and retrying", p.id));
+                        continue;
+                    }
+                    return Err(e);
                 }
                 // The credits don't cover the model's whole ceiling: the answer
                 // gets the room they pay for (OpenRouter says how much).
                 Err((402, e)) if !capped && affordable(&e).is_some() => {
                     capped = true;
-                    body[p.max_tokens_field] = json!(affordable(&e));
+                    body_cell.lock().unwrap_or_else(|p| p.into_inner())[p.max_tokens_field] = json!(affordable(&e));
                     continue;
                 }
                 // A model that sees no pictures refused the browser's screenshots
                 // (or the server a message of the user's after tool answers):
                 // in words instead, from now on.
-                Err((400 | 404 | 415 | 422, _)) if without_pictures(&mut body) => {
+                Err((400 | 404 | 415 | 422, _)) if without_pictures(&mut body_cell.lock().unwrap_or_else(|p| p.into_inner())) => {
                     blind = true;
                     continue;
                 }
                 // A model that takes no tools refuses the request: once more without them.
                 // Only on the first request: later ones carry the tools' answers,
                 // which no server takes without the tools they answer.
-                Err((400 | 404 | 422, _)) if rounds == 0 && body.get("tools").is_some() => {
-                    body.as_object_mut().map(|b| b.remove("tools"));
+                Err((400 | 404 | 422, _)) if rounds == 0 && req.get("tools").is_some() => {
+                    body_cell.lock().unwrap_or_else(|p| p.into_inner()).as_object_mut().map(|b| b.remove("tools"));
                     continue;
                 }
                 Err((status, e)) => {
-                    crate::log::line(format!("chat: {} {model} refused (round {rounds}, {}): {status} {e}; {}", p.id, if streaming { "streamed" } else { "whole" }, request_shape(&body)));
+                    crate::log::line(format!("chat: {} {model} refused (round {rounds}, {}): {status} {e}; {}", p.id, if streaming { "streamed" } else { "whole" }, request_shape(&req)));
                     return Err(e);
                 }
                 Ok(json) => json,
             };
             // How full the context is: this request and its answer, the last round's.
             if let Some(n) = chat_usage::context_tokens(&json["usage"]) {
-                chat_usage::with_context(usage, p.id, chat.id(), n, context_of(p, &Value::Null, model));
+                chat_usage::with_context(usage, p.id, chat.id(), n, model_context);
+                if model_context > 0 && n >= model_context * 85 / 100 {
+                    let mut b = body_cell.lock().unwrap_or_else(|p| p.into_inner());
+                    if prune_old_tool_results(&mut b, 2) {
+                        crate::log::line(format!("chat: {} {model} context above 85% mid-turn: pruned older tool results", p.id));
+                    }
+                }
             }
             // Reasoning written in the text (Gemma's `<thought>`) is never shown, nor sent back.
             if let Some(content) = json.pointer_mut("/choices/0/message/content").filter(|c| c.is_string()) {
@@ -513,12 +517,8 @@ async fn send_turn(
             }
             let message = json.pointer("/choices/0/message").cloned().unwrap_or(Value::Null);
             let calls = message["tool_calls"].as_array().cloned().unwrap_or_default();
-            if calls.is_empty() || body.get("tools").is_none() {
-                return Ok::<_, String>((json, false));
-            }
-            // Still at its tools after all its rounds: what it said is the answer.
-            if rounds == MAX_TOOL_ROUNDS {
-                return Ok((json, true));
+            if calls.is_empty() || req.get("tools").is_none() {
+                return Ok::<_, String>(json);
             }
             rounds += 1;
             if let Some(text) = message["content"].as_str().map(str::trim).filter(|t| !t.is_empty()) {
@@ -526,26 +526,54 @@ async fn send_turn(
             }
             let mut turn_messages = vec![message.clone()];
             let mut pictures: Vec<String> = Vec::new();
-            for call in &calls {
+            let mut i = 0;
+            while i < calls.len() {
+                // Batch consecutive valid read-only offered calls and run them in parallel.
+                let mut end = i;
+                while end < calls.len() {
+                    let name = calls[end].pointer("/function/name").and_then(Value::as_str).unwrap_or_default();
+                    if call_input(&calls[end]).is_some()
+                        && crate::tools::offered_in(&tools, name)
+                        && crate::claude::is_parallel_read_only(name)
+                    {
+                        end += 1;
+                    } else {
+                        break;
+                    }
+                }
+                if end > i + 1 {
+                    let batch = &calls[i..end];
+                    if let Some(first) = batch.first() {
+                        let name = first.pointer("/function/name").and_then(Value::as_str).unwrap_or_default();
+                        let input = call_input(first).unwrap_or_else(|| json!({}));
+                        chat.events().activity(app, tool_activity(name, &input));
+                    }
+                    let futs = batch
+                        .iter()
+                        .map(|call| {
+                            let id = call["id"].clone();
+                            let name = call.pointer("/function/name").and_then(Value::as_str).unwrap_or_default().to_string();
+                            let input = call_input(call).unwrap_or_else(|| json!({}));
+                            Box::pin(async move {
+                                let (text, _, image) = crate::tools::call_for_chat(app, chat.id(), p.id, None, &name, input, asking, sandbox_high).await;
+                                (json!({ "role": "tool", "tool_call_id": id, "content": text }), image)
+                            }) as std::pin::Pin<Box<dyn std::future::Future<Output = (Value, Option<String>)> + Send + '_>>
+                        })
+                        .collect();
+                    for (msg, image) in crate::claude::join_all(futs).await {
+                        turn_messages.push(msg);
+                        pictures.extend(image);
+                    }
+                    i = end;
+                    continue;
+                }
+                let call = &calls[i];
+                i += 1;
                 let name = call.pointer("/function/name").and_then(Value::as_str).unwrap_or_default();
                 // Arguments that aren't whole JSON (a call cut short) never run as `{}`.
                 let Some(input) = call_input(call) else {
                     turn_messages.push(json!({ "role": "tool", "tool_call_id": call["id"], "content": "The arguments of this call were not valid JSON, so it did not run. Call it again with complete arguments." }));
                     continue;
-                };
-                // The island says which tool runs, in place of Thinking….
-                let act = if crate::web_search::NAMES.contains(&name) {
-                    crate::web_search::activity(name)
-                } else if crate::github_tools::NAMES.contains(&name) {
-                    crate::github_tools::activity(name, &input)
-                } else if crate::browser::NAMES.contains(&name) {
-                    crate::browser::activity(&input)
-                } else if crate::orchestra_reads::NAMES.contains(&name) {
-                    crate::orchestra_reads::activity(name, &input)
-                } else if crate::pc_tools::NAMES.contains(&name) {
-                    crate::pc_tools::activity(name, &input)
-                } else {
-                    crate::claude_code::Activity::new("tool", crate::claude_code::pretty_tool(name))
                 };
                 // Only a tool offered in this turn runs: a name the model made
                 // up, or one Lumo did not offer (web search off), is refused.
@@ -568,31 +596,34 @@ async fn send_turn(
                     turn_messages.push(json!({ "role": "tool", "tool_call_id": call["id"], "content": text }));
                     continue;
                 }
-                chat.events().activity(app, act);
+                chat.events().activity(app, tool_activity(name, &input));
                 let (text, _, image) = crate::tools::call_for_chat(app, chat.id(), p.id, None, name, input, asking, sandbox_high).await;
                 turn_messages.push(json!({ "role": "tool", "tool_call_id": call["id"], "content": text }));
                 pictures.extend(image);
             }
             // The tools' answers come right after the calls; their pictures after them all.
-            add_pictures(&mut body, turn_messages, &pictures, blind);
+            add_pictures(&mut body_cell.lock().unwrap_or_else(|p| p.into_inner()), turn_messages, &pictures, blind);
         }
     };
     let plain = chat::plain_question(turn.first, context.as_ref(), &query);
     let Some(json) = chat.unless_stopped(answer).await else {
         // Stopped: what showed stays, in the chat and in the conversation.
+        let computer = computer_turn.and_then(|t| t.finish(true));
         let shown = shown.into_inner().unwrap_or_else(|p| p.into_inner()).trim().to_string();
-        if !shown.is_empty() {
-            chat.commit(&turn, user, json!({ "role": "assistant", "content": shown }), &plain, &shown);
+        let kept = body_cell
+            .into_inner()
+            .unwrap_or_else(|p| p.into_inner())["messages"]
+            .as_array()
+            .map(|m| kept_rounds(m, rounds_from))
+            .unwrap_or_default();
+        if !shown.is_empty() || !kept.is_empty() {
+            let text = if shown.is_empty() { "(Stopped.)".to_string() } else { shown.clone() };
+            chat.commit_with_rounds(&turn, user, kept, json!({ "role": "assistant", "content": text }), &plain, &shown);
         }
-        return Ok(ChatReply::stopped(shown, None));
+        return Ok(ChatReply { computer, ..ChatReply::stopped(shown, None) });
     };
-    let (json, capped) = json?;
-    if capped {
-        let last = json.pointer("/choices/0/message/content").and_then(Value::as_str).map(str::to_string);
-        let text = crate::claude::capped_answer(said, last, MAX_TOOL_ROUNDS);
-        chat.commit(&turn, user, json!({ "role": "assistant", "content": text }), &plain, &text);
-        return Ok(ChatReply { capped: Some(MAX_TOOL_ROUNDS), ..ChatReply::answer(text, None) });
-    }
+    let computer = computer_turn.and_then(|t| t.finish(false));
+    let json = json?;
     // An empty last word after the tools (Gemini does it): what was said
     // before them, and that they ran, stay; the turn is not thrown away.
     let silent_after_tools = !said.is_empty()
@@ -604,11 +635,84 @@ async fn send_turn(
     } else if json.pointer("/choices/0/finish_reason").and_then(Value::as_str) == Some(STOPPED_HALFWAY) {
         text = format!("{text}\n\n_{}_", t("The connection closed before the answer was over: it may be cut. Ask to continue."));
     }
+    let kept = body_cell
+        .into_inner()
+        .unwrap_or_else(|p| p.into_inner())["messages"]
+        .as_array()
+        .map(|m| kept_rounds(m, rounds_from))
+        .unwrap_or_default();
     // After the user's tools, what was said before each call comes first.
     let text = if said.is_empty() { text } else { said.into_iter().chain([text]).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n") };
 
-    chat.commit(&turn, user, json!({ "role": "assistant", "content": text }), &plain, &text);
-    Ok(ChatReply::answer(text, None))
+    chat.commit_with_rounds(&turn, user, kept, json!({ "role": "assistant", "content": text }), &plain, &text);
+    Ok(ChatReply { computer, ..ChatReply::answer(text, None) })
+}
+
+/// The island says which tool runs, in place of Thinking….
+fn tool_activity(name: &str, input: &Value) -> crate::claude_code::Activity {
+    if crate::web_search::NAMES.contains(&name) {
+        crate::web_search::activity(name)
+    } else if crate::github_tools::NAMES.contains(&name) {
+        crate::github_tools::activity(name, input)
+    } else if crate::browser::NAMES.contains(&name) {
+        crate::browser::activity(input)
+    } else if crate::orchestra_reads::NAMES.contains(&name) {
+        crate::orchestra_reads::activity(name, input)
+    } else if crate::pc_tools::NAMES.contains(&name) {
+        crate::pc_tools::activity(name, input)
+    } else {
+        crate::claude_code::Activity::new("tool", crate::claude_code::pretty_tool(name))
+    }
+}
+
+/// Replaces large `tool` message contents from older rounds with a short
+/// placeholder, keeping the newest `keep_recent_rounds` rounds intact.
+/// Returns `true` if any tool message was shortened.
+fn prune_old_tool_results(body: &mut Value, keep_recent_rounds: usize) -> bool {
+    let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else { return false };
+    let round_starts: Vec<usize> = messages
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| m["role"] == "assistant" && m["tool_calls"].as_array().is_some_and(|c| !c.is_empty()))
+        .map(|(i, _)| i)
+        .collect();
+    let prune_rounds = round_starts.len().saturating_sub(keep_recent_rounds);
+    if prune_rounds == 0 {
+        return false;
+    }
+    let cutoff = round_starts.get(prune_rounds).copied().unwrap_or(messages.len());
+    let mut changed = false;
+    for m in messages.iter_mut().take(cutoff) {
+        if m["role"] == "tool" {
+            if let Some(s) = m["content"].as_str() {
+                if s.chars().count() > PRUNE_MIN_CHARS && s != PRUNED_RESULT {
+                    m["content"] = json!(PRUNED_RESULT);
+                    changed = true;
+                }
+            }
+        }
+    }
+    changed
+}
+
+/// Extracts the tool rounds appended after `from` in `messages` for cross-turn
+/// memory (`Chat::commit_with_rounds`), truncating very large tool outputs.
+fn kept_rounds(messages: &[Value], from: usize) -> Vec<Value> {
+    let mut out = Vec::new();
+    for m in messages.iter().skip(from) {
+        let call = m["role"] == "assistant" && m["tool_calls"].as_array().is_some_and(|c| !c.is_empty());
+        if call {
+            out.push(m.clone());
+        } else if m["role"] == "tool" {
+            let mut m = m.clone();
+            if let Some(text) = m["content"].as_str().filter(|t| t.chars().count() > KEPT_RESULT_CHARS) {
+                let head: String = text.chars().take(KEPT_RESULT_CHARS).collect();
+                m["content"] = json!(format!("{head}\n\n(Lumo: the rest of this result was left out of the conversation. Run the tool again if you need it.)"));
+            }
+            out.push(m);
+        }
+    }
+    out
 }
 
 /// The island's tools (island_tools.rs) and the user's that are on and reviewed (tools.rs), as functions.
@@ -680,7 +784,7 @@ struct Launch {
 const AGENT_BACKOFF: [Duration; 3] = [Duration::from_secs(5), Duration::from_secs(15), Duration::from_secs(30)];
 
 /// One agent's whole turn: its task alone, the chat's tools (no more
-/// agents), its rounds of tools, and its last word as the report.
+/// agents), unlimited rounds of tools, and its last word as the report.
 async fn agent_turn(app: &AppHandle, chat_id: &str, l: &Launch, task: crate::api_agents::Task, sink: crate::api_agents::Sink) -> Result<String, String> {
     let p = l.p;
     let endpoint = url(p, "chat/completions")?;
@@ -691,8 +795,9 @@ async fn agent_turn(app: &AppHandle, chat_id: &str, l: &Launch, task: crate::api
     }
     with_effort(p, &mut body, &l.model, &l.effort);
     body["stream_options"] = json!({ "include_usage": true });
+    let model_context = context_of(p, &Value::Null, &l.model);
     let mut said: Vec<String> = Vec::new();
-    let (mut rounds, mut streaming, mut retried, mut limited, mut capped) = (0, true, false, 0, false);
+    let (mut streaming, mut limited, mut capped) = (true, 0, false);
     // The model refused the browser's screenshots: it gets none again.
     let mut blind = false;
     loop {
@@ -716,17 +821,16 @@ async fn agent_turn(app: &AppHandle, chat_id: &str, l: &Launch, task: crate::api
                 without_effort(&mut body);
                 continue;
             }
-            // Agents at once may meet the rate limit: each waits it out a few times.
+            Err((400 | 413, e)) if crate::claude::is_context_overflow(&e) && (prune_old_tool_results(&mut body, 2) || prune_old_tool_results(&mut body, 1) || prune_old_tool_results(&mut body, 0)) => {
+                crate::log::line(format!("agents: {} {} context overflow mid-turn: pruned old tool results and retrying", p.id, l.model));
+                continue;
+            }
+            // Agents at once may meet the rate limit: each waits it out a few more times.
             Err((429, _)) if limited < AGENT_BACKOFF.len() => {
                 sink.rate_limited(true);
                 tokio::time::sleep(AGENT_BACKOFF[limited]).await;
                 limited += 1;
                 sink.rate_limited(false);
-                continue;
-            }
-            Err((500 | 502 | 503 | 504, _)) if !retried => {
-                retried = true;
-                tokio::time::sleep(Duration::from_secs(2)).await;
                 continue;
             }
             // The credits don't cover the model's whole ceiling: the room they pay for, as in `send`.
@@ -744,6 +848,9 @@ async fn agent_turn(app: &AppHandle, chat_id: &str, l: &Launch, task: crate::api
         };
         if let Some(n) = chat_usage::context_tokens(&json["usage"]) {
             sink.tokens(n);
+            if model_context > 0 && n >= model_context * 85 / 100 {
+                prune_old_tool_results(&mut body, 2);
+            }
         }
         if let Some(content) = json.pointer_mut("/choices/0/message/content").filter(|c| c.is_string()) {
             *content = json!(filter_thinking_blocks(content.as_str().unwrap_or_default()));
@@ -756,14 +863,53 @@ async fn agent_turn(app: &AppHandle, chat_id: &str, l: &Launch, task: crate::api
             let report = said.join("\n\n");
             return if report.trim().is_empty() { Err(json.pointer("/error/message").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| t("No response text."))) } else { Ok(report) };
         }
-        if rounds == crate::api_agents::MAX_AGENT_ROUNDS {
-            return Ok(crate::claude::capped_answer(said, text, rounds));
-        }
-        rounds += 1;
         said.extend(text);
         let mut turn_messages = vec![message.clone()];
         let mut pictures: Vec<String> = Vec::new();
-        for call in &calls {
+        let mut i = 0;
+        while i < calls.len() {
+            let mut end = i;
+            while end < calls.len() {
+                let name = calls[end].pointer("/function/name").and_then(Value::as_str).unwrap_or_default();
+                if call_input(&calls[end]).is_some()
+                    && crate::tools::offered_in(&l.tools, name)
+                    && crate::claude::is_parallel_read_only(name)
+                {
+                    end += 1;
+                } else {
+                    break;
+                }
+            }
+            if end > i + 1 {
+                let batch = &calls[i..end];
+                if let Some(first) = batch.first() {
+                    let name = first.pointer("/function/name").and_then(Value::as_str).unwrap_or_default();
+                    let input = call_input(first).unwrap_or_else(|| json!({}));
+                    sink.step(tool_activity(name, &input));
+                }
+                let futs = batch
+                    .iter()
+                    .map(|call| {
+                        let id = call["id"].clone();
+                        let name = call.pointer("/function/name").and_then(Value::as_str).unwrap_or_default().to_string();
+                        let input = call_input(call).unwrap_or_else(|| json!({}));
+                        let sink_ref = sink.clone();
+                        Box::pin(async move {
+                            let job = crate::tools::call_for_chat(app, chat_id, l.p.id, Some(sink_ref.id()), &name, input, l.asking, l.sandbox_high);
+                            let (text, _, image) = sink_ref.alive_while(Box::pin(job)).await;
+                            (json!({ "role": "tool", "tool_call_id": id, "content": text }), image)
+                        }) as std::pin::Pin<Box<dyn std::future::Future<Output = (Value, Option<String>)> + Send + '_>>
+                    })
+                    .collect();
+                for (msg, image) in crate::claude::join_all(futs).await {
+                    turn_messages.push(msg);
+                    pictures.extend(image);
+                }
+                i = end;
+                continue;
+            }
+            let call = &calls[i];
+            i += 1;
             let name = call.pointer("/function/name").and_then(Value::as_str).unwrap_or_default();
             let Some(input) = call_input(call) else {
                 turn_messages.push(json!({ "role": "tool", "tool_call_id": call["id"], "content": "The arguments of this call were not valid JSON, so it did not run. Call it again with complete arguments." }));
@@ -773,15 +919,7 @@ async fn agent_turn(app: &AppHandle, chat_id: &str, l: &Launch, task: crate::api
                 turn_messages.push(json!({ "role": "tool", "tool_call_id": call["id"], "content": crate::tools::not_offered(name) }));
                 continue;
             }
-            sink.step(if crate::web_search::NAMES.contains(&name) {
-                crate::web_search::activity(name)
-            } else if crate::browser::NAMES.contains(&name) {
-                crate::browser::activity(&input)
-            } else if crate::pc_tools::NAMES.contains(&name) {
-                crate::pc_tools::activity(name, &input)
-            } else {
-                crate::claude_code::Activity::new("tool", crate::claude_code::pretty_tool(name))
-            });
+            sink.step(tool_activity(name, &input));
             let job = crate::tools::call_for_chat(app, chat_id, l.p.id, Some(sink.id()), name, input, l.asking, l.sandbox_high);
             let (text, _, image) = sink.alive_while(Box::pin(job)).await;
             turn_messages.push(json!({ "role": "tool", "tool_call_id": call["id"], "content": text }));
@@ -828,27 +966,84 @@ pub async fn complete(p: &'static Provider, model: &str, system: &str, prompt: &
     reply_text(p, &json)
 }
 
-/// One request to the chat completions endpoint, its answer as JSON; an
-/// error with the HTTP status (0 when there was none).
+/// Parses an HTTP `Retry-After` header (integer seconds, capped at `MAX_RETRY_AFTER`).
+fn parse_retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
+    let raw = headers.get(reqwest::header::RETRY_AFTER)?.to_str().ok()?.trim();
+    let secs: u64 = raw.parse().ok()?;
+    Some(Duration::from_secs(secs.max(1)).min(MAX_RETRY_AFTER))
+}
+
+/// Internal error for `post_once` / `stream_post_once`, distinguishing retryable
+/// network/5xx/429 errors from non-retryable failures.
+#[derive(Debug)]
+enum SendErr {
+    Retryable { status: u16, message: String, wait: Option<Duration> },
+    Fatal(u16, String),
+}
+
+impl SendErr {
+    fn into_pair(self) -> (u16, String) {
+        match self {
+            SendErr::Retryable { status, message, .. } => (status, message),
+            SendErr::Fatal(status, message) => (status, message),
+        }
+    }
+}
+
+/// One request to the chat completions endpoint, with retries on transient
+/// network errors, 5xx, and 429 (respecting `Retry-After`).
 async fn post(p: &Provider, endpoint: &Url, key: &str, body: &Value, usage: &mut Option<ChatUsage>) -> Result<Value, (u16, String)> {
+    post_with_retries(p, endpoint, key, body, usage, &NETWORK_RETRIES).await
+}
+
+async fn post_with_retries(p: &Provider, endpoint: &Url, key: &str, body: &Value, usage: &mut Option<ChatUsage>, retries: &[Duration]) -> Result<Value, (u16, String)> {
+    let mut tries = 0;
+    loop {
+        match post_once(p, endpoint, key, body, usage).await {
+            Ok(v) => return Ok(v),
+            Err(SendErr::Retryable { message, wait, .. }) if tries < retries.len() => {
+                let delay = wait.unwrap_or(retries[tries]);
+                tries += 1;
+                crate::log::line(format!("chat: {} API: {message} (retrying in {} s, {tries}/{})", p.name, delay.as_secs(), retries.len()));
+                tokio::time::sleep(delay).await;
+            }
+            Err(e) => return Err(e.into_pair()),
+        }
+    }
+}
+
+async fn post_once(p: &Provider, endpoint: &Url, key: &str, body: &Value, usage: &mut Option<ChatUsage>) -> Result<Value, SendErr> {
     let response = net::client(endpoint, WHOLE_ANSWER)
-        .map_err(|e| (0, e))?
+        .map_err(|e| SendErr::Fatal(0, e))?
         .post(endpoint.clone())
         .bearer_auth(key)
         .json(body)
         .send()
         .await
-        .map_err(|e| (0, tf("Network error: {error}", &[("error", &e.to_string())])))?;
+        .map_err(|e| {
+            let msg = tf("Network error: {error}", &[("error", &e.to_string())]);
+            if e.is_timeout() && !e.is_connect() {
+                SendErr::Fatal(0, msg)
+            } else {
+                SendErr::Retryable { status: 0, message: msg, wait: None }
+            }
+        })?;
     if p.id == "openai" {
         *usage = chat_usage::from_openai(response.headers(), chat_usage::now_ms());
     }
     let status = response.status();
     if !status.is_success() {
+        let retry_after = parse_retry_after(response.headers());
         let body = net::read_capped(response, net::MAX_ERROR_BODY).await.unwrap_or_default();
-        return Err((status.as_u16(), status_error(p, status.as_u16(), &net::error_detail(&body))));
+        let code = status.as_u16();
+        let msg = status_error(p, code, &net::error_detail(&body));
+        if matches!(code, 429 | 500 | 502 | 503 | 504 | 529) {
+            return Err(SendErr::Retryable { status: code, message: msg, wait: retry_after });
+        }
+        return Err(SendErr::Fatal(code, msg));
     }
-    let bytes = net::read_capped(response, net::MAX_BODY).await.map_err(|e| (0, e))?;
-    serde_json::from_slice(&bytes).map_err(|e| (0, tf("Bad API response: {error}", &[("error", &e.to_string())])))
+    let bytes = net::read_capped(response, net::MAX_BODY).await.map_err(|e| SendErr::Retryable { status: 0, message: e, wait: None })?;
+    serde_json::from_slice(&bytes).map_err(|e| SendErr::Fatal(0, tf("Bad API response: {error}", &[("error", &e.to_string())])))
 }
 
 /// What a request holds, for the log when it is refused: the roles of its
@@ -896,27 +1091,78 @@ async fn stream_post(
     key: &str,
     body: &Value,
     usage: &mut Option<ChatUsage>,
-    mut on_text: impl FnMut(&str),
+    on_text: impl FnMut(&str),
     on_chunk: impl Fn(),
 ) -> Result<Value, (u16, String)> {
+    stream_post_with_retries(p, endpoint, key, body, usage, on_text, on_chunk, &NETWORK_RETRIES).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn stream_post_with_retries(
+    p: &Provider,
+    endpoint: &Url,
+    key: &str,
+    body: &Value,
+    usage: &mut Option<ChatUsage>,
+    mut on_text: impl FnMut(&str),
+    on_chunk: impl Fn(),
+    retries: &[Duration],
+) -> Result<Value, (u16, String)> {
+    let mut tries = 0;
+    loop {
+        match stream_post_once(p, endpoint, key, body, usage, &mut on_text, &on_chunk).await {
+            Ok(v) => return Ok(v),
+            Err(SendErr::Retryable { message, wait, .. }) if tries < retries.len() => {
+                let delay = wait.unwrap_or(retries[tries]);
+                tries += 1;
+                crate::log::line(format!("chat: {} API: {message} (retrying in {} s, {tries}/{})", p.name, delay.as_secs(), retries.len()));
+                on_chunk();
+                tokio::time::sleep(delay).await;
+            }
+            Err(e) => return Err(e.into_pair()),
+        }
+    }
+}
+
+async fn stream_post_once(
+    p: &Provider,
+    endpoint: &Url,
+    key: &str,
+    body: &Value,
+    usage: &mut Option<ChatUsage>,
+    mut on_text: impl FnMut(&str),
+    on_chunk: impl Fn(),
+) -> Result<Value, SendErr> {
     let mut body = body.clone();
     body["stream"] = json!(true);
     let silent = || tf("The server sent nothing for {minutes} minutes: the answer was stopped.", &[("minutes", &(SILENCE.as_secs() / 60).to_string())]);
     let mut response = net::streaming_client(endpoint, SILENCE)
-        .map_err(|e| (0, e))?
+        .map_err(|e| SendErr::Fatal(0, e))?
         .post(endpoint.clone())
         .bearer_auth(key)
         .json(&body)
         .send()
         .await
-        .map_err(|e| (0, if e.is_timeout() { silent() } else { tf("Network error: {error}", &[("error", &e.to_string())]) }))?;
+        .map_err(|e| {
+            if e.is_timeout() && !e.is_connect() {
+                SendErr::Fatal(0, silent())
+            } else {
+                SendErr::Retryable { status: 0, message: tf("Network error: {error}", &[("error", &e.to_string())]), wait: None }
+            }
+        })?;
     if p.id == "openai" {
         *usage = chat_usage::from_openai(response.headers(), chat_usage::now_ms());
     }
     let status = response.status();
     if !status.is_success() {
+        let retry_after = parse_retry_after(response.headers());
         let body = net::read_capped(response, net::MAX_ERROR_BODY).await.unwrap_or_default();
-        return Err((status.as_u16(), status_error(p, status.as_u16(), &net::error_detail(&body))));
+        let code = status.as_u16();
+        let msg = status_error(p, code, &net::error_detail(&body));
+        if matches!(code, 429 | 500 | 502 | 503 | 504 | 529) {
+            return Err(SendErr::Retryable { status: code, message: msg, wait: retry_after });
+        }
+        return Err(SendErr::Fatal(code, msg));
     }
     let mut answer = Assembly::default();
     let mut pending: Vec<u8> = Vec::new();
@@ -940,22 +1186,22 @@ async fn stream_post(
             Ok(None) => break,
             // The answer was over: a connection dropped after it loses nothing.
             Err(_) if answer.finish_reason.is_some() => break,
-            Err(e) if e.is_timeout() => return Err((0, silent())),
-            Err(e) => return Err((0, tf("Network error: {error}", &[("error", &e.to_string())]))),
+            Err(e) if e.is_timeout() => return Err(SendErr::Fatal(0, silent())),
+            Err(e) => return Err(SendErr::Retryable { status: 0, message: tf("Network error: {error}", &[("error", &e.to_string())]), wait: None }),
         };
         on_chunk();
         total += chunk.len();
         if total > MAX_STREAM {
-            return Err((0, t("The server's answer is too large.")));
+            return Err(SendErr::Fatal(0, t("The server's answer is too large.")));
         }
         pending.extend_from_slice(&chunk);
         // Whole lines only: a chunk may end in the middle of one, or of a character.
         while let Some(end) = pending.iter().position(|b| *b == b'\n') {
             let line: Vec<u8> = pending.drain(..=end).collect();
-            unsent |= answer.line(String::from_utf8_lossy(&line).trim_end()).map_err(|e| (0, format!("{}: {e}", p.name)))?;
+            unsent |= answer.line(String::from_utf8_lossy(&line).trim_end()).map_err(|e| SendErr::Fatal(0, format!("{}: {e}", p.name)))?;
         }
         if pending.len() > MAX_EVENT {
-            return Err((0, t("The server's answer is too large.")));
+            return Err(SendErr::Fatal(0, t("The server's answer is too large.")));
         }
         if unsent && last.elapsed() >= DELTA_INTERVAL {
             unsent = false;
@@ -968,18 +1214,18 @@ async fn stream_post(
         }
     }
     // A last line without its newline.
-    answer.line(String::from_utf8_lossy(&pending).trim_end()).map_err(|e| (0, format!("{}: {e}", p.name)))?;
+    answer.line(String::from_utf8_lossy(&pending).trim_end()).map_err(|e| SendErr::Fatal(0, format!("{}: {e}", p.name)))?;
     on_text(&progressive_filter(&answer.content));
     // Closed with neither `[DONE]` nor a finish_reason: the answer stopped
     // halfway. A tool call may be cut short in it: nothing runs then.
     let halfway = !answer.done && answer.finish_reason.is_none();
     if halfway && !answer.calls.is_empty() {
-        return Err((0, tf("Network error: {error}", &[("error", "the answer stopped halfway")])));
+        return Err(SendErr::Retryable { status: 0, message: tf("Network error: {error}", &[("error", "the answer stopped halfway")]), wait: None });
     }
     if halfway {
         answer.finish_reason = Some(STOPPED_HALFWAY.into());
     }
-    answer.finish().ok_or_else(|| (0, tf("Network error: {error}", &[("error", "the answer stopped halfway")])))
+    answer.finish().ok_or_else(|| SendErr::Retryable { status: 0, message: tf("Network error: {error}", &[("error", "the answer stopped halfway")]), wait: None })
 }
 
 /// The finish_reason of an answer whose stream closed before it said it was
@@ -1403,7 +1649,7 @@ mod tests {
         let ask = |body: &str| {
             let u = serve_once("200 OK", "Content-Type: text/event-stream\r\n", body.as_bytes().to_vec());
             let endpoint = Url::parse(&u).unwrap();
-            rt.block_on(stream_post(p("openai"), &endpoint, "k", &json!({ "model": "m" }), &mut None, |_| {}, || {}))
+            rt.block_on(stream_post_once(p("openai"), &endpoint, "k", &json!({ "model": "m" }), &mut None, |_| {}, || {}))
         };
         // Whole: a finish_reason, or [DONE].
         let whole = ask("data: {\"choices\":[{\"delta\":{\"content\":\"Hi.\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n").unwrap();
@@ -1838,5 +2084,106 @@ mod tests {
         }
         let urls: Vec<&str> = body["messages"].as_array().unwrap()[1..].iter().filter_map(|m| m.pointer("/content/2/image_url/url").and_then(Value::as_str)).collect();
         assert_eq!(urls, ["data:image/png;base64,P2", "data:image/png;base64,P3", "data:image/png;base64,P4"]);
+    }
+
+    #[test]
+    fn add_pictures_detects_real_mime_types() {
+        let mut body = json!({ "messages": [{ "role": "user", "content": "hi" }] });
+        add_pictures(
+            &mut body,
+            vec![json!({ "role": "tool", "tool_call_id": "c1", "content": "ok" })],
+            &["iVBOR".into(), "/9j/abc".into(), "UklGRabc".into()],
+            false,
+        );
+        let parts = body["messages"][2]["content"].as_array().unwrap();
+        let urls: Vec<&str> = parts.iter().filter_map(|p| p.pointer("/image_url/url").and_then(Value::as_str)).collect();
+        assert_eq!(
+            urls,
+            [
+                "data:image/png;base64,iVBOR",
+                "data:image/jpeg;base64,/9j/abc",
+                "data:image/webp;base64,UklGRabc",
+            ]
+        );
+        let mut body2 = json!({ "messages": [{ "role": "user", "content": "hi" }] });
+        add_pictures(
+            &mut body2,
+            vec![json!({ "role": "tool", "tool_call_id": "c2", "content": "ok" })],
+            &["R0lGODabc".into()],
+            false,
+        );
+        assert_eq!(body2["messages"][2]["content"][2]["image_url"]["url"], "data:image/gif;base64,R0lGODabc");
+    }
+
+    #[test]
+    fn prune_old_tool_results_and_kept_rounds_work_for_long_turns() {
+        let big = "z".repeat(PRUNE_MIN_CHARS + 50);
+        let mut body = json!({
+            "messages": [
+                {"role": "system", "content": "sys"},
+                {"role": "user", "content": "go"},
+                {"role": "assistant", "content": null, "tool_calls": [{"id": "1", "type": "function", "function": {"name": "pc_read", "arguments": "{}"}}]},
+                {"role": "tool", "tool_call_id": "1", "content": big.clone()},
+                {"role": "assistant", "content": null, "tool_calls": [{"id": "2", "type": "function", "function": {"name": "pc_read", "arguments": "{}"}}]},
+                {"role": "tool", "tool_call_id": "2", "content": big.clone()},
+                {"role": "assistant", "content": null, "tool_calls": [{"id": "3", "type": "function", "function": {"name": "pc_read", "arguments": "{}"}}]},
+                {"role": "tool", "tool_call_id": "3", "content": big.clone()},
+            ]
+        });
+        assert!(prune_old_tool_results(&mut body, 2));
+        assert_eq!(body["messages"][3]["content"], PRUNED_RESULT);
+        assert_eq!(body["messages"][5]["content"], big);
+        assert_eq!(body["messages"][7]["content"], big);
+        let huge = "b".repeat(KEPT_RESULT_CHARS + 100);
+        body["messages"][5]["content"] = json!(huge);
+        let kept = kept_rounds(body["messages"].as_array().unwrap(), 2);
+        assert_eq!(kept.len(), 6);
+        assert!(kept[3]["content"].as_str().unwrap().contains("left out of the conversation"));
+    }
+
+    #[test]
+    fn stream_post_retries_on_dropped_connection_5xx_and_429_retry_after() {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let ok_body = "data: {\"choices\":[{\"delta\":{\"content\":\"Recovered.\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+        std::thread::spawn(move || {
+            // 1) Dropped connection
+            let (mut s1, _) = listener.accept().unwrap();
+            crate::net::tests::read_request(&mut s1);
+            drop(s1);
+            // 2) 503 Service Unavailable
+            let (mut s2, _) = listener.accept().unwrap();
+            crate::net::tests::read_request(&mut s2);
+            let _ = s2.write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}");
+            drop(s2);
+            // 3) 429 Too Many Requests with Retry-After: 1
+            let (mut s3, _) = listener.accept().unwrap();
+            crate::net::tests::read_request(&mut s3);
+            let _ = s3.write_all(b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 1\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}");
+            drop(s3);
+            // 4) 200 OK stream
+            let (mut s4, _) = listener.accept().unwrap();
+            crate::net::tests::read_request(&mut s4);
+            let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
+            let _ = s4.write_all(head.as_bytes());
+            let _ = s4.write_all(ok_body.as_bytes());
+            let _ = s4.flush();
+            let _ = s4.shutdown(std::net::Shutdown::Write);
+            let mut sink = [0u8; 4096];
+            while matches!(std::io::Read::read(&mut s4, &mut sink), Ok(n) if n > 0) {}
+        });
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let fast = [Duration::from_millis(10), Duration::from_millis(10), Duration::from_millis(10), Duration::from_millis(10)];
+        let res = rt
+            .block_on(stream_post_with_retries(p("openai"), &endpoint, "k", &json!({ "model": "m" }), &mut None, |_| {}, || {}, &fast))
+            .expect("should recover after drop, 503, and 429");
+        assert_eq!(reply_text(p("openai"), &res).unwrap(), "Recovered.");
+
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert(reqwest::header::RETRY_AFTER, "5".parse().unwrap());
+        assert_eq!(parse_retry_after(&headers), Some(Duration::from_secs(5)));
+        headers.insert(reqwest::header::RETRY_AFTER, "999".parse().unwrap());
+        assert_eq!(parse_retry_after(&headers), Some(MAX_RETRY_AFTER));
     }
 }

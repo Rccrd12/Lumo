@@ -19,9 +19,14 @@ pub struct Made {
     pub reasoning: u64,
     /// The seconds from its first token to its last (now, while it streams).
     pub secs: f64,
-    /// The tokens of the prompt it read, when the server said.
+    /// The tokens of the prompt it read, when the server said: without what
+    /// its cache held when `prompt_read`, else the whole prompt.
     pub prompt_tokens: Option<u64>,
-    /// The seconds from the request to the first token: reading the prompt.
+    /// `prompt_tokens` are only what the server read this time (it said what
+    /// its cache held): a turn's rounds add up.
+    pub prompt_read: bool,
+    /// The seconds reading the prompt: the server's own clock when it gives
+    /// one (`timings.prompt_ms`), else from the request to the first token.
     pub prompt_secs: f64,
     /// The seconds since the turn began, its tools included (turn.rs; 0 from `stream`).
     pub total_secs: f64,
@@ -340,6 +345,9 @@ pub async fn stream(to: &Endpoint, body: &Value, mut on: impl FnMut(Seen)) -> Re
     let answer_shows = AtomicBool::new(false);
     let said_reasoning = AtomicU64::new(NONE);
     let said_prompt = AtomicU64::new(NONE);
+    let said_prompt_read = AtomicBool::new(false);
+    // The server's own milliseconds reading it (`timings.prompt_ms`), as f64 bits.
+    let said_prompt_ms = AtomicU64::new(NONE);
     // When the first token and the last came, in nanoseconds after `began`.
     let first_token = AtomicU64::new(NONE);
     let last_token = AtomicU64::new(0);
@@ -374,8 +382,12 @@ pub async fn stream(to: &Endpoint, body: &Value, mut on: impl FnMut(Seen)) -> Re
             if let Some(r) = u.reasoning {
                 said_reasoning.store(r.min(NONE - 1), Ordering::Relaxed);
             }
-            if let Some(p) = u.prompt {
+            if let Some((p, read)) = u.prompt_read() {
                 said_prompt.store(p.min(NONE - 1), Ordering::Relaxed);
+                said_prompt_read.store(read, Ordering::Relaxed);
+            }
+            if let Some((_, ms)) = u.read {
+                said_prompt_ms.store(ms.to_bits(), Ordering::Relaxed);
             }
         }
         let event = parse_sse_line(line);
@@ -494,6 +506,7 @@ pub async fn stream(to: &Endpoint, body: &Value, mut on: impl FnMut(Seen)) -> Re
                 reasoning: reasoning.load(Ordering::Relaxed).min(tokens),
                 secs: secs_between(first, since(began)),
                 prompt_tokens: None,
+                prompt_read: false,
                 prompt_secs: secs_between(0, first),
                 total_secs: 0.0,
             }));
@@ -546,12 +559,14 @@ pub async fn stream(to: &Endpoint, body: &Value, mut on: impl FnMut(Seen)) -> Re
         let said_reasoning = said_reasoning.load(Ordering::Relaxed);
         let reasoning = if said_reasoning == NONE { reasoning.load(Ordering::Relaxed) } else { said_reasoning };
         let prompt = said_prompt.load(Ordering::Relaxed);
+        let prompt_ms = said_prompt_ms.load(Ordering::Relaxed);
         on(Seen::Made(Made {
             tokens,
             reasoning: reasoning.min(tokens),
             secs: secs_between(first, last_token.load(Ordering::Relaxed)),
             prompt_tokens: (prompt != NONE).then_some(prompt),
-            prompt_secs: secs_between(0, first),
+            prompt_read: prompt != NONE && said_prompt_read.load(Ordering::Relaxed),
+            prompt_secs: if prompt_ms == NONE { secs_between(0, first) } else { f64::from_bits(prompt_ms) / 1000.0 },
             total_secs: 0.0,
         }));
     }

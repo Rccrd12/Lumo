@@ -15,7 +15,7 @@
 
 import { claudeToken } from "./terms";
 import {
-  PLAN_TEXT, ageLabel, antigravityGroupName, dominantPct, effectivePct, planColor, resetLabel,
+  PLAN_TEXT, ageLabel, antigravityGroupName, dominantPct, effectivePct, isOutdated, planColor, resetLabel,
   type AntigravityPlanUsage, type PlanUsage, type PlanWindow,
 } from "./plan";
 import { isApiProvider, providerDef } from "./providers";
@@ -167,6 +167,12 @@ function planLine(settings: Settings, plan: PlanUsage | null, now: number): Usag
   const parts: string[] = [];
   const rows: UsageRow[] = [];
   const add = (label: string, w: PlanWindow, weekly: boolean) => {
+    if (isOutdated(w, now)) {
+      // Reset a while ago, nothing newer: unknown, not 0 %.
+      parts.push(`${label}: ${PLAN_TEXT.none}`);
+      rows.push({ label, value: PLAN_TEXT.none, pct: 0, reset: "" });
+      return;
+    }
     const plenty = w.low && w.resetsAt > now;
     const used = effectivePct(w, now);
     const left = plenty ? USAGE_TEXT.plenty(label) : USAGE_TEXT.pctLeft(label, Math.round(100 - used));
@@ -213,6 +219,11 @@ export function antigravityLine(plan: AntigravityPlanUsage | null, now: number):
     const weekly = b.window === "weekly";
     const window = weekly ? PLAN_TEXT.week : b.window === "5h" ? PLAN_TEXT.fiveHours : b.window;
     const label = groups.size > 1 ? `${antigravityGroupName(b.group)} · ${window}` : window;
+    if (isOutdated(b.w, now)) {
+      parts.push(`${label}: ${PLAN_TEXT.none}`);
+      rows.push({ label, value: PLAN_TEXT.none, pct: 0, reset: "" });
+      continue;
+    }
     const used = effectivePct(b.w, now);
     parts.push(`${USAGE_TEXT.pctLeft(label, Math.round(100 - used))} (${resetLabel(b.w, weekly, now)})`);
     rows.push({
@@ -315,14 +326,21 @@ function contextLine(seen: SeenUsage | undefined, provider: string, chatId: stri
 }
 
 /**
+ * The least a read takes for its line to show: a step of tools has the server
+ * read only what came since (a tool's result), in well under a second, and its
+ * line flashed under the bar at every step.
+ */
+const READ_SHOWN_FROM = 4096;
+
+/**
  * A live count's line: how much of the message the server has read
- * (llama.cpp, Mantissa). Nothing while the answer comes (the bar rising says it)
- * nor once the answer's own count came.
+ * (llama.cpp, Mantissa), when it has a long one to read. Nothing while the
+ * answer comes (the bar rising says it) nor once the answer's own count came.
  */
 function liveText(c: NonNullable<ChatUsage["context"]>): string | undefined {
   if (!c.live) return undefined;
   const [read, of] = Array.isArray(c.reading) ? c.reading : [];
-  if (isNum(read) && isNum(of) && of > 0) return USAGE_TEXT.readingMessage(compact(Math.min(read, of)), compact(of));
+  if (isNum(read) && isNum(of) && of >= READ_SHOWN_FROM) return USAGE_TEXT.readingMessage(compact(Math.min(read, of)), compact(of));
   return undefined;
 }
 

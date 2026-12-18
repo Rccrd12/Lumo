@@ -167,6 +167,30 @@ fn root() -> PathBuf {
     crate::platform::local_dir().join("workspaces")
 }
 
+/// What a change to `path` is, for chat `chat`: in its own folder of copies,
+/// "edited" is a copy of a file of the computer, which can be shown against
+/// its original and put back; a file made there stays "created" whoever
+/// changes it later (a CLI's edit, a command), as `touched_kind` says for the
+/// folder's own tools. A project's shared folder (orchestra.rs) and the rest
+/// of the computer keep the kind they were told.
+pub fn kind_for(chat: &str, kind: &'static str, path: &str) -> &'static str {
+    if kind != "edited" || crate::orchestra::shared_folder(chat) != chat {
+        return kind;
+    }
+    Workspace::new(dir(chat)).kind_of_change(kind, path)
+}
+
+/// `path` inside `dir`, with forward slashes, as the manifest writes it:
+/// letter case (ASCII, so the lengths hold) and slashes aside, as Windows
+/// reads a path.
+fn rel_in(dir: &Path, path: &str) -> Option<String> {
+    let norm = |p: &str| p.trim().replace('\\', "/").trim_end_matches('/').to_ascii_lowercase();
+    let base = norm(&dir.to_string_lossy());
+    let full = path.trim().replace('\\', "/").trim_end_matches('/').to_string();
+    let rest = norm(&full).strip_prefix(&base)?.strip_prefix('/')?.len();
+    (rest > 0).then(|| full[full.len() - rest..].to_string())
+}
+
 pub(crate) fn safe_id(chat: &str) -> String {
     let id: String = chat.chars().take(80).map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
     if id.is_empty() { "chat".into() } else { id }
@@ -650,6 +674,14 @@ impl Workspace {
         Ok(if hits.is_empty() { format!("\"{words}\" is nowhere in your folder.") } else { hits.join("\n") })
     }
 
+    /// `kind_for` in this folder.
+    fn kind_of_change(&self, kind: &'static str, path: &str) -> &'static str {
+        match rel_in(&self.dir, path) {
+            Some(rel) if kind == "edited" && !self.manifest().iter().any(|e| e.copy.eq_ignore_ascii_case(&rel)) => "created",
+            _ => kind,
+        }
+    }
+
     fn touched_kind(&self, rel: &Path) -> &'static str {
         if self.manifest().iter().any(|e| e.copy == rel_string(rel)) { "edited" } else { "created" }
     }
@@ -777,10 +809,11 @@ impl Workspace {
 
 /// The copy and its original, line by line, for the user to see before
 /// putting it back: `-` the original's lines, `+` the copy's.
+/// None for a file the model made: there is no original to show it against.
 #[tauri::command(async)]
-pub fn workspace_diff(chat: String, path: String) -> Result<Diff, String> {
+pub fn workspace_diff(chat: String, path: String) -> Result<Option<Diff>, String> {
     let ws = Workspace::new(dir(&chat));
-    let (entry, _) = ws.entry_of(Path::new(&path)).ok_or_else(|| crate::i18n::t("This file wasn't copied from the computer."))?;
+    let Some((entry, _)) = ws.entry_of(Path::new(&path)) else { return Ok(None) };
     let before = std::fs::read_to_string(&entry.original).unwrap_or_default();
     let after = std::fs::read_to_string(&path).map_err(|_| crate::i18n::t("This copy isn't text: its changes can't be shown."))?;
     let (lines, numbers) = diff_numbered(&before, &after);
@@ -792,7 +825,7 @@ pub fn workspace_diff(chat: String, path: String) -> Result<Diff, String> {
     if was.len() < before.len() {
         was.push('…');
     }
-    Ok(Diff { original: entry.original, lines, numbers, before_lines: before.lines().count(), after_lines: after.lines().count(), text, before: was })
+    Ok(Some(Diff { original: entry.original, lines, numbers, before_lines: before.lines().count(), after_lines: after.lines().count(), text, before: was }))
 }
 
 /// Writes the copy over its original, after the user's click.
@@ -1193,8 +1226,34 @@ mod tests {
             ws.put_back(&file).unwrap_err(),
             crate::i18n::t("This file wasn't copied from the computer: there's nowhere to put it back."),
         );
-        let diff_err = workspace_diff("nonexistent-chat-untracked-i18n".into(), file.to_string_lossy().into()).unwrap_err();
-        assert_eq!(diff_err, crate::i18n::t("This file wasn't copied from the computer."));
+        // Nothing to show it against: no line under its card.
+        assert!(workspace_diff("nonexistent-chat-untracked-i18n".into(), file.to_string_lossy().into()).unwrap().is_none());
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_file_the_ai_made_stays_made_whoever_changes_it() {
+        let base = temp("kind-of-change");
+        let computer = base.join("computer");
+        std::fs::create_dir_all(&computer).unwrap();
+        std::fs::write(computer.join("notes.txt"), "one\n").unwrap();
+        let ws = Workspace::new(base.join("ws"));
+        std::fs::create_dir_all(ws.dir.join("src")).unwrap();
+        ws.run(COPY, &json!({ "path": computer.join("notes.txt").to_string_lossy() })).unwrap();
+        std::fs::write(ws.dir.join("src").join("map.js"), "let m;\n").unwrap();
+        let at = |rel: &str| ws.dir.join(rel).to_string_lossy().to_string();
+        // A CLI's edit of a file made in the folder: made, nothing to put back.
+        assert_eq!(ws.kind_of_change("edited", &at("src/map.js")), "created");
+        // Written as Windows may, another letter case and slashes.
+        let shouted = at("src/map.js").to_uppercase().replace('\\', "/");
+        assert_eq!(ws.kind_of_change("edited", &shouted), "created");
+        // A copy of the computer's file changed: edited, it can be put back.
+        assert_eq!(ws.kind_of_change("edited", &at("notes.txt")), "edited");
+        assert_eq!(ws.kind_of_change("read", &at("src/map.js")), "read");
+        assert_eq!(ws.kind_of_change("created", &at("src/map.js")), "created");
+        // Outside the folder, as it was told.
+        assert_eq!(ws.kind_of_change("edited", &computer.join("notes.txt").to_string_lossy()), "edited");
+        assert_eq!(ws.kind_of_change("edited", &format!("{}-other/map.js", ws.dir.to_string_lossy())), "edited");
         let _ = std::fs::remove_dir_all(base);
     }
 }

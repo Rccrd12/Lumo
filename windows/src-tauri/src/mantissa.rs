@@ -8,7 +8,11 @@
 //   play, `IK2_AUTO`).
 // * Qwen4-35B-A3B runs on `mantissa` from the config Mantissa's own setup
 //   wrote in the folder (`mantissa-qwen4-35b.json`, whichever of unsloth's
-//   quants it was set up with): Lumo starts that config as it is.
+//   quants it was set up with): Lumo starts that config as it is. Its
+//   context changes from Settings without the setup: Mantissa reloads a
+//   running Qwen4 in place (`set_qwen_context`), else Lumo writes it there.
+//   Its Drafting (DFlash 2 by default, Auto, MTP or off) is changed in that
+//   config by Mantissa's own code, as its Models page does (`set_drafting`).
 //
 // The folder is a clone of the repository set up with START-MANTISSA.bat, or
 // its Windows release: Mantissa-Setup.exe's folder, which Lumo finds and
@@ -91,12 +95,17 @@ const MMPROJ: &str = "mmproj-BF16.gguf";
 const WEIGHTS_REPO: &str = "unsloth/Inkling-2-Mini-GGUF";
 const DRAFTER_REPO: &str = "thinkingmachines/Inkling-2-Mini";
 
-/// The contexts a card of 24 GB or more takes for Inkling: with the drafter, and without.
+/// The contexts a card of 24 GB or more holds for Inkling: with the drafter, and without.
 const FULL_CONTEXT_DRAFTER: u64 = 262_144;
 const FULL_CONTEXT: u64 = 344_064;
-/// The most a smaller card takes (the Inkling guide: up to 131072 on 8 GB):
+/// The most a smaller card holds (the Inkling guide: up to 131072 on 8 GB):
 /// the context grows with the chat (`IK2_KV_GROW`), so a short chat is as fast at 128K as at 16K.
 const SMALL_CONTEXT: u64 = 131_072;
+/// The longest context Lumo asks for, as Mantissa's setup offers Inkling on
+/// every card (INKLING_CONTEXTS): the KV rows grow with the chat, so a context
+/// past what the card holds costs nothing until a chat gets that long, and
+/// then the engine stops. Unpicked, Inkling takes what the card holds.
+const MAX_CONTEXT: u64 = 1_048_576;
 /// The least context Lumo asks for.
 const MIN_CONTEXT: u64 = 4_096;
 /// The drafter's global layer sees at most this much (the guide's IK2_DRAFT_CTX).
@@ -140,6 +149,10 @@ pub struct Status {
     pub outdated: bool,
     /// The model it runs (Lumo's own), else the one picked.
     pub model: String,
+    /// "reloading": the context Qwen4 is reloaded with (`set_qwen_context`); 0 otherwise.
+    pub reload_to: u64,
+    /// Why the last reload of the context failed, said until the next change; "" when none did.
+    pub error: String,
 }
 
 // ── The folder ────────────────────────────────────────────────────────────────
@@ -202,6 +215,8 @@ pub struct Install {
     pub setup: bool,
     /// Inkling's files can be downloaded from Lumo (the folder's Python and its tokenizer tool).
     pub download: bool,
+    /// Qwen4's Drafting, once it is set up (`qwen_drafting`).
+    pub drafting: Option<Drafting>,
 }
 
 /// A program of the folder: `stem.exe` in the first of `dirs` that has it
@@ -591,6 +606,271 @@ fn quants_in(dir: &Path) -> Vec<Quant> {
     out
 }
 
+// ── Qwen4's drafter ───────────────────────────────────────────────────────────
+//
+// Qwen4's Drafting is Mantissa's own setting, kept in the config its setup
+// wrote: Lumo reads it from there as Mantissa's Models page does
+// (serve/models.py `settings_of`, `choices`), and changes it only through
+// Mantissa's own code (`mantissa_drafting.py`, which calls serve/models.py's
+// `save`), so Lumo and Mantissa always show the same drafter.
+//
+// DFlash 2 drafts by default, as Mantissa's setup has it since 2.0.2: a config
+// a setup before that left on Auto (both drafters taking turns) drafts with
+// DFlash 2 alone from Lumo's next start, once (`dflash2_by_default`); Auto, MTP
+// and Off stay a click away. Where DFlash 2 isn't on the PC, Download fetches
+// it in a window of its own that asks first.
+
+/// DFlash 2's folder in Mantissa's models folder, as its setup names it (mantissa.py QWEN4_DFLASH2_DIR).
+const DFLASH2_DIR: &str = "Qwen4-35B-A3B-Dflash2";
+/// Its manifest in the folder: the repository, the revision, each file's size and sha256.
+const DFLASH2_MANIFEST: &str = "tools/qwen/download_qwen4_35b_dflash2.json";
+/// Where it comes from, for the Hugging Face cache (the manifest's "repo").
+const DFLASH2_REPO: &str = "RadixArk/Qwen4-35B-A3B-Dflash2";
+/// Its files, with the least a whole one weighs when the manifest doesn't say.
+const DFLASH2_FILES: [(&str, u64); 2] = [("config.json", 100), ("model.safetensors", 100_000_000)];
+/// The flags that keep DFlash 2 (serve/models.py DFLASH2_FLAGS) and the one that makes Auto (DRAFT_SWITCH).
+const DFLASH2_FLAG: &str = "--dflash2";
+const DRAFT_SWITCH: &str = "--draft-switch";
+/// The drafters, as Mantissa names them.
+const DRAFTS: [&str; 4] = ["auto", "dflash2", "mtp", "none"];
+/// The tool that changes Drafting, run with Mantissa's Python (written into Lumo's folder first).
+const DRAFTING_TOOL: &str = include_str!("mantissa_drafting.py");
+
+/// Qwen4's Drafting, as Settings shows it.
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Drafting {
+    /// What Qwen4 drafts with at its next start: "dflash2", "auto", "mtp" or "none".
+    pub draft: String,
+    /// What it can draft with on this PC, in `DRAFTS`' order.
+    pub choices: Vec<String>,
+    /// DFlash 2 isn't on this PC and Lumo can download it.
+    pub download: bool,
+}
+
+/// Qwen4's config, read: its path and what it holds.
+fn qwen_cfg(dir: &Path) -> Option<(PathBuf, Value)> {
+    let path = qwen_config_in(dir)?;
+    let cfg = read_json(&path)?;
+    Some((path, cfg))
+}
+
+fn cfg_args(cfg: &Value) -> Vec<&str> {
+    cfg["args"].as_array().into_iter().flatten().filter_map(Value::as_str).collect()
+}
+
+/// What a config drafts with (serve/models.py `settings_of`): Off is the MTP's windows of 1.
+fn config_draft(cfg: &Value) -> &'static str {
+    let args = cfg_args(cfg);
+    if arg_of(cfg, "--mtp-max-t") == Some("1") {
+        "none"
+    } else if args.contains(&DRAFT_SWITCH) && arg_of(cfg, DFLASH2_FLAG).is_some() {
+        "auto"
+    } else if arg_of(cfg, DFLASH2_FLAG).is_some() {
+        "dflash2"
+    } else if arg_of(cfg, "--mtp").is_some() {
+        "mtp"
+    } else {
+        "none"
+    }
+}
+
+/// The DFlash 2 folder a config drafts with or keeps switched off ("dflash2_off"), when it is on this PC.
+fn dflash2_named(cfg: &Value) -> Option<PathBuf> {
+    let off = json!({ "args": cfg["dflash2_off"].clone() });
+    let named = [arg_of(cfg, DFLASH2_FLAG), arg_of(&off, DFLASH2_FLAG)].into_iter().flatten().map(PathBuf::from).find(|p| p.is_dir());
+    named
+}
+
+/// Qwen's MTP drafter, the config's own or the one its setup built in the pack (serve/models.py `qwen_mtp`).
+fn mtp_there(cfg: &Value) -> bool {
+    let pack = arg_of(cfg, "--pack").map(|p| Path::new(p).join("mtp"));
+    arg_of(cfg, "--mtp").map(PathBuf::from).into_iter().chain(pack).any(|d| d.join("dense.txt").is_file())
+}
+
+/// The sizes DFlash 2's manifest gives its files.
+fn dflash2_sizes(dir: &Path) -> Vec<(String, u64)> {
+    let from_manifest: Vec<(String, u64)> = read_json(&dir.join(DFLASH2_MANIFEST))
+        .and_then(|m| m["files"].as_object().map(|f| f.iter().filter_map(|(name, v)| Some((name.clone(), v[0].as_u64()?))).collect()))
+        .unwrap_or_default();
+    if from_manifest.is_empty() {
+        DFLASH2_FILES.iter().map(|(n, s)| (n.to_string(), *s)).collect()
+    } else {
+        from_manifest
+    }
+}
+
+/// DFlash 2's files whole in `folder`: as big as the manifest says (a download cut short is smaller).
+fn dflash2_whole(folder: &Path, sizes: &[(String, u64)]) -> bool {
+    let exact = sizes.iter().any(|(_, s)| *s > 100_000_000);
+    sizes.iter().all(|(name, size)| std::fs::metadata(folder.join(name)).is_ok_and(|m| m.is_file() && if exact { m.len() == *size } else { m.len() >= *size }))
+}
+
+/// Where Mantissa keeps its models for this config: its setup's models folder,
+/// else Mantissa's own beside the folder, else the folder's models\\.
+fn qwen_models_dir(dir: &Path, cfg: &Value) -> PathBuf {
+    cfg["installer"]["models_dir"]
+        .as_str()
+        .filter(|m| !m.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| data_models(dir).filter(|d| d.is_dir()))
+        .unwrap_or_else(|| dir.join("models"))
+}
+
+/// DFlash 2 on this PC: the folder the config names, else one whole in
+/// Mantissa's models folders or the Hugging Face cache (used where it is, as Mantissa's setup does).
+fn dflash2_found(dir: &Path, cfg: &Value) -> Option<PathBuf> {
+    if let Some(named) = dflash2_named(cfg) {
+        return Some(named);
+    }
+    let sizes = dflash2_sizes(dir);
+    let mut places = vec![qwen_models_dir(dir, cfg).join(DFLASH2_DIR), dir.join("models").join(DFLASH2_DIR)];
+    places.extend(data_models(dir).map(|d| d.join(DFLASH2_DIR)));
+    let home = platform::home_dir();
+    let hubs = [std::env::var_os("HF_HUB_CACHE").map(PathBuf::from), std::env::var_os("HF_HOME").map(|h| PathBuf::from(h).join("hub")), Some(home.join(".cache").join("huggingface").join("hub"))];
+    for hub in hubs.into_iter().flatten() {
+        let snapshots = hub.join(format!("models--{}", DFLASH2_REPO.replace('/', "--"))).join("snapshots");
+        if let Ok(read) = std::fs::read_dir(snapshots) {
+            places.extend(read.flatten().map(|e| e.path()));
+        }
+    }
+    places.into_iter().find(|p| dflash2_whole(p, &sizes))
+}
+
+/// DFlash 2 drafts on one graphics card only: a config that splits the model's layers over more has none.
+fn one_card(cfg: &Value) -> bool {
+    cfg["gpu"].as_array().is_none_or(|g| g.len() <= 1)
+}
+
+/// Lumo's record of the configs it has given DFlash 2 by default, or seen
+/// changed from Settings: each only once, so Auto picked afterwards stays.
+fn drafting_record() -> PathBuf {
+    data_dir().join("drafting.json")
+}
+
+fn defaulted(cfg_path: &Path) -> bool {
+    let key = path_str(cfg_path);
+    read_json(&drafting_record()).is_some_and(|r| r["dflash2_default"].as_array().into_iter().flatten().any(|p| p.as_str() == Some(key.as_str())))
+}
+
+fn mark_defaulted(cfg_path: &Path) {
+    if defaulted(cfg_path) {
+        return;
+    }
+    let mut record = read_json(&drafting_record()).filter(Value::is_object).unwrap_or_else(|| json!({}));
+    let mut list: Vec<Value> = record["dflash2_default"].as_array().cloned().unwrap_or_default();
+    list.push(json!(path_str(cfg_path)));
+    record["dflash2_default"] = json!(list);
+    let _ = std::fs::create_dir_all(data_dir());
+    let _ = std::fs::write(drafting_record(), serde_json::to_string_pretty(&record).unwrap_or_default());
+}
+
+/// A config a setup before 2.0.2 left on Auto, with both drafters there and
+/// never changed from Lumo: DFlash 2 alone drafts at its next start.
+fn dflash2_due(cfg_path: &Path, cfg: &Value) -> bool {
+    config_draft(cfg) == "auto" && dflash2_named(cfg).is_some() && mtp_there(cfg) && !defaulted(cfg_path)
+}
+
+/// Qwen4's Drafting: what it drafts with, what it can draft with, and whether DFlash 2 can be downloaded.
+fn qwen_drafting(dir: &Path) -> Option<Drafting> {
+    let (path, cfg) = qwen_cfg(dir)?;
+    let df = dflash2_found(dir, &cfg).is_some() && one_card(&cfg);
+    let mtp = mtp_there(&cfg);
+    let choices = DRAFTS
+        .iter()
+        .filter(|d| match **d {
+            "auto" => df && mtp,
+            "dflash2" => df,
+            "mtp" => mtp,
+            _ => true,
+        })
+        .map(|d| d.to_string())
+        .collect();
+    let draft = if dflash2_due(&path, &cfg) { "dflash2" } else { config_draft(&cfg) };
+    let download = !df && one_card(&cfg) && dir.join(DFLASH2_MANIFEST).is_file() && python_in(dir).is_some();
+    Some(Drafting { draft: draft.to_string(), choices, download })
+}
+
+/// `mantissa_drafting.py` with `args`, from Mantissa's folder with its
+/// Python: what it printed, or the last thing it said when it failed.
+fn drafting_tool(dir: &Path, args: &[String]) -> Result<String, String> {
+    let python = python_in(dir).ok_or_else(|| t("Python isn't found: neither the folder's .venv nor a Python on PATH."))?;
+    let tool = write_drafting_tool()?;
+    let mut cmd = Command::new(python);
+    cmd.args(["-X", "utf8"]).arg(tool).args(args).current_dir(dir).env("PYTHONUTF8", "1").stdin(Stdio::null());
+    platform::no_console(&mut cmd);
+    let out = cmd.output().map_err(|e| e.to_string())?;
+    if out.status.success() {
+        return Ok(String::from_utf8_lossy(&out.stdout).trim().to_string());
+    }
+    let said = last_words(&String::from_utf8_lossy(&out.stderr));
+    Err(if said.is_empty() { t("Mantissa's Drafting couldn't be changed.") } else { said })
+}
+
+fn write_drafting_tool() -> Result<PathBuf, String> {
+    std::fs::create_dir_all(data_dir()).map_err(|e| e.to_string())?;
+    let tool = data_dir().join("qwen-drafting.py");
+    std::fs::write(&tool, DRAFTING_TOOL).map_err(|e| e.to_string())?;
+    Ok(tool)
+}
+
+/// Settings → Qwen4 → Drafting: written into Mantissa's config by Mantissa's
+/// own code. A DFlash 2 found on the PC that the config doesn't name yet is
+/// named first. Lumo's server takes it at its next start, as any setting.
+pub fn set_drafting(settings: &Settings, draft: &str) -> Result<(), String> {
+    let dir = PathBuf::from(settings.mantissa_dir.trim());
+    let (path, cfg) = qwen_cfg(&dir).ok_or_else(|| t("Qwen4 isn't set up yet."))?;
+    let drafting = qwen_drafting(&dir).unwrap_or_default();
+    if !drafting.choices.iter().any(|c| c == draft) {
+        return Err(t("This drafter isn't on this PC."));
+    }
+    let mut args = vec!["set".to_string(), path_str(&path), draft.to_string()];
+    if matches!(draft, "dflash2" | "auto") && dflash2_named(&cfg).is_none() {
+        args.extend(dflash2_found(&dir, &cfg).map(|d| path_str(&d)));
+    }
+    drafting_tool(&dir, &args)?;
+    mark_defaulted(&path);
+    crate::log::line(format!("[mantissa] Qwen4's Drafting: {draft}"));
+    Ok(())
+}
+
+/// One change of Drafting at a time.
+static DEFAULTING: Mutex<()> = Mutex::new(());
+
+/// Before Qwen4 starts, and when Settings first shows it: DFlash 2 alone in
+/// place of a setup's Auto, once (`dflash2_due`).
+fn dflash2_by_default(dir: &Path) {
+    let _one = DEFAULTING.lock().unwrap_or_else(|e| e.into_inner());
+    let Some((path, cfg)) = qwen_cfg(dir) else { return };
+    if !dflash2_due(&path, &cfg) {
+        return;
+    }
+    match drafting_tool(dir, &["set".to_string(), path_str(&path), "dflash2".to_string()]) {
+        Ok(_) => crate::log::line("[mantissa] Qwen4 drafts with DFlash 2 alone, as Mantissa's setup has it since 2.0.2"),
+        Err(e) => crate::log::line(format!("[mantissa] Qwen4's Drafting stays Auto: {e}")),
+    }
+    mark_defaulted(&path);
+}
+
+/// Settings → Qwen4 → Drafting → Download: DFlash 2's files into Mantissa's
+/// models folder, in a window of its own that says what it downloads and asks
+/// first, then Drafting DFlash 2. Settings looks at the folder again when it is done.
+pub fn download_dflash2(settings: &Settings) -> Result<(), String> {
+    let dir = PathBuf::from(settings.mantissa_dir.trim());
+    let (path, cfg) = qwen_cfg(&dir).ok_or_else(|| t("Qwen4 isn't set up yet."))?;
+    if !qwen_drafting(&dir).is_some_and(|d| d.download) {
+        return Err(t("DFlash 2 can't be downloaded here: Mantissa's setup adds it."));
+    }
+    let python = python_in(&dir).unwrap_or_default();
+    let tool = write_drafting_tool()?;
+    let folder = qwen_models_dir(&dir, &cfg).join(DFLASH2_DIR);
+    let mut cmd = Command::new(python);
+    cmd.args(["-X", "utf8"]).arg(tool).arg("download").arg(&path).arg(dir.join(DFLASH2_MANIFEST)).arg(&folder).current_dir(&dir).env("PYTHONUTF8", "1");
+    platform::new_console(&mut cmd);
+    crate::log::line(format!("[mantissa] downloading DFlash 2 into {} in a window of its own", path_str(&folder)));
+    cmd.spawn().map(|_| mark_defaulted(&path)).map_err(|e| tf("Lumo couldn't start Mantissa: {error}", &[("error", &e.to_string())]))
+}
+
 /// What `dir` holds, checked as Settings shows it.
 /// What Settings shows: the folder looked at, and, when Inkling's model file
 /// is nowhere usual, the PC searched for its files in the background (once
@@ -599,6 +879,11 @@ pub fn install_for_settings(dir: &str) -> Install {
     let path = Path::new(dir.trim());
     if is_mantissa(path) && find_model_file(path, WEIGHTS).is_none() {
         search_pc([WEIGHTS, DRAFTER, MMPROJ].into_iter().filter(|f| find_model_file(path, f).is_none()).collect());
+    }
+    // (in the background: Mantissa's Python takes a moment, and Settings shows DFlash 2 meanwhile)
+    if qwen_cfg(path).is_some_and(|(p, cfg)| dflash2_due(&p, &cfg)) {
+        let path = path.to_path_buf();
+        std::thread::spawn(move || dflash2_by_default(&path));
     }
     install(dir)
 }
@@ -628,6 +913,7 @@ pub fn install(dir: &str) -> Install {
         quants: quants_in(dir),
         setup: dir.join(SETUP).is_file(),
         download: python.is_some() && dir.join(TOKENIZER_TOOL).is_file(),
+        drafting: qwen_drafting(dir),
     }
 }
 
@@ -808,8 +1094,8 @@ fn card_gb_in(text: &str) -> Option<u32> {
     u32::try_from((mib + 512) / 1024).ok()
 }
 
-/// The longest context the settings allow Inkling.
-pub fn max_context(settings: &Settings) -> u64 {
+/// The longest context the card holds for Inkling: the one it starts with when none is picked.
+pub fn fits_context(settings: &Settings) -> u64 {
     if !full_card(settings) {
         SMALL_CONTEXT
     } else if settings.mantissa_drafter {
@@ -819,11 +1105,10 @@ pub fn max_context(settings: &Settings) -> u64 {
     }
 }
 
-/// The context Inkling starts with: the one picked (0: the most the card takes).
+/// The context Inkling starts with: the one picked, up to 1M (0: the most the card holds).
 pub fn context(settings: &Settings) -> u64 {
-    let max = max_context(settings);
-    let picked = if settings.mantissa_context == 0 { max } else { settings.mantissa_context };
-    picked.clamp(MIN_CONTEXT, max)
+    let picked = if settings.mantissa_context == 0 { fits_context(settings) } else { settings.mantissa_context };
+    picked.clamp(MIN_CONTEXT, MAX_CONTEXT)
 }
 
 fn path_str(p: &Path) -> String {
@@ -896,7 +1181,7 @@ fn plan(settings: &Settings, found: &Install) -> Plan {
     if model == QWEN4 {
         // The setup's own config, as it is: its dashboard (Models, settings) keeps working.
         let path = qwen_config_in(dir).unwrap_or_else(|| dir.join(QWEN_CONFIG));
-        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        let text = comparable(&std::fs::read_to_string(&path).unwrap_or_default());
         return Plan { model, path, text, write: false };
     }
     let text = serde_json::to_string_pretty(&inkling_config(settings, dir, found)).unwrap_or_default();
@@ -952,7 +1237,7 @@ fn emit(app: &AppHandle, status: Status) {
 }
 
 fn status_of(state: &'static str, owned: bool, seconds: u64, model: &str) -> Status {
-    Status { installed: true, state, owned, seconds, outdated: false, model: model.to_string() }
+    Status { installed: true, state, owned, seconds, outdated: false, model: model.to_string(), reload_to: 0, error: reload_failed() }
 }
 
 /// Whether a server answers on Lumo's port with the model loaded: Mantissa
@@ -994,10 +1279,15 @@ fn mantissa_health(body: &Value) -> Option<String> {
 }
 
 async fn mantissa_at(address: &str) -> Option<String> {
+    mantissa_health(&health_at(address).await?)
+}
+
+/// What `/health` says there.
+async fn health_at(address: &str) -> Option<Value> {
     let base = Url::parse(address).ok()?;
     let client = net::client(&base, Duration::from_secs(2)).ok()?;
     let reply = client.get(net::join(&base, "health")).send().await.ok()?;
-    mantissa_health(&reply.json::<Value>().await.ok()?)
+    reply.json::<Value>().await.ok()
 }
 
 /// Whether a Mantissa answers: Lumo's, or one the user started themselves on
@@ -1056,19 +1346,30 @@ pub async fn status(settings: &Settings) -> Status {
     let plan = plan(settings, &found);
     let installed = found.models.iter().any(|m| m.id == plan.model && m.ready);
     owned_ended();
+    if let Some(r) = reload_now() {
+        return Status { installed, state: "reloading", owned: r.owned, seconds: r.started.elapsed().as_secs(), outdated: false, model: QWEN4.into(), reload_to: r.to, error: String::new() };
+    }
     let (mine, ready, seconds, config, model) = owned(|o| match o {
         Some(own) => (true, own.ready, own.started.elapsed().as_secs(), own.config.clone(), own.model.clone()),
         None => (false, false, 0, String::new(), String::new()),
     });
+    let error = reload_failed();
     if mine && !ready {
-        return Status { installed, state: "starting", owned: true, seconds, outdated: false, model };
+        return Status { installed, state: "starting", owned: true, seconds, outdated: false, model, reload_to: 0, error };
     }
     let on = !settings.mantissa_url.trim().is_empty() && serving(settings).await;
-    let outdated = on && mine && config != plan.wanted();
+    let mut outdated = on && mine && config != plan.wanted();
+    if on && mine && !outdated && model == QWEN4 {
+        // (the context isn't in what is compared: Mantissa reloads it in place, `set_qwen_context`)
+        // A context in Qwen4's config that the running one doesn't have applies once it starts again.
+        let saved = qwen_config_in(Path::new(settings.mantissa_dir.trim())).and_then(|p| read_json(&p)).and_then(|cfg| context_of(&cfg));
+        let live = health_at(&address()).await.and_then(|h| h["max_context"].as_u64()).filter(|c| *c > 0);
+        outdated = matches!((saved, live), (Some(s), Some(l)) if s != l);
+    }
     // One the user started: the model it serves, which Settings names.
     let theirs = if on && !mine { theirs().map(|(_, model)| model) } else { None };
     let model = if on && mine { model } else { theirs.unwrap_or(plan.model) };
-    Status { installed, state: if on { "on" } else { "off" }, owned: on && mine, seconds: 0, outdated, model }
+    Status { installed, state: if on { "on" } else { "off" }, owned: on && mine, seconds: 0, outdated, model, reload_to: 0, error }
 }
 
 fn touch() {
@@ -1108,17 +1409,268 @@ impl Drop for Busy {
     }
 }
 
+// ── Qwen4's context ───────────────────────────────────────────────────────────
+
+/// The longest context Settings offers Qwen4 (mantissa.py QWEN4_CONTEXTS, the 1M it was trained for):
+/// Mantissa's own Context size takes it up to there too (serve/models.py QWEN_TRAINED_CONTEXT).
+const QWEN4_MAX_CONTEXT: u64 = 1_048_576;
+
+/// Whether Qwen4 takes `context`: what Settings offers it, 4K to 1M.
+fn qwen_takes(context: u64) -> bool {
+    (MIN_CONTEXT..=QWEN4_MAX_CONTEXT).contains(&context)
+}
+/// How often Lumo asks how a reload goes, and how long it goes on asking a Mantissa that doesn't answer.
+const RELOAD_POLL: Duration = Duration::from_secs(1);
+const RELOAD_SILENCE: Duration = Duration::from_secs(60);
+
+/// A reload of Qwen4 with another context that Mantissa runs now (`set_qwen_context`).
+#[derive(Debug, Clone)]
+struct Reload {
+    /// Where that Mantissa answers.
+    address: String,
+    /// Lumo started it.
+    owned: bool,
+    /// The context it loads.
+    to: u64,
+    started: Instant,
+}
+
+static RELOAD: Mutex<Option<Reload>> = Mutex::new(None);
+/// Why the last reload failed: Settings says it until the next change.
+static RELOAD_FAILED: Mutex<String> = Mutex::new(String::new());
+
+fn reload_now() -> Option<Reload> {
+    RELOAD.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+fn reload_failed() -> String {
+    RELOAD_FAILED.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+fn set_reload_failed(why: String) {
+    *RELOAD_FAILED.lock().unwrap_or_else(|e| e.into_inner()) = why;
+}
+
+/// "64K", "256K": a context as people say it (Settings' `size`).
+fn size(tokens: u64) -> String {
+    format!("{}K", (tokens + 512) / 1024)
+}
+
+/// A config's `--max-context`.
+fn context_of(cfg: &Value) -> Option<u64> {
+    arg_of(cfg, "--max-context").and_then(|c| c.trim().parse().ok())
+}
+
+/// Qwen4's config as Lumo compares it with the running one's: without its
+/// context, which Mantissa changes in place (its dashboard's Context size, or
+/// Settings here), nor what Mantissa notes of the setup's first settings then.
+fn comparable(text: &str) -> String {
+    let Ok(mut cfg) = serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')) else { return text.to_string() };
+    if let Some(args) = cfg["args"].as_array_mut() {
+        if let Some(at) = args.iter().position(|a| a.as_str() == Some("--max-context")) {
+            let end = (at + 2).min(args.len());
+            args.drain(at..end);
+        }
+    }
+    if let Some(installer) = cfg["installer"].as_object_mut() {
+        installer.remove("as_set_up");
+    }
+    cfg.to_string()
+}
+
+/// `--max-context` in Qwen4's config, its other keys as they are, as Mantissa's own `_save_context` writes it.
+fn write_context(path: &Path, context: u64) -> Result<(), String> {
+    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let mut cfg: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())?;
+    let args = cfg["args"].as_array_mut().ok_or_else(|| t("Qwen4's config has no arguments: set it up again."))?;
+    match args.iter().position(|a| a.as_str() == Some("--max-context")) {
+        Some(at) if at + 1 < args.len() => args[at + 1] = json!(context.to_string()),
+        _ => args.extend([json!("--max-context"), json!(context.to_string())]),
+    }
+    let mut out = Vec::new();
+    let mut writer = serde_json::Serializer::with_formatter(&mut out, serde_json::ser::PrettyFormatter::with_indent(b" "));
+    serde::Serialize::serialize(&cfg, &mut writer).map_err(|e| e.to_string())?;
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, &out).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+}
+
+/// Where a Qwen4 that answers runs: Lumo's own (not while it starts), or one the user started. Whether Lumo started it.
+async fn qwen_running(settings: &Settings) -> Option<(String, bool)> {
+    if let Some((ready, model)) = owned(|o| o.as_ref().map(|own| (own.ready, own.model.clone()))) {
+        return (ready && model == QWEN4).then(address).map(|a| (a, true));
+    }
+    if settings.mantissa_url.trim().is_empty() || !serving(settings).await {
+        return None;
+    }
+    let at = theirs().map(|(address, _)| address).unwrap_or_else(address);
+    let model = mantissa_at(&at).await?;
+    model.eq_ignore_ascii_case(QWEN4).then_some((at, false))
+}
+
+/// Qwen4's context for Settings: the one it runs with, else the one its config starts it with.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QwenContext {
+    /// A Qwen4 answers now, so a change reloads it.
+    pub running: bool,
+    /// Its context now (0: not known).
+    pub context: u64,
+    /// How long its last load took, in seconds, as Mantissa measured it (0: not known).
+    pub load_seconds: u64,
+}
+
+pub async fn qwen_context(settings: &Settings) -> QwenContext {
+    let saved = qwen_config_in(Path::new(settings.mantissa_dir.trim())).and_then(|p| read_json(&p)).and_then(|cfg| context_of(&cfg)).unwrap_or(0);
+    if reload_now().is_some() {
+        return QwenContext { running: true, context: saved, load_seconds: 0 };
+    }
+    let Some((at, _)) = qwen_running(settings).await else {
+        return QwenContext { running: false, context: saved, load_seconds: 0 };
+    };
+    let info = context_info(&at, settings).await;
+    let live = info.as_ref().and_then(|i| i["context"].as_u64()).filter(|c| *c > 0);
+    let load = info.as_ref().and_then(|i| i["load_s"].as_f64()).map_or(0, |s| s.round().max(0.0) as u64);
+    QwenContext { running: true, context: live.unwrap_or(saved), load_seconds: load }
+}
+
+/// A request to that Mantissa, with the key Qwen4's config asks for.
+fn to_mantissa(client: reqwest::RequestBuilder, settings: &Settings) -> reqwest::RequestBuilder {
+    match key(settings) {
+        Some(k) => client.bearer_auth(k),
+        None => client,
+    }
+}
+
+/// `GET /api/context` there: the context, the last load's seconds, a reload's state.
+async fn context_info(address: &str, settings: &Settings) -> Option<Value> {
+    let base = Url::parse(address).ok()?;
+    let client = net::client(&base, Duration::from_secs(3)).ok()?;
+    let reply = to_mantissa(client.get(net::join(&base, "api/context")), settings).send().await.ok()?;
+    if !reply.status().is_success() {
+        return None;
+    }
+    reply.json::<Value>().await.ok()
+}
+
+/// Settings → Local models → Mantissa → Qwen4's Context. A Qwen4 that runs
+/// (Lumo's or the user's own) is reloaded in place with `context`, as
+/// Mantissa's own Context size does it (`POST /api/context`): after the answer
+/// it writes, its requests waiting meanwhile, and saved into its config once it
+/// is up, so the next start keeps it; Lumo follows it (`follow_reload`). Off,
+/// or running Inkling, Lumo writes it into Qwen4's config, which its next start
+/// reads. Whether it reloads now.
+pub async fn set_qwen_context(app: &AppHandle, settings: &Settings, context: u64) -> Result<bool, String> {
+    let dir = Path::new(settings.mantissa_dir.trim());
+    let path = qwen_config_in(dir).ok_or_else(|| t("Qwen4 isn't set up yet: Set up prepares it."))?;
+    if !qwen_takes(context) {
+        return Err(t("Mantissa doesn't take this context."));
+    }
+    if reload_now().is_some() {
+        return Err(t("Mantissa is already reloading the model."));
+    }
+    if starting_now() {
+        return Err(t("Mantissa is starting: change it once it's on."));
+    }
+    set_reload_failed(String::new());
+    let Some((at, mine)) = qwen_running(settings).await else {
+        write_context(&path, context)?;
+        crate::log::line(format!("[mantissa] Qwen4's context is {context} from its next start"));
+        return Ok(false);
+    };
+    let base = Url::parse(&at).map_err(|e| e.to_string())?;
+    let client = net::client(&base, Duration::from_secs(10))?;
+    let reply = to_mantissa(client.post(net::join(&base, "api/context")), settings)
+        .json(&json!({ "max_context": context }))
+        .send()
+        .await
+        .map_err(|e| tf("Mantissa didn't answer: {error}", &[("error", &e.to_string())]))?;
+    let code = reply.status();
+    if code == reqwest::StatusCode::NOT_FOUND {
+        // A Mantissa from before its Context size: Lumo's own takes it from its config when it starts again.
+        if mine {
+            write_context(&path, context)?;
+            return Ok(false);
+        }
+        return Err(t("This Mantissa can't reload the model by itself: update it, or start it again."));
+    }
+    if !code.is_success() {
+        let body = reply.json::<Value>().await.unwrap_or_default();
+        let why = body["error"]["message"].as_str().map(str::to_string).unwrap_or_else(|| code.to_string());
+        return Err(tf("Mantissa didn't reload the model: {error}", &[("error", &why)]));
+    }
+    crate::log::line(format!("[mantissa] reloading Qwen4 with a {context}-token context at {at}"));
+    touch();
+    *RELOAD.lock().unwrap_or_else(|e| e.into_inner()) = Some(Reload { address: at, owned: mine, to: context, started: Instant::now() });
+    follow_reload(app.clone());
+    Ok(true)
+}
+
+/// Follows the reload until Mantissa says it is done or failed: its seconds to
+/// Settings and the picker, then what the model can do asked again.
+fn follow_reload(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let mut silent_since: Option<Instant> = None;
+        loop {
+            let Some(r) = reload_now() else { return };
+            emit(&app, Status { installed: true, state: "reloading", owned: r.owned, seconds: r.started.elapsed().as_secs(), outdated: false, model: QWEN4.into(), reload_to: r.to, error: String::new() });
+            tokio::time::sleep(RELOAD_POLL).await;
+            touch();
+            let settings = crate::settings::load();
+            let ended = r.owned && owned(|o| o.is_none());
+            let info = if ended { None } else { context_info(&r.address, &settings).await };
+            let reload = info.as_ref().map(|i| i["reload"].clone()).unwrap_or(Value::Null);
+            let failed = match reload["state"].as_str() {
+                Some("done") => Some(String::new()),
+                Some("failed") => {
+                    // (Mantissa's own words, for the log; Settings says what the user sees of it)
+                    crate::log::line(format!("[mantissa] {}", reload["error"].as_str().unwrap_or_default()));
+                    let back = reload["context"].as_u64().or(reload["from"].as_u64()).unwrap_or(0);
+                    Some(tf("Qwen4 didn't start with {size} of context, so it's back at {old}.", &[("size", &size(r.to)), ("old", &size(back))]))
+                }
+                _ if ended => Some(t("Mantissa stopped while it reloaded the model.")),
+                Some(_) => {
+                    silent_since = None;
+                    None
+                }
+                None => {
+                    let since = *silent_since.get_or_insert_with(Instant::now);
+                    (since.elapsed() > RELOAD_SILENCE || r.started.elapsed() > START_LIMIT).then(|| t("Mantissa stopped answering while it reloaded the model."))
+                }
+            };
+            let Some(why) = failed else { continue };
+            *RELOAD.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            if why.is_empty() {
+                crate::log::line(format!("[mantissa] Qwen4 runs with a {}-token context now, after {} s", r.to, r.started.elapsed().as_secs()));
+            } else {
+                crate::log::line(format!("[mantissa] the reload with a {}-token context failed: {why}", r.to));
+                set_reload_failed(why);
+            }
+            // Another context: what the model can do (its context) is asked again.
+            crate::local_models::forget_provider(PROVIDER);
+            emit(&app, status(&settings).await);
+            return;
+        }
+    });
+}
+
 // ── Starting it ───────────────────────────────────────────────────────────────
 
 /// Before the chat talks to Mantissa: started when "Start and stop it by
 /// itself" is on and it doesn't answer, and started again when Settings or
 /// the model picked changed since (not under an answer). `tick` hears each
-/// second of a start.
-pub async fn ensure(app: &AppHandle, settings: &Settings, tick: impl FnMut(u64)) -> Result<(), String> {
+/// second of a start ("starting") or of a reload of the context ("reloading").
+pub async fn ensure(app: &AppHandle, settings: &Settings, mut tick: impl FnMut(&'static str, u64)) -> Result<(), String> {
     if settings.mantissa_url.trim().is_empty() {
         return Ok(());
     }
     touch();
+    // Qwen4 reloading with another context: the question waits for it, its seconds said.
+    while let Some(r) = reload_now() {
+        tick("reloading", r.started.elapsed().as_secs());
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    let tick = move |seconds| tick("starting", seconds);
     if !settings.mantissa_auto_start {
         // Not started by Lumo: one the user started may answer on its own port.
         serving(settings).await;
@@ -1147,6 +1699,10 @@ fn idle_and_outdated(wanted: &str) -> bool {
 
 async fn start(app: &AppHandle, settings: &Settings, asked: bool, mut tick: impl FnMut(u64)) -> Result<(), String> {
     let found = install(&settings.mantissa_dir);
+    if picked(settings, &found) == QWEN4 {
+        let dir = PathBuf::from(settings.mantissa_dir.trim());
+        let _ = tauri::async_runtime::spawn_blocking(move || dflash2_by_default(&dir)).await;
+    }
     let plan = plan(settings, &found);
     let wanted = plan.wanted();
     if idle_and_outdated(&wanted) {
@@ -1495,6 +2051,13 @@ fn watch_idle(app: AppHandle, mut at_full: usize) {
 /// Stops the Mantissa Lumo started, with its engine. One the user opened is left alone.
 pub async fn stop_owned(app: &AppHandle) -> bool {
     let Some(mut own) = owned(Option::take) else { return false };
+    // A reload of its context ends with it.
+    {
+        let mut reload = RELOAD.lock().unwrap_or_else(|e| e.into_inner());
+        if reload.as_ref().is_some_and(|r| r.owned) {
+            *reload = None;
+        }
+    }
     let model = own.model.clone();
     let _ = tauri::async_runtime::spawn_blocking(move || crate::claude_code::kill_tree(&mut own.child)).await;
     emit(app, status_of("off", false, 0, &model));
@@ -1555,15 +2118,25 @@ mod tests {
     }
 
     #[test]
-    fn the_context_is_the_one_picked_within_what_the_card_takes() {
-        assert_eq!(context(&with("24", 0, true)), 262_144);
+    fn the_context_is_the_one_picked_up_to_1m_else_what_the_card_holds() {
+        assert_eq!(context(&with("24", 0, true)), 262_144, "unpicked: the drafter takes room");
         assert_eq!(context(&with("24", 0, false)), 344_064);
         assert_eq!(context(&with("24", 32_768, true)), 32_768);
-        assert_eq!(context(&with("24", 344_064, true)), 262_144, "the drafter takes room: 262K at most");
-        assert_eq!(context(&with("8", 0, false)), 131_072, "unpicked: the most a smaller card takes");
+        assert_eq!(context(&with("8", 0, false)), 131_072, "unpicked: the most a smaller card holds");
         assert_eq!(context(&with("16", 131_072, false)), 131_072);
-        assert_eq!(context(&with("8", 262_144, false)), 131_072, "a smaller card: 128K at most");
+        assert_eq!(context(&with("8", 1_048_576, false)), 1_048_576, "1M on any card, as Mantissa offers it");
+        assert_eq!(context(&with("24", 2_000_000, true)), 1_048_576, "1M at most");
         assert_eq!(context(&with("12", 1, false)), 4_096);
+    }
+
+    #[test]
+    fn qwen4_takes_every_context_settings_offers_it_up_to_1m() {
+        // (Settings' QWEN4_CONTEXTS: 512K came back as "Mantissa doesn't take this context." at a 256K limit)
+        for n in [16_384, 32_768, 65_536, 131_072, 262_144, 524_288, 1_048_576] {
+            assert!(qwen_takes(n), "{n}");
+        }
+        assert!(!qwen_takes(1_048_577), "past the 1M it was trained for");
+        assert!(!qwen_takes(1_024), "under the least Lumo asks for");
     }
 
     fn touch_file(p: &Path) {
@@ -1590,9 +2163,14 @@ mod tests {
         dir
     }
 
+    /// The folder set_up_qwen puts Qwen4's pack in: beside the test's own, so tests run side by side never share it.
+    fn qwen_data(dir: &Path) -> PathBuf {
+        dir.with_file_name(format!("{}-data", dir.file_name().unwrap().to_string_lossy()))
+    }
+
     /// Qwen4 as Mantissa's setup leaves it: its config, its pack, its tokenizer, its engine.
     fn set_up_qwen(dir: &Path, quant: &str, ctx: u64) {
-        let pack = dir.join("../Mantissa-data-test/models").join(format!("Qwen4-35B-A3B-{quant}")).join("pack");
+        let pack = qwen_data(dir).join("models").join(format!("Qwen4-35B-A3B-{quant}")).join("pack");
         std::fs::create_dir_all(pack.join("tokenizer")).unwrap();
         touch_file(&pack.join("tokenizer/vocab.json"));
         touch_file(&dir.join("build/mantissa.exe"));
@@ -1701,7 +2279,7 @@ mod tests {
         assert_ne!(wanted_for_tests(&s), before);
         assert_eq!(key(&s), None);
         let _ = std::fs::remove_dir_all(&dir);
-        let _ = std::fs::remove_dir_all(dir.join("../Mantissa-data-test"));
+        let _ = std::fs::remove_dir_all(qwen_data(&dir));
     }
 
     #[test]
@@ -1737,7 +2315,7 @@ mod tests {
         assert_eq!(cfg["vision"]["gpu"], false);
         assert_eq!(cfg["model_name"], INKLING);
         assert_eq!(cfg["log"], path_str(&engine_log_path()));
-        // An 8 GB card leaves the drafter out even when it's on, and takes 128K at most.
+        // An 8 GB card leaves the drafter out even when it's on, and takes 128K when none is picked.
         let small = Settings { mantissa_vram: "8".into(), ..s.clone() };
         let cfg = inkling_config(&small, &dir, &found);
         let args: Vec<&str> = cfg["args"].as_array().unwrap().iter().map(|a| a.as_str().unwrap()).collect();
@@ -1900,5 +2478,142 @@ mod tests {
         assert_eq!(url(&Settings::default()), "", "not connected: nowhere");
         *ELSEWHERE.lock().unwrap() = None;
         assert_eq!(url(&connected), address());
+    }
+
+    /// Qwen4's config as a setup leaves it, with its MTP drafter in the pack, and `args` after.
+    fn qwen_drafting_config(name: &str, args: &[&str], dflash2_off: Option<&Path>) -> (PathBuf, PathBuf) {
+        let dir = fake_mantissa(name, false, false);
+        let pack = dir.join("models/pack");
+        touch_file(&pack.join("mtp/dense.txt"));
+        let mut all = vec!["--pack".to_string(), path_str(&pack), "--spec".into(), "8".into(), "--mtp".into(), path_str(&pack.join("mtp"))];
+        all.extend(args.iter().map(|a| a.to_string()));
+        let mut cfg = json!({ "exe": "mantissa.exe", "args": all, "gpu": [0], "installer": { "family": "qwen", "models_dir": path_str(&dir.join("models")) } });
+        if let Some(off) = dflash2_off {
+            cfg["dflash2_off"] = json!(["--dflash2", path_str(off)]);
+        }
+        std::fs::write(dir.join(QWEN_CONFIG), cfg.to_string()).unwrap();
+        (dir, pack)
+    }
+
+    #[test]
+    fn qwen4_s_drafting_is_read_from_mantissa_s_config_as_its_models_page_reads_it() {
+        let dflash = std::env::temp_dir().join(format!("lumo-dflash2-{}", std::process::id()));
+        std::fs::create_dir_all(&dflash).unwrap();
+        let d = path_str(&dflash);
+        let cases: [(&[&str], &str); 5] = [
+            (&["--dflash2", &d, "--draft-switch"], "auto"),
+            (&["--dflash2", &d], "dflash2"),
+            (&[], "mtp"),
+            (&["--mtp-max-t", "1"], "none"),
+            (&["--dflash2", &d, "--draft-switch", "--mtp-max-t", "1"], "none"),
+        ];
+        for (args, want) in cases {
+            let mut all = vec!["--mtp", "m"];
+            all.extend_from_slice(args);
+            assert_eq!(config_draft(&json!({ "args": all })), want, "{args:?}");
+        }
+        assert_eq!(config_draft(&json!({ "args": ["--pack", "p"] })), "none", "no drafter named");
+    }
+
+    #[test]
+    fn a_setup_s_auto_drafts_with_dflash2_and_every_drafter_on_the_pc_is_offered() {
+        let dflash = std::env::temp_dir().join(format!("lumo-dflash2-auto-{}", std::process::id()));
+        std::fs::create_dir_all(&dflash).unwrap();
+        let (dir, _) = qwen_drafting_config("drafting-auto", &["--dflash2", &path_str(&dflash), "--draft-switch"], None);
+        let d = qwen_drafting(&dir).unwrap();
+        assert_eq!(d.draft, "dflash2", "2.0.1's Auto: DFlash 2 alone from the next start");
+        assert_eq!(d.choices, ["auto", "dflash2", "mtp", "none"]);
+        assert!(!d.download, "DFlash 2 is there");
+    }
+
+    #[test]
+    fn mtp_alone_offers_dflash2_s_download_or_the_copy_found_in_mantissa_s_models() {
+        let (dir, _) = qwen_drafting_config("drafting-mtp", &[], None);
+        let mut d = qwen_drafting(&dir).unwrap();
+        assert_eq!((d.draft.as_str(), d.choices.clone()), ("mtp", vec!["mtp".to_string(), "none".to_string()]));
+        assert!(!d.download, "no manifest in the folder: nothing to download from");
+        std::fs::create_dir_all(dir.join(QWEN_MANIFESTS)).unwrap();
+        std::fs::write(dir.join(DFLASH2_MANIFEST), json!({ "repo": DFLASH2_REPO, "revision": "r", "files": { "config.json": [5, "a"], "model.safetensors": [200_000_000u64, "b"] } }).to_string()).unwrap();
+        d = qwen_drafting(&dir).unwrap();
+        assert!(d.download, "the manifest there: Download");
+        // A copy cut short isn't DFlash 2; a whole one is offered, used where it is.
+        let folder = dir.join("models").join(DFLASH2_DIR);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("config.json"), "12345").unwrap();
+        std::fs::File::create(folder.join("model.safetensors")).unwrap().set_len(1_000).unwrap();
+        assert!(qwen_drafting(&dir).unwrap().download, "cut short");
+        std::fs::File::create(folder.join("model.safetensors")).unwrap().set_len(200_000_000).unwrap();
+        let (path, cfg) = qwen_cfg(&dir).unwrap();
+        assert_eq!(dflash2_found(&dir, &cfg), Some(folder));
+        d = qwen_drafting(&dir).unwrap();
+        assert_eq!(d.choices, ["auto", "dflash2", "mtp", "none"]);
+        assert!(!d.download);
+        assert_eq!(d.draft, "mtp", "the config's choice stays until one is picked");
+        assert!(!dflash2_due(&path, &cfg));
+    }
+
+    #[test]
+    fn dflash2_switched_off_is_offered_and_a_layer_split_has_none() {
+        let dflash = std::env::temp_dir().join(format!("lumo-dflash2-off-{}", std::process::id()));
+        std::fs::create_dir_all(&dflash).unwrap();
+        let (dir, _) = qwen_drafting_config("drafting-off", &["--mtp-max-t", "1"], Some(&dflash));
+        let d = qwen_drafting(&dir).unwrap();
+        assert_eq!((d.draft.as_str(), d.choices.len()), ("none", 4), "kept off as the Models page keeps it");
+        let mut cfg = read_json(&dir.join(QWEN_CONFIG)).unwrap();
+        cfg["gpu"] = json!([0, 1]);
+        std::fs::write(dir.join(QWEN_CONFIG), cfg.to_string()).unwrap();
+        assert_eq!(qwen_drafting(&dir).unwrap().choices, ["mtp", "none"], "DFlash 2 drafts on one card only");
+        assert!(!qwen_drafting(&dir).unwrap().download);
+    }
+
+    #[test]
+    fn inkling_alone_has_no_qwen4_drafting() {
+        let dir = fake_mantissa("drafting-none", false, false);
+        assert_eq!(qwen_drafting(&dir), None);
+        assert_eq!(install(&path_str(&dir)).drafting, None);
+    }
+
+    #[test]
+    fn qwen4_s_context_is_written_into_its_config_and_the_rest_kept() {
+        let dir = fake_mantissa("context", false, false);
+        set_up_qwen(&dir, "IQ3_XXS", 131_072);
+        let path = dir.join(QWEN_CONFIG);
+        let settings = Settings { mantissa_dir: path_str(&dir), chat_models: [(PROVIDER.to_string(), QWEN4.to_string())].into(), ..Settings::default() };
+        let before = plan(&settings, &install(&settings.mantissa_dir)).wanted();
+
+        write_context(&path, 262_144).unwrap();
+        let cfg = read_json(&path).unwrap();
+        assert_eq!(context_of(&cfg), Some(262_144));
+        assert_eq!(arg_of(&cfg, "--pack").map(str::to_string), Some(path_str(&qwen_data(&dir).join("models").join("Qwen4-35B-A3B-IQ3_XXS").join("pack"))));
+        assert_eq!(cfg["api_key"], "k1,k2", "every other key as it was");
+        let keys: Vec<&String> = cfg.as_object().unwrap().keys().collect();
+        assert_eq!(keys, ["exe", "args", "tokenizer", "model_name", "installer", "api_key"], "in their order");
+        assert_eq!(install(&settings.mantissa_dir).models.iter().find(|m| m.id == QWEN4).map(|m| m.context), Some(262_144), "Settings reads it back");
+        // Only the context changed: Lumo's own Qwen4 isn't started again for it (Mantissa reloads it in place).
+        assert_eq!(plan(&settings, &install(&settings.mantissa_dir)).wanted(), before);
+
+        // No --max-context yet: added at the end.
+        let mut cfg = read_json(&path).unwrap();
+        cfg["args"] = json!(["--pack", "p"]);
+        std::fs::write(&path, cfg.to_string()).unwrap();
+        write_context(&path, 65_536).unwrap();
+        assert_eq!(read_json(&path).unwrap()["args"], json!(["--pack", "p", "--max-context", "65536"]));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(qwen_data(&dir));
+    }
+
+    #[test]
+    fn a_context_changed_in_place_isn_t_another_config_but_other_flags_are() {
+        let cfg = json!({"exe": "m.exe", "args": ["--pack", "p", "--max-context", "131072", "--kv", "q4_0"], "installer": {"quant": "Q"}});
+        let mut reloaded = cfg.clone();
+        reloaded["args"][3] = json!("65536");
+        // (what Mantissa notes of the setup's settings the first time its page changes one)
+        reloaded["installer"]["as_set_up"] = json!({"context": 131072});
+        assert_eq!(comparable(&cfg.to_string()), comparable(&reloaded.to_string()));
+        let mut other = cfg.clone();
+        other["args"][5] = json!("fp16");
+        assert_ne!(comparable(&cfg.to_string()), comparable(&other.to_string()), "another KV cache starts it again");
+        assert_eq!(comparable("not json"), "not json");
+        assert_eq!((size(262_144), size(131_072), size(16_384)), ("256K".to_string(), "128K".to_string(), "16K".to_string()));
     }
 }

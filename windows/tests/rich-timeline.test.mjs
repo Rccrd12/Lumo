@@ -350,3 +350,21 @@ test("two deadlines a day apart go on two rows, not one over the other", () => {
   assert.equal(tops.length, 2);
   assert.notEqual(tops[0], tops[1]);
 });
+
+test("a history with a range or two stays a line of events, the range a stretch of it", () => {
+  const war = ["1914-06-28 Sarajevo", "1914-09-05..1914-09-12 Marne", "1915-05-24 Italy enters", "1917-04-06 United States", "1918-11-11 Armistice"].join("\n");
+  const tl = parseTimeline("The war", war, NOW);
+  assert.equal(tl.kind, "events");
+  const card = renderTimeline(tl, ctx, "war-1", NOW);
+  assert.equal(card.find(".rc-tl-span").length, 1);
+  assert.equal(card.find(".rc-tl-ev").length, 5);
+  // mostly ranges, or a range around today: a plan
+  assert.equal(parseTimeline("", ["1914..1918 War", "1939..1945 War", "1950 Peace"].join("\n"), NOW).kind, "plan");
+  assert.equal(parseTimeline("", ["2026-11-01..2026-11-20 Study", "2026-11-25 Exam", "2026-12-01 Results"].join("\n"), NOW).kind, "plan");
+});
+
+test("a phase too short for its name shows the name beside its bar", () => {
+  const plan = ["2026-11-01..2026-12-20 Long study", "2026-12-21..2026-12-21 Quick review", "2026-12-22..2027-02-10 More"].join("\n");
+  const bars = renderTimeline(parseTimeline("", plan, NOW), ctx, "plan-short", NOW).find(".rc-tl-bar");
+  assert.deepEqual(bars.map((b) => b.className.includes("out")), [false, true, false]);
+});

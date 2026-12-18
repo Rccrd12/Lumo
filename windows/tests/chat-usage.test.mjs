@@ -208,7 +208,9 @@ test("Claude Code without the relay: the hint opens Settings", () => {
   line().fire("click");
   assert.equal(settingsOpened, 1);
   State.settings = { ...State.settings, planRelayInstalled: true };
-  State.planUsage = plan;
+  // The view reads the clock: figures of now, not of NOW's October.
+  const at = Date.now() - NOW;
+  State.planUsage = { fiveHour: { ...plan.fiveHour, resetsAt: plan.fiveHour.resetsAt + at }, sevenDay: { ...plan.sevenDay, resetsAt: plan.sevenDay.resetsAt + at }, updatedAt: plan.updatedAt + at };
   view.sync();
   assert.match(line().getAttribute("aria-label"), /^5 hours: \d+% left/);
   line().fire("click");
@@ -319,6 +321,8 @@ test("a local model's ring live: how much of the message is read, nothing while 
   const reading = at({ used: 14600, live: true, reading: [9400, 18200] });
   assert.match(reading.text, /^Context: 14.*K of 32.*K$/);
   assert.equal(reading.live, "Reading your message: 9.4K of 18.2K tokens");
+  // A short read, as after each step of tools: no line flashing under the bar.
+  assert.equal(at({ used: 14600, live: true, reading: [600, 1200] }).live, undefined);
   // Then as it writes: the bar rises, no line under it; about, from a server that said nothing while it read.
   assert.equal(at({ used: 24700, live: true }).live, undefined);
   const guessed = at({ used: 24500, live: true, estimate: true });

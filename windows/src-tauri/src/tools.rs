@@ -1395,15 +1395,11 @@ pub const PLAN_ONLY_NOTE: &str = " The user picked Plan only: read and plan, and
 /// openai_compat.rs, local_chat.rs): the island's own (island_tools.rs: the
 /// timer and listening), Lumo's email tools as Security lets the AI have
 /// them (`mail`, mail.rs ai_tools), Lumo's web search when `web`
-/// (web_search.rs), the agents' browser when `browser` (browser.rs), the
-/// computer's for a turn that may use it (`computer`, computer_tools.rs), then
-/// the user's that are on: id, the words the model reads, and the JSON schema of the input.
-pub fn chat_tools(mail: &str, web: bool, workspace: bool, browser: bool, computer: bool) -> Vec<(String, String, Value)> {
+/// (web_search.rs), the agents' browser when `browser` (browser.rs), then the
+/// user's that are on: id, the words the model reads, and the JSON schema of the input.
+pub fn chat_tools(mail: &str, web: bool, workspace: bool, browser: bool) -> Vec<(String, String, Value)> {
     let mut all = crate::island_tools::api_tools(true);
     all.push(crate::island_tools::plan_tool());
-    if computer {
-        all.extend(computer_api_tools());
-    }
     all.extend(mail_api_tools(mail));
     if crate::github_tools::enabled() {
         all.extend(crate::github_tools::api_tools());
@@ -1436,7 +1432,7 @@ pub fn chat_tools(mail: &str, web: bool, workspace: bool, browser: bool, compute
                     && !crate::terminal::NAMES.contains(&id)
                     && !crate::pc_tools::NAMES.contains(&id)
                     && !crate::browser::NAMES.contains(&id)
-                    && !crate::computer_tool_defs::COMPUTER_NAMES.contains(&id)
+                    && !crate::computer::NAMES.contains(&id)
             })
             .map(|t| {
                 let v = mcp_tool(&t.manifest);
@@ -1444,14 +1440,6 @@ pub fn chat_tools(mail: &str, web: bool, workspace: bool, browser: bool, compute
             }),
     );
     all
-}
-
-/// Lumo's computer tools as the API providers take them: id, words, schema.
-pub fn computer_api_tools() -> Vec<(String, String, Value)> {
-    crate::computer_tool_defs::computer_tools()
-        .into_iter()
-        .map(|v| (v["name"].as_str().unwrap_or("").to_string(), v["description"].as_str().unwrap_or("").to_string(), v["inputSchema"].clone()))
-        .collect()
 }
 
 /// Shows chat `chat_id`'s plan (`update_plan`'s input) on the Plan island,
@@ -1599,6 +1587,9 @@ async fn call_in_chat(
         if !tauri::async_runtime::spawn_blocking(crate::browser::enabled).await.unwrap_or(false) {
             return (not_offered(id), true, None);
         }
+        if asking == Asking::Never {
+            crate::browser::allow_local_target(chat_id, id, &input);
+        }
         let asks = if asking == Asking::Always { crate::computer::Asks::Card } else { crate::computer::Asks::Free };
         if let Err(e) = crate::browser::ask(app, asks, None, chat_id, id, &input).await {
             return (e, true, None);
@@ -1618,14 +1609,18 @@ async fn call_in_chat(
             ),
         };
     }
+    // The user's files and commands on this PC, an API provider's: their card as the shield says (pc_tools.rs).
+    if crate::pc_tools::NAMES.contains(&id) {
+        return crate::pc_tools::call(app, chat_id, id, &input, asking).await;
+    }
     // The work on the screen handed to the models picked for it (computer_handoff.rs).
     if crate::computer_tool_defs::HANDOFF_NAMES.contains(&id) {
         let (text, failed) = Box::pin(crate::computer_handoff::call(app, chat_id, id, &input)).await;
         return (text, failed, None);
     }
-    // The screen, for a turn that may use it (computer.rs OtherTurn): Lumo
-    // asks for each action as for the CLIs', and a picture goes back.
-    if crate::computer_tool_defs::COMPUTER_NAMES.contains(&id) {
+    // Computer Use for API providers (computer.rs): served through computer::serve,
+    // forwarding any screenshot PNG (base64) in the third tuple element.
+    if crate::computer::NAMES.contains(&id) {
         let answer = crate::computer::serve(app, &json!({ "tool": id, "input": input, "chat": chat_id })).await;
         return match answer.get("error").and_then(Value::as_str) {
             Some(e) => (e.to_string(), true, None),
@@ -1648,13 +1643,9 @@ async fn call_plain(app: &AppHandle, chat_id: &str, provider: &str, id: &str, in
     if id == crate::island_tools::UPDATE_PLAN {
         let (text, failed) = crate::island_tools::plan_answer(&input);
         if !failed {
-            // A turn on the screen: the plan its gate waits for, the island's and the chat's.
-            if crate::computer::in_turn(chat_id) {
+            if crate::computer::has_turn(chat_id) {
                 crate::island_tools::remember_plan(chat_id, &input);
-                let noted = crate::computer::note_plan(app, &json!({ "input": input, "chat": chat_id }));
-                if let Some(e) = noted.get("error").and_then(Value::as_str) {
-                    return (e.to_string(), true);
-                }
+                let _ = crate::computer::note_plan(app, &json!({ "input": input, "chat": chat_id }));
                 // A model at work for another chat (computer_handoff.rs): its plan shows in that chat.
                 let shown = crate::computer_handoff::shown_chat(chat_id);
                 if shown != chat_id {
@@ -1682,10 +1673,6 @@ async fn call_plain(app: &AppHandle, chat_id: &str, provider: &str, id: &str, in
         }
         return (text, failed);
     }
-    // The user's files and commands on this PC, an API provider's: their card as the shield says (pc_tools.rs).
-    if crate::pc_tools::NAMES.contains(&id) {
-        return crate::pc_tools::call(app, chat_id, id, &input, asking).await;
-    }
     // Commands in the chat's folder, in the Windows sandbox: their card as the shield says (terminal.rs).
     if crate::terminal::NAMES.contains(&id) {
         return crate::terminal::call(app, chat_id, provider, &input, asking).await;
@@ -1693,8 +1680,10 @@ async fn call_plain(app: &AppHandle, chat_id: &str, provider: &str, id: &str, in
     // Lumo's web search, read-only: no card, as for a search engine's own,
     // but with Ask for approval, which asks before the internet too.
     if crate::web_search::NAMES.contains(&id) {
-        // Off in Settings since the turn began, or never on: nothing goes out.
-        if !tauri::async_runtime::spawn_blocking(crate::web_search::enabled).await.unwrap_or(false) {
+        // Cloud API providers (Anthropic, OpenAI, Google AI) have web tools on
+        // by default like CLIs; local models and OpenRouter follow Settings → Security.
+        let always_on = matches!(provider, crate::chat::ANTHROPIC | "openai" | "google");
+        if !always_on && !tauri::async_runtime::spawn_blocking(crate::web_search::enabled).await.unwrap_or(false) {
             return (not_offered(id), true);
         }
         if asking == Asking::Always {
@@ -1775,13 +1764,15 @@ pub enum Asking {
     /// Windows sandbox (Sandbox High, and a tool that can run there); outside
     /// it, as Approve for me.
     Sandboxed,
+    /// Run automatically for an API provider (mode "off"): never asks on a
+    /// card for tools, web, browser (including localhost) or PC actions.
+    Never,
 }
 
 impl Asking {
-    /// How a local model's chat, or a provider's called by its API, asks in
-    /// permission `mode` ("default", "auto", "off" or "plan", as the chat's
-    /// shield sets it). Plan only has none of the user's tools, so asks as
-    /// Approve for me for the web.
+    /// How a local model's chat asks in permission `mode` ("default", "auto",
+    /// "off" or "plan", as the chat's shield sets it). Plan only has none of
+    /// the user's tools, so asks as Approve for me for the web.
     pub fn for_local(mode: &str) -> Asking {
         match mode {
             "default" => Asking::Always,
@@ -1790,6 +1781,15 @@ impl Asking {
         }
     }
 
+    /// How an API provider's chat asks in permission `mode` ("default", "auto",
+    /// "off" or "plan", as the chat's shield sets it).
+    pub fn for_api(mode: &str) -> Asking {
+        match mode {
+            "default" => Asking::Always,
+            "off" => Asking::Never,
+            _ => Asking::Risky,
+        }
+    }
 }
 
 /// What a tool may do that reaches past its own folder, of what it declares.
@@ -1815,8 +1815,12 @@ fn reaches_internet(tool: &ToolInfo) -> bool {
 /// there, on a Windows that lets Lumo make it). A tool the user didn't trust
 /// always asks.
 pub fn needs_card(tool: &ToolInfo, asking: Asking, sandboxed: bool) -> bool {
+    if asking == Asking::Never {
+        return false;
+    }
     let trusted = tool.manifest.trust && tool.may_trust;
     match asking {
+        Asking::Never => false,
         Asking::Always => true,
         _ if !trusted => true,
         Asking::Untrusted => false,
@@ -2151,35 +2155,18 @@ mod tests {
         }
         assert!(!is_mail_tool("set_timer"));
         // The island's listening is offered too, with the timer.
-        let all: Vec<String> = chat_tools("mail", false, false, false, false).into_iter().map(|t| t.0).collect();
+        let all: Vec<String> = chat_tools("mail", false, false, false).into_iter().map(|t| t.0).collect();
         for name in [crate::island_tools::SET_TIMER, crate::island_tools::LISTEN, "mail_read"] {
             assert!(all.iter().any(|n| n == name), "{name}");
         }
         // The agents' browser only when the user let them browse, plan only excluded.
         assert!(!all.iter().any(|n| crate::browser::NAMES.contains(&n.as_str())));
-        let browsing = chat_tools("", false, false, true, false);
+        let browsing = chat_tools("", false, false, true);
         for name in crate::browser::NAMES {
             let tool = browsing.iter().find(|t| t.0 == name).unwrap_or_else(|| panic!("{name}"));
             assert!(!tool.1.is_empty() && tool.2["type"] == "object", "{name}");
         }
         assert!(tools_for_mode(browsing, "plan").iter().all(|t| !crate::browser::NAMES.contains(&t.0.as_str())));
-    }
-
-    #[test]
-    fn the_screen_is_offered_to_an_api_model_only_for_a_turn_that_may_use_it() {
-        let screen = |on: bool| chat_tools("", false, false, false, on).into_iter().map(|t| t.0).collect::<Vec<String>>();
-        assert!(!screen(false).iter().any(|n| crate::computer_tool_defs::COMPUTER_NAMES.contains(&n.as_str())));
-        let with = chat_tools("", false, false, false, true);
-        for name in crate::computer_tool_defs::COMPUTER_NAMES {
-            let tool = with.iter().find(|t| t.0 == *name).unwrap_or_else(|| panic!("{name}"));
-            assert!(!tool.1.is_empty() && tool.2["type"] == "object", "{name}");
-        }
-        // Its plan comes first, as for the CLIs; Plan only keeps none of it; an agent of its own gets none.
-        assert!(with.iter().any(|t| t.0 == crate::island_tools::UPDATE_PLAN));
-        assert!(tools_for_mode(with.clone(), "plan").iter().all(|t| !crate::computer_tool_defs::COMPUTER_NAMES.contains(&t.0.as_str())));
-        assert!(crate::api_agents::sub_tools(&with).iter().all(|t| !crate::computer_tool_defs::COMPUTER_NAMES.contains(&t.0.as_str())));
-        // A local model has them all at once, never behind a group it must load first.
-        assert!(crate::computer_tool_defs::COMPUTER_NAMES.iter().all(|n| crate::local_profile::group_of(n).is_none()));
     }
 
     #[test]
@@ -2534,5 +2521,29 @@ mod tests {
         for entry in ["x.ps1", "x.bat", "x.cmd"] {
             assert!(!containable(dir, &manifest(entry, &[])), "{entry}");
         }
+    }
+
+    #[test]
+    fn api_off_mode_uses_asking_never_and_skips_all_tool_cards() {
+        assert_eq!(Asking::for_api("default"), Asking::Always);
+        assert_eq!(Asking::for_api("off"), Asking::Never);
+        assert_eq!(Asking::for_api("auto"), Asking::Risky);
+        assert_eq!(Asking::for_api("plan"), Asking::Risky);
+        // Local models keep Sandboxed for "off".
+        assert_eq!(Asking::for_local("off"), Asking::Sandboxed);
+        let untrusted = reviewed("x.py", &["network", "write", "system"], "caution", false);
+        let mut unguarded_tool = reviewed("x.ps1", &["system"], "danger", false);
+        unguarded_tool.may_trust = false;
+        for tool in [&untrusted, &unguarded_tool] {
+            assert!(!needs_card(tool, Asking::Never, false));
+            assert!(!needs_card(tool, Asking::Never, true));
+        }
+        // Plan mode keeps pc_glob and pc_grep as read-only tools.
+        let pc = tools_for_mode(crate::pc_tools::api_tools(), "plan");
+        let names: Vec<&str> = pc.iter().map(|t| t.0.as_str()).collect();
+        assert!(names.contains(&crate::pc_tools::READ));
+        assert!(names.contains(&crate::pc_tools::GLOB));
+        assert!(names.contains(&crate::pc_tools::GREP));
+        assert!(!names.contains(&crate::pc_tools::WRITE) && !names.contains(&crate::pc_tools::RUN));
     }
 }

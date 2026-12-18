@@ -662,7 +662,7 @@ export function buildPrompt(
   function drawListenAsk() {
     // In a project, the member on screen's: what its answers asked to listen for.
     const askChat = filesChat();
-    const asks = State.chatSlot !== "forge" ? listenAsks.get(askChat) ?? [] : [];
+    const asks = State.chatSlot !== "forge" && (!orchestra.on() || orchestra.inProject()) ? listenAsks.get(askChat) ?? [] : [];
     const key = asks.length ? `${askChat}:${JSON.stringify(asks)}` : "";
     if (key === listenAskShownFor) return;
     listenAskShownFor = key;
@@ -773,7 +773,11 @@ export function buildPrompt(
   const orchestra = buildOrchestra(() => {
     drawIslandActivity();
     // The member on screen answering or done: the send button is its Stop or the arrow again.
-    if (orchestraBuilt) drawSend();
+    if (orchestraBuilt) {
+      drawSend();
+      drawListenAsk();
+      drawListening();
+    }
   }, {
     openSent: (msg, item) => void openSent(msg, item),
     openAgents: () => openAgents(),
@@ -798,9 +802,10 @@ export function buildPrompt(
       input.setSelectionRange(input.value.length, input.value.length);
     },
     inkInto: (chat, into, text, scope) => {
+      const clean = takeListens(takeTimers(text).text).text;
       if (ink && inkChat === chat && ink.behind) {
-        ink.update(text, true);
-        ink.mount(into, (el, words) => drawReply(el, words, false, scope, words.length < text.length));
+        ink.update(clean, true);
+        ink.mount(into, (el, words) => drawReply(el, words, false, scope, words.length < clean.length));
       } else if (inkChat === chat) dropInk();
     },
   });
@@ -873,6 +878,7 @@ export function buildPrompt(
   const usagePanel = h("div", { class: "picker usage-panel usage-new" }, usageTitle, usageList);
   // What Lumo is listening to, and what it heard; a row of another chat opens it.
   const listening = buildListeningPanel({
+    activeChat: () => listeningChat(),
     goToChat: (chatId) => {
       const saved = loadChats().find((c) => c.id === chatId);
       if (!saved) return;
@@ -1639,16 +1645,16 @@ export function buildPrompt(
   // What Claude Code or Antigravity CLI may do without a card, from the next
   // message on: each turn starts the CLI again with that mode. A local model,
   // and a provider called by its API, whose actions are Lumo's tools run on
-  // this computer, have a fourth mode, and the sandbox's level behind the
-  // chip in the title.
+  // this computer, have a fourth mode; local models also have the sandbox's
+  // level behind the chip in the title.
 
-  /** What the panel shows with a local model or an API provider: the modes, or the sandbox's levels. */
+  /** What the panel shows with a local model: the modes, or the sandbox's levels. */
   let permView: "modes" | "sandbox" = "modes";
 
   function drawPermissions() {
     clear(permList);
     const p = providerDef(State.settings.chatProvider);
-    if (usesLumoTools(p.id) && permView === "sandbox") {
+    if (p.urlField !== null && permView === "sandbox") {
       drawSandbox(p);
       return;
     }
@@ -1708,10 +1714,10 @@ export function buildPrompt(
     return permissionsFor(State.chatId, State.settings);
   }
 
-  /** The panel's title: with a local model or an API provider, the sandbox's chip beside it. */
+  /** The panel's title: with a local model, the sandbox's chip beside it. */
   function drawPermHead(p: ProviderDef) {
     clear(permHead);
-    if (!usesLumoTools(p.id)) {
+    if (p.urlField === null) {
       permHead.className = "picker-title";
       permHead.textContent = t(STRINGS.permissions);
       return;
@@ -2002,11 +2008,18 @@ export function buildPrompt(
   /** What the waves were last drawn for. */
   let listenKey = "";
 
+  /** Whose watches the waves button and panel treat as "this chat": the chat's, or in a project the member's on screen. */
+  function listeningChat(): string {
+    if (State.chatSlot !== "chat") return "";
+    if (orchestra.on()) return orchestra.inProject() ? orchestra.memberChat() ?? "" : "";
+    return State.chatId;
+  }
+
   /** The waves: lit, with how many in this chat, while it listens or another chat waits; the panel redrawn. */
   function drawListening() {
     // Lit while something listens for the chat on screen, or another chat
     // heard something not seen yet; the count is this chat's.
-    const here = State.chatSlot === "chat" ? State.chatId : "";
+    const here = listeningChat();
     const on = activeWatches(State.listening).filter((w) => w.chatId === here).length;
     listenBtn.classList.toggle("listening", wavesLit(State.listening, State.listenPending, here));
     listenBadge.textContent = on > 0 ? String(on) : "";
@@ -4564,6 +4577,17 @@ export function buildPrompt(
       await orchestra.send(text, attached, asked);
       return;
     }
+    // The chat compacting itself after an answer: what is typed waits in the
+    // field and goes once the summary is in, Enter pressed again or not.
+    if (compactingAfter && auto == null && away == null) {
+      if (heldForCompact) return;
+      heldForCompact = true;
+      try {
+        await compactingAfter;
+      } finally {
+        heldForCompact = false;
+      }
+    }
     const query = auto ?? queuedText ?? input.value.trim();
     const typed = auto == null && queuedText == null;
     // Nothing written: what is attached goes by itself (a photo, a file).
@@ -4975,6 +4999,9 @@ export function buildPrompt(
       onHeightChange();
       // A GitHub event that came in meanwhile goes now.
       if (heard.length) window.setTimeout(() => runHeard(), 0);
+      // Nearly full after this answer: compacted now, while it is read, once
+      // a question that waited (which compacts first itself) has had its turn.
+      if (outcome === "finished" && !run.forgotten) window.setTimeout(() => compactAfterAnswer(run.chatId), 0);
     }
   }
 
@@ -4994,16 +5021,40 @@ export function buildPrompt(
       if (stop.source === "github.pr") void Bridge.listenCancel(stop.repo, stop.number);
       else void Bridge.listenCancelLocal(stop.source, stop.target);
     }
-    // What it asked to listen for waits for the user's Listen, over the field.
+    // What it asked to listen for starts at once when permissions avoid asking;
+    // otherwise it waits for the user's Listen, over the field.
     if (answered.listens.length) {
-      listenAsks.set(chatId, [...(listenAsks.get(chatId) ?? []), ...answered.listens].slice(-MAX_LISTEN_ASKS));
-      drawListenAsk();
+      if (autoStartsListen(chatId)) {
+        void startListens(chatId, answered.listens);
+      } else {
+        listenAsks.set(chatId, [...(listenAsks.get(chatId) ?? []), ...answered.listens].slice(-MAX_LISTEN_ASKS));
+        drawListenAsk();
+      }
     }
     // A line Lumo could not read is said, never just dropped.
     const unheard = answered.unread;
     return unheard.length
       ? `${answered.text}\n\n_${t(LISTEN_STRINGS.unread, { what: unheard.join(", ") })}_`.trim()
       : answered.text;
+  }
+
+  /** The provider playing `chatId`: an active run's, an orchestra member's, a saved chat's, else the current setting. */
+  function providerFor(chatId: string): string {
+    return runs.get(chatId)?.provider
+      ?? orchestra.providerOf(chatId)
+      ?? chatModelOf(chatId)?.provider
+      ?? State.settings.chatProvider;
+  }
+
+  /**
+   * Whether `chatId`'s active permission mode avoids asking the user (Auto /
+   * Turbo / Run automatically): watches requested by its answers start at once
+   * instead of waiting on the confirmation card.
+   */
+  function autoStartsListen(chatId: string): boolean {
+    const provider = providerFor(chatId);
+    const mode = parsePermissionMode(storedPermissionMode(permissionsFor(chatId, State.settings), provider), provider);
+    return mode === "auto" || mode === "off";
   }
 
   /** The watches the user said Listen to, for chat `chatId`: what can't start is said on the island. */
@@ -5488,10 +5539,33 @@ export function buildPrompt(
    * place of the turns it sums up. What was said stays on screen.
    */
   let compacting = false;
-  /** `auto`: compacted by itself before a question, with the context this full (%). */
-  async function compactChat(auto?: number) {
+  /** The chat compacting itself after an answer (compactAfterAnswer): a question typed meanwhile waits for it. */
+  let compactingAfter: Promise<void> | null = null;
+  /** A question waits for it already: Enter pressed again sends nothing more. */
+  let heldForCompact = false;
+
+  /**
+   * An answer of `chatId` ended with its context over AUTO_COMPACT_PCT: the
+   * chat compacts itself now, while the answer is read, not before the next
+   * question. Not with a question waiting, an edit, or another chat on screen.
+   */
+  function compactAfterAnswer(chatId: string) {
+    if (chatId !== State.chatId || compacting || preparing || answering() || editing != null || queued.get(chatId)?.length) return;
+    const full = autoCompactAt();
+    if (full == null) return;
+    compactingAfter = compactChat(full, true).finally(() => {
+      compactingAfter = null;
+    });
+  }
+
+  /**
+   * `auto`: compacted by itself with the context this full (%), before a
+   * question, or right after an answer (`after`), when nothing else is sent,
+   * edited or retried until the summary is in.
+   */
+  async function compactChat(auto?: number, after = false) {
     const chatId = State.chatId;
-    if (compacting || answering() || (auto == null && preparing)) return;
+    if (compacting || answering() || ((auto == null || after) && preparing)) return;
     if (State.chatHistory.length === 0) {
       compactNotice(t(COMPACT_STRINGS.nothing), providerDef(State.settings.chatProvider).accent);
       return;
@@ -5500,10 +5574,10 @@ export function buildPrompt(
     // Asked with /compact: nothing is sent, edited or retried until the
     // summary is in, or it would sum up a chat that has moved on (or replace
     // the turns just asked). By itself, before a question, submit holds it already.
-    const own = auto == null;
+    const own = auto == null || after;
     if (own) preparing = true;
     closeUsage();
-    compactingLabel = auto == null ? t(COMPACT_STRINGS.working) : t(COMPACT_STRINGS.auto, { pct: auto });
+    compactingLabel = auto == null ? t(COMPACT_STRINGS.working) : t(after ? COMPACT_STRINGS.autoAfter : COMPACT_STRINGS.auto, { pct: auto });
     drawIslandActivity();
     const row = typingDots(compactingLabel);
     log.append(row);
@@ -5513,7 +5587,7 @@ export function buildPrompt(
       const done = await Bridge.chatCompact(chatId);
       if (done) {
         setCompact(chatId, { upto: done.upto, summary: done.summary });
-        estimateContext(chatId, done.before, done.after);
+        estimateContext(chatId, done.before, done.after, done.next);
         // The line where it was compacted shows at once.
         if (chatId === State.chatId) renderedCount = -1;
       }
@@ -5552,23 +5626,26 @@ export function buildPrompt(
 
   /**
    * After a compaction the ring shows an estimate until the next answer says:
-   * what the chat filled, less the history the summary replaced (about three
-   * characters a token, as local_chat.rs counts).
+   * for a local model, what its next question starts from (`next`, chat.rs
+   * compact); else what the chat filled, less the history the summary
+   * replaced (about three characters a token, as local_chat.rs counts).
    */
-  function estimateContext(chatId: string, before: number, after: number) {
+  function estimateContext(chatId: string, before: number, after: number, next?: number) {
     const seen = seenContext.get(chatId);
     const c = seen?.context;
     if (!seen || !c || !(c.total > 0)) return;
-    const used = Math.max(Math.round(after / 3), Math.round(c.used - (before - after) / 3));
+    // The count before took in the last answer's own reasoning and whole tool
+    // results, which never go again: taken from it, the summary left the ring nearly full.
+    const used = next != null && next > 0 ? next : Math.max(Math.round(after / 3), Math.round(c.used - (before - after) / 3));
     seenContext.set(chatId, { ...seen, context: { ...c, used, estimate: true }, at: Date.now() });
   }
 
   /**
-   * A local model's chat over 80 % full, with "Compact by itself" on: how full
-   * (%) when it should be compacted before the next question, else null.
+   * A local model's or API provider's chat over 80 % full, with "Compact by itself" on:
+   * how full (%) when it should be compacted before the next question, else null.
    */
   function autoCompactAt(): number | null {
-    if (State.settings.chatAutoCompact === false || !providerDef(State.settings.chatProvider).urlField) return null;
+    if (State.settings.chatAutoCompact === false || !usesLumoTools(State.settings.chatProvider)) return null;
     const c = seenContext.get(State.chatId)?.context;
     if (!c || c.estimate || c.live || !(c.total > 0) || State.chatHistory.length === 0) return null;
     const pct = Math.round((c.used / c.total) * 100);
@@ -5843,7 +5920,7 @@ export function buildPrompt(
       }
       // The waves, the bar, the clock's badge and the Listening panel follow
       // the watches, what waits to be seen and the chat on screen.
-      const heardKey = `${State.chatId}\n${State.chatSlot}\n${JSON.stringify(State.listening)}\n${State.listenPending.map((p) => p.id).join(",")}`;
+      const heardKey = `${listeningChat()}\n${State.chatSlot}\n${JSON.stringify(State.listening)}\n${State.listenPending.map((p) => p.id).join(",")}`;
       if (heardKey !== listenKey) {
         listenKey = heardKey;
         drawListening();

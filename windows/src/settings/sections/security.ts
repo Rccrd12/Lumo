@@ -1,7 +1,7 @@
 // Settings → Security: what the AI may read and do, and what it asks first.
 
 import { Bridge } from "../../core/bridge";
-import { parsePermissionMode, permissionModesFor } from "../../core/providers";
+import { hasComputerUse, parsePermissionMode, permissionModesFor } from "../../core/providers";
 import { aiReads } from "../../core/state";
 import { h } from "../../views/dom";
 import { group, sectionHead, setting, statusDot } from "../parts";
@@ -158,7 +158,7 @@ const MAIL_IMAGES = {
 
 const COMPUTER_SETTINGS = {
   get label() { return t("Let Claude use the computer"); },
-  get notThese() { return t("Codex, Copilot CLI and Cursor CLI don't use it yet."); },
+  get claudeOnly() { return t("In the chat, pick Claude Code, Antigravity CLI, Anthropic, Google, OpenAI or a local model as the provider to use it."); },
 };
 
 /** The agents' own hidden browser tabs (browser.rs), for every chat provider. */
@@ -238,11 +238,9 @@ export function securitySection(): HTMLElement {
   void showAccounts();
   declaredViews.push(() => void showAccounts());
   whileShown(githubRow, "focus", () => void showAccounts());
-  const note = h("p", { class: "hint", text: COMPUTER_SETTINGS.notThese });
+  const note = h("p", { class: "hint", text: COMPUTER_SETTINGS.claudeOnly });
   const showNote = () => {
-    // Every provider uses it but three CLIs (the API ones and local models through Lumo, tools.rs).
-    const without = ["codex", "copilot-cli", "cursor-cli"].includes(settings.chatProvider);
-    note.hidden = !(settings.chatComputerUse && without);
+    note.hidden = !(settings.chatComputerUse && !hasComputerUse(settings.chatProvider));
   };
   showNote();
   // The models the chat hands its work on the screen to, only while computer use is on.

@@ -164,6 +164,8 @@ pub struct Server {
     /// As stored: empty until the user connects it.
     pub url: String,
     pub key: Option<String>,
+    /// Mantissa keeps Chinese, Japanese and Korean characters out of its answers (`block_cjk`).
+    pub block_cjk: bool,
 }
 
 /// Ollama, LM Studio, Unsloth Studio, Mantissa or "custom", from the settings; None for any other id.
@@ -186,7 +188,8 @@ pub fn server(settings: &Settings, id: &str) -> Option<Server> {
         }
         _ => return None,
     };
-    Some(Server { id, name, url: url.clone(), key })
+    let block_cjk = id == "mantissa" && settings.mantissa_block_cjk;
+    Some(Server { id, name, url: url.clone(), key, block_cjk })
 }
 
 /// The usual address of a server on this machine; none for "custom". Ollama's
@@ -424,7 +427,7 @@ fn user_text(first: bool, context: Option<&ChatContext>, query: &str, chars: usi
 /// How long `message` reads to a model, in characters: a picture in it
 /// (base64, hundreds of thousands of them) counts as the page it is, some
 /// PAGE_TOKENS tokens, not as its text.
-fn chars_of(message: &Value) -> usize {
+pub(crate) fn chars_of(message: &Value) -> usize {
     let mut pictures = 0;
     let mut plain = message.clone();
     if let Some(parts) = plain["content"].as_array_mut() {
@@ -527,6 +530,20 @@ pub(crate) fn endpoint(server: &Server, base: &Url) -> Result<Endpoint, String> 
 /// another length, and is guessed whole.
 static COUNTED: std::sync::Mutex<Option<std::collections::HashMap<String, (u64, usize)>>> = std::sync::Mutex::new(None);
 
+/// What each chat's last turn sent besides its conversation, in characters:
+/// the system message and the tools. A compaction leaves them as they are
+/// (chat.rs `compact`, the ring's estimate after it).
+static FIXED: std::sync::Mutex<Option<std::collections::HashMap<String, usize>>> = std::sync::Mutex::new(None);
+
+fn note_fixed(chat: &str, chars: usize) {
+    FIXED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(std::collections::HashMap::new).insert(chat.to_string(), chars);
+}
+
+/// The system message and tools `chat`'s last turn sent (characters), once it had one since Lumo started.
+pub fn fixed_chars(chat: &str) -> Option<usize> {
+    FIXED.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.get(chat).copied()
+}
+
 /// The tokens `chat`'s conversation took, when it is the same `messages` long as then.
 fn counted_before(chat: &str, messages: usize) -> Option<u64> {
     COUNTED.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.get(chat).filter(|(_, n)| *n == messages).map(|(t, _)| *t)
@@ -598,6 +615,15 @@ struct Launch<'a> {
 /// that reads the level itself (Inkling 2 Mini's maps "minimal" to 0.1, "max"
 /// to 0.99, and takes 0.9 when it gets none): the level goes to the template
 /// too, which one that doesn't read it leaves aside.
+/// What a request to `server` asks of its answers besides the model's own:
+/// Mantissa's `block_cjk`, its tokens of Chinese, Japanese and Korean
+/// characters banned (a server without it ignores the field).
+fn set_server_options(body: &mut Value, server: &Server) {
+    if server.block_cjk {
+        body["block_cjk"] = json!(true);
+    }
+}
+
 fn set_reasoning(body: &mut Value, server: &str, level: &str) {
     body["reasoning_effort"] = json!(level);
     if server == "unsloth" {
@@ -644,6 +670,7 @@ fn least_reasoning(caps: &crate::local_models::Caps) -> Option<&'static str> {
 async fn agent_turn(app: &AppHandle, chat_id: &str, l: &Launch<'_>, task: crate::api_agents::Task, sink: crate::api_agents::Sink) -> Result<String, String> {
     let user = json!({ "role": "user", "content": task.task });
     let mut body = request_body(l.model, crate::api_agents::SYSTEM, &[], &user);
+    set_server_options(&mut body, l.server);
     let tools = if l.tools.is_empty() { Value::Null } else { crate::openai_compat::function_tools(&l.tools) };
     let prompt_chars = crate::api_agents::SYSTEM.len() + task.task.len() + if tools.is_null() { 0 } else { tools.to_string().len() };
     set_answer_room(&mut body, l.server.id, l.context, (prompt_chars / 3) as u64);
@@ -667,6 +694,8 @@ async fn agent_turn(app: &AppHandle, chat_id: &str, l: &Launch<'_>, task: crate:
         plan: None,
         before: None,
         context: l.context,
+        // An agent writes to the chat's model, not to the user.
+        after_tools: None,
     };
     let names: Vec<String> = l.tools.iter().map(|(id, _, _)| id.clone()).collect();
     let mut hooks = AgentHooks { app, chat_id, server: l.server.id, names, asking: l.asking, sandbox_high: l.sandbox_high, sink, pictures: Pictures::default(), sees: l.sees, settled: 0 };
@@ -1129,7 +1158,11 @@ async fn send_turn(
     } else {
         let sandbox_high = sandbox != "low";
         let all = tauri::async_runtime::spawn_blocking(move || {
-            let mut all = crate::tools::chat_tools(mail, web, true, browser, computer);
+            let mut all = crate::tools::chat_tools(mail, web, true, browser);
+            // The screen, for a turn that may use it (computer.rs).
+            if computer {
+                all.extend(crate::computer::api_tools());
+            }
             // Commands in its folder, in the Windows sandbox, when the user let it (terminal.rs).
             if crate::terminal::offered(sandbox_high) {
                 all.push(crate::terminal::api_tool());
@@ -1261,7 +1294,9 @@ async fn send_turn(
         // them, past the instructions, the tools, the conversation and the answer.
         let context_size = if caps.loaded_context > 0 { caps.loaded_context } else { caps.max_context };
         context_known = context_size;
-        let taken_chars = system.len() + turn.history.iter().map(chars_of).sum::<usize>() + query.len() + if tools.is_empty() { 0 } else { crate::openai_compat::function_tools(&tools).to_string().len() };
+        let fixed_chars = system.len() + if tools.is_empty() { 0 } else { crate::openai_compat::function_tools(&tools).to_string().len() };
+        note_fixed(chat.id(), fixed_chars);
+        let taken_chars = fixed_chars + turn.history.iter().map(chars_of).sum::<usize>() + query.len();
         let taken = (taken_chars / 3) as u64 + u64::from(MAX_TOKENS);
         let pages = crate::openai_compat::pages_that_fit(context_size, taken);
         let chars = file_chars(context_size, (taken_chars / 3) as u64);
@@ -1282,6 +1317,7 @@ async fn send_turn(
             append_text(&mut text_only, &note);
         }
         body = request_body(model, &system, &turn.history, &user);
+        set_server_options(&mut body, server);
         // As long an answer as the context leaves room for, not 4 096 tokens.
         // The question counts as sent: the file's text, and a picture as the page it is.
         let prompt_chars = taken_chars - query.len() + chars_of(&user);
@@ -1313,6 +1349,7 @@ async fn send_turn(
             plan: open_plan.clone(),
             before: counted_before(chat.id(), 1 + turn.history.len()),
             context: context_size,
+            after_tools: Some(profile::after_tools(&query)),
         };
         let effort_level = crate::local_models::reasoning_effort(&caps, effort);
         let launch = Launch {
@@ -1472,6 +1509,7 @@ pub async fn complete(server: &Server, model: &str, system: &str, prompt: &str, 
     }
     let user = json!({ "role": "user", "content": prompt });
     let mut body = request_body(model, system, &[], &user);
+    set_server_options(&mut body, server);
     // Mantissa: no cap here either, the server fits the answer to its context.
     if server.id == "mantissa" {
         set_answer_room(&mut body, server.id, 0, 0);
@@ -1548,6 +1586,21 @@ mod tests {
         assert_eq!(room_for("mantissa", 65_536, 1_536), None, "the server fits it, every round");
         assert_eq!(room_for("mantissa", 0, 100), None);
         assert_eq!(room_for("ollama", 65_536, 1_536), Some(51_200));
+    }
+
+    #[test]
+    fn mantissa_keeps_cjk_characters_out_only_when_settings_say_so() {
+        let user = json!({"role":"user","content":"c"});
+        let on = Settings { mantissa_block_cjk: true, mantissa_url: "http://127.0.0.1:18000".into(), ..Settings::default() };
+        let mut body = request_body("qwen4-35b-a3b", "sys", &[], &user);
+        set_server_options(&mut body, &server(&on, "mantissa").unwrap());
+        assert_eq!(body["block_cjk"], true);
+        let mut body = request_body("qwen4-35b-a3b", "sys", &[], &user);
+        set_server_options(&mut body, &server(&Settings { mantissa_block_cjk: false, ..on.clone() }, "mantissa").unwrap());
+        assert!(body.get("block_cjk").is_none(), "off: Mantissa's own Chat settings decide");
+        let mut body = request_body("llama3.2", "sys", &[], &user);
+        set_server_options(&mut body, &server(&on, "ollama").unwrap());
+        assert!(body.get("block_cjk").is_none(), "Mantissa's field only");
     }
 
     #[test]

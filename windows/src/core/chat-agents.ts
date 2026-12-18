@@ -68,7 +68,7 @@ export const MAX_AGENT_STEPS = 5;
 export const MAX_SAVED_AGENTS = 24;
 
 /** What a local model does before its first word: slow, but alive (a retry reads the prompt again). */
-const LOCAL_STARTING = new Set(["starting", "loading", "prompt", "retry"]);
+const LOCAL_STARTING = new Set(["starting", "reloading", "loading", "prompt", "retry"]);
 /** What a CLI does that can rightly last minutes without a word. */
 const CLI_LONG = new Set(["command", "subtask", "agents", "tool", "calling"]);
 
@@ -349,7 +349,7 @@ export function stallAfter(l: Liveness): number {
   }
   const kind = l.activity?.kind ?? "";
   if (isCliProvider(l.provider)) return CLI_LONG.has(kind) || CLI_QUIET_WRITERS.has(l.provider) ? CLI_TOOL_STALL_S : CLI_STALL_S;
-  if (isApiProvider(l.provider)) return CLOUD_STALL_S;
+  if (isApiProvider(l.provider)) return CLI_LONG.has(kind) ? CLI_TOOL_STALL_S : CLOUD_STALL_S;
   // The model servers: Ollama, LM Studio, Unsloth Studio, Mantissa, a custom one.
   return LOCAL_STARTING.has(kind) ? LOCAL_START_STALL_S : LOCAL_STREAM_STALL_S;
 }

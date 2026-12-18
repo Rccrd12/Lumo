@@ -496,7 +496,7 @@ export const Bridge = {
    */
   chatTitle: (provider: string, model: string, exchanges: [string, string][], light: boolean) =>
     call<string | null>("chat_title", { provider, model, exchanges, light }),
-  chatCompact: (chatId: string) => callOrThrow<(ChatCompact & { before: number; after: number }) | null>("chat_compact", { chatId }),
+  chatCompact: (chatId: string) => callOrThrow<(ChatCompact & { before: number; after: number; next?: number }) | null>("chat_compact", { chatId }),
   /** The system's file picker; the picked file is copied into the inbox like a drop. */
   pickFile: () => withDialog(() => callOrThrow<DroppedFile | null>("pick_file")),
   /** The system's folder picker, for the Listening panel: the path, or null. */
@@ -578,6 +578,14 @@ export const Bridge = {
   /** Set up (Qwen4, with its files and context) or Download (Inkling): Mantissa's own tools in a window of their own. */
   mantissaSetup: (model: string, quant?: string, context?: number) =>
     callOrThrow<void>("mantissa_setup", { model, quant: quant ?? null, context: context ?? null }),
+  /** Qwen4's Drafting, written into Mantissa's own config (mantissa.rs set_drafting). */
+  mantissaDrafting: (draft: MantissaDraft) => callOrThrow<void>("mantissa_drafting", { draft }),
+  /** Drafting → Download: DFlash 2, in a window of its own that asks first. */
+  mantissaDflash2Download: () => callOrThrow<void>("mantissa_dflash2_download"),
+  /** Qwen4's context now (the running one's, else its config's), and whether a change reloads it. */
+  mantissaQwenContext: () => call<MantissaQwenContext>("mantissa_qwen_context"),
+  /** Qwen4's context changed: true when it reloads now (progress: `mantissa-server` events), false when its next start takes it. */
+  mantissaSetQwenContext: (context: number) => callOrThrow<boolean>("mantissa_set_qwen_context", { context }),
   /** Settings → Local models → Download: resolves once the model is there (progress: `local-pull` events). */
   localPull: (provider: "ollama" | "lmstudio", model: string) => callOrThrow<void>("local_pull", { provider, model }),
   /** Copies a dropped file into the inbox. */
@@ -591,8 +599,8 @@ export const Bridge = {
    * "refused" (chat_files.rs).
    */
   chatFileOpen: (path: string) => call<string>("chat_file_open", { path }),
-  /** The chat's folder of copies (workspace.rs): a copy and its original, line by line. */
-  workspaceDiff: (chat: string, path: string) => callOrThrow<CopyDiff>("workspace_diff", { chat, path }),
+  /** The chat's folder of copies (workspace.rs): a copy and its original, line by line; null for a file the AI made there. */
+  workspaceDiff: (chat: string, path: string) => callOrThrow<CopyDiff | null>("workspace_diff", { chat, path }),
   /** The copy written over its original, after a click. */
   workspacePutBack: (chat: string, path: string) => callOrThrow<void>("workspace_put_back", { chat, path }),
   /**
@@ -1100,11 +1108,27 @@ export interface UnslothStudio {
 export const UNSLOTH_STUDIO_EVENT = "unsloth-studio";
 
 /** Mantissa as Lumo starts and stops it (mantissa.rs Status), also the payload of the `mantissa-server` event. */
-export interface MantissaServer extends UnslothStudio {
+export interface MantissaServer extends Omit<UnslothStudio, "state"> {
+  /** "reloading": Qwen4 loads again with another context (mantissa.rs set_qwen_context). */
+  state: "off" | "starting" | "on" | "reloading";
   /** Started with other settings, or another model, than picked now: they apply once it starts again. */
   outdated: boolean;
   /** The model it runs (Lumo's own), else the one picked; "" in an event that doesn't say. */
   model: string;
+  /** While reloading: the context it loads. */
+  reloadTo?: number;
+  /** Why the last reload of the context failed; "" when none did. */
+  error?: string;
+}
+
+/** Qwen4's context as Settings shows it (mantissa.rs QwenContext). */
+export interface MantissaQwenContext {
+  /** A Qwen4 answers now, so a change reloads it. */
+  running: boolean;
+  /** Its context now, else its config's; 0 when not known. */
+  context: number;
+  /** How long its last load took, in seconds; 0 when not known. */
+  loadSeconds: number;
 }
 
 /** The event that follows Mantissa's state while Lumo starts or stops it. */
@@ -1163,6 +1187,21 @@ export interface MantissaInstall {
   /** Qwen4's setup can run from Lumo. */
   setup: boolean;
   /** Inkling's files can be downloaded from Lumo. */
+  download: boolean;
+  /** Qwen4's Drafting, once it is set up. */
+  drafting: MantissaDrafting | null;
+}
+
+/** What Qwen4 drafts with, as Mantissa names it: DFlash 2, both taking turns, its MTP block, or none. */
+export type MantissaDraft = "dflash2" | "auto" | "mtp" | "none";
+
+/** Qwen4's Drafting (mantissa.rs Drafting). */
+export interface MantissaDrafting {
+  /** What it drafts with at its next start. */
+  draft: MantissaDraft;
+  /** What it can draft with on this PC. */
+  choices: MantissaDraft[];
+  /** DFlash 2 isn't on this PC and Lumo can download it. */
   download: boolean;
 }
 

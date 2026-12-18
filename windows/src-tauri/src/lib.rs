@@ -1092,12 +1092,44 @@ async fn mantissa_stop(app: AppHandle) -> Result<bool, String> {
     Ok(mantissa::stop_owned(&app).await)
 }
 
+/// Settings → Local models → Mantissa → Qwen4's Context: the one it runs with
+/// (else its config's), and whether a change reloads it now.
+#[tauri::command]
+async fn mantissa_qwen_context(shared: State<'_, Shared>) -> Result<mantissa::QwenContext, String> {
+    let settings = shared.settings.lock().unwrap().clone();
+    Ok(mantissa::qwen_context(&settings).await)
+}
+
+/// Settings → Local models → Mantissa → Qwen4's Context changed: a Qwen4 that
+/// runs reloads with it (progress: `mantissa-server` events), else its config
+/// takes it for the next start. Whether it reloads now.
+#[tauri::command]
+async fn mantissa_set_qwen_context(app: AppHandle, shared: State<'_, Shared>, context: u64) -> Result<bool, String> {
+    let settings = shared.settings.lock().unwrap().clone();
+    mantissa::set_qwen_context(&app, &settings, context).await
+}
+
 /// Settings → Local models → Mantissa → Set up (Qwen4, with its files and
 /// context) or Download (Inkling): Mantissa's own tools in a window of their own.
 #[tauri::command]
 async fn mantissa_setup(app: AppHandle, shared: State<'_, Shared>, model: String, quant: Option<String>, context: Option<u64>) -> Result<(), String> {
     let settings = shared.settings.lock().unwrap().clone();
     mantissa::setup(&app, &settings, &model, quant.as_deref(), context).await
+}
+
+/// Settings → Local models → Mantissa → Qwen4 → Drafting: "dflash2", "auto",
+/// "mtp" or "none", written into Mantissa's own config (mantissa.rs set_drafting).
+#[tauri::command(async)]
+fn mantissa_drafting(shared: State<'_, Shared>, draft: String) -> Result<(), String> {
+    let settings = shared.settings.lock().unwrap().clone();
+    mantissa::set_drafting(&settings, &draft)
+}
+
+/// Settings → Local models → Mantissa → Qwen4 → Drafting → Download: DFlash 2, in a window of its own.
+#[tauri::command(async)]
+fn mantissa_dflash2_download(shared: State<'_, Shared>) -> Result<(), String> {
+    let settings = shared.settings.lock().unwrap().clone();
+    mantissa::download_dflash2(&settings)
 }
 
 /// Stores the custom server's key for the address typed next to it; it is only
@@ -1282,7 +1314,14 @@ struct SavedTurn {
 /// question continues it.
 #[tauri::command]
 fn chat_restore(chats: State<Chats>, chat_id: String, turns: Vec<SavedTurn>, session: Option<String>, cli: Option<String>, compact: Option<SavedCompact>) {
-    chats.focus(&chat_id).restore(turns.into_iter().map(|t| (t.role, t.content)).collect(), session, cli, compact.map(|c| (c.upto, c.summary)));
+    let chat = chats.focus(&chat_id);
+    let turns: Vec<(String, String)> = turns.into_iter().map(|t| (t.role, t.content)).collect();
+    let compact = compact.map(|c| (c.upto, c.summary));
+    // Back to a chat Rust still holds as it was left: its conversation stays,
+    // with what a local model read and ran, rather than its text only.
+    if !chat.holds(&turns, &compact) {
+        chat.restore(turns, session, cli, compact);
+    }
 }
 
 /// chat_restore for a chat that is not on screen: the Listening events use it
@@ -1294,9 +1333,15 @@ fn chat_restore(chats: State<Chats>, chat_id: String, turns: Vec<SavedTurn>, ses
 /// own is the newer one, and restoring would drop that answer.
 #[tauri::command]
 fn chat_load(chats: State<Chats>, chat_id: String, turns: Vec<SavedTurn>, session: Option<String>, cli: Option<String>, compact: Option<SavedCompact>) {
+    // Held only because it was on screen a moment ago (Chats::focus keeps a
+    // few): no answer of its own runs, and the saved turns win unless they
+    // are its own.
+    let idle = chats.find(&chat_id).is_some_and(|held| Arc::strong_count(&held) == 2);
     let (chat, fresh) = chats.load(&chat_id);
-    if fresh {
-        chat.restore(turns.into_iter().map(|t| (t.role, t.content)).collect(), session, cli, compact.map(|c| (c.upto, c.summary)));
+    let turns: Vec<(String, String)> = turns.into_iter().map(|t| (t.role, t.content)).collect();
+    let compact = compact.map(|c| (c.upto, c.summary));
+    if fresh || (idle && !chat.holds(&turns, &compact)) {
+        chat.restore(turns, session, cli, compact);
     }
 }
 
@@ -1868,7 +1913,11 @@ pub fn run() {
             mantissa_status,
             mantissa_start,
             mantissa_stop,
+            mantissa_drafting,
+            mantissa_dflash2_download,
             mantissa_setup,
+            mantissa_qwen_context,
+            mantissa_set_qwen_context,
             chat_reset,
             chat_close,
             chat_permissions,

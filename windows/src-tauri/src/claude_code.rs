@@ -546,7 +546,7 @@ fn listed(exe: PathBuf) -> Vec<ModelInfo> {
 fn parse_listed(answer: &Value) -> Vec<ModelInfo> {
     let entries: Vec<&Value> = answer["models"].as_array().into_iter().flatten().collect();
     let resolved = |m: &Value| m["resolvedModel"].as_str().or_else(|| m["value"].as_str()).map(str::trim).unwrap_or("").to_string();
-    let name = |m: &Value| m["displayName"].as_str().map(str::trim).filter(|n| !n.is_empty()).map(str::to_string);
+    let name = listed_name;
     let mut current = Vec::new();
     let mut older = Vec::new();
     let mut default = None;
@@ -575,6 +575,24 @@ fn parse_listed(answer: &Value) -> Vec<ModelInfo> {
     }
     let default = default.unwrap_or_else(|| ModelInfo { id: DEFAULT_MODEL.into(), label: t("Default"), ..Default::default() });
     std::iter::once(default).chain(current).chain(older).take(MAX_MODELS).collect()
+}
+
+/// A model's name in Claude Code's list, with its version: Claude Code names
+/// its current models by their family alone ("Opus") and says the version in
+/// the description ("Opus 5.5 · For complex work…"), so the description's
+/// first part is the name when it begins with that family.
+fn listed_name(m: &Value) -> Option<String> {
+    let shown = m["displayName"].as_str().map(str::trim).filter(|n| !n.is_empty())?;
+    if shown.chars().any(|c| c.is_ascii_digit()) {
+        return Some(shown.to_string());
+    }
+    let first = m["description"].as_str().and_then(|d| d.split(" · ").next()).map(str::trim).unwrap_or("");
+    let versioned = first.len() > shown.len()
+        && first.get(..shown.len()).is_some_and(|head| head.eq_ignore_ascii_case(shown))
+        && first[shown.len()..].starts_with(' ')
+        && first.chars().any(|c| c.is_ascii_digit())
+        && first.len() <= 40;
+    Some(if versioned { first.to_string() } else { shown.to_string() })
 }
 
 /// The effort levels `claude --effort` takes; anything else leaves Claude Code's default.
@@ -3973,6 +3991,22 @@ mod tests {
         for m in &listed[1..] {
             assert_eq!(safe_model(&m.id), Some(m.id.as_str()));
         }
+    }
+
+    /// Claude Code 2.1.351's real answer: its current models by family alone, the version in the description.
+    #[test]
+    fn the_picker_names_each_model_with_its_version_when_claude_code_says_it_in_the_description() {
+        let answer = json!({ "models": [
+            { "value": "default", "resolvedModel": "claude-opus-5-5", "displayName": "Default (recommended)", "description": "Use the default model (currently Opus 5.5) · $4/$20 per Mtok" },
+            { "value": "opus", "resolvedModel": "claude-opus-5-5", "displayName": "Opus", "description": "Opus 5.5 · For complex work and everyday tasks · $4/$20 per Mtok" },
+            { "value": "fable", "resolvedModel": "claude-fable-5-2", "displayName": "Fable", "description": "Fable 5.2 · For your toughest challenges · $8/$40 per Mtok" },
+            { "value": "sonnet", "resolvedModel": "claude-sonnet-5-5", "displayName": "Sonnet", "description": "Sonnet 5.5 · Most efficient for simpler tasks · $2/$10 per Mtok" },
+            { "value": "haiku", "resolvedModel": "claude-haiku-5-5", "displayName": "Haiku", "description": "Haiku 5.5 · Fastest for quick answers" },
+            // A description that doesn't start with the name: the name stays as it is.
+            { "value": "claude-opus-5", "resolvedModel": "claude-opus-5", "displayName": "Opus", "description": "Older model · Retiring soon" }
+        ] });
+        let labels: Vec<String> = parse_listed(&answer).into_iter().map(|m| m.label).collect();
+        assert_eq!(labels, ["Default (Opus 5.5)", "Opus 5.5", "Fable 5.2", "Sonnet 5.5", "Haiku 5.5", "Opus"]);
     }
 
     #[test]

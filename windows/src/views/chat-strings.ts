@@ -140,6 +140,8 @@ export const COMPACT_STRINGS = {
   working: N_("Compacting the chat…"),
   done: N_("Chat compacted: the model now starts from its summary"),
   auto: N_("Context at {pct}%: compacting the chat before answering…"),
+  /** Right after an answer (views/chat.ts compactAfterAnswer). */
+  autoAfter: N_("Context at {pct}%: compacting the chat…"),
   autoDone: N_("Chat compacted by itself: the model starts again from its summary"),
   nothing: N_("Nothing new to compact"),
   /** The line in the chat where it was compacted (views/chat-messages.ts compactMark). */
@@ -160,6 +162,8 @@ export const MANTISSA_SERVER_STRINGS = {
   /** It runs another model than the one picked (or other settings): stopped, and started with it. */
   restart: N_("Restart Mantissa"),
   starting: N_("Starting Mantissa…"),
+  /** Qwen4 loading again with the context picked in Settings (mantissa.rs set_qwen_context). */
+  reloading: N_("Reloading Mantissa…"),
   seconds: N_("{seconds} s"),
 };
 const LOAD_RING = "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17z";
@@ -201,10 +205,10 @@ const LOCAL_TEXT: Record<PermissionMode, { name: string; note: string }> = {
 };
 
 /**
- * Run automatically with a provider called by its API: its commands on this PC
- * run outside the sandbox, and the risky ones still ask (pc_tools.rs).
+ * Run automatically with a provider called by its API: runs commands, edits
+ * and tools directly on this PC without asking for confirmation.
  */
-const API_OFF_NOTE = N_("Asks only for risky commands. Your tools run in the sandbox without asking.");
+const API_OFF_NOTE = N_("Runs commands, edits and tools automatically without asking.");
 
 /** A mode's name and note with `provider`. */
 export function modeText(provider: ProviderDef, mode: PermissionMode): { name: string; note: string } {

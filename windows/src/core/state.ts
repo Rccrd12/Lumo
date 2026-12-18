@@ -504,6 +504,8 @@ export interface Settings {
   mantissaVision: boolean;
   /** Inkling drafts with its drafter (mtp.safetensors, when it is there). */
   mantissaDrafter: boolean;
+  /** Mantissa keeps Chinese, Japanese and Korean characters out of its answers (settings.rs mantissa_block_cjk). */
+  mantissaBlockCjk: boolean;
   /** Sessions another program starts on its own: "grouped" (one pill per program), "single" or "hidden" (core/background.ts). */
   backgroundSessions: string;
   /** Global shortcuts the user changed, by action id (see core/shortcuts.ts). */
@@ -663,6 +665,7 @@ export const DEFAULT_SETTINGS: Settings = {
   mantissaContext: 0,
   mantissaVision: true,
   mantissaDrafter: true,
+  mantissaBlockCjk: false,
   backgroundSessions: "grouped",
   shortcuts: {},
   lumoMotion: "calm",

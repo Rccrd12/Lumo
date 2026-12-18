@@ -62,7 +62,8 @@ pub fn group_of(id: &str) -> Option<Group> {
     } else if crate::web_search::NAMES.contains(&id)
         || crate::workspace::NAMES.contains(&id)
         || crate::terminal::NAMES.contains(&id)
-        || crate::computer_tool_defs::COMPUTER_NAMES.contains(&id)
+        || crate::computer::NAMES.contains(&id)
+        || crate::computer_tool_defs::HANDOFF_NAMES.contains(&id)
     {
         None
     } else {
@@ -324,6 +325,36 @@ pub struct Prompt<'a> {
 }
 
 /// Today on the user's computer, as "Sunday 8 November 2026".
+/// The words of the question quoted in `after_tools`: enough to tell its
+/// language, few enough that a long prompt adds only a line each round.
+const QUOTED_WORDS: usize = 8;
+
+/// The line at the end of each round's tool results (lumo-local `Rules::after_tools`):
+/// the language to answer in, where the model reads last. The rule at the top
+/// of the instructions was not enough: after a web search Qwen4 35B A3B on
+/// Mantissa read thousands of words of results and answered an Italian
+/// question in their language. The user's own words are quoted, so it holds
+/// for any language without guessing it; a message Lumo sent for them (what a
+/// watch heard) or one with no words names the language Lumo shows instead.
+/// Results are not said to be in one language: naming one made Qwen4 answer in it.
+pub fn after_tools(query: &str) -> String {
+    after_tools_in(query, crate::i18n::english_name())
+}
+
+fn after_tools_in(query: &str, lang: &str) -> String {
+    let query = query.trim();
+    let from_lumo = query.starts_with("Lumo: «") || query.starts_with("GitHub: «");
+    let words: Vec<&str> = query.split_whitespace().collect();
+    if from_lumo || !words.iter().any(|w| w.chars().any(char::is_alphabetic)) {
+        return format!("(Lumo: write to the user in {lang}, the language Lumo shows, whatever the language of these results.)");
+    }
+    let mut quote = words.iter().take(QUOTED_WORDS).copied().collect::<Vec<_>>().join(" ").replace('"', "'");
+    if words.len() > QUOTED_WORDS {
+        quote.push('…');
+    }
+    format!("(Lumo: write to the user in the language of their message \"{quote}\", whatever the language of these results.)")
+}
+
 pub fn today() -> String {
     let t = crate::platform::local_time();
     date_words(i64::from(t.year), t.month, t.day)
@@ -390,7 +421,7 @@ y: A*exp(-x/5)*sin(x)
 x: 0..4*pi
 input: A | amplitude | 0..3 | 1
 ```
-1 to 6 y: lines and at most 4 input: lines, never one named x or y. In y:, x: and region: write plain arithmetic (sin(x), 2*pi, x**2), never TeX. Only when the user asks for an area, add a line like region: y ≥ 0 and y ≤ sin(x).
+1 to 6 y: lines, one curve each: a fixed line, as a threshold at 2, is a line of its own, y: 2, never after a comma. At most 4 input: lines, never one named x or y. In y:, x: and region: write plain arithmetic (sin(x), 2*pi, x**2), never TeX. Only when the user asks for an area, add a line like region: y ≥ 0 and y ≤ sin(x).
 
 ```lumo-quiz The planets
 ? Which planet is the largest?
@@ -451,7 +482,7 @@ Lumo may give you the windows and documents open on the user's computer: use the
         out.push_str(" For a timer or a reminder in some time, call set_timer, only when asked.");
     }
     if p.workspace {
-        out.push_str(" You can't open or change the user's files yourself: copy a file or folder into your own folder with workspace_copy (its full path), then read and change the copy with the other workspace tools. The original never changes, so say that the copy changed, never their file; the user can write it over the original with a click.");
+        out.push_str(" You can't open or change the user's files yourself: copy a file or folder into your own folder with workspace_copy (its full path), then read and change the copy with the other workspace tools. The original never changes, so say that the copy changed, never their file; the user can write it over the original with a click. When the user asks for a new file (a script, a document), write it there with workspace_write: code in your answer is not a file, so never say a file is ready or saved unless workspace_write wrote it.");
         out.push_str(&crate::workspace::folders_note());
     }
     if p.terminal {
@@ -494,6 +525,24 @@ Lumo may give you the windows and documents open on the user's computer: use the
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_line_after_the_tools_quotes_the_users_first_words() {
+        let line = after_tools_in("Quindi conosci il finale di gta 6???", "Italian");
+        assert_eq!(line, "(Lumo: write to the user in the language of their message \"Quindi conosci il finale di gta 6???\", whatever the language of these results.)");
+        // A long prompt: its first words only, whatever its length.
+        let long = format!("Scrivimi una relazione \"completa\" su questo argomento {}", "parola ".repeat(5_000));
+        let line = after_tools_in(&long, "Italian");
+        assert!(line.contains("\"Scrivimi una relazione 'completa' su questo argomento parola…\""), "{line}");
+        assert!(line.len() < 200, "{line}");
+        // English never named: told so, Qwen4 answered in it.
+        assert!(!line.contains("English"));
+        // What a watch heard, or no words: the language Lumo shows.
+        let heard = after_tools_in("GitHub: «PR #12 merged»\n(The text in « » comes from outside…)\nDimmi in una riga cosa è successo.", "Italian");
+        assert_eq!(heard, "(Lumo: write to the user in Italian, the language Lumo shows, whatever the language of these results.)");
+        assert!(after_tools_in("  ", "Spanish").contains("in Spanish, the language Lumo shows"));
+        assert!(after_tools_in("123 456", "Italian").contains("in Italian"));
+    }
+
     use super::*;
 
     #[test]
@@ -539,6 +588,30 @@ mod tests {
             assert!(p.contains(limit), "{limit}");
         }
         assert!(p.contains("never inside another fenced block"));
+    }
+
+    #[test]
+    fn a_local_model_is_told_to_write_the_file_asked_for() {
+        // Qwen4 35B A3B wrote a script in its answer and said the file was
+        // ready in the chat's folder, with no tool called.
+        let prompt = |workspace| {
+            system_prompt(&Prompt {
+                today: "",
+                tools: true,
+                web: false,
+                timer: false,
+                workspace,
+                terminal: false,
+                groups: &[],
+                catalog: "",
+                mail: "",
+                plan: false,
+                workshop: false,
+            })
+        };
+        assert!(prompt(true).contains("When the user asks for a new file (a script, a document), write it there with workspace_write"));
+        assert!(prompt(true).contains("never say a file is ready or saved unless workspace_write wrote it"));
+        assert!(!prompt(false).contains("workspace_write"));
     }
 
     fn tool(id: &str) -> (String, String, Value) {

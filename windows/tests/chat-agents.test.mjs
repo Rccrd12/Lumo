@@ -117,10 +117,13 @@ test("no sign of life is said past each provider's threshold", () => {
   assert.equal(stalled({ kind: "agent" }, AGENT_STALL_S - 1), null);
   assert.deepEqual(stalled({ kind: "agent" }, AGENT_STALL_S), { seconds: AGENT_STALL_S });
   assert.equal(AGENT_STALL_S, 600);
-  // The cloud APIs stream all along.
+  // The cloud APIs stream all along, but long commands/tools get the CLI tool threshold.
   for (const p of ["anthropic", "openai", "google", "openrouter"]) {
     assert.equal(stalled(turn(p), CLOUD_STALL_S - 1), null, p);
     assert.ok(stalled(turn(p), CLOUD_STALL_S), p);
+    assert.equal(stalled(turn(p, "command"), CLOUD_STALL_S), null, `${p} command`);
+    assert.equal(stalled(turn(p, "command"), CLI_TOOL_STALL_S - 1), null, `${p} command before limit`);
+    assert.ok(stalled(turn(p, "command"), CLI_TOOL_STALL_S), `${p} command at limit`);
   }
   assert.equal(CLOUD_STALL_S, 45);
   // A local model: quick while it writes, slow while it loads or reads the prompt.

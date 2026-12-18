@@ -9,7 +9,7 @@ import { installFakeDom } from "./fakedom.mjs";
 
 installFakeDom();
 const calcModule = await import("../src/views/rich/calc.ts");
-const { parseCalc, parsePlot, renderCalc, renderPlot, parseInput, parseRange, niceStep, formatNumber, formatValue, texName, tracePlot, autoRange, evaluateCalc } = calcModule;
+const { parseCalc, parsePlot, renderCalc, renderPlot, parseInput, parseRange, niceStep, formatNumber, formatValue, texName, tracePlot, autoRange, evaluateCalc, hairline, canvasPixels } = calcModule;
 const markdownModule = await import("../src/views/markdown.ts");
 const { renderMarkdown } = markdownModule;
 const { keyOf } = await import("../src/views/rich/index.ts");
@@ -385,6 +385,30 @@ test("many results lie in two columns, so the card stays low", () => {
   assert.equal(el.querySelector(".rc-head-tex"), null, "no formula, nothing on the right");
 });
 
+test("the chart is drawn one pixel for each of the screen's, so nothing is stretched", () => {
+  // 125 %: 915.8 CSS pixels laid on 1145 of the screen's, not the 1145 or 1144 a rounding guesses.
+  assert.deepEqual(canvasPixels(915.8, 150, 1.25, { w: 1145, h: 188 }), [1145, 188]);
+  assert.deepEqual(canvasPixels(916.33, 150, 1.5, { w: 1375, h: 225 }), [1375, 225]);
+  // Not known yet, or known for another size (the card was just resized): rounded.
+  assert.deepEqual(canvasPixels(915.8, 150, 1.25, null), [1145, 188]);
+  assert.deepEqual(canvasPixels(915.8, 200, 1.25, { w: 1145, h: 188 }), [1145, 250]);
+  // Past three times, three times at the most.
+  assert.deepEqual(canvasPixels(100, 50, 4, { w: 400, h: 200 }), [300, 150]);
+});
+
+test("a line of the grid covers whole pixels of the screen at every scale", () => {
+  for (const scale of [1, 1.25, 1.5, 1.75, 2, 2.5, 1145 / 915.8]) {
+    const line = hairline(scale);
+    const d = line.width * scale;
+    assert.ok(Math.abs(d - Math.round(d)) < 1e-9 && d >= 1, `${scale}: ${d} pixels wide`);
+    for (const v of [0, 0.3, 10.5, 77.25, 433.7]) {
+      const left = (line.at(v) - line.width / 2) * scale;
+      assert.ok(Math.abs(left - Math.round(left)) < 1e-6, `${scale}, ${v}: starts at ${left}`);
+      assert.ok(Math.abs(line.at(v) - v) <= 1 / scale + 1e-9, `${scale}, ${v}: moved to ${line.at(v)}`);
+    }
+  }
+});
+
 test("the chart: a canvas over its sliders, quiet without a 2D context", () => {
   const key = keyOf({ type: "plot", title: "Sine wave", body: SINE });
   const el = renderPlot(parsePlot("Sine wave", SINE), ctx, key);
@@ -641,6 +665,50 @@ test("a chart's lines in a fence left unnamed are the chart; other code stays co
   assert.equal(parseMarkdown("```yaml\ny: 1\nx: 2\n```")[0].kind, "code");
 });
 
+// Qwen4 35B A3B's RC discharge, as it wrote it: the threshold after a comma
+// on the curve's line, the sliders under it, the fence without lumo-plot.
+const RC = [
+  "formula: V(t) = V_0\\, e^{-t/\\tau}",
+  "y: V0*exp(-x/tau), 2",
+  "x: 0..10",
+  "input: V0 | Tensione iniziale V₀ | 0..20 | 12 | V",
+  "input: tau | Costante di tempo τ | 0.5..5 | 1 | s",
+].join("\n");
+
+test("a curve and a threshold on one y: line are two curves", () => {
+  const plot = parsePlot("", RC);
+  assert.ok(plot);
+  assert.deepEqual(plot.curves.map((c) => c.source), ["V0*exp(-x/tau)", "2"]);
+  assert.deepEqual(plot.inputs.map((i) => i.name), ["V0", "tau"]);
+  // A function's commas stay its own.
+  assert.deepEqual(parsePlot("", "y: max(x, 0), min(x, 1)\nx: -2..2").curves.map((c) => c.source), ["max(x, 0)", "min(x, 1)"]);
+  assert.deepEqual(parsePlot("", "y: max(x, 0)\nx: -2..2").curves.map((c) => c.source), ["max(x, 0)"]);
+  // A decimal comma is no separator, and a piece that can't be read is no curve: code.
+  assert.equal(parsePlot("", "y: 1,5*x\nx: 0..1"), null);
+  assert.equal(parsePlot("", "y: x, \nx: 0..1"), null);
+  assert.equal(parsePlot("", "y: x, k\nx: 0..1"), null);
+  // Six curves at most, however they are written.
+  assert.equal(parsePlot("", "y: x, 1, 2, 3\ny: 4, 5, 6\nx: 0..1"), null);
+});
+
+test("a chart with sliders is the chart, its fence unnamed, plot, text or lumo-chart", () => {
+  const { parseMarkdown } = markdownModule;
+  for (const fence of ["```", "```plot", "```text", "```lumo-plot", "```lumo-chart Scarica RC"]) {
+    const [block] = parseMarkdown(`${fence}\n${RC}\n\`\`\``);
+    assert.equal(block.kind, "rich", fence);
+    assert.equal(block.type, "plot", fence);
+  }
+  // A data chart stays one; code in another language stays code.
+  assert.equal(parseMarkdown("```lumo-chart bar Sales\nseries: 2024\nQ1: 1200\nQ2: 1300\n```")[0].type, "chart");
+  assert.equal(parseMarkdown(`\`\`\`js\n${RC}\n\`\`\``)[0].kind, "code");
+  // Drawn as the card, sliders and all.
+  const el = document.createElement("div");
+  renderMarkdown(el, `Ecco:\n\n\`\`\`\n${RC}\n\`\`\``);
+  assert.equal(el.find(".rc-plot").length, 1);
+  assert.equal(el.find(".rc-slider").length, 2);
+  assert.equal(el.find(".md-pre").length, 0);
+});
+
 test("a line of a card with thousands of spaces is read at once, not in seconds", () => {
   const started = performance.now();
   const plot = parsePlot("", `y: x${" ".repeat(50_000)}\nx: 0..1`);
@@ -657,4 +725,12 @@ test("a zero on the first sample, or just where the curve starts being defined, 
   assert.deepEqual(zeros("y: x^2 - 4\nx: -2..2"), [-2, 2]);
   assert.deepEqual(zeros("y: x\nx: 0..10"), [0]);
   assert.deepEqual(zeros("y: sqrt(x)\nx: -5..5"), [0]);
+});
+
+test("an output written as a difference (M-C) is shown as written, under a name of its own", () => {
+  const calc = parseCalc("Margin", "input: M | revenue | 0..50000 | 20000 | €\ninput: C | costs | 0..50000 | 15092 | €\noutput: M-C | margin | M - C | €");
+  assert.equal(calc.outputs.length, 1);
+  assert.equal(calc.outputs[0].shown, "M-C");
+  assert.equal(evaluateCalc(calc, { M: 20000, C: 15092 })[calc.outputs[0].name], 4908);
+  assert.equal(parseCalc("", "input: a | a | 0..1 | 1\noutput: x = y | b | a | m"), null);
 });

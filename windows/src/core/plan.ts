@@ -121,15 +121,19 @@ export function parseClaudePlan(rateLimits: unknown, now = Date.now()): PlanUsag
  * Claude Code's own /usage, as `claude -p /usage` prints it (claude_usage.rs),
  * in the shape of a status line's `rate_limits` (parseClaudePlan): "Current
  * session" is the 5 hours, "Current week (all models)" the week, each "17%
- * used · resets Nov 30, 12:29am (Europe/Rome)". Null when it says neither
- * (an API key's cost, a sign-in error).
+ * used · resets Nov 30, 12:29am (Europe/Rome)". Claude Code 2.1.351 put how
+ * far the window has gone between the two ("42% used · 4h 34m of 5h · resets
+ * …", "24% used · day 1 of 7 · resets …"): whatever stands between them is
+ * skipped. Null when it says neither (an API key's cost, a sign-in error).
  */
 export function claudeUsageOfText(text: string, now = Date.now()): Record<string, { used_percentage: number; resets_at: number }> | null {
   const out: Record<string, { used_percentage: number; resets_at: number }> = {};
   for (const raw of text.split(/\r?\n/)) {
-    const m = /^Current (session|week \(all models\)):\s*(\d{1,3}(?:\.\d+)?)% used(?:\s*·\s*resets\s+(.+))?$/i.exec(raw.trim());
+    const [first, ...rest] = raw.trim().split(/\s*·\s*/);
+    const m = /^Current (session|week \(all models\)):\s*(\d{1,3}(?:\.\d+)?)% used$/i.exec(first);
     if (!m) continue;
-    const resets = m[3] ? resetOfText(m[3], now) : null;
+    const at = rest.map((part) => /^resets\s+(.+)$/i.exec(part)?.[1]).find((x) => x != null);
+    const resets = at ? resetOfText(at, now) : null;
     if (resets == null) continue;
     out[/^session$/i.test(m[1]) ? "five_hour" : "seven_day"] = { used_percentage: Number(m[2]), resets_at: Math.round(resets / 1000) };
   }
@@ -335,9 +339,19 @@ export function antigravitySubtitle(u: AntigravityPlanUsage | null, now = Date.n
 /** What to show for a window: 0 once its reset time has passed. */
 export const effectivePct = (w: PlanWindow, now = Date.now()): number => (w.resetsAt <= now ? 0 : w.usedPct);
 
-/** The higher of the two effective percentages; null when there are no windows. A low window counts as 0. */
+/** How long after its reset a window still reads 0 % ("Resetting…") while no newer figure comes. */
+export const RESET_GRACE_MS = 15 * 60_000;
+
+/**
+ * Whether a window's figure says nothing any more: it reset a while ago and
+ * no newer one came (Claude Code's /usage unreadable, the plan shown nowhere
+ * that asks it). It reads "—", unknown, never 0 % for hours or days.
+ */
+export const isOutdated = (w: PlanWindow, now = Date.now()): boolean => w.resetsAt + RESET_GRACE_MS <= now;
+
+/** The higher of the two effective percentages; null when there are no windows or none is up to date. A low window counts as 0. */
 export function dominantPct(u: PlanUsage | null | undefined, now = Date.now()): number | null {
-  const pcts = [u?.fiveHour, u?.sevenDay].filter((w): w is PlanWindow => !!w).map((w) => effectivePct(w, now));
+  const pcts = [u?.fiveHour, u?.sevenDay].filter((w): w is PlanWindow => !!w && !isOutdated(w, now)).map((w) => effectivePct(w, now));
   return pcts.length ? Math.max(...pcts) : null;
 }
 

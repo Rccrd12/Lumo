@@ -306,12 +306,14 @@ function empty(title: string, hint: string): HTMLElement {
 }
 
 export function buildListeningPanel(opts: {
+  activeChat?: () => string;
   goToChat: (chatId: string) => void;
   close: () => void;
   openWorkshop: () => void;
   /** Settings, on the page of the pills (the GitHub token). */
   openPills: () => void;
 }): ListeningPanel {
+  const currentChat = () => opts.activeChat?.() || State.chatId;
   let tab: "active" | "history" = "active";
   /** The lists, the sources' menu, or the form for a pull request. */
   let view: "list" | "catalog" | "form" = "list";
@@ -643,7 +645,7 @@ export function buildListeningPanel(opts: {
     const task = taskInput.value.trim();
     // A change keeps the chat the watch answers to, and takes the old one's
     // place: Rust keeps its id (a webhook keeps its address) when it can.
-    const chatId = editing?.chatId ?? State.chatId;
+    const chatId = editing?.chatId ?? currentChat();
     const replace = editing?.id ?? null;
     let watch: ListenWatch | null;
     if (kind === "github.pr") {
@@ -791,7 +793,7 @@ export function buildListeningPanel(opts: {
         : act(t(LISTENING_STRINGS.pause), svg(ICONS.pause, 9), () => void Bridge.listenPause(w.id, true)),
       act(t(LISTENING_STRINGS.edit), svg(ICONS.pencil, 10, { stroke: 1.8 }), () => showForm(w)),
       w.source === "webhook" ? copyAddress(w) : null,
-      w.chatId === State.chatId || !chatKept(w.chatId) ? null : act(t(LISTENING_STRINGS.goToChat), svg(ICONS.bubble, 10), () => opts.goToChat(w.chatId)),
+      w.chatId === currentChat() || !chatKept(w.chatId) ? null : act(t(LISTENING_STRINGS.goToChat), svg(ICONS.bubble, 10), () => opts.goToChat(w.chatId)),
       act(t(LISTENING_STRINGS.stop), svg(ICONS.xmark, 9), () => {
         openRow = null;
         void Bridge.listenStop(w.id);
@@ -823,7 +825,7 @@ export function buildListeningPanel(opts: {
     const then = task
       ? [document.createTextNode(`${t(LISTENING_STRINGS.then)} `), h("span", { class: "listen-task", text: task })]
       : [document.createTextNode(t(LISTENING_STRINGS.onlyTell))];
-    const chat = chatId === State.chatId ? t(LISTENING_STRINGS.thisChat) : t(LISTENING_STRINGS.otherChat);
+    const chat = chatId === currentChat() ? t(LISTENING_STRINGS.thisChat) : t(LISTENING_STRINGS.otherChat);
     return [...then, document.createTextNode(` · ${chat}`)];
   }
 
@@ -911,7 +913,7 @@ export function buildListeningPanel(opts: {
     const el = row(w, "past", p.summary, p.summary, thenAndChat(w.task, w.chatId),
       [pill(t(p.met ? LISTENING_STRINGS.met : LISTENING_STRINGS.notMet), p.met ? "met" : "not-met"),
         h("span", { class: "listen-status", text: Date.now() - p.at < 60_000 ? t("just now") : t("{time} ago", { time: timeAgo(p.at) }) })]);
-    if (w.chatId !== State.chatId && chatKept(w.chatId)) onPress(el, () => opts.goToChat(w.chatId));
+    if (w.chatId !== currentChat() && chatKept(w.chatId)) onPress(el, () => opts.goToChat(w.chatId));
     return el;
   }
 
