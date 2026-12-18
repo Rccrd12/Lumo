@@ -1,7 +1,7 @@
 // Settings → Security: what the AI may read and do, and what it asks first.
 
 import { Bridge } from "../../core/bridge";
-import { parsePermissionMode, permissionModesFor } from "../../core/providers";
+import { hasComputerUse, parsePermissionMode, permissionModesFor } from "../../core/providers";
 import { aiReads } from "../../core/state";
 import { h } from "../../views/dom";
 import { group, sectionHead, setting, statusDot } from "../parts";
@@ -157,7 +157,7 @@ const MAIL_IMAGES = {
 
 const COMPUTER_SETTINGS = {
   get label() { return t("Let Claude use the computer"); },
-  get claudeOnly() { return t("In the chat, pick Claude Code or Antigravity CLI as the provider to use it."); },
+  get claudeOnly() { return t("In the chat, pick Claude Code, Antigravity CLI, Anthropic, Google or OpenAI as the provider to use it."); },
 };
 
 /** The agents' own hidden browser tabs (browser.rs), for every chat provider. */
@@ -239,9 +239,7 @@ export function securitySection(): HTMLElement {
   whileShown(githubRow, "focus", () => void showAccounts());
   const note = h("p", { class: "hint", text: COMPUTER_SETTINGS.claudeOnly });
   const showNote = () => {
-    // The two providers that use it.
-    const cli = ["claude-code", "antigravity-cli"].includes(settings.chatProvider);
-    note.hidden = !(settings.chatComputerUse && !cli);
+    note.hidden = !(settings.chatComputerUse && !hasComputerUse(settings.chatProvider));
   };
   showNote();
   // The terminal's own rows, only while it is on.

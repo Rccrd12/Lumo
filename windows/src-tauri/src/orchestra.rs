@@ -1445,6 +1445,29 @@ pub(crate) fn readable(id: &str) -> Option<crate::orchestra_reads::Places> {
     })
 }
 
+/// Default working folder for an API provider answering in a project thread:
+/// the project's folder, or its first cloned repository folder, or the threads' shared folder.
+pub(crate) fn member_cwd(chat: &str) -> Option<PathBuf> {
+    let (id, _) = parse_chat(chat)?;
+    with(None, id, |o| {
+        if !o.folder.is_empty() {
+            let p = PathBuf::from(&o.folder);
+            if p.is_dir() {
+                return Some(p);
+            }
+        }
+        for (_, repo) in repo_dirs(o) {
+            if repo.is_dir() {
+                return Some(repo);
+            }
+        }
+        let shared = crate::workspace::dir(&format!("{PREFIX}{}", o.id));
+        let _ = std::fs::create_dir_all(&shared);
+        Some(shared)
+    })
+    .flatten()
+}
+
 /// One clone at a time, so two members starting together never clone the same repository twice.
 static CLONING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 

@@ -662,7 +662,7 @@ export function buildPrompt(
   function drawListenAsk() {
     // In a project, the member on screen's: what its answers asked to listen for.
     const askChat = filesChat();
-    const asks = State.chatSlot !== "forge" ? listenAsks.get(askChat) ?? [] : [];
+    const asks = State.chatSlot !== "forge" && (!orchestra.on() || orchestra.inProject()) ? listenAsks.get(askChat) ?? [] : [];
     const key = asks.length ? `${askChat}:${JSON.stringify(asks)}` : "";
     if (key === listenAskShownFor) return;
     listenAskShownFor = key;
@@ -773,7 +773,11 @@ export function buildPrompt(
   const orchestra = buildOrchestra(() => {
     drawIslandActivity();
     // The member on screen answering or done: the send button is its Stop or the arrow again.
-    if (orchestraBuilt) drawSend();
+    if (orchestraBuilt) {
+      drawSend();
+      drawListenAsk();
+      drawListening();
+    }
   }, {
     openSent: (msg, item) => void openSent(msg, item),
     openAgents: () => openAgents(),
@@ -798,9 +802,10 @@ export function buildPrompt(
       input.setSelectionRange(input.value.length, input.value.length);
     },
     inkInto: (chat, into, text, scope) => {
+      const clean = takeListens(takeTimers(text).text).text;
       if (ink && inkChat === chat && ink.behind) {
-        ink.update(text, true);
-        ink.mount(into, (el, words) => drawReply(el, words, false, scope, words.length < text.length));
+        ink.update(clean, true);
+        ink.mount(into, (el, words) => drawReply(el, words, false, scope, words.length < clean.length));
       } else if (inkChat === chat) dropInk();
     },
   });
@@ -873,6 +878,7 @@ export function buildPrompt(
   const usagePanel = h("div", { class: "picker usage-panel usage-new" }, usageTitle, usageList);
   // What Lumo is listening to, and what it heard; a row of another chat opens it.
   const listening = buildListeningPanel({
+    activeChat: () => listeningChat(),
     goToChat: (chatId) => {
       const saved = loadChats().find((c) => c.id === chatId);
       if (!saved) return;
@@ -1639,16 +1645,16 @@ export function buildPrompt(
   // What Claude Code or Antigravity CLI may do without a card, from the next
   // message on: each turn starts the CLI again with that mode. A local model,
   // and a provider called by its API, whose actions are Lumo's tools run on
-  // this computer, have a fourth mode, and the sandbox's level behind the
-  // chip in the title.
+  // this computer, have a fourth mode; local models also have the sandbox's
+  // level behind the chip in the title.
 
-  /** What the panel shows with a local model or an API provider: the modes, or the sandbox's levels. */
+  /** What the panel shows with a local model: the modes, or the sandbox's levels. */
   let permView: "modes" | "sandbox" = "modes";
 
   function drawPermissions() {
     clear(permList);
     const p = providerDef(State.settings.chatProvider);
-    if (usesLumoTools(p.id) && permView === "sandbox") {
+    if (p.urlField !== null && permView === "sandbox") {
       drawSandbox(p);
       return;
     }
@@ -1708,10 +1714,10 @@ export function buildPrompt(
     return permissionsFor(State.chatId, State.settings);
   }
 
-  /** The panel's title: with a local model or an API provider, the sandbox's chip beside it. */
+  /** The panel's title: with a local model, the sandbox's chip beside it. */
   function drawPermHead(p: ProviderDef) {
     clear(permHead);
-    if (!usesLumoTools(p.id)) {
+    if (p.urlField === null) {
       permHead.className = "picker-title";
       permHead.textContent = t(STRINGS.permissions);
       return;
@@ -2002,11 +2008,18 @@ export function buildPrompt(
   /** What the waves were last drawn for. */
   let listenKey = "";
 
+  /** Whose watches the waves button and panel treat as "this chat": the chat's, or in a project the member's on screen. */
+  function listeningChat(): string {
+    if (State.chatSlot !== "chat") return "";
+    if (orchestra.on()) return orchestra.inProject() ? orchestra.memberChat() ?? "" : "";
+    return State.chatId;
+  }
+
   /** The waves: lit, with how many in this chat, while it listens or another chat waits; the panel redrawn. */
   function drawListening() {
     // Lit while something listens for the chat on screen, or another chat
     // heard something not seen yet; the count is this chat's.
-    const here = State.chatSlot === "chat" ? State.chatId : "";
+    const here = listeningChat();
     const on = activeWatches(State.listening).filter((w) => w.chatId === here).length;
     listenBtn.classList.toggle("listening", wavesLit(State.listening, State.listenPending, here));
     listenBadge.textContent = on > 0 ? String(on) : "";
@@ -5008,16 +5021,40 @@ export function buildPrompt(
       if (stop.source === "github.pr") void Bridge.listenCancel(stop.repo, stop.number);
       else void Bridge.listenCancelLocal(stop.source, stop.target);
     }
-    // What it asked to listen for waits for the user's Listen, over the field.
+    // What it asked to listen for starts at once when permissions avoid asking;
+    // otherwise it waits for the user's Listen, over the field.
     if (answered.listens.length) {
-      listenAsks.set(chatId, [...(listenAsks.get(chatId) ?? []), ...answered.listens].slice(-MAX_LISTEN_ASKS));
-      drawListenAsk();
+      if (autoStartsListen(chatId)) {
+        void startListens(chatId, answered.listens);
+      } else {
+        listenAsks.set(chatId, [...(listenAsks.get(chatId) ?? []), ...answered.listens].slice(-MAX_LISTEN_ASKS));
+        drawListenAsk();
+      }
     }
     // A line Lumo could not read is said, never just dropped.
     const unheard = answered.unread;
     return unheard.length
       ? `${answered.text}\n\n_${t(LISTEN_STRINGS.unread, { what: unheard.join(", ") })}_`.trim()
       : answered.text;
+  }
+
+  /** The provider playing `chatId`: an active run's, an orchestra member's, a saved chat's, else the current setting. */
+  function providerFor(chatId: string): string {
+    return runs.get(chatId)?.provider
+      ?? orchestra.providerOf(chatId)
+      ?? chatModelOf(chatId)?.provider
+      ?? State.settings.chatProvider;
+  }
+
+  /**
+   * Whether `chatId`'s active permission mode avoids asking the user (Auto /
+   * Turbo / Run automatically): watches requested by its answers start at once
+   * instead of waiting on the confirmation card.
+   */
+  function autoStartsListen(chatId: string): boolean {
+    const provider = providerFor(chatId);
+    const mode = parsePermissionMode(storedPermissionMode(permissionsFor(chatId, State.settings), provider), provider);
+    return mode === "auto" || mode === "off";
   }
 
   /** The watches the user said Listen to, for chat `chatId`: what can't start is said on the island. */
@@ -5604,11 +5641,11 @@ export function buildPrompt(
   }
 
   /**
-   * A local model's chat over 80 % full, with "Compact by itself" on: how full
-   * (%) when it should be compacted before the next question, else null.
+   * A local model's or API provider's chat over 80 % full, with "Compact by itself" on:
+   * how full (%) when it should be compacted before the next question, else null.
    */
   function autoCompactAt(): number | null {
-    if (State.settings.chatAutoCompact === false || !providerDef(State.settings.chatProvider).urlField) return null;
+    if (State.settings.chatAutoCompact === false || !usesLumoTools(State.settings.chatProvider)) return null;
     const c = seenContext.get(State.chatId)?.context;
     if (!c || c.estimate || c.live || !(c.total > 0) || State.chatHistory.length === 0) return null;
     const pct = Math.round((c.used / c.total) * 100);
@@ -5883,7 +5920,7 @@ export function buildPrompt(
       }
       // The waves, the bar, the clock's badge and the Listening panel follow
       // the watches, what waits to be seen and the chat on screen.
-      const heardKey = `${State.chatId}\n${State.chatSlot}\n${JSON.stringify(State.listening)}\n${State.listenPending.map((p) => p.id).join(",")}`;
+      const heardKey = `${listeningChat()}\n${State.chatSlot}\n${JSON.stringify(State.listening)}\n${State.listenPending.map((p) => p.id).join(",")}`;
       if (heardKey !== listenKey) {
         listenKey = heardKey;
         drawListening();

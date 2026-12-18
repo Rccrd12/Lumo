@@ -46,7 +46,7 @@ export const SCREEN_STRINGS = {
   nothingYet: N_("Nothing is captured until you pick one."),
   capturing: N_("Taking the screenshot…"),
   confirm: N_("Send this to the chat?"),
-  needsImages: N_("Screenshots need the Claude Code or Anthropic provider."),
+  needsImages: N_("Screenshots need a provider that supports images (Claude Code, Anthropic, Google or OpenAI)."),
   modelNoImages: N_("This model doesn't see pictures. Pick one that does, or ask without the screenshot."),
   remove: N_("Remove"),
   selected: N_("Selected text"),
