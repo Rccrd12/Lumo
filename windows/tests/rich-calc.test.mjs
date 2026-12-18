@@ -726,3 +726,11 @@ test("a zero on the first sample, or just where the curve starts being defined, 
   assert.deepEqual(zeros("y: x\nx: 0..10"), [0]);
   assert.deepEqual(zeros("y: sqrt(x)\nx: -5..5"), [0]);
 });
+
+test("an output written as a difference (M-C) is shown as written, under a name of its own", () => {
+  const calc = parseCalc("Margin", "input: M | revenue | 0..50000 | 20000 | €\ninput: C | costs | 0..50000 | 15092 | €\noutput: M-C | margin | M - C | €");
+  assert.equal(calc.outputs.length, 1);
+  assert.equal(calc.outputs[0].shown, "M-C");
+  assert.equal(evaluateCalc(calc, { M: 20000, C: 15092 })[calc.outputs[0].name], 4908);
+  assert.equal(parseCalc("", "input: a | a | 0..1 | 1\noutput: x = y | b | a | m"), null);
+});
