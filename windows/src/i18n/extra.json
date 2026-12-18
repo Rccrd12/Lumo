@@ -16807,6 +16807,18 @@
    "id": "Konteks {pct}%: memadatkan obrolan sebelum menjawab…",
    "it": "Contesto: {pct}%, compatto la chat prima di rispondere…"
   },
+  "Context at {pct}%: compacting the chat…": {
+   "zh-Hans": "上下文已达 {pct}%：正在压缩对话…",
+   "hi": "संदर्भ {pct}% पर: चैट संक्षिप्त कर रहा है…",
+   "es": "Contexto al {pct} %: compacto el chat…",
+   "ar": "السياق عند {pct}%: أضغط المحادثة…",
+   "fr": "Contexte à {pct} % : je compacte la discussion…",
+   "bn": "প্রসঙ্গ {pct}%: চ্যাট সংক্ষেপ করছি…",
+   "pt-BR": "Contexto em {pct}%: compactando o chat…",
+   "ru": "Контекст заполнен на {pct}%: сжимаю чат…",
+   "id": "Konteks {pct}%: memadatkan obrolan…",
+   "it": "Contesto: {pct}%, compatto la chat…"
+  },
   "Chat compacted by itself: the model starts again from its summary": {
    "zh-Hans": "对话已自动压缩：模型将从摘要重新开始",
    "hi": "चैट अपने आप संक्षिप्त हुई: मॉडल अब सारांश से फिर शुरू करेगा",

@@ -496,7 +496,7 @@ export const Bridge = {
    */
   chatTitle: (provider: string, model: string, exchanges: [string, string][], light: boolean) =>
     call<string | null>("chat_title", { provider, model, exchanges, light }),
-  chatCompact: (chatId: string) => callOrThrow<(ChatCompact & { before: number; after: number }) | null>("chat_compact", { chatId }),
+  chatCompact: (chatId: string) => callOrThrow<(ChatCompact & { before: number; after: number; next?: number }) | null>("chat_compact", { chatId }),
   /** The system's file picker; the picked file is copied into the inbox like a drop. */
   pickFile: () => withDialog(() => callOrThrow<DroppedFile | null>("pick_file")),
   /** The system's folder picker, for the Listening panel: the path, or null. */

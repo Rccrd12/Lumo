@@ -443,6 +443,23 @@ impl Chat {
         *c = Conversation { epoch, plain, cli, compact, ..Default::default() };
     }
 
+    /// Whether this conversation is the one the island saved, `turns` and
+    /// `compact` as `restore` takes them: the same questions and answers,
+    /// and the same summary. Rust's then knows more than the saved text (a
+    /// local model's tool rounds, a dropped file's text), and is kept.
+    pub fn holds(&self, turns: &[(String, String)], compact: &Option<(usize, String)>) -> bool {
+        let c = self.inner.lock().unwrap();
+        let saved: Vec<&(String, String)> = turns.iter().filter(|(role, _)| role == "user" || role == "assistant").collect();
+        if saved.is_empty() || saved.len() != c.plain.len() || compact != &c.compact {
+            return false;
+        }
+        saved.iter().zip(&c.plain).all(|((role, text), turn)| {
+            let held = turn["content"].as_str().unwrap_or("");
+            // A question with a file or a window keeps it in front ("File: notes.txt", plain_question).
+            turn["role"] == role.as_str() && (held.trim() == text.trim() || (role == "user" && held.trim_end().ends_with(&format!("\n\n{}", text.trim()))))
+        })
+    }
+
     /// An edited message: the conversation goes back to its first `keep` turns
     /// and continues from there. What came after is forgotten, and so is the
     /// Claude Code session, which remembers every turn: the next one starts
@@ -489,9 +506,13 @@ impl Chat {
     /// How long the history sent to the model is, in characters (for the
     /// ring's estimate after a compaction).
     pub fn history_chars(&self) -> usize {
+        self.history().iter().map(|t| t.to_string().len()).sum()
+    }
+
+    /// The history the next question goes with, as the model is sent it.
+    fn history(&self) -> Vec<Value> {
         let c = self.inner.lock().unwrap();
-        let turns = if c.owner.is_some() { native_history(&c) } else { compacted(&c.plain, &c.compact) };
-        turns.iter().map(|t| t.to_string().len()).sum()
+        if c.owner.is_some() { native_history(&c) } else { compacted(&c.plain, &c.compact) }
     }
 
     /// How long the history sent to the model is now, and would be with the
@@ -1107,7 +1128,15 @@ pub struct Chats {
     /// Chats loaded to be answered off screen (load), held until their
     /// message goes (unpin): another chat's focus meanwhile keeps them.
     pinned: Mutex<HashMap<String, Arc<Chat>>>,
+    /// The chats last on screen, newest first: kept when another one comes
+    /// on screen, so going back to one finds what a local model read and ran
+    /// for it (`Chat::holds`), not its plain text only.
+    recent: Mutex<std::collections::VecDeque<String>>,
 }
+
+/// How many chats that were on screen, besides the one there now, Rust keeps
+/// a conversation for. A local model's can hold a few hundred KB of tool rounds.
+const KEPT_CHATS: usize = 3;
 
 impl Chats {
     /// The chat with this id; a fresh one when Rust has none yet.
@@ -1123,12 +1152,19 @@ impl Chats {
 
     /// The chat on screen is now `id`: the others are forgotten once no
     /// answer holds them (an answer being written keeps its chat alive, and
-    /// commits to it, until it is done).
+    /// commits to it, until it is done), but for the `KEPT_CHATS` last on screen.
     pub fn focus(&self, id: &str) -> Arc<Chat> {
         // On screen now: no longer only held for a message off screen.
         self.unpin(id);
+        let recent = {
+            let mut recent = self.recent.lock().unwrap();
+            recent.retain(|k| k != id);
+            recent.push_front(id.to_string());
+            recent.truncate(KEPT_CHATS + 1);
+            recent.clone()
+        };
         let mut map = self.map.lock().unwrap();
-        map.retain(|k, chat| k == id || Arc::strong_count(chat) > 1);
+        map.retain(|k, chat| k == id || Arc::strong_count(chat) > 1 || recent.contains(k));
         map.entry(id.to_string()).or_insert_with(|| Arc::new(Chat::new(id))).clone()
     }
 
@@ -1995,7 +2031,13 @@ pub async fn compact(chat: &Chat, settings: &Settings) -> Result<Option<Compacte
     if !chat.set_compact_since(epoch, upto, summary.clone()) {
         return Err(crate::i18n::t("The chat changed while it was being summed up. Send /compact again."));
     }
-    Ok(Some(Compacted { upto, summary, before, after: chat.history_chars() }))
+    // A local model: what its next question will start from, the system
+    // message and the tools as its last turn sent them, then the summary and
+    // the turns after it, as local_chat.rs counts a prompt.
+    let next = local_chat::server(settings, provider)
+        .and_then(|_| local_chat::fixed_chars(chat.id()))
+        .map(|fixed| ((fixed + chat.history().iter().map(local_chat::chars_of).sum::<usize>()) / 3) as u64);
+    Ok(Some(Compacted { upto, summary, before, after: chat.history_chars(), next }))
 }
 
 /// A compaction done: what it sums up, and the history's length around it.
@@ -2006,6 +2048,10 @@ pub struct Compacted {
     /// The history sent to the model before and after, in characters.
     pub before: usize,
     pub after: usize,
+    /// A local model's: about how many tokens the next question starts from.
+    /// None for the others, and before the chat's first answer since Lumo started.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<u64>,
 }
 
 pub async fn models(settings: &Settings, provider: &str) -> Result<Vec<ModelInfo>, String> {
@@ -2647,10 +2693,55 @@ mod tests {
         chats.stop("a");
         assert!(answering.stopper().is_stopped());
         assert!(!other.stopper().is_stopped());
-        // Done and off screen: forgotten when another chat comes on screen.
+        // Done and off screen: forgotten when another chat comes on screen,
+        // as it never was on screen; the last ones that were stay.
         drop((a, answering, other));
         chats.focus("d");
-        assert_eq!(chats.map.lock().unwrap().len(), 1);
+        assert!(chats.find("a").is_none());
+        let mut held: Vec<String> = chats.map.lock().unwrap().keys().cloned().collect();
+        held.sort();
+        assert_eq!(held, ["b", "c", "d"]);
+    }
+
+    #[test]
+    fn going_back_to_a_chat_keeps_what_a_local_model_read_and_ran() {
+        let chats = Chats::default();
+        let chat = chats.focus("game");
+        let t = chat.begin("mantissa");
+        let call = json!({"role":"assistant","content":"","tool_calls":[{"id":"c1","type":"function","function":{"name":"read_file","arguments":"{}"}}]});
+        let result = json!({"role":"tool","tool_call_id":"c1","content":"the whole of game.html"});
+        chat.commit_with_rounds(&t, json!({"role":"user","content":"File: game.html\n\nFix the jump"}), vec![call, result], json!({"role":"assistant","content":"Fixed."}), "File: game.html\n\nFix the jump", "Fixed.");
+        drop(chat);
+        // Another chat on screen, then this one again, as the island saved it.
+        chats.focus("other");
+        let saved: Vec<(String, String)> = vec![("user".into(), "Fix the jump".into()), ("assistant".into(), "Fixed.".into())];
+        let chat = chats.focus("game");
+        assert!(chat.holds(&saved, &None), "the island's turns are Rust's own");
+        // What it read goes with the next question, and a compaction measures it.
+        let next = chat.begin("mantissa");
+        assert!(next.history.iter().any(|m| m["role"] == "tool"), "{:?}", next.history);
+        // Turns that are not its own (another text, a summary it doesn't have) are restored.
+        assert!(!chat.holds(&[("user".into(), "Fix the jump".into()), ("assistant".into(), "Done.".into())], &None));
+        assert!(!chat.holds(&saved, &Some((2, "A summary".into()))));
+        assert!(!chat.holds(&saved[..1], &None));
+        assert!(!Chat::new("empty").holds(&[], &None));
+    }
+
+    #[test]
+    fn only_the_last_chats_on_screen_are_kept() {
+        let chats = Chats::default();
+        chats.focus("first").restore(vec![("user".into(), "q".into()), ("assistant".into(), "a".into())], None, None, None);
+        for id in ["b", "c", "d"] {
+            chats.focus(id);
+        }
+        assert_eq!(chats.find("first").map(|c| c.turns()), Some(2), "{KEPT_CHATS} kept besides the one on screen");
+        chats.focus("e");
+        assert!(chats.find("first").is_none());
+        // Back on screen, an old one moves to the front again.
+        chats.focus("b");
+        chats.focus("f");
+        assert!(chats.find("b").is_some());
+        assert!(chats.find("c").is_none());
     }
 
     #[test]
