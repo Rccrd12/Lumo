@@ -841,7 +841,20 @@ setup, `START-MANTISSA.bat --setup`, in a console window of its own, with the
 files picked under **Qwen4's files** (unsloth's quants, the size of each
 beside it) and the context picked (on **Automatic** the setup offers the one
 it recommends for this PC's card); Qwen4 then runs with the config the setup
-wrote. Inkling's files are looked for in Mantissa's models folders, then where
+wrote; its context goes up to 1M, the most Qwen4 was trained for, as
+Mantissa's setup offers it. Its **Drafting** is the same setting as Drafting on Mantissa's Models
+page, kept in that config and changed through Mantissa's own code
+(`serve/models.py`, run with the folder's Python), so the two always agree:
+**DFlash 2** (the default, as Mantissa's setup has it since 2.0.2), **Auto**
+(DFlash 2 and the MTP drafter take turns by the text), **MTP** or **Off**, each
+offered when its drafter is on the PC. A config an older setup left on Auto
+drafts with DFlash 2 alone from Lumo's next start, once; Auto picked afterwards
+stays. A DFlash 2 already on the PC (Mantissa's models folders, the Hugging
+Face cache) is used where it is; without one, **Download** fetches its two
+files (about 0.8 GB, pinned to the revision and sha256 of Mantissa's
+`tools/qwen/download_qwen4_35b_dflash2.json`) into Mantissa's models folder,
+in a window of its own that asks first, and then drafts with it. DFlash 2
+drafts on one graphics card: a config split over several offers MTP and Off. Inkling's files are looked for in Mantissa's models folders, then where
 other apps keep them (the Hugging Face cache, Unsloth Studio's, and LM Studio's
 models), and, when its model file is in none of them, on every drive of the PC
 in the background, once while Lumo runs and only while Settings shows Mantissa
@@ -854,7 +867,10 @@ PC's card with `nvidia-smi`; 24 GB or more keeps every expert on the card and
 allows the drafter; below that the engine's plug and play fits Inkling to the
 card, the experts in the PC's memory with a cache on the card, and the drafter
 stays off),
-**Context**, **Images** (its image encoder, on the processor; on the card when
+**Context** (up to 1M on any card, as Mantissa's setup offers it: unpicked,
+the most the card holds, 128K under 24 GB and 344K above, 256K with the
+drafter; a longer one costs nothing until a chat gets past what the card holds,
+and the menu says so, because there the engine stops), **Images** (its image encoder, on the processor; on the card when
 it was built for it and the card has room for its 1.3 GB: 24 GB or more, no
 drafter, up to 256K) and **Drafter** (Thinking Machines' `mtp.safetensors`),
 in `%LOCALAPPDATA%\com.rccrd12.lumo\mantissa`, with the server's log beside it

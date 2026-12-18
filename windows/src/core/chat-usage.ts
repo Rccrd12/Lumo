@@ -315,14 +315,21 @@ function contextLine(seen: SeenUsage | undefined, provider: string, chatId: stri
 }
 
 /**
+ * The least a read takes for its line to show: a step of tools has the server
+ * read only what came since (a tool's result), in well under a second, and its
+ * line flashed under the bar at every step.
+ */
+const READ_SHOWN_FROM = 4096;
+
+/**
  * A live count's line: how much of the message the server has read
- * (llama.cpp, Mantissa). Nothing while the answer comes (the bar rising says it)
- * nor once the answer's own count came.
+ * (llama.cpp, Mantissa), when it has a long one to read. Nothing while the
+ * answer comes (the bar rising says it) nor once the answer's own count came.
  */
 function liveText(c: NonNullable<ChatUsage["context"]>): string | undefined {
   if (!c.live) return undefined;
   const [read, of] = Array.isArray(c.reading) ? c.reading : [];
-  if (isNum(read) && isNum(of) && of > 0) return USAGE_TEXT.readingMessage(compact(Math.min(read, of)), compact(of));
+  if (isNum(read) && isNum(of) && of >= READ_SHOWN_FROM) return USAGE_TEXT.readingMessage(compact(Math.min(read, of)), compact(of));
   return undefined;
 }
 

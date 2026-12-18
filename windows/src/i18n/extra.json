@@ -16855,18 +16855,6 @@
    "id": "Membaca pesanmu: {read} dari {of} token",
    "it": "Legge il messaggio: {read} di {of} token"
   },
-  "Live": {
-   "zh-Hans": "实时",
-   "hi": "लाइव",
-   "es": "En directo",
-   "ar": "مباشر",
-   "fr": "En direct",
-   "bn": "লাইভ",
-   "pt-BR": "Ao vivo",
-   "ru": "В реальном времени",
-   "id": "Langsung",
-   "it": "Dal vivo"
-  },
   "For all local models": {
    "zh-Hans": "所有本地模型",
    "hi": "सभी लोकल मॉडल के लिए",
@@ -27360,6 +27348,126 @@
    "ru": "Ещё не загружена: загрузите её в Mantissa или в Настройках → Локальные модели.",
    "id": "Belum diunduh: unduh di Mantissa atau di Pengaturan → Model lokal.",
    "it": "Non ancora scaricato: scaricalo in Mantissa o in Impostazioni → Modelli locali."
+  },
+  "Drafting": {
+   "zh-Hans": "草拟",
+   "hi": "ड्राफ़्टिंग",
+   "es": "Borrador",
+   "ar": "المسودة",
+   "fr": "Ébauche",
+   "bn": "খসড়া",
+   "pt-BR": "Rascunho",
+   "ru": "Черновик",
+   "id": "Draf",
+   "it": "Drafting"
+  },
+  "A drafter guesses the next words, so answers come faster and stay the same. Mantissa's Models page shows the same setting.": {
+   "zh-Hans": "草拟器会预测接下来的词，回答更快，内容不变。Mantissa 的“模型”页面显示的是同一个设置。",
+   "hi": "ड्राफ़्टर अगले शब्दों का अनुमान लगाता है, इसलिए जवाब तेज़ आते हैं और वही रहते हैं। Mantissa का Models पेज यही सेटिंग दिखाता है।",
+   "es": "Un borrador adivina las siguientes palabras, así las respuestas llegan antes y no cambian. La página Models de Mantissa muestra el mismo ajuste.",
+   "ar": "يخمّن المسوِّد الكلمات التالية، فتأتي الإجابات أسرع وتبقى كما هي. تعرض صفحة Models في Mantissa الإعداد نفسه.",
+   "fr": "Un brouillon devine les mots suivants : les réponses arrivent plus vite et restent les mêmes. La page Models de Mantissa affiche le même réglage.",
+   "bn": "ড্রাফটার পরের শব্দগুলো আন্দাজ করে, তাই উত্তর দ্রুত আসে এবং একই থাকে। Mantissa-র Models পাতায় একই সেটিং দেখায়।",
+   "pt-BR": "Um rascunhador adivinha as próximas palavras, então as respostas chegam mais rápido e continuam as mesmas. A página Models do Mantissa mostra a mesma configuração.",
+   "ru": "Черновик угадывает следующие слова, поэтому ответы приходят быстрее и не меняются. На странице Models в Mantissa та же настройка.",
+   "id": "Drafter menebak kata berikutnya, jadi jawaban datang lebih cepat dan tetap sama. Halaman Models di Mantissa menampilkan setelan yang sama.",
+   "it": "Il drafter indovina le parole successive, così le risposte arrivano prima e restano le stesse. La pagina Modelli di Mantissa mostra la stessa impostazione."
+  },
+  "DFlash 2, the fastest drafter, isn't on this PC: Download adds it, about 0.8 GB.": {
+   "zh-Hans": "这台电脑上没有最快的草拟器 DFlash 2：点“下载”即可添加，约 0.8 GB。",
+   "hi": "सबसे तेज़ ड्राफ़्टर DFlash 2 इस PC पर नहीं है: Download इसे जोड़ता है, लगभग 0.8 GB।",
+   "es": "DFlash 2, el borrador más rápido, no está en este PC: Descargar lo añade, unos 0,8 GB.",
+   "ar": "DFlash 2، أسرع مسوِّد، غير موجود على هذا الحاسوب: «تنزيل» يضيفه، نحو 0.8 غيغابايت.",
+   "fr": "DFlash 2, le brouillon le plus rapide, n'est pas sur ce PC : Télécharger l'ajoute, environ 0,8 Go.",
+   "bn": "সবচেয়ে দ্রুত ড্রাফটার DFlash 2 এই পিসিতে নেই: ডাউনলোড এটি যোগ করে, প্রায় 0.8 GB।",
+   "pt-BR": "O DFlash 2, o rascunhador mais rápido, não está neste PC: Baixar o adiciona, cerca de 0,8 GB.",
+   "ru": "DFlash 2, самого быстрого черновика, нет на этом ПК: «Скачать» добавит его, около 0,8 ГБ.",
+   "id": "DFlash 2, drafter tercepat, tidak ada di PC ini: Unduh menambahkannya, sekitar 0,8 GB.",
+   "it": "DFlash 2, il drafter più veloce, non è su questo PC: Scarica lo aggiunge, circa 0,8 GB."
+  },
+  "Qwen4 isn't set up yet.": {
+   "zh-Hans": "Qwen4 尚未设置。",
+   "hi": "Qwen4 अभी सेट अप नहीं है।",
+   "es": "Qwen4 aún no está configurado.",
+   "ar": "لم يُعدّ Qwen4 بعد.",
+   "fr": "Qwen4 n'est pas encore installé.",
+   "bn": "Qwen4 এখনও সেট আপ হয়নি।",
+   "pt-BR": "O Qwen4 ainda não foi configurado.",
+   "ru": "Qwen4 ещё не настроен.",
+   "id": "Qwen4 belum disiapkan.",
+   "it": "Qwen4 non è ancora configurato."
+  },
+  "This drafter isn't on this PC.": {
+   "zh-Hans": "这台电脑上没有这个草拟器。",
+   "hi": "यह ड्राफ़्टर इस PC पर नहीं है।",
+   "es": "Este borrador no está en este PC.",
+   "ar": "هذا المسوِّد غير موجود على هذا الحاسوب.",
+   "fr": "Ce brouillon n'est pas sur ce PC.",
+   "bn": "এই ড্রাফটার এই পিসিতে নেই।",
+   "pt-BR": "Este rascunhador não está neste PC.",
+   "ru": "Этого черновика нет на этом ПК.",
+   "id": "Drafter ini tidak ada di PC ini.",
+   "it": "Questo drafter non è su questo PC."
+  },
+  "DFlash 2 can't be downloaded here: Mantissa's setup adds it.": {
+   "zh-Hans": "这里无法下载 DFlash 2：Mantissa 的安装程序会添加它。",
+   "hi": "DFlash 2 यहाँ से डाउनलोड नहीं हो सकता: Mantissa का सेटअप इसे जोड़ता है।",
+   "es": "DFlash 2 no se puede descargar aquí: la instalación de Mantissa lo añade.",
+   "ar": "لا يمكن تنزيل DFlash 2 هنا: إعداد Mantissa يضيفه.",
+   "fr": "DFlash 2 ne peut pas être téléchargé ici : l'installation de Mantissa l'ajoute.",
+   "bn": "DFlash 2 এখান থেকে ডাউনলোড করা যায় না: Mantissa-র সেটআপ এটি যোগ করে।",
+   "pt-BR": "O DFlash 2 não pode ser baixado aqui: a configuração do Mantissa o adiciona.",
+   "ru": "DFlash 2 здесь не скачать: его добавляет установка Mantissa.",
+   "id": "DFlash 2 tidak bisa diunduh di sini: penyiapan Mantissa menambahkannya.",
+   "it": "DFlash 2 non si può scaricare da qui: lo aggiunge il setup di Mantissa."
+  },
+  "Mantissa's Drafting couldn't be changed.": {
+   "zh-Hans": "无法更改 Mantissa 的草拟设置。",
+   "hi": "Mantissa की ड्राफ़्टिंग नहीं बदली जा सकी।",
+   "es": "No se pudo cambiar el borrador de Mantissa.",
+   "ar": "تعذّر تغيير مسودة Mantissa.",
+   "fr": "L'ébauche de Mantissa n'a pas pu être modifiée.",
+   "bn": "Mantissa-র খসড়া বদলানো গেল না।",
+   "pt-BR": "Não foi possível alterar o rascunho do Mantissa.",
+   "ru": "Не удалось изменить черновик Mantissa.",
+   "id": "Draf Mantissa tidak bisa diubah.",
+   "it": "Non è stato possibile cambiare il drafting di Mantissa."
+  },
+  "{size} · a chat past {fits} stops the model": {
+   "zh-Hans": "{size} · 对话超过 {fits} 时模型会停止",
+   "hi": "{size} · {fits} से लंबी चैट मॉडल को रोक देती है",
+   "es": "{size} · un chat de más de {fits} detiene el modelo",
+   "ar": "{size} · محادثة تتجاوز {fits} توقف النموذج",
+   "fr": "{size} · une discussion au-delà de {fits} arrête le modèle",
+   "bn": "{size} · {fits}-এর বেশি চ্যাট মডেলকে থামিয়ে দেয়",
+   "pt-BR": "{size} · um chat além de {fits} para o modelo",
+   "ru": "{size} · чат длиннее {fits} остановит модель",
+   "id": "{size} · obrolan melewati {fits} menghentikan model",
+   "it": "{size} · una chat oltre {fits} ferma il modello"
+  },
+  "Block Chinese, Japanese and Korean characters": {
+   "zh-Hans": "屏蔽中文、日文和韩文字符",
+   "hi": "चीनी, जापानी और कोरियाई अक्षर रोकें",
+   "es": "Bloquear caracteres chinos, japoneses y coreanos",
+   "ar": "حظر الأحرف الصينية واليابانية والكورية",
+   "fr": "Bloquer les caractères chinois, japonais et coréens",
+   "bn": "চীনা, জাপানি ও কোরিয়ান অক্ষর আটকান",
+   "pt-BR": "Bloquear caracteres chineses, japoneses e coreanos",
+   "ru": "Блокировать китайские, японские и корейские символы",
+   "id": "Blokir karakter Tionghoa, Jepang, dan Korea",
+   "it": "Blocca i caratteri cinesi, giapponesi e coreani"
+  },
+  "Keeps them out of answers, where Qwen4 sometimes slips into Chinese.": {
+   "zh-Hans": "让回答中不出现这些字符，Qwen4 有时会突然写出中文。",
+   "hi": "इन्हें जवाबों से दूर रखता है, जहाँ Qwen4 कभी-कभी चीनी लिखने लगता है।",
+   "es": "Los mantiene fuera de las respuestas, donde Qwen4 a veces se pasa al chino.",
+   "ar": "يُبقيها خارج الإجابات، حيث ينزلق Qwen4 أحيانًا إلى الصينية.",
+   "fr": "Les tient hors des réponses, où Qwen4 glisse parfois vers le chinois.",
+   "bn": "উত্তরে এগুলো আসতে দেয় না, যেখানে Qwen4 মাঝে মাঝে চীনা লিখে ফেলে।",
+   "pt-BR": "Mantém esses caracteres fora das respostas, onde o Qwen4 às vezes escorrega para o chinês.",
+   "ru": "Не пускает их в ответы, где Qwen4 иногда переходит на китайский.",
+   "id": "Menjauhkannya dari jawaban, saat Qwen4 kadang tergelincir ke bahasa Tionghoa.",
+   "it": "Li tiene fuori dalle risposte, dove Qwen4 a volte scivola nel cinese."
   }
  }
 }
