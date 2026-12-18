@@ -41,6 +41,7 @@ mod acp_chat;
 mod api_agents;
 mod codex_chat;
 mod codex_plan;
+mod act_stream;
 mod computer;
 mod computer_turns;
 mod config_file;

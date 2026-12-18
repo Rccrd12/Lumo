@@ -379,6 +379,13 @@ pub fn turn_end<R: Runtime>(app: &AppHandle<R>, chat: &str) {
     with(app, |t| ((), t.turn_end(chat)));
 }
 
+/// Nobody of another chat holds the computer, and nobody waits for it: a call
+/// of `chat` would go at once (computer.rs, an act started while written).
+pub fn free_for(chat: &str) -> bool {
+    let turns = TURNS.lock().unwrap_or_else(|e| e.into_inner());
+    turns.holder.as_ref().is_none_or(|h| h.chat == chat) && turns.waiting.is_empty()
+}
+
 /// `agent` of `chat` starts an agent of its own and waits for it (Claude
 /// Code's Agent tool, lumo-hook --computer-turn): the computer is free for it.
 pub fn lend<R: Runtime>(app: &AppHandle<R>, chat: &str, agent: &str) {
@@ -473,6 +480,18 @@ mod tests {
         assert_eq!(t.ask("c", "a3", 90_003), Ask::Go);
         // Nobody waits: an idle holder keeps it.
         assert!(!t.pass_if_due(500_000, false));
+    }
+
+    #[test]
+    fn free_for_says_whether_a_call_of_a_chat_would_go_at_once() {
+        // (The line itself: the app's own `free_for` reads the same fields.)
+        let free = |t: &Turns, chat: &str| t.holder.as_ref().is_none_or(|h| h.chat == chat) && t.waiting.is_empty();
+        let mut t = Turns::default();
+        assert!(free(&t, "c"));
+        t.ask("c", MAIN, 0);
+        assert!(free(&t, "c") && !free(&t, "d"));
+        t.ask("d", MAIN, 10);
+        assert!(!free(&t, "c"), "someone waits");
     }
 
     #[test]

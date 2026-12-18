@@ -136,6 +136,7 @@ When the job is done, answer with what you did and what the screen shows now, in
 const EXECUTOR_PROMPT: &str = "You carry out a whole plan on the user's Windows computer for the agent that started you, with Lumo's computer tools, the lumo MCP server: \
 every step in a row, as quickly as you can, without stopping between steps. \
 Take a screenshot first; after that each action answers with a screenshot of the screen after it, so take another only when something was still loading. \
+Send the actions you can already see together in one act call: each starts as soon as you have written it. \
 As each step is done, call Lumo's update_plan with the whole plan, the same steps in the same words, that step completed and the next one in_progress, \
 leaving out its agent field, in the same message as the first action of the next step, never in a message of its own. \
 If a step goes wrong, try another way once; if it still fails, or a step needs the user or a decision, stop. \
@@ -329,6 +330,23 @@ fn with_mcp(mut args: Vec<String>, computer: bool, browser: bool, tools: bool, i
         if !allowed.is_empty() {
             args.push("--allowedTools".into());
             args.push(allowed.join(" "));
+        }
+    }
+    args
+}
+
+/// `args` with `tool` among the tools Claude Code runs without asking: added
+/// to the `--allowedTools` already there, or one of its own.
+fn allow_tool(mut args: Vec<String>, tool: &str) -> Vec<String> {
+    match args.iter().position(|a| a == "--allowedTools") {
+        Some(i) if i + 1 < args.len() => {
+            if !args[i + 1].split(' ').any(|t| t == tool) {
+                args[i + 1] = format!("{} {tool}", args[i + 1]);
+            }
+        }
+        _ => {
+            args.push("--allowedTools".into());
+            args.push(tool.to_string());
         }
     }
     args
@@ -593,7 +611,7 @@ const COMPUTER_TURN_TIMEOUT: u64 = 110;
 /// Lumo's computer tools as Claude Code names them (lumo-hook mcp.rs NAMES).
 const COMPUTER_TOOLS: &[&str] = &[
     "screenshot", "zoom", "left_click", "right_click", "middle_click", "double_click", "triple_click", "mouse_move",
-    "left_click_drag", "scroll", "type", "key", "wait", "cursor_position",
+    "left_click_drag", "scroll", "type", "key", "wait", "cursor_position", "act",
 ];
 
 fn computer_matcher() -> String {
@@ -1965,11 +1983,13 @@ impl Subagents {
 struct AgentLink {
     subagents: Arc<Mutex<Subagents>>,
     tell: Tell,
+    /// The island chat this run answers ("" for none).
+    chat: String,
 }
 
 impl AgentLink {
     fn new(tell: Tell) -> Self {
-        AgentLink { subagents: Arc::default(), tell }
+        AgentLink { subagents: Arc::default(), tell, chat: String::new() }
     }
 
     fn lock(&self) -> MutexGuard<'_, Subagents> {
@@ -2108,6 +2128,10 @@ struct Run {
     activity_changed: bool,
     /// The tool calls of the message being written: block index, id, name, input so far.
     blocks: Vec<(u64, String, String, String)>,
+    /// Lumo's act calls being written, in the conversation and its agents
+    /// (act_stream.rs), and what they said not passed on yet (`read_turn`).
+    acts: crate::act_stream::ActStream,
+    streamed: Vec<crate::act_stream::Streamed>,
     /// Tool calls not answered yet, oldest first: id and what each is doing.
     pending: Vec<(String, Activity)>,
     /// Plan tool calls of the main conversation not passed on yet (`take_plans`):
@@ -2280,6 +2304,9 @@ impl Run {
         if let Some(subagents) = &self.subagents {
             subagents.lock().unwrap_or_else(|e| e.into_inner()).feed(&v);
         }
+        // Each action of an act as soon as it is written, the agents' too.
+        let acts = self.acts.feed(&v);
+        self.streamed.extend(acts);
         match v.get("type").and_then(Value::as_str) {
             Some("stream_event") => {
                 // Messages of subagents carry a parent: only the main conversation
@@ -2628,8 +2655,15 @@ fn read_turn(
         match rx.recv_timeout(STOP_POLL) {
             Ok(line) => {
                 unsent |= state.feed(&line);
+                let streamed = std::mem::take(&mut state.streamed);
                 if let Some(link) = link {
                     link.tell(true);
+                    // An act's actions start as they are written (computer.rs `streamed`).
+                    if !link.chat.is_empty() {
+                        for s in streamed {
+                            crate::computer::streamed(&link.chat, s);
+                        }
+                    }
                 }
                 let activity = state.take_activity();
                 // What was written goes before what is done next, in order.
@@ -3103,7 +3137,7 @@ fn live_for(
     let (tx, rx) = mpsc::channel::<Vec<u8>>();
     let feed: Feed = Arc::new(std::sync::Mutex::new(Some(tx)));
     read_lines_to(&mut child, usize::MAX, feed.clone())?;
-    let link = AgentLink::new(tell.clone());
+    let link = AgentLink { chat: chat_id.to_string(), ..AgentLink::new(tell.clone()) };
     // From now on the island may stop one of its agents, in a turn or between two.
     let stopper = chat_agents::register_stopper(chat_id, PROVIDER, agent_stopper(&stdin, &link));
     Ok(Live {
@@ -3459,10 +3493,19 @@ pub async fn send(
     let mail = crate::mail::ai_tools(app);
     // Lumo's browser for agents (browser.rs), as Settings → Security says.
     args = with_mcp(args, computer, browser, tools, true, mail);
+    // In the chat's Auto, Lumo's act goes without a card, as Claude Code would
+    // let the single actions it stands for go: its actions then start while it
+    // is written (computer.rs `streamed`). Never for a project's member.
+    let early = computer && !project && permission_mode(mode) == "auto";
+    if early {
+        args = allow_tool(args, "mcp__lumo__act");
+    }
     // A member of an orchestra (orchestra.rs): its tools allowed; the coordinator without Claude Code's own.
     args = crate::orchestra::claude_code_args(chat.id(), args);
     let mail_turn = (!mail.is_empty()).then(crate::mail::agent_turn);
     if computer {
+        crate::computer::remember_app(app);
+        crate::computer::act_without_card(chat.id(), early);
         crate::computer::begin_turn(crate::computer::Who::of(PROVIDER), chat.id());
     }
 
@@ -4297,6 +4340,28 @@ mod tests {
         let lends = &v["hooks"]["PreToolUse"][2];
         assert_eq!(lends["matcher"], "Agent|Task");
         assert_eq!(lends["hooks"][0]["command"], "'/x/lumo-hook' --chat-guard PreToolUse --computer-turn");
+    }
+
+    #[test]
+    fn act_is_allowed_by_adding_it_to_the_allowed_tools_already_there() {
+        let a = allow_tool(vec!["-p".into(), "--allowedTools".into(), COMPUTER_LOOKING.into()], "mcp__lumo__act");
+        assert_eq!(a, ["-p", "--allowedTools", &format!("{COMPUTER_LOOKING} mcp__lumo__act")]);
+        assert_eq!(allow_tool(a.clone(), "mcp__lumo__act"), a, "once");
+        assert_eq!(allow_tool(vec!["-p".into()], "mcp__lumo__act"), ["-p", "--allowedTools", "mcp__lumo__act"], "last: it takes all that follows");
+        assert!(COMPUTER_TOOLS.contains(&"act"), "act waits for its turn on the computer too");
+    }
+
+    #[test]
+    fn an_acts_actions_are_passed_on_as_claude_code_writes_them() {
+        let mut run = Run::default();
+        let lines = [
+            r#"{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_a","name":"mcp__lumo__act","input":{}}}}"#,
+            r#"{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{"actions":[{"action":"key","text":"ctrl+a"},"}}}"#,
+        ];
+        for line in lines {
+            run.feed(line.as_bytes());
+        }
+        assert_eq!(run.streamed, [crate::act_stream::Streamed::Item { key: "toolu_a".into(), index: 0, item: json!({ "action": "key", "text": "ctrl+a" }) }]);
     }
 
     #[test]

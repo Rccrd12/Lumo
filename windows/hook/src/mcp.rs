@@ -87,7 +87,9 @@ updated: mark each step completed as soon as it is done and the next one in_prog
 your next action, never in a message of its own, so the work never stops for it. Take a screenshot first, \
 then click, type and press keys at coordinates in that screenshot's pixels. After each action Lumo answers \
 with a screenshot of the screen once it has stopped changing: take a new one only when something was still \
-loading. Prefer other tools (commands, files) when they can do the job. The user can \
+loading. When the screenshot tells you the next few actions, send them together in one act call: each starts \
+as soon as you have written it, which is much faster than one call each. Keep the plan short: only the steps \
+the job needs, a step being a goal, never a click or a key. Prefer other tools (commands, files) when they can do the job. The user can \
 press Esc at any time to pause you: your next call then waits until they resume from Lumo's island, and may \
 bring you their message, which you answer in update_plan's explanation. While paused, wait by calling \
 screenshot, never by making an action again.";
@@ -367,8 +369,50 @@ Coordinates for every other tool are in this screenshot's pixels.",
             &["duration"],
         ),
         tool("cursor_position", "Where the mouse is, in the pixels of the last screenshot.", json!({}), &[]),
+        tool(
+            "act",
+            "Does several actions in a row in one call: the clicks, keys and text you would otherwise send one \
+by one, e.g. click a field, select all, type, press Return. Lumo starts each one as soon as you have written it, \
+waits after each for the screen to stop changing, stops at the first one that fails, and answers with one \
+screenshot at the end. Use it whenever the screenshot you have tells you the next few actions; use the single \
+tools only when you must see the screen between two actions.",
+            json!({
+                "actions": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": ACT_MAX,
+                    "description": "The actions, in order, each with the fields of its own tool.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "action": { "type": "string", "enum": ACT_ACTIONS },
+                            "coordinate": coordinate("where to click, move or scroll, or where a drag ends"),
+                            "start_coordinate": coordinate("where a drag starts"),
+                            "text": { "type": "string", "maxLength": 5000, "description": "type: the text. key: the key or combination. A click or a scroll: keys to hold." },
+                            "repeat": { "type": "integer", "minimum": 1, "maximum": 100 },
+                            "scroll_direction": { "type": "string", "enum": ["up", "down", "left", "right"] },
+                            "scroll_amount": { "type": "integer", "minimum": 1, "maximum": 30 },
+                            "duration": { "type": "number", "minimum": 0, "maximum": 10, "description": "wait: seconds." },
+                        },
+                        "required": ["action"],
+                        "additionalProperties": false,
+                    },
+                },
+            }),
+            &["actions"],
+        ),
     ]
 }
+
+/// The actions `act` may do in a row: those of the single tools that change
+/// the screen, and a wait (computer.rs reads them the same way).
+pub const ACT_ACTIONS: &[&str] = &[
+    "left_click", "right_click", "middle_click", "double_click", "triple_click", "mouse_move", "left_click_drag", "scroll", "type", "key",
+    "wait",
+];
+
+/// At most this many actions in one `act`.
+pub const ACT_MAX: usize = 12;
 
 // Lumo's email tools (mail_tools.rs, which the app reads too for the chat's
 // API providers).
@@ -429,7 +473,7 @@ pub const SERVER: &str = "lumo";
 /// Every tool's name, as `tools()` lists them.
 pub const NAMES: &[&str] = &[
     "screenshot", "zoom", "left_click", "right_click", "middle_click", "double_click", "triple_click", "mouse_move",
-    "left_click_drag", "scroll", "type", "key", "wait", "cursor_position",
+    "left_click_drag", "scroll", "type", "key", "wait", "cursor_position", "act",
 ];
 
 /// Which of Lumo's tools an agent's tool name is, whatever the agent puts in
@@ -937,6 +981,12 @@ mod tests {
         }
         assert_eq!(names[..NAMES.len()], *NAMES, "one list of names");
         assert_eq!(names[NAMES.len()..], [PLAN_NAME], "and the plan, which the computer needs first");
+        // act: several of the single tools' actions in one call, each with its own fields.
+        let act = v["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "act").unwrap();
+        let actions = &act["inputSchema"]["properties"]["actions"];
+        assert_eq!(actions["maxItems"], ACT_MAX);
+        let kinds: Vec<&str> = actions["items"]["properties"]["action"]["enum"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        assert!(kinds.iter().all(|k| NAMES.contains(k)) && !kinds.contains(&"screenshot") && !kinds.contains(&"act"));
         let v = ask(r#"{"jsonrpc":"2.0","id":2,"method":"initialize","params":{}}"#, &never);
         let said = v["result"]["instructions"].as_str().unwrap();
         assert!(said.contains("update_plan") && said.contains("pause you"), "{said}");

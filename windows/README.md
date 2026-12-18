@@ -1664,6 +1664,21 @@ plan, with no API key.
   the action, 2 s at most) and answers with a screenshot of it, so Claude sees
   what the action did without a turn of its own to ask for one; after a
   `wait`, the screenshot comes at once. A pause or a Stop meanwhile and no screenshot comes.
+- **Several actions in one call, each started as soon as it is written**:
+  `act` (lumo-hook) takes a list of the single tools' actions (clicks, keys,
+  text, scrolls, drags, a wait, at most 12). Lumo does them in order, waits
+  after each for the screen to stop changing, stops at the first that fails
+  and answers with one screenshot at the end, so a click, ctrl+a, a name and
+  Return are one turn of the model instead of four. In the chat's Auto,
+  Claude Code lets `act` through without a card, and Lumo reads the call
+  while Claude Code writes it (`act_stream.rs`, from its
+  `input_json_delta`s): each action starts as soon as its closing brace
+  arrives, while the next ones are still being written, as freefall does;
+  the call then brings the whole list and answers once all of it is done.
+  Nothing starts early without a plan, while paused, with a card up or with
+  another chat or agent on the computer: the call then runs as any. The
+  model is also told to keep the plan short, a step being a goal, never a
+  click or a key.
 - **A model that plans, one that carries out**: under Let Claude use the
   computer, Settings → Security has Plans and Carries out, each a Claude Code
   model and its effort picked from a menu like the projects' one. The chat's
