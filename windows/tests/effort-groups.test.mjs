@@ -29,6 +29,13 @@ test("the variants of one model are one row, its levels from the least to the mo
   assert.equal(argon.ids.get("high"), "gemini-4-argon-high", "each level is still the model agy is sent");
 });
 
+test("Gemini Helium, with no 4 in its id, is one row named as agy names it", async () => {
+  const { cliModelName } = await import("../src/core/model-names.ts");
+  const ids = ["gemini-helium-high", "gemini-helium-xhigh", "gemini-helium-medium", "gemini-helium-low"];
+  assert.deepEqual(rows(ids), [["gemini-helium", ["low", "medium", "high", "xhigh"]]]);
+  assert.equal(cliModelName("antigravity-cli", "gemini-helium", "gemini-helium"), "Gemini Helium");
+});
+
 test("only an effort word at the end, and only with another level of it, makes a group", () => {
   assert.equal(splitEffort("gemini-pro-orchestrator-g1-pro"), null, "pro is no level");
   assert.equal(splitEffort("gemini-low-latency"), null, "a level in the middle is part of the name");
