@@ -1113,7 +1113,9 @@ impl ChatEvents {
         crate::chat_files::remember(&file.path);
         // A CLI member of an orchestra: who changes which file (orchestra.rs).
         crate::orchestra::touched(app, &self.chat, file.kind, &file.path);
-        let _ = app.emit_to(WINDOW_LABEL, "chat-file", json!({ "chat": self.chat, "kind": file.kind, "path": file.path }));
+        // In the chat's folder of copies, a file the AI made stays made (workspace.rs).
+        let kind = crate::workspace::kind_for(&self.chat, file.kind, &file.path);
+        let _ = app.emit_to(WINDOW_LABEL, "chat-file", json!({ "chat": self.chat, "kind": kind, "path": file.path }));
     }
 }
 

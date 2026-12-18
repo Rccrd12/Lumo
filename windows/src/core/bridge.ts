@@ -599,8 +599,8 @@ export const Bridge = {
    * "refused" (chat_files.rs).
    */
   chatFileOpen: (path: string) => call<string>("chat_file_open", { path }),
-  /** The chat's folder of copies (workspace.rs): a copy and its original, line by line. */
-  workspaceDiff: (chat: string, path: string) => callOrThrow<CopyDiff>("workspace_diff", { chat, path }),
+  /** The chat's folder of copies (workspace.rs): a copy and its original, line by line; null for a file the AI made there. */
+  workspaceDiff: (chat: string, path: string) => callOrThrow<CopyDiff | null>("workspace_diff", { chat, path }),
   /** The copy written over its original, after a click. */
   workspacePutBack: (chat: string, path: string) => callOrThrow<void>("workspace_put_back", { chat, path }),
   /**

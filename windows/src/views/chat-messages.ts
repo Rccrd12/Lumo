@@ -31,7 +31,7 @@ import { FORGE_STRINGS, draftChip } from "./forge";
 import { COMPACT_STRINGS, STRINGS } from "./chat-strings";
 import { fixCard } from "./chat-fix";
 import { changedCopy, type ReplyFile } from "../core/file-names";
-import { linkFiles, replyFilesBox } from "./file-links";
+import { FILE_LINK_STRINGS, linkFiles, replyFilesBox } from "./file-links";
 
 let nextId = 1;
 
@@ -753,11 +753,20 @@ function copyChanges(chat: string, file: ReplyFile, card: HTMLElement): HTMLElem
 
 async function showDiff(copy: { chat: string; path: string }, detail: HTMLElement, card: HTMLElement) {
   clear(detail);
-  let diff: CopyDiff;
+  let diff: CopyDiff | null;
   try {
     diff = await Bridge.workspaceDiff(copy.chat, copy.path);
   } catch (err) {
     detail.append(h("div", { class: "reply-copy-note", text: String(err) }));
+    return;
+  }
+  // A file the AI made in the folder, saved as edited before Lumo told them
+  // apart (workspace.rs kind_for): no original, so nothing under its card,
+  // and its card says only where it is.
+  if (!diff) {
+    detail.remove();
+    const where = card.querySelector(".attach-path");
+    if (where) where.textContent = t(FILE_LINK_STRINGS.copies);
     return;
   }
   const { added, removed } = counts(diff);

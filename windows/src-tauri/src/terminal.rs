@@ -217,6 +217,8 @@ pub async fn call(app: &AppHandle, chat_id: &str, provider: &str, input: &Value,
     for (kind, path) in &ran.changed {
         let path = path.to_string_lossy().to_string();
         crate::chat_files::remember(&path);
+        // A file the model made before stays made: only a copy of the computer's is "edited" (workspace.rs).
+        let kind = crate::workspace::kind_for(chat_id, kind, &path);
         let _ = app.emit_to(crate::island::WINDOW_LABEL, "chat-file", json!({ "chat": chat_id, "kind": kind, "path": path }));
     }
     let _ = app.emit_to(
