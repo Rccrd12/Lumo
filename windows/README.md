@@ -1664,6 +1664,17 @@ plan, with no API key.
   the action, 2 s at most) and answers with a screenshot of it, so Claude sees
   what the action did without a turn of its own to ask for one; after a
   `wait`, the screenshot comes at once. A pause or a Stop meanwhile and no screenshot comes.
+- **A model that plans, one that carries out**: under Let Claude use the
+  computer, Settings → Security has Plans and Carries out, each a Claude Code
+  model and its effort picked from a menu like the projects' one. The chat's
+  Claude Code then hands its work on the screen to them, as agents of its own
+  (`--agents`): Plans gets the whole job, writes the plan the island shows and
+  checks the result; Carries out does one step at a time, with only the
+  computer's tools, and says what the screen shows after it. Only Plans: it
+  does the steps itself; only Carries out: the chat plans and hands it the
+  steps; neither: the chat does it all, as before. An agent that starts
+  another and waits for it lends it the computer at once, so a step never
+  waits for the one that handed it over. Antigravity CLI's chat goes on as it is.
 - One screen at a time: the one under the mouse at the first screenshot (or
   the one Claude asks for). Screenshots are sent at 1456 px on the long edge
   at most, about 1.15 megapixels; Lumo turns Claude's coordinates back into

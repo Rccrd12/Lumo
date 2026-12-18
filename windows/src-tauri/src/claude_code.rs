@@ -109,6 +109,91 @@ Lumo shows the user your plan on its Plan island. When the job uses the computer
     crate::chat::files_note!()
 );
 
+/// The agent the chat's Claude Code hands a job on the screen to, when
+/// Settings → Security names a model that plans it (`computer_agents`).
+const PLANNER_AGENT: &str = "computer-planner";
+/// The agent that does the job's steps, when Settings names a model for it.
+const EXECUTOR_AGENT: &str = "computer-executor";
+
+/// The planner's instructions, before what it does with the steps. They go on
+/// the command line, in `--agents`: plain words only.
+const PLANNER_PROMPT: &str = "You do a job on the user's Windows computer for the Lumo chat that started you, with Lumo's computer tools, the lumo MCP server. \
+Start with Lumo's update_plan tool, leaving out its agent field: Lumo shows your plan to the user on its island. \
+Mark each step in_progress and completed with update_plan as you go, and change the plan when the screen is not what you expected. ";
+/// How the planner has its steps done by the executor.
+const PLANNER_HANDS_ON: &str = "Have the computer-executor agent do the steps: hand it one step at a time with the Agent tool, never two at once, \
+saying exactly what to do and what the screen should show after it, then read its answer before the next step. \
+Take a screenshot yourself only when you need to see for yourself. ";
+/// The planner with no executor does its steps itself.
+const PLANNER_DOES_IT: &str = "Do each step yourself. ";
+const PLANNER_END: &str = "Never type passwords or payment details, and stop and say so when a step needs the user. \
+When the job is done, answer with what you did and what the screen shows now, in a few lines.";
+/// The executor's instructions: one step, quickly.
+const EXECUTOR_PROMPT: &str = "You do one step of a job on the user's Windows computer for the agent that started you, with Lumo's computer tools, the lumo MCP server: \
+only that step, as quickly as you can. The plan is already written, so never call update_plan. \
+Take a screenshot first; after that each action answers with a screenshot of the screen after it, so take another only when something was still loading. \
+Never type passwords or payment details. When the step is done, or when you cannot do it, answer in one or two lines with what the screen shows now.";
+
+/// What the chat's own instructions add when it hands a job on the screen to
+/// the planner: the whole job, and nothing on the computer meanwhile.
+const DELEGATE_NOTE: &str = " When a job needs the computer, do not do it yourself, whatever is said above about using it: \
+hand the whole job to the computer-planner agent with the Agent tool, in one message that says what the user wants and everything it needs to know, and wait for it. \
+It writes the plan, which Lumo shows the user, and does the job. Do not use Lumo's computer tools or update_plan yourself meanwhile. \
+Then tell the user what it did, briefly. ";
+/// What they add when the chat plans the job itself and has the executor do its steps.
+const EXECUTE_NOTE: &str = " When a job needs the computer, write its plan and check the result yourself, as said above, \
+but have the computer-executor agent do its steps: hand it one step at a time with the Agent tool, never two at once, \
+saying exactly what to do and what the screen should show after it, and read its answer before the next step. \
+Take a screenshot yourself only when you need to see for yourself. ";
+
+/// The agents the chat's Claude Code hands its work on the screen to
+/// (Settings → Security, under computer use), for `--agents`, and what its
+/// own instructions add about them. A pick names a Claude Code model, or
+/// none: the chat's own model does that part, as it always did. None when
+/// neither names one.
+fn computer_agents(planner: &crate::orchestra::Pick, executor: &crate::orchestra::Pick) -> Option<(String, &'static str)> {
+    let model = |p: &crate::orchestra::Pick| {
+        let ours = p.provider.is_empty() || p.provider == PROVIDER;
+        ours.then(|| safe_model(&p.model)).flatten().map(|m| (m.to_string(), safe_effort(&p.effort)))
+    };
+    let agent = |description: &str, prompt: String, (model, effort): (String, Option<&str>), tools: Option<Vec<String>>| {
+        let mut a = json!({ "description": description, "prompt": prompt, "model": model });
+        if let Some(e) = effort {
+            a["effort"] = json!(e);
+        }
+        if let Some(t) = tools {
+            a["tools"] = json!(t);
+        }
+        a
+    };
+    let (planner, executor) = (model(planner), model(executor));
+    if planner.is_none() && executor.is_none() {
+        return None;
+    }
+    let mut agents = serde_json::Map::new();
+    if let Some(executor) = executor.clone() {
+        // Only the computer: a step is clicked and typed, nothing else.
+        let tools = COMPUTER_TOOLS.iter().map(|t| format!("mcp__lumo__{t}")).collect();
+        agents.insert(
+            EXECUTOR_AGENT.into(),
+            agent("Does one step of a job on the user's screen, as it is told, and says what the screen shows after it.", EXECUTOR_PROMPT.into(), executor, Some(tools)),
+        );
+    }
+    let note = match planner {
+        Some(planner) => {
+            let steps = if executor.is_some() { PLANNER_HANDS_ON } else { PLANNER_DOES_IT };
+            let prompt = format!("{PLANNER_PROMPT}{steps}{PLANNER_END}");
+            agents.insert(
+                PLANNER_AGENT.into(),
+                agent("Does a job on the user's screen: plans it, does it and checks the result. Use it for every job that needs the computer.", prompt, planner, None),
+            );
+            DELEGATE_NOTE
+        }
+        None => EXECUTE_NOTE,
+    };
+    Some((Value::Object(agents).to_string(), note))
+}
+
 /// Lumo's computer use tools that only look, and its plan tool, which the
 /// computer needs first (computer.rs): Claude Code runs them without asking.
 const COMPUTER_LOOKING: &str = "mcp__lumo__screenshot mcp__lumo__zoom mcp__lumo__cursor_position mcp__lumo__wait mcp__lumo__update_plan";
@@ -468,6 +553,12 @@ fn chat_settings(permission: Value, guard: &str, browser: bool, step_mail: Optio
             // Longer than the relay waits, so Claude Code never kills it.
             "matcher": computer_matcher(),
             "hooks": [{ "type": "command", "command": format!("{guard} --computer-turn"), "timeout": COMPUTER_TURN_TIMEOUT }],
+        }),
+        json!({
+            // An agent that starts one and waits for it lends it the
+            // computer: the planner's executor never waits for the planner.
+            "matcher": "Agent|Task",
+            "hooks": [{ "type": "command", "command": format!("{guard} --computer-turn"), "timeout": 10 }],
         }),
     ];
     if browser {
@@ -3333,10 +3424,26 @@ pub async fn send(
     let base = if computer { COMPUTER_PROMPT } else { APPEND_PROMPT };
     // The tool workshop: what a tool is and how to hand one over, too.
     let append = if chat.is_workshop() { format!("{base}{}{WORKSHOP_TRY}", crate::chat::workshop_note!()) } else { base.to_string() };
+    // The models Settings → Security names for the work on the screen: the
+    // chat hands it to them, as agents of its own.
+    let agents = if computer {
+        let s = crate::settings::load();
+        computer_agents(&s.computer_planner, &s.computer_executor)
+    } else {
+        None
+    };
+    let append = match &agents {
+        Some((_, note)) => format!("{append}{note}"),
+        None => append,
+    };
     // The language to write in, named (chat.rs language_note).
     let append = format!("{append}{}", crate::chat::language_note());
     let project = crate::orchestra::is_member_chat(chat.id());
     let mut args = with_cards(args_with(&append, model, effort, mode, session.as_deref(), &inbox, &chat.cli_dirs(folder)), browser, project);
+    if let Some((json, _)) = agents {
+        args.push("--agents".into());
+        args.push(json);
+    }
     // The user's tools that are on, for Claude to use (each call asks on the island).
     let tools = tauri::async_runtime::spawn_blocking(crate::tools::any_enabled).await.unwrap_or(false);
     // Lumo's email tools, as Settings → Security lets the AI have them,
@@ -4153,13 +4260,13 @@ mod tests {
         let guard = "'/x/lumo-hook' --chat-guard PreToolUse";
         let v = chat_settings(crate::hooks::permission_request_entry(), guard, true, None);
         let pre = v["hooks"]["PreToolUse"].as_array().unwrap();
-        assert_eq!(pre.len(), 3);
-        assert_eq!(pre[2]["matcher"], "mcp__lumo__browser_open");
-        assert_eq!(pre[2]["hooks"][0]["command"], format!("{guard} --browser-claim"));
-        assert_eq!(pre[2]["hooks"][0]["timeout"], 10);
+        assert_eq!(pre.len(), 4);
+        assert_eq!(pre[3]["matcher"], "mcp__lumo__browser_open");
+        assert_eq!(pre[3]["hooks"][0]["command"], format!("{guard} --browser-claim"));
+        assert_eq!(pre[3]["hooks"][0]["timeout"], 10);
         assert!(!regex_lite_full(pre[1]["matcher"].as_str().unwrap())("mcp__lumo__browser_open"), "the computer's turn is not the browser's");
         let off = chat_settings(crate::hooks::permission_request_entry(), guard, false, None);
-        assert_eq!(off["hooks"]["PreToolUse"].as_array().unwrap().len(), 2, "no browser, no claim");
+        assert_eq!(off["hooks"]["PreToolUse"].as_array().unwrap().len(), 3, "no browser, no claim");
         assert!(!is_computer_tool("mcp__lumo__browser_click"));
     }
 
@@ -4178,6 +4285,52 @@ mod tests {
         assert!(COMPUTER_TOOLS.iter().all(|t| is_computer_tool(&format!("mcp__lumo__{t}"))));
         assert_eq!(gate["hooks"][0]["command"], "'/x/lumo-hook' --chat-guard PreToolUse --computer-turn");
         assert!(gate["hooks"][0]["timeout"].as_u64().unwrap() > 100, "longer than the relay waits in line");
+        // Starting an agent asks too, to lend it the computer: Lumo answers at once.
+        let lends = &v["hooks"]["PreToolUse"][2];
+        assert_eq!(lends["matcher"], "Agent|Task");
+        assert_eq!(lends["hooks"][0]["command"], "'/x/lumo-hook' --chat-guard PreToolUse --computer-turn");
+    }
+
+    #[test]
+    fn the_chat_hands_its_work_on_the_screen_to_the_models_settings_name() {
+        use crate::orchestra::Pick;
+        let pick = |model: &str, effort: &str| Pick { provider: PROVIDER.into(), model: model.into(), effort: effort.into() };
+        let none = Pick::default();
+        // Neither named: the chat does it all, as it always did.
+        assert!(computer_agents(&none, &none).is_none());
+        assert!(computer_agents(&pick("default", "high"), &Pick { provider: "antigravity-cli".into(), ..pick("gemini-3-flash", "") }).is_none());
+
+        // Both: the chat hands the whole job to the planner, which has the executor do the steps.
+        let (json, note) = computer_agents(&pick("claude-opus-5-5", "high"), &pick("claude-haiku-5-5", "low")).unwrap();
+        assert_eq!(note, DELEGATE_NOTE);
+        let v: Value = serde_json::from_str(&json).unwrap();
+        let planner = &v[PLANNER_AGENT];
+        assert_eq!((planner["model"].as_str(), planner["effort"].as_str()), (Some("claude-opus-5-5"), Some("high")));
+        assert!(planner.get("tools").is_none(), "it starts the executor");
+        assert!(planner["prompt"].as_str().unwrap().contains(EXECUTOR_AGENT) && planner["prompt"].as_str().unwrap().contains("update_plan"));
+        let executor = &v[EXECUTOR_AGENT];
+        assert_eq!((executor["model"].as_str(), executor["effort"].as_str()), (Some("claude-haiku-5-5"), Some("low")));
+        let tools: Vec<&str> = executor["tools"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        assert!(tools.iter().all(|t| is_computer_tool(t)) && tools.len() == COMPUTER_TOOLS.len(), "the computer, nothing else");
+        assert!(!tools.contains(&"mcp__lumo__update_plan"));
+
+        // The planner alone does its steps itself; its effort may be the chat's.
+        let (json, _) = computer_agents(&pick("claude-sonnet-5-5", ""), &none).unwrap();
+        let v: Value = serde_json::from_str(&json).unwrap();
+        assert!(v.get(EXECUTOR_AGENT).is_none() && v[PLANNER_AGENT].get("effort").is_none());
+        assert!(v[PLANNER_AGENT]["prompt"].as_str().unwrap().contains(PLANNER_DOES_IT));
+        // The executor alone: the chat plans and has it do the steps.
+        let (json, note) = computer_agents(&none, &Pick { provider: String::new(), ..pick("claude-haiku-5-5", "") }).unwrap();
+        assert_eq!(note, EXECUTE_NOTE);
+        assert!(serde_json::from_str::<Value>(&json).unwrap().get(PLANNER_AGENT).is_none());
+        assert!(note.contains(EXECUTOR_AGENT) && DELEGATE_NOTE.contains(PLANNER_AGENT));
+
+        // On the command line, through cmd.exe for npm's claude.cmd: one line, no character it reads.
+        let (json, _) = computer_agents(&pick("claude-opus-5-5", "max"), &pick("claude-haiku-5-5", "low")).unwrap();
+        assert!(!json.contains(['%', '&', '|', '<', '>', '^', '!', '`', '\n', '\r']), "{json}");
+        assert!(json.len() < 3000);
+        // A model that reads as an option never goes.
+        assert!(computer_agents(&pick("--dangerously", ""), &none).is_none());
     }
 
     /// Claude Code matches a hook's matcher as a whole-name regex; this one is `prefix(a|b|…)`.

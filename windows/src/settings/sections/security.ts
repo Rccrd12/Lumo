@@ -8,6 +8,7 @@ import { group, sectionHead, setting, statusDot } from "../parts";
 import { N_, t } from "../../i18n/i18n";
 import { declaredViews, save, select, settings, toggle, whileShown } from "../store";
 import { CHAT_STRINGS } from "./chat";
+import { computerModelRows } from "../computer-models";
 
 // ── Security ─────────────────────────────────────────────────────────────────
 
@@ -244,6 +245,12 @@ export function securitySection(): HTMLElement {
     note.hidden = !(settings.chatComputerUse && !cli);
   };
   showNote();
+  // The models the chat hands its work on the screen to, only while computer use is on.
+  const computerModels = computerModelRows();
+  const showComputerModels = () => {
+    for (const row of computerModels) row.hidden = settings.chatComputerUse !== true;
+  };
+  showComputerModels();
   // The terminal's own rows, only while it is on.
   const terminalNetwork = setting(TERMINAL_SETTINGS.network, TERMINAL_SETTINGS.networkHint,
     select([["ask", TERMINAL_SETTINGS.ask], ["never", TERMINAL_SETTINGS.never]], settings.localTerminalNetwork === "never" ? "never" : "ask", (v) => {
@@ -279,10 +286,12 @@ export function securitySection(): HTMLElement {
       toggle(settings.chatComputerUse === true, (on) => {
         settings.chatComputerUse = on;
         showNote();
+        showComputerModels();
         void save();
       }),
     ),
     note,
+    ...computerModels,
     setting(BROWSER_SETTINGS.label, BROWSER_SETTINGS.hint,
       toggle(settings.chatBrowser === true, (on) => {
         settings.chatBrowser = on;

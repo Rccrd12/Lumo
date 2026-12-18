@@ -691,6 +691,12 @@ pub fn agy_workspace(work: &std::path::Path, mail: &str, tools: bool, computer: 
 pub async fn queue(app: &AppHandle, request: &Value) -> String {
     let chat = request.get("chat").and_then(Value::as_str).unwrap_or("");
     let agent = request.get("agent").and_then(Value::as_str).filter(|a| !a.is_empty()).unwrap_or(crate::computer_turns::MAIN);
+    // Not a computer tool: it starts an agent and waits for it, which may
+    // need the computer (the planner's executor): it lets it go.
+    if request.get("tool").and_then(Value::as_str) == Some(crate::computer_turns::STARTS_AGENT) {
+        crate::computer_turns::lend(app, chat, agent);
+        return crate::computer_turns::Waited::Go.line();
+    }
     let on = app.state::<crate::Shared>().settings.lock().unwrap().chat_computer_use;
     // No turn with the computer: the call's own refusal says why.
     let open = || (on && TURN.load(Ordering::SeqCst) > 0).then(|| STOPPED.load(Ordering::SeqCst));

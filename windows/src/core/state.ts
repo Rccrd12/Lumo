@@ -429,6 +429,11 @@ export interface Settings {
   chatOtherFiles: boolean;
   /** The chat's Claude Code may see the screen, click and type (Windows; computer.rs). Off by default. */
   chatComputerUse: boolean;
+  /** The models the chat's Claude Code hands the work on the screen to: the
+   *  one that plans it and the one that does its steps (an empty model: the
+   *  chat's own). Settings → Security, under computer use. */
+  computerPlanner: OrchestraPick;
+  computerExecutor: OrchestraPick;
   /** The chat's Claude Code and its agents may open websites in hidden tabs of their own (browser.rs). Off by default. */
   chatBrowser: boolean;
   /** Lumo's own web search for the providers without one (web_search.rs). Off until turned on. */
@@ -622,6 +627,8 @@ export const DEFAULT_SETTINGS: Settings = {
   chatShareTabs: false,
   chatOtherFiles: false,
   chatComputerUse: false,
+  computerPlanner: { provider: "", model: "", effort: "" },
+  computerExecutor: { provider: "", model: "", effort: "" },
   chatBrowser: false,
   chatWebSearch: false,
   webSearchService: "",
