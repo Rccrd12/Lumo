@@ -120,19 +120,26 @@ const EXECUTOR_AGENT: &str = "computer-executor";
 const PLANNER_PROMPT: &str = "You do a job on the user's Windows computer for the Lumo chat that started you, with Lumo's computer tools, the lumo MCP server. \
 Start with Lumo's update_plan tool, leaving out its agent field: Lumo shows your plan to the user on its island. \
 Mark each step in_progress and completed with update_plan as you go, and change the plan when the screen is not what you expected. ";
-/// How the planner has its steps done by the executor.
-const PLANNER_HANDS_ON: &str = "Have the computer-executor agent do the steps: hand it one step at a time with the Agent tool, never two at once, \
-saying exactly what to do and what the screen should show after it, then read its answer before the next step. \
-Take a screenshot yourself only when you need to see for yourself. ";
+/// How the planner has its steps done: by one executor for the whole plan,
+/// which marks the steps itself, never one agent a step.
+const PLANNER_HANDS_ON: &str = "Then start the computer-executor agent once, with the Agent tool, for the whole plan: \
+give it every step in the same words as your plan, what the screen should show when the job is done, and anything it needs to know. \
+It does every step in a row and marks them in update_plan itself, so do not call update_plan while it works. \
+When it answers, read its answer and look at the screen once: if the job is done, finish; if it stopped, fix the plan with update_plan \
+and start it again with only the steps left and what went wrong. ";
 /// The planner with no executor does its steps itself.
-const PLANNER_DOES_IT: &str = "Do each step yourself. ";
+const PLANNER_DOES_IT: &str = "Then do the steps yourself, one after another, and mark each one done with update_plan \
+in the same message as your next action, never in a message of its own. ";
 const PLANNER_END: &str = "Never type passwords or payment details, and stop and say so when a step needs the user. \
 When the job is done, answer with what you did and what the screen shows now, in a few lines.";
-/// The executor's instructions: one step, quickly.
-const EXECUTOR_PROMPT: &str = "You do one step of a job on the user's Windows computer for the agent that started you, with Lumo's computer tools, the lumo MCP server: \
-only that step, as quickly as you can. The plan is already written, so never call update_plan. \
+/// The executor's instructions: the whole plan, in a row.
+const EXECUTOR_PROMPT: &str = "You carry out a whole plan on the user's Windows computer for the agent that started you, with Lumo's computer tools, the lumo MCP server: \
+every step in a row, as quickly as you can, without stopping between steps. \
 Take a screenshot first; after that each action answers with a screenshot of the screen after it, so take another only when something was still loading. \
-Never type passwords or payment details. When the step is done, or when you cannot do it, answer in one or two lines with what the screen shows now.";
+As each step is done, call Lumo's update_plan with the whole plan, the same steps in the same words, that step completed and the next one in_progress, \
+leaving out its agent field, in the same message as the first action of the next step, never in a message of its own. \
+If a step goes wrong, try another way once; if it still fails, or a step needs the user or a decision, stop. \
+Never type passwords or payment details. When the plan is done, or when you stop, answer in a few lines: which steps are done and what the screen shows now.";
 
 /// What the chat's own instructions add when it hands a job on the screen to
 /// the planner: the whole job, and nothing on the computer meanwhile.
@@ -140,11 +147,12 @@ const DELEGATE_NOTE: &str = " When a job needs the computer, do not do it yourse
 hand the whole job to the computer-planner agent with the Agent tool, in one message that says what the user wants and everything it needs to know, and wait for it. \
 It writes the plan, which Lumo shows the user, and does the job. Do not use Lumo's computer tools or update_plan yourself meanwhile. \
 Then tell the user what it did, briefly. ";
-/// What they add when the chat plans the job itself and has the executor do its steps.
-const EXECUTE_NOTE: &str = " When a job needs the computer, write its plan and check the result yourself, as said above, \
-but have the computer-executor agent do its steps: hand it one step at a time with the Agent tool, never two at once, \
-saying exactly what to do and what the screen should show after it, and read its answer before the next step. \
-Take a screenshot yourself only when you need to see for yourself. ";
+/// What they add when the chat plans the job itself and has the executor carry it out.
+const EXECUTE_NOTE: &str = " When a job needs the computer, write its plan with update_plan as said above, \
+then start the computer-executor agent once, with the Agent tool, for the whole plan: give it every step in the same words, \
+what the screen should show when the job is done, and anything it needs to know. \
+It does every step in a row and marks them in update_plan itself, so do not call update_plan while it works. \
+When it answers, look at the screen once: if it stopped, fix the plan and start it again with only the steps left and what went wrong. ";
 
 /// The agents the chat's Claude Code hands its work on the screen to
 /// (Settings → Security, under computer use), for `--agents`, and what its
@@ -172,11 +180,11 @@ fn computer_agents(planner: &crate::orchestra::Pick, executor: &crate::orchestra
     }
     let mut agents = serde_json::Map::new();
     if let Some(executor) = executor.clone() {
-        // Only the computer: a step is clicked and typed, nothing else.
-        let tools = COMPUTER_TOOLS.iter().map(|t| format!("mcp__lumo__{t}")).collect();
+        // Only the computer, and the plan it marks as it goes.
+        let tools = COMPUTER_TOOLS.iter().chain(["update_plan"].iter()).map(|t| format!("mcp__lumo__{t}")).collect();
         agents.insert(
             EXECUTOR_AGENT.into(),
-            agent("Does one step of a job on the user's screen, as it is told, and says what the screen shows after it.", EXECUTOR_PROMPT.into(), executor, Some(tools)),
+            agent("Carries out a whole plan on the user's screen, every step in a row, and says what the screen shows after it.", EXECUTOR_PROMPT.into(), executor, Some(tools)),
         );
     }
     let note = match planner {
@@ -4311,8 +4319,14 @@ mod tests {
         let executor = &v[EXECUTOR_AGENT];
         assert_eq!((executor["model"].as_str(), executor["effort"].as_str()), (Some("claude-haiku-5-5"), Some("low")));
         let tools: Vec<&str> = executor["tools"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
-        assert!(tools.iter().all(|t| is_computer_tool(t)) && tools.len() == COMPUTER_TOOLS.len(), "the computer, nothing else");
-        assert!(!tools.contains(&"mcp__lumo__update_plan"));
+        assert!(tools.iter().filter(|t| is_computer_tool(t)).count() == COMPUTER_TOOLS.len(), "the computer");
+        assert_eq!(tools.len(), COMPUTER_TOOLS.len() + 1, "and the plan it marks, nothing else");
+        assert!(tools.contains(&"mcp__lumo__update_plan"));
+        // One executor for the whole plan, never one a step; the plan marked with the next action.
+        let prompt = planner["prompt"].as_str().unwrap();
+        assert!(prompt.contains("once") && prompt.contains("whole plan") && !prompt.contains("one step at a time"));
+        assert!(EXECUTOR_PROMPT.contains("in a row") && EXECUTOR_PROMPT.contains("in the same message as the first action of the next step"));
+        assert!(EXECUTE_NOTE.contains("once") && !EXECUTE_NOTE.contains("one step at a time"));
 
         // The planner alone does its steps itself; its effort may be the chat's.
         let (json, _) = computer_agents(&pick("claude-sonnet-5-5", ""), &none).unwrap();
@@ -4328,7 +4342,7 @@ mod tests {
         // On the command line, through cmd.exe for npm's claude.cmd: one line, no character it reads.
         let (json, _) = computer_agents(&pick("claude-opus-5-5", "max"), &pick("claude-haiku-5-5", "low")).unwrap();
         assert!(!json.contains(['%', '&', '|', '<', '>', '^', '!', '`', '\n', '\r']), "{json}");
-        assert!(json.len() < 3000);
+        assert!(json.len() < 3500, "well under cmd.exe's 8191 with the rest of the line");
         // A model that reads as an option never goes.
         assert!(computer_agents(&pick("--dangerously", ""), &none).is_none());
     }

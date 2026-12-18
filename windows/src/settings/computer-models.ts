@@ -31,7 +31,7 @@ export const COMPUTER_MODELS = {
   get plans() { return t("Plans"); },
   get plansHint() { return t("Writes the plan and checks the result."); },
   get carriesOut() { return t("Carries out"); },
-  get carriesOutHint() { return t("Clicks and types, one step at a time."); },
+  get carriesOutHint() { return t("Clicks and types through the whole plan, without stopping."); },
   get chatsModel() { return t("The chat's model"); },
   get samePlanner() { return t("The one that plans"); },
   get claudeCodeOnly() { return t("Used when the chat's provider is Claude Code."); },

@@ -1669,10 +1669,13 @@ plan, with no API key.
   model and its effort picked from a menu like the projects' one. The chat's
   Claude Code then hands its work on the screen to them, as agents of its own
   (`--agents`): Plans gets the whole job, writes the plan the island shows and
-  checks the result; Carries out does one step at a time, with only the
-  computer's tools, and says what the screen shows after it. Only Plans: it
-  does the steps itself; only Carries out: the chat plans and hands it the
-  steps; neither: the chat does it all, as before. An agent that starts
+  checks the result; Carries out is started once for the whole plan and does
+  every step in a row, with only the computer's tools and update_plan, marking
+  each step as it goes, then says what the screen shows. Only Plans: it does
+  the steps itself; only Carries out: the chat plans and hands it the whole
+  plan; neither: the chat does it all, as before. Every agent marks a step
+  done in update_plan in the same message as its next action, so the work
+  never stops for the plan the island shows. An agent that starts
   another and waits for it lends it the computer at once, so a step never
   waits for the one that handed it over. Antigravity CLI's chat goes on as it is.
 - One screen at a time: the one under the mouse at the first screenshot (or

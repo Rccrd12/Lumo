@@ -37,17 +37,17 @@
    "id": "Menjalankan",
    "it": "Esegue"
   },
-  "Clicks and types, one step at a time.": {
-   "zh-Hans": "点击和输入，一次一步。",
-   "hi": "क्लिक करता है और टाइप करता है, एक बार में एक कदम।",
-   "es": "Hace clic y escribe, paso a paso.",
-   "ar": "ينقر ويكتب، خطوة تلو الأخرى.",
-   "fr": "Clique et tape, une étape à la fois.",
-   "bn": "ক্লিক করে ও টাইপ করে, এক এক ধাপ করে।",
-   "pt-BR": "Clica e digita, um passo de cada vez.",
-   "ru": "Нажимает и печатает, шаг за шагом.",
-   "id": "Mengklik dan mengetik, satu langkah demi satu langkah.",
-   "it": "Clicca e scrive, un passo alla volta."
+  "Clicks and types through the whole plan, without stopping.": {
+   "zh-Hans": "点击和输入，一口气完成整个计划。",
+   "hi": "क्लिक और टाइप करता है, पूरी योजना बिना रुके।",
+   "es": "Hace clic y escribe todo el plan, sin pararse.",
+   "ar": "ينقر ويكتب الخطة كلها دون توقف.",
+   "fr": "Clique et tape tout le plan, sans s'arrêter.",
+   "bn": "ক্লিক ও টাইপ করে পুরো পরিকল্পনা, না থেমে।",
+   "pt-BR": "Clica e digita o plano inteiro, sem parar.",
+   "ru": "Нажимает и печатает весь план без остановок.",
+   "id": "Mengklik dan mengetik seluruh rencana tanpa berhenti.",
+   "it": "Clicca e scrive tutto il piano, senza fermarsi."
   },
   "The chat's model": {
    "zh-Hans": "聊天的模型",

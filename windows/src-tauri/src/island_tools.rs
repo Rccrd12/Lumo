@@ -122,8 +122,9 @@ pub fn plan_answer(input: &Value) -> (String, bool) {
     (
         format!(
             "Plan shown to the user. Work on this step only now: \"{now}\". As soon as it is done, call update_plan \
-again with it completed and the next one in_progress, before any tool of the next step: the user follows \
-the plan step by step and must see each one move on, not all of them at the end."
+again with it completed and the next one in_progress, in the same message as the first tool call of the next \
+step, so the work goes on without waiting for it: the user follows the plan step by step and must see each \
+one move on, not all of them at the end."
         ),
         false,
     )
