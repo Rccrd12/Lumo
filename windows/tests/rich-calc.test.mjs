@@ -641,6 +641,50 @@ test("a chart's lines in a fence left unnamed are the chart; other code stays co
   assert.equal(parseMarkdown("```yaml\ny: 1\nx: 2\n```")[0].kind, "code");
 });
 
+// Qwen4 35B A3B's RC discharge, as it wrote it: the threshold after a comma
+// on the curve's line, the sliders under it, the fence without lumo-plot.
+const RC = [
+  "formula: V(t) = V_0\\, e^{-t/\\tau}",
+  "y: V0*exp(-x/tau), 2",
+  "x: 0..10",
+  "input: V0 | Tensione iniziale V₀ | 0..20 | 12 | V",
+  "input: tau | Costante di tempo τ | 0.5..5 | 1 | s",
+].join("\n");
+
+test("a curve and a threshold on one y: line are two curves", () => {
+  const plot = parsePlot("", RC);
+  assert.ok(plot);
+  assert.deepEqual(plot.curves.map((c) => c.source), ["V0*exp(-x/tau)", "2"]);
+  assert.deepEqual(plot.inputs.map((i) => i.name), ["V0", "tau"]);
+  // A function's commas stay its own.
+  assert.deepEqual(parsePlot("", "y: max(x, 0), min(x, 1)\nx: -2..2").curves.map((c) => c.source), ["max(x, 0)", "min(x, 1)"]);
+  assert.deepEqual(parsePlot("", "y: max(x, 0)\nx: -2..2").curves.map((c) => c.source), ["max(x, 0)"]);
+  // A decimal comma is no separator, and a piece that can't be read is no curve: code.
+  assert.equal(parsePlot("", "y: 1,5*x\nx: 0..1"), null);
+  assert.equal(parsePlot("", "y: x, \nx: 0..1"), null);
+  assert.equal(parsePlot("", "y: x, k\nx: 0..1"), null);
+  // Six curves at most, however they are written.
+  assert.equal(parsePlot("", "y: x, 1, 2, 3\ny: 4, 5, 6\nx: 0..1"), null);
+});
+
+test("a chart with sliders is the chart, its fence unnamed, plot, text or lumo-chart", () => {
+  const { parseMarkdown } = markdownModule;
+  for (const fence of ["```", "```plot", "```text", "```lumo-plot", "```lumo-chart Scarica RC"]) {
+    const [block] = parseMarkdown(`${fence}\n${RC}\n\`\`\``);
+    assert.equal(block.kind, "rich", fence);
+    assert.equal(block.type, "plot", fence);
+  }
+  // A data chart stays one; code in another language stays code.
+  assert.equal(parseMarkdown("```lumo-chart bar Sales\nseries: 2024\nQ1: 1200\nQ2: 1300\n```")[0].type, "chart");
+  assert.equal(parseMarkdown(`\`\`\`js\n${RC}\n\`\`\``)[0].kind, "code");
+  // Drawn as the card, sliders and all.
+  const el = document.createElement("div");
+  renderMarkdown(el, `Ecco:\n\n\`\`\`\n${RC}\n\`\`\``);
+  assert.equal(el.find(".rc-plot").length, 1);
+  assert.equal(el.find(".rc-slider").length, 2);
+  assert.equal(el.find(".md-pre").length, 0);
+});
+
 test("a line of a card with thousands of spaces is read at once, not in seconds", () => {
   const started = performance.now();
   const plot = parsePlot("", `y: x${" ".repeat(50_000)}\nx: 0..1`);

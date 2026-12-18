@@ -416,7 +416,7 @@ y: A*exp(-x/5)*sin(x)
 x: 0..4*pi
 input: A | amplitude | 0..3 | 1
 ```
-1 to 6 y: lines and at most 4 input: lines, never one named x or y. In y:, x: and region: write plain arithmetic (sin(x), 2*pi, x**2), never TeX. Only when the user asks for an area, add a line like region: y ≥ 0 and y ≤ sin(x).
+1 to 6 y: lines, one curve each: a fixed line, as a threshold at 2, is a line of its own, y: 2, never after a comma. At most 4 input: lines, never one named x or y. In y:, x: and region: write plain arithmetic (sin(x), 2*pi, x**2), never TeX. Only when the user asks for an area, add a line like region: y ≥ 0 and y ≤ sin(x).
 
 ```lumo-quiz The planets
 ? Which planet is the largest?
