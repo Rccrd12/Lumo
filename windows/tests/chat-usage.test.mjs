@@ -208,7 +208,9 @@ test("Claude Code without the relay: the hint opens Settings", () => {
   line().fire("click");
   assert.equal(settingsOpened, 1);
   State.settings = { ...State.settings, planRelayInstalled: true };
-  State.planUsage = plan;
+  // The view reads the clock: figures of now, not of NOW's October.
+  const at = Date.now() - NOW;
+  State.planUsage = { fiveHour: { ...plan.fiveHour, resetsAt: plan.fiveHour.resetsAt + at }, sevenDay: { ...plan.sevenDay, resetsAt: plan.sevenDay.resetsAt + at }, updatedAt: plan.updatedAt + at };
   view.sync();
   assert.match(line().getAttribute("aria-label"), /^5 hours: \d+% left/);
   line().fire("click");

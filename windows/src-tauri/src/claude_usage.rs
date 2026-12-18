@@ -15,6 +15,9 @@
 // The answer's text, as Claude Code 2.1 prints it for a Pro or Max plan:
 //   Current session: 17% used · resets Nov 30, 12:29am (Europe/Rome)
 //   Current week (all models): 59% used · resets Dec 2, 9:59pm (Europe/Rome)
+// and since 2.1.351, with how far each window has gone:
+//   Current session: 42% used · 4h 34m of 5h · resets Dec 17, 6:40pm (Europe/Rome)
+//   Current week (all models): 24% used · day 1 of 7 · resets Dec 23, 10pm (Europe/Rome)
 // It reaches the webview whole; core/plan.ts claudeUsageOfText reads it.
 
 use std::process::Stdio;

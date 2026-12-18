@@ -19,7 +19,7 @@ import type { ListenWatch } from "../core/listen";
 import type { LiveSession } from "../core/pill-sessions";
 import { pillDefinition } from "../core/pills";
 import {
-  effectivePct, type AntigravityPlanUsage, type CodexPlanUsage, type PlanUsage, type PlanWindow,
+  effectivePct, isOutdated, type AntigravityPlanUsage, type CodexPlanUsage, type PlanUsage, type PlanWindow,
 } from "../core/plan";
 import { activeModel, providerDef } from "../core/providers";
 import { State, aiReads, isSessionTask, type AgentTask, type ApprovalInfo, type ChatMessage, type IntegrationInfo } from "../core/state";
@@ -215,6 +215,7 @@ function approvals(f: LumoFacts): Json {
 
 function windowOf(w: PlanWindow | undefined, now: number): Json | null {
   if (!w) return null;
+  if (isOutdated(w, now)) return { used: "unknown", note: "It reset a while ago and no newer figure has come." };
   if (w.resetsAt <= now) return { used: "0%", note: "It has just reset." };
   return { used: w.low ? "low" : `${Math.round(effectivePct(w, now))}%`, resets: when(w.resetsAt) };
 }

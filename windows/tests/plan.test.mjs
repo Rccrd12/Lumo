@@ -5,7 +5,7 @@
 import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  claudeSubtitle, codexIsStale, codexResetsLabel, codexSubtitle, dominantPct, effectivePct,
+  claudeSubtitle, codexIsStale, codexResetsLabel, codexSubtitle, dominantPct, effectivePct, isOutdated,
   mergeWindow, parseClaudePlan, parseCodexPlan, pillLabel, planColor, resetLabel, restorePlanUsage,
   parseAntigravityPlan, antigravityUsageOfText, antigravityGroupName, antigravitySubtitle,
 } from "../src/core/plan.ts";
@@ -393,4 +393,18 @@ test("Antigravity's /usage answer in the chat reads back as its limits", () => {
   assert.equal(u.buckets[0].w.resetsAt, Date.parse("2026-10-25T17:10:21Z"));
   assert.equal(antigravityUsageOfText("- **Remaining credits** · 0", now), null);
   assert.equal(antigravityUsageOfText(text + "\nand a sentence", now), null);
+});
+
+test("a window that reset a while ago with nothing newer is unknown, not 0 %", () => {
+  const justReset = NOW / 1000 - 60;
+  const longAgo = NOW / 1000 - 42 * 3600;
+  // Right after its reset: 0 %, "Resetting…".
+  assert.equal(isOutdated(win(80, justReset), NOW), false);
+  assert.equal(dominantPct({ sevenDay: win(80, justReset), updatedAt: NOW }, NOW), 0);
+  // Long after it, with no newer figure: no percentage at all, the pill reads "Claude —".
+  assert.equal(isOutdated(win(80, longAgo), NOW), true);
+  assert.equal(dominantPct({ fiveHour: win(40, longAgo), sevenDay: win(80, longAgo), updatedAt: NOW }, NOW), null);
+  assert.equal(pillLabel("Claude", { fiveHour: win(40, longAgo), sevenDay: win(80, longAgo), updatedAt: NOW }, NOW), "Claude —");
+  // One up-to-date window still counts.
+  assert.equal(dominantPct({ fiveHour: win(40, longAgo), sevenDay: win(24, future), updatedAt: NOW }, NOW), 24);
 });

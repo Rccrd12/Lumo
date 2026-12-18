@@ -7037,6 +7037,18 @@
    "id": "Claude Code tidak menjawab",
    "it": "Claude Code non ha risposto"
   },
+  "Lumo couldn't read Claude Code's answer": {
+   "zh-Hans": "Lumo 无法读取 Claude Code 的回答",
+   "hi": "Lumo Claude Code का जवाब नहीं पढ़ सका",
+   "es": "Lumo no pudo leer la respuesta de Claude Code",
+   "ar": "تعذّر على Lumo قراءة ردّ Claude Code",
+   "fr": "Lumo n'a pas pu lire la réponse de Claude Code",
+   "bn": "Lumo Claude Code-এর উত্তর পড়তে পারেনি",
+   "pt-BR": "O Lumo não conseguiu ler a resposta do Claude Code",
+   "ru": "Lumo не удалось прочитать ответ Claude Code",
+   "id": "Lumo tidak bisa membaca jawaban Claude Code",
+   "it": "Lumo non è riuscito a leggere la risposta di Claude Code"
+  },
   "Install Lumo's status line in Antigravity CLI?": {
    "zh-Hans": "要在 Antigravity CLI 中安装 Lumo 的状态栏吗？",
    "hi": "Antigravity CLI में Lumo की स्टेटस लाइन इंस्टॉल करें?",
