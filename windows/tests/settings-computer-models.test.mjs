@@ -24,15 +24,19 @@ const LISTED = [
   { id: "claude-haiku-5-5", label: "Haiku 5.5" },
 ];
 const plainInvoke = internals.invoke;
+// Set up: Claude Code, Google with its key, and Codex, which can't take a part yet.
+const GOOGLE = [{ id: "gemini-3.8-flash", label: "gemini-3.8-flash", reasoning: ["low", "high"] }];
 internals.invoke = async (cmd, args) => {
   const result = await plainInvoke(cmd, args);
-  return cmd === "chat_models" ? LISTED : result;
+  if (cmd === "chat_providers") return ["claude-code", "google", "codex"];
+  if (cmd === "chat_models") return args.provider === "google" ? GOOGLE : LISTED;
+  return result;
 };
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 beforeEach(() => {
   calls.length = 0;
-  store.setSettings({ ...DEFAULT_SETTINGS, chatComputerUse: true });
+  store.setSettings({ ...DEFAULT_SETTINGS, chatProvider: "claude-code", chatComputerUse: true });
 });
 
 const label = (row) => row.find(".setting-label")[0].textContent;
@@ -54,9 +58,12 @@ test("a model and its effort picked from the menu, then back to none", async () 
   const menu = carries.find(".cm-pop")[0];
   assert.ok(menu, "the menu opens under the field");
   await flush();
-  // Claude Code's own models, not its "Default", after the chat's choice.
+  // Claude Code's own models, not its "Default", after the chat's choice; then
+  // each provider Lumo runs itself, never another CLI.
   const names = () => menu.find(".cm-opt-name").map((n) => n.textContent);
-  assert.deepEqual(names(), ["The one that plans", "Opus 5.5", "Haiku 5.5"]);
+  await flush();
+  assert.deepEqual(names(), ["The one that plans", "Opus 5.5", "Haiku 5.5", "gemini-3.8-flash"]);
+  assert.deepEqual(menu.find(".cm-grp").map((g) => g.textContent), ["Default", "Claude Code", "Google"]);
   assert.ok(menu.find(".cm-effort")[0].hidden, "no effort without a model");
 
   menu.find(".cm-opt")[2].fire("click");
@@ -64,6 +71,7 @@ test("a model and its effort picked from the menu, then back to none", async () 
   assert.ok(sent("save_settings").length >= 1);
   assert.equal(shows(carries), "Haiku 5.5");
 
+  await flush();
   const low = menu.find(".cm-seg")[0].find("BUTTON").find((b) => b.getAttribute("data-effort") === "low");
   low.fire("click");
   assert.equal(store.settings.computerExecutor.effort, "low");
@@ -77,6 +85,15 @@ test("a model and its effort picked from the menu, then back to none", async () 
   input.value = "";
   input.fire("input");
 
+  // A model of another provider, with the efforts it takes.
+  menu.find(".cm-opt")[3].fire("click");
+  assert.deepEqual(store.settings.computerExecutor, { provider: "google", model: "gemini-3.8-flash", effort: "" });
+  assert.equal(shows(carries), "gemini-3.8-flash");
+  assert.equal(carries.find(".cm-sub")[0].textContent, "Google");
+  await flush();
+  const levels = menu.find(".cm-seg")[0].find("BUTTON").map((b) => b.getAttribute("data-effort"));
+  assert.deepEqual(levels, ["", "low", "high"]);
+
   menu.find(".cm-opt")[0].fire("click");
   assert.deepEqual(store.settings.computerExecutor, { provider: "", model: "", effort: "" });
   assert.equal(shows(carries), "The one that plans");
@@ -85,21 +102,21 @@ test("a model and its effort picked from the menu, then back to none", async () 
 test("the menu opens above the field when there is more room there, its effort always in sight", () => {
   const field = (top) => ({ getBoundingClientRect: () => ({ top, bottom: top + 32 }) });
   const parts = () => {
-    const list = { style: { maxHeight: "" }, offsetHeight: 236, scrollHeight: 400 };
+    const list = { style: { maxHeight: "" }, offsetHeight: 300, scrollHeight: 400 };
     const classes = new Set();
-    const menu = { classList: { toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)) }, offsetHeight: 236 + 110 };
+    const menu = { classList: { toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)) }, offsetHeight: 300 + 110 };
     return { list, menu, classes };
   };
   // Room below: under the field, the list at its tallest.
   let p = parts();
   placeMenu(field(100), p.menu, p.list);
   assert.equal(p.classes.has("up"), false);
-  assert.equal(p.list.style.maxHeight, "236px");
+  assert.equal(p.list.style.maxHeight, "300px");
   // Near the window's bottom: above it.
   p = parts();
   placeMenu(field(760), p.menu, p.list);
   assert.equal(p.classes.has("up"), true);
-  assert.equal(p.list.style.maxHeight, "236px");
+  assert.equal(p.list.style.maxHeight, "300px");
   // Little room either way: on the roomier side, the list shorter so the effort stays on screen.
   globalThis.innerHeight = 420;
   p = parts();

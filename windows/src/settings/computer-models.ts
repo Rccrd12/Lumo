@@ -1,11 +1,14 @@
 // Settings → Security, under "Let Claude use the computer": the model the
-// chat's Claude Code hands its work on the screen to, which plans it and
-// checks the result, and the one that does its steps (claude_code.rs
-// computer_agents). Each picked from a menu like the projects' one: a search,
-// the models, the effort under them. None picked: the chat's own model.
+// chat hands its work on the screen to, which plans it and checks the
+// result, and the one that does its steps. Claude Code's are its own agents
+// (claude_code.rs computer_agents); an API model or a local one Lumo runs
+// itself (computer_handoff.rs). Each picked from a menu like the projects'
+// one: a search, the providers set up and their models, the effort under
+// them. None picked: the chat's own model.
 
 import { Bridge, type ModelInfo } from "../core/bridge";
-import { EFFORTS, providerDef } from "../core/providers";
+import { EFFORTS, apiCaps, isCliProvider, providerDef, visibleProviders, type ProviderDef } from "../core/providers";
+import { shortModel } from "../core/orchestra-picks";
 import type { OrchestraPick } from "../core/state";
 import { t } from "../i18n/i18n";
 import { STRINGS as CHAT_S, effortLabel } from "../views/chat-strings";
@@ -15,11 +18,10 @@ import { ORCHESTRA_STRINGS as ORC_S } from "../views/orchestra-strings";
 import { setting } from "./parts";
 import { save, settings } from "./store";
 
-/** The only provider whose agents the chat can start for now. */
+/** Claude Code: its own agents do the work. */
 const CLAUDE_CODE = "claude-code";
-const ccName = () => t(providerDef(CLAUDE_CODE).name);
 
-/** The models Lumo knows, until Claude Code lists the user's own. */
+/** The models Lumo knows of Claude Code, until it lists the user's own. */
 const KNOWN: ModelInfo[] = [
   { id: "claude-fable-5-2", label: "Fable 5.2" },
   { id: "claude-opus-5-5", label: "Opus 5.5" },
@@ -34,24 +36,72 @@ export const COMPUTER_MODELS = {
   get carriesOutHint() { return t("Clicks and types through the whole plan, without stopping."); },
   get chatsModel() { return t("The chat's model"); },
   get samePlanner() { return t("The one that plans"); },
-  get claudeCodeOnly() { return t("Used when the chat's provider is Claude Code."); },
+  get which() { return t("Claude Code, an API model or a local one that sees images."); },
 };
 
 type Role = "computerPlanner" | "computerExecutor";
 
 const NONE: OrchestraPick = { provider: "", model: "", effort: "" };
 
-/** Claude Code's models, asked once while the page is open. */
-let listed: Promise<ModelInfo[]> | null = null;
-function models(): Promise<ModelInfo[]> {
-  listed ??= Bridge.chatModels(CLAUDE_CODE).then((m) => (m.length ? m : KNOWN), () => KNOWN);
-  return listed;
+/**
+ * Who can take a part: Claude Code, with its own agents, and every provider
+ * Lumo calls itself (no other CLI yet: computer_handoff.rs by_lumo).
+ */
+export function takesPart(id: string): boolean {
+  return id === CLAUDE_CODE || !isCliProvider(id);
+}
+
+/** The providers set up on this computer, asked once while the page is open. */
+let ready: Promise<ProviderDef[]> | null = null;
+function providers(): Promise<ProviderDef[]> {
+  ready ??= Bridge.chatProviders().then(
+    (ids) => visibleProviders(settings, Array.isArray(ids) ? new Set(ids) : null).filter((p) => takesPart(p.id)),
+    () => visibleProviders(settings, null).filter((p) => takesPart(p.id)),
+  );
+  return ready;
+}
+
+/** Each provider's models, asked once while the page is open. */
+const listed = new Map<string, Promise<ModelInfo[]>>();
+function models(provider: string): Promise<ModelInfo[]> {
+  let got = listed.get(provider);
+  if (!got) {
+    got = Bridge.chatModels(provider).then(
+      (m) => (Array.isArray(m) && m.length ? m : provider === CLAUDE_CODE ? KNOWN : []).filter((x) => x.id !== "default"),
+      () => (provider === CLAUDE_CODE ? KNOWN : []),
+    );
+    listed.set(provider, got);
+  }
+  return got;
 }
 
 /** The name `pick` shows: its model's label, or what does it instead. */
 export function pickName(role: Role, pick: OrchestraPick, known: ModelInfo[] = KNOWN): string {
   if (!pick.model) return role === "computerPlanner" ? COMPUTER_MODELS.chatsModel : COMPUTER_MODELS.samePlanner;
-  return known.find((m) => m.id === pick.model)?.label ?? pick.model;
+  const label = known.find((m) => m.id === pick.model)?.label;
+  if (label) return label;
+  return pick.provider === CLAUDE_CODE || !pick.provider ? pick.model : shortModel(pick.provider, pick.model);
+}
+
+/** The efforts `pick`'s model takes, "" for its own first: Claude Code's, an API model's list, a local server's word. */
+const levelsKnown = new Map<string, string[]>();
+async function levelsOf(pick: OrchestraPick): Promise<string[]> {
+  if (!pick.model) return [];
+  const provider = pick.provider || CLAUDE_CODE;
+  const key = `${provider}|${pick.model}`;
+  const known = levelsKnown.get(key);
+  if (known) return known;
+  let levels: string[] = [];
+  try {
+    if (provider === CLAUDE_CODE) levels = [...EFFORTS];
+    else if (providerDef(provider).urlField) levels = (await Bridge.localCaps(provider, pick.model))?.reasoning ?? [];
+    else levels = apiCaps((await models(provider)).find((m) => m.id === pick.model))?.reasoning ?? [];
+  } catch {
+    levels = [];
+  }
+  if (levels.length && levels[0] !== "") levels = ["", ...levels];
+  levelsKnown.set(key, levels);
+  return levels;
 }
 
 /** The open menu, with how to close it. */
@@ -67,47 +117,52 @@ export function computerModelRows(): HTMLElement[] {
 
 function pickRow(role: Role, label: string, hint: string): HTMLElement {
   const btn = h("button", { class: "cm-field", type: "button", "data-role": role });
-  let known = KNOWN;
+  let known: ModelInfo[] = KNOWN;
   const draw = () => {
     clear(btn);
     const pick = settings[role] ?? NONE;
-    const accent = pick.model ? providerDef(CLAUDE_CODE).accent : "#80868e";
+    const p = providerDef(pick.provider || CLAUDE_CODE);
+    const accent = pick.model ? p.accent : "#80868e";
+    const name = t(p.name);
     btn.title = pick.model;
     btn.append(
       h("span", { class: "cm-main" },
         h("i", { class: "cm-dot", style: `background:${accent}` }),
         h("b", { text: pickName(role, pick, known) }),
-        pick.model ? h("i", { class: "cm-sub", text: pick.effort ? `${ccName()} · ${effortLabel(pick.effort)}` : ccName() }) : null),
+        pick.model ? h("i", { class: "cm-sub", text: pick.effort ? `${name} · ${effortLabel(pick.effort)}` : name }) : null),
       svg(ICONS.chevronDown, 10, { stroke: 2 }));
   };
   draw();
-  void models().then((m) => { known = m; draw(); });
+  const pick = settings[role] ?? NONE;
+  void models(pick.provider || CLAUDE_CODE).then((m) => { known = m; draw(); });
   btn.addEventListener("click", (e) => {
     e.stopPropagation();
     const mine = openMenu?.el.dataset.role === role;
     openMenu?.close();
-    if (!mine) open(btn, role, () => { draw(); });
+    if (!mine) open(btn, role, (m) => { if (m) known = m; draw(); });
   });
   const row = setting(label, hint, btn);
   row.classList.add("setting-under", "cm-row");
-  row.title = COMPUTER_MODELS.claudeCodeOnly;
+  row.title = COMPUTER_MODELS.which;
   return row;
 }
 
-/** The menu of `role` under `btn`; `changed` after each pick. */
-function open(btn: HTMLElement, role: Role, changed: () => void) {
+/** The menu of `role` under `btn`; `changed` after each pick, with the models of the provider picked. */
+function open(btn: HTMLElement, role: Role, changed: (models?: ModelInfo[]) => void) {
   const menu = h("div", { class: "cm-pop", "data-role": role });
   const list = h("div", { class: "cm-list" });
   const effort = h("div", { class: "cm-effort" });
   let q = "";
-  let known: ModelInfo[] | null = null;
+  let shown = true;
+  let from: ProviderDef[] | null = null;
+  const got = new Map<string, ModelInfo[]>();
   const get = (): OrchestraPick => settings[role] ?? NONE;
   const set = (pick: OrchestraPick) => {
     settings[role] = pick;
     void save();
-    changed();
+    changed(got.get(pick.provider));
     drawList();
-    drawEffort();
+    void drawEffort();
   };
   const option = (name: string, accent: string, on: boolean, pick: () => void, title = "") => {
     const b = h("button", { class: on ? "cm-opt on" : "cm-opt", type: "button", title },
@@ -126,24 +181,33 @@ function open(btn: HTMLElement, role: Role, changed: () => void) {
     if (!words || none.toLowerCase().includes(words)) {
       list.append(h("div", { class: "cm-grp", text: t("Default") }), option(none, "#80868e", !now.model, () => set(NONE)));
     }
-    if (known == null) {
-      list.append(h("div", { class: "cm-grp", text: ccName() }), h("div", { class: "cm-note", text: t(CHAT_S.loading) }));
-    } else {
-      const rows = known
-        .filter((m) => m.id !== "default" && (!words || `${m.label} ${m.id}`.toLowerCase().includes(words)))
-        .map((m) => option(m.label, providerDef(CLAUDE_CODE).accent, now.model === m.id,
-          () => set({ provider: CLAUDE_CODE, model: m.id, effort: now.model === m.id ? now.effort : "" }), m.id));
-      if (rows.length) list.append(h("div", { class: "cm-grp", text: ccName() }), ...rows);
+    for (const p of from ?? [providerDef(CLAUDE_CODE)]) {
+      const name = t(p.name);
+      const ms = got.get(p.id);
+      if (ms == null) {
+        if (!words) list.append(h("div", { class: "cm-grp", text: name }), h("div", { class: "cm-note", text: t(CHAT_S.loading) }));
+        continue;
+      }
+      const mine = (now.provider || CLAUDE_CODE) === p.id && !!now.model;
+      const rows = ms
+        .filter((m) => !words || `${m.label} ${m.id} ${name}`.toLowerCase().includes(words))
+        .map((m) => option(m.label || shortModel(p.id, m.id), p.accent, mine && now.model === m.id,
+          () => set({ provider: p.id, model: m.id, effort: mine && now.model === m.id ? now.effort : "" }), m.id));
+      if (rows.length) list.append(h("div", { class: "cm-grp", text: name }), ...rows);
     }
     list.scrollTop = top;
   };
-  const drawEffort = () => {
-    clear(effort);
+  let drawn = 0;
+  const drawEffort = async () => {
+    const ticket = ++drawn;
     const now = get();
-    effort.hidden = !now.model;
-    if (!now.model) return;
+    const levels = await levelsOf(now);
+    if (ticket !== drawn || !shown) return;
+    clear(effort);
+    effort.hidden = levels.length === 0;
+    if (effort.hidden) return;
     const seg = h("div", { class: "cm-seg" });
-    for (const e of EFFORTS) {
+    for (const e of levels) {
       const b = h("button", { class: now.effort === e ? "on" : "", type: "button", "data-effort": e, text: effortLabel(e) });
       b.addEventListener("click", () => set({ ...get(), effort: e }));
       seg.append(b);
@@ -153,10 +217,21 @@ function open(btn: HTMLElement, role: Role, changed: () => void) {
   const input = h("input", { class: "cm-search-input", type: "text", placeholder: t(ORC_S.searchModels), spellcheck: "false" }) as HTMLInputElement;
   input.addEventListener("input", () => { q = input.value; drawList(); });
   menu.append(h("div", { class: "cm-search" }, input), list, effort);
+  effort.hidden = true;
   drawList();
-  drawEffort();
-  let shown = true;
-  void models().then((m) => { known = m; if (shown) drawList(); });
+  void drawEffort();
+  // The providers set up, then each one's models as it answers.
+  void providers().then((ps) => {
+    if (!shown) return;
+    from = ps;
+    drawList();
+    for (const p of ps) {
+      void models(p.id).then((m) => {
+        got.set(p.id, m);
+        if (shown) drawList();
+      });
+    }
+  });
 
   // Under the field; above it when there is more room there. Its list as
   // tall as the room allows, so the effort under it is always in sight.
@@ -192,7 +267,7 @@ function open(btn: HTMLElement, role: Role, changed: () => void) {
 }
 
 /** The tallest the list gets, and the least it keeps when room is short. */
-const LIST_MAX = 236;
+const LIST_MAX = 300;
 const LIST_MIN = 96;
 /** Kept free between the menu and the window's edge or the bar on top. */
 const EDGE = 8;
