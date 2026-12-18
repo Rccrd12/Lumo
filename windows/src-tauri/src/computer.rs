@@ -3820,7 +3820,7 @@ mod tests {
         // Nothing is done when one is wrong, nor a look, nor too many, nor none.
         let wrong = parse_act(&json!({ "actions": [{ "action": "key", "text": "a" }, { "action": "left_click", "coordinate": "here" }] }), None).unwrap_err();
         assert!(wrong.starts_with("Action 2:") && wrong.ends_with("Nothing was done."), "{wrong}");
-        assert!(parse_act(&json!({ "actions": [{ "action": "screenshot" }] }), None).unwrap_err().contains("its own tools"));
+        assert!(parse_act(&json!({ "actions": [{ "action": "screenshot" }] }), None).unwrap_err().contains("their own tools"));
         assert!(parse_act(&json!({ "actions": vec![json!({ "action": "key", "text": "a" }); ACT_MAX + 1] }), None).is_err());
         assert!(parse_act(&json!({ "actions": [] }), None).is_err() && parse_act(&json!({}), None).is_err());
         // On a model's grid, each action's points in pixels.
@@ -3837,7 +3837,7 @@ mod tests {
         assert_eq!(act_failed(&[], "No plan."), "Action 1 wasn't done, nor the ones after it: No plan.");
         // The same names and the same limit as lumo-hook's act.
         assert_eq!(ACT, "act");
-        assert!(ACT_ACTIONS.iter().all(|a| parse(a, &json!({ "coordinate": [1, 1], "start_coordinate": [1, 1], "text": "a", "scroll_direction": "down", "duration": 1 })).is_ok()), "each one reads");
+        assert!(ACT_ACTIONS.iter().all(|a| parse(a, &json!({ "coordinate": [1, 1], "start_coordinate": [1, 1], "text": "ctrl", "scroll_direction": "down", "duration": 1 })).is_ok()), "each one reads");
     }
 
 

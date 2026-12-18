@@ -4362,8 +4362,8 @@ mod tests {
     fn an_acts_actions_are_passed_on_as_claude_code_writes_them() {
         let mut run = Run::default();
         let lines = [
-            r#"{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_a","name":"mcp__lumo__act","input":{}}}}"#,
-            r#"{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{"actions":[{"action":"key","text":"ctrl+a"},"}}}"#,
+            r#"{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_a","name":"mcp__lumo__act","input":{}}}}"#.to_string(),
+            json!({ "type": "stream_event", "parent_tool_use_id": null, "event": { "type": "content_block_delta", "index": 1, "delta": { "type": "input_json_delta", "partial_json": r#"{"actions":[{"action":"key","text":"ctrl+a"},"# } } }).to_string(),
         ];
         for line in lines {
             run.feed(line.as_bytes());
