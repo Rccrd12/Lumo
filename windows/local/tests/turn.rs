@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 const CHANGES: &[&str] = &["workspace_write", "workspace_edit", "workspace_delete"];
 
 fn rules<'a>(key: &str, query: &'a str) -> Rules<'a> {
-    Rules { key: key.to_string(), query, workspace: true, changes: CHANGES, max_rounds: 8, pause: Duration::ZERO, text_only: None, plan: None, before: None, context: 0 }
+    Rules { key: key.to_string(), query, workspace: true, changes: CHANGES, max_rounds: 8, pause: Duration::ZERO, text_only: None, plan: None, before: None, context: 0, after_tools: None }
 }
 
 /// Runs a turn of `body` on a server with `replies`.
@@ -1357,4 +1357,32 @@ fn the_answer_asks_no_more_than_the_context_leaves_as_the_tools_fill_it() {
     let wrote = Reply::Events(vec![call("c1", "workspace_write", r#"{"path":"a.txt","content":"x"}"#), finish("tool_calls"), usage(30_000), DONE.into()]);
     let (_, requests) = turn(vec![wrote, answer("Fatto.")], &mut body, &Rules { context: 32_768, ..rules("fit-none", "") }, &mut island);
     assert!(requests[1].get("max_tokens").is_none());
+}
+
+#[test]
+fn the_language_line_ends_each_rounds_last_tool_result() {
+    // Qwen4 35B A3B on Mantissa answered an Italian question in English after a
+    // web search: the line goes where it reads last, after every round's results.
+    let mut island = Island::default();
+    let mut body = question("Quindi conosci il finale di gta 6???", &["web_search", "web_fetch"]);
+    let replies = vec![
+        Reply::Events(vec![call("c1", "web_search", "{\"query\":\"GTA 6 ending\"}"), finish("tool_calls"), DONE.into()]),
+        Reply::Events(vec![call("c2", "web_fetch", "{\"url\":\"https://example.com\"}"), finish("tool_calls"), DONE.into()]),
+        answer("Sì, l'ultima missione si chiama The End of the Road."),
+    ];
+    let line = "(Lumo: answer in the language of the user's message \"Quindi conosci il finale di gta 6???\".)";
+    let with_line = Rules { after_tools: Some(line.to_string()), ..rules("language-line", "Quindi conosci il finale di gta 6???") };
+    let (outcome, requests) = turn(replies, &mut body, &with_line, &mut island);
+    assert_eq!(outcome.unwrap().text, "Sì, l'ultima missione si chiama The End of the Road.");
+    let last = |r: &Value| r["messages"].as_array().unwrap().last().unwrap().clone();
+    assert_eq!(last(&requests[1])["role"], "tool");
+    assert_eq!(last(&requests[1])["content"], format!("web_search done\n\n{line}"));
+    // The round before keeps its line as it was: the server reads on from it.
+    assert_eq!(requests[2]["messages"][3]["content"], format!("web_search done\n\n{line}"));
+    assert_eq!(last(&requests[2])["content"], format!("web_fetch done\n\n{line}"));
+    // Without it nothing is added.
+    let mut island = Island::default();
+    let replies = vec![Reply::Events(vec![call("c1", "web_search", "{\"query\":\"x\"}"), finish("tool_calls"), DONE.into()]), answer("Ok.")];
+    let (_, requests) = turn(replies, &mut question("x", &["web_search"]), &rules("no-language-line", "x"), &mut island);
+    assert_eq!(last(&requests[1])["content"], "web_search done");
 }
