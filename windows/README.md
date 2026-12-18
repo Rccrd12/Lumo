@@ -1658,6 +1658,12 @@ plan, with no API key.
   nothing yet. It is saved with the chat, on this computer only, with the
   pictures of the last few recaps (older ones keep their steps without
   pictures, and pictures go first, never a chat, when space runs short).
+- **The screen comes back with each action**: after a click, a key, a text, a
+  scroll or a drag, Lumo waits for the screen to stop changing (a small grey
+  picture of it, compared every 100 ms: two alike in a row, from 0.35 s after
+  the action, 2 s at most) and answers with a screenshot of it, so Claude sees
+  what the action did without a turn of its own to ask for one; after a
+  `wait`, the screenshot comes at once. A pause or a Stop meanwhile and no screenshot comes.
 - One screen at a time: the one under the mouse at the first screenshot (or
   the one Claude asks for). Screenshots are sent at 1456 px on the long edge
   at most, about 1.15 megapixels; Lumo turns Claude's coordinates back into

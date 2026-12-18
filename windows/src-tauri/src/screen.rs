@@ -360,6 +360,11 @@ fn shot_of(display: usize, path: PathBuf, width: u32, height: u32) -> Result<Sho
     })
 }
 
+/// A pixel's brightness, 0–255, as the eye weighs red, green and blue.
+pub fn gray(r: u8, g: u8, b: u8) -> u8 {
+    ((299 * r as u32 + 587 * g as u32 + 114 * b as u32) / 1000) as u8
+}
+
 // ── Platform ──────────────────────────────────────────────────────────────────
 
 /// An app's executable name from its process id ("chrome", "WINWORD").
@@ -412,6 +417,13 @@ pub fn monitor_rects() -> Vec<(i32, i32, i32, i32)> {
 /// memory. `settle`: Lumo's windows were just kept out of the picture. Blocking.
 pub fn grab_png(rect: (i32, i32, i32, i32), w: u32, h: u32, settle: bool) -> Result<Vec<u8>, String> {
     imp::grab_png(rect, w, h, settle)
+}
+
+/// The part `rect` of the desktop as a small `w` × `h` gray picture, one
+/// byte a pixel: what computer.rs compares to see the screen stop changing.
+/// Lumo's windows are not kept out here: the caller does it. Blocking.
+pub fn grab_gray(rect: (i32, i32, i32, i32), w: u32, h: u32) -> Result<Vec<u8>, String> {
+    imp::grab_gray(rect, w, h)
 }
 
 /// The display the cursor is on, in menu order: what "Ask about my screen" captures.
@@ -523,6 +535,14 @@ mod imp {
             unsafe { CoUninitialize() };
         }
         result.map_err(|e| crate::i18n::tf("Couldn't take the screenshot: {error}", &[("error", &e)]))
+    }
+
+    pub fn grab_gray(rect: (i32, i32, i32, i32), w: u32, h: u32) -> Result<Vec<u8>, String> {
+        let r = RECT { left: rect.0, top: rect.1, right: rect.2, bottom: rect.3 };
+        if w == 0 || h == 0 || r.right <= r.left || r.bottom <= r.top {
+            return Err(t("That screen isn't connected anymore."));
+        }
+        Ok(grab(r, w, h)?.as_chunks::<3>().0.iter().map(|p| gray(p[2], p[1], p[0])).collect())
     }
 
     pub fn displays() -> Result<Vec<Display>, String> {

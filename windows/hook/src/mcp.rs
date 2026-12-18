@@ -84,8 +84,9 @@ const KNOWN_PROTOCOLS: &[&str] = &["2024-11-05", "2025-03-26", "2025-06-18", "20
 const INSTRUCTIONS: &str = "Lumo's tools to see and use the user's Windows desktop. Before any of them, give \
 the user your plan with update_plan (one step is enough): Lumo refuses them until it has one. Keep the plan \
 updated: mark each step completed as soon as it is done and the next one in_progress. Take a screenshot first, \
-then click, type and press keys at coordinates in that screenshot's pixels. Take a new screenshot after \
-acting to check what happened. Prefer other tools (commands, files) when they can do the job. The user can \
+then click, type and press keys at coordinates in that screenshot's pixels. After each action Lumo answers \
+with a screenshot of the screen once it has stopped changing: take a new one only when something was still \
+loading. Prefer other tools (commands, files) when they can do the job. The user can \
 press Esc at any time to pause you: your next call then waits until they resume from Lumo's island, and may \
 bring you their message, which you answer in update_plan's explanation. While paused, wait by calling \
 screenshot, never by making an action again.";
@@ -360,7 +361,7 @@ Coordinates for every other tool are in this screenshot's pixels.",
         ),
         tool(
             "wait",
-            "Waits, e.g. for a page or an app to load, then go on with a screenshot.",
+            "Waits, e.g. for a page or an app to load. Lumo answers with a screenshot of the screen after it.",
             json!({ "duration": { "type": "number", "minimum": 0, "maximum": 60, "description": "Seconds." } }),
             &["duration"],
         ),
