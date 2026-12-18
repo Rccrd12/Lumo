@@ -335,6 +335,12 @@ fn with_mcp(mut args: Vec<String>, computer: bool, browser: bool, tools: bool, i
     args
 }
 
+/// Where an act's actions go as they are written: computer.rs `streamed`,
+/// set by the chat's first run with the computer (`send`). Through this and
+/// not called by name, so the tests' build of `read_turn` doesn't take in the
+/// computer's windows, whose Windows imports it couldn't start without.
+static ON_ACT: std::sync::OnceLock<fn(&str, crate::act_stream::Streamed)> = std::sync::OnceLock::new();
+
 /// `args` with `tool` among the tools Claude Code runs without asking: added
 /// to the `--allowedTools` already there, or one of its own.
 fn allow_tool(mut args: Vec<String>, tool: &str) -> Vec<String> {
@@ -2659,9 +2665,9 @@ fn read_turn(
                 if let Some(link) = link {
                     link.tell(true);
                     // An act's actions start as they are written (computer.rs `streamed`).
-                    if !link.chat.is_empty() {
+                    if let Some(on_act) = ON_ACT.get().filter(|_| !link.chat.is_empty()) {
                         for s in streamed {
-                            crate::computer::streamed(&link.chat, s);
+                            on_act(&link.chat, s);
                         }
                     }
                 }
@@ -3505,6 +3511,7 @@ pub async fn send(
     let mail_turn = (!mail.is_empty()).then(crate::mail::agent_turn);
     if computer {
         crate::computer::remember_app(app);
+        ON_ACT.get_or_init(|| crate::computer::streamed);
         crate::computer::act_without_card(chat.id(), early);
         crate::computer::begin_turn(crate::computer::Who::of(PROVIDER), chat.id());
     }
