@@ -203,6 +203,72 @@ fn computer_agents(planner: &crate::orchestra::Pick, executor: &crate::orchestra
     Some((Value::Object(agents).to_string(), note))
 }
 
+/// How the planner hands its steps to a model Lumo runs (computer_handoff.rs).
+const PLANNER_CARRIES_OUT: &str = "Then hand the whole plan to Lumo's carry_out tool once: every step in the same words as your plan, \
+the goal, and anything the model that carries it out needs to know, as it sees only that. It marks the steps in update_plan itself, \
+so do not call update_plan while it works. When it answers, look at the screen once: if the job is done, finish; if it stopped, \
+fix the plan with update_plan and hand on only the steps left and what went wrong. ";
+/// What the chat's own instructions add when it plans and a model Lumo runs carries out.
+const CARRY_OUT_NOTE: &str = " When a job needs the computer, write its plan with update_plan as said above and take a screenshot, \
+then hand the whole plan to Lumo's carry_out tool once instead of clicking and typing yourself: every step in the same words, the goal, \
+and anything it needs to know. It marks the steps in update_plan itself. When it answers, look at the screen once and hand on what is left, if anything. ";
+/// What they add when a model Lumo runs plans the job.
+const TASK_NOTE: &str = " When a job needs the computer, do not do it yourself, whatever is said above about using it: \
+hand the whole job to Lumo's computer_task tool, in one call that says what the user wants and everything it needs to know, and wait for it. \
+Do not use Lumo's computer tools or update_plan yourself meanwhile. Then tell the user what it did, briefly. ";
+
+/// The server of the hand-off tools in Claude Code's `--mcp-config`: `mcp__lumo_handoff__carry_out`.
+const HANDOFF_SERVER: &str = "lumo_handoff";
+
+/// How the chat's Claude Code works on the screen with the picks of
+/// Settings: Claude Code's own agents (`computer_agents`), and the hand-off
+/// to a model Lumo runs (computer_handoff.rs): the agents for `--agents`, if
+/// any, what its instructions add, and the hand-off's kit ("carryout",
+/// "computertask"; "" none). None when nothing is picked.
+fn computer_hands(planner: &crate::orchestra::Pick, executor: &crate::orchestra::Pick) -> Option<(Option<String>, &'static str, &'static str)> {
+    use crate::computer_handoff::by_lumo;
+    if by_lumo(&planner.provider) {
+        return Some((None, TASK_NOTE, "computertask"));
+    }
+    if !by_lumo(&executor.provider) {
+        return computer_agents(planner, executor).map(|(json, note)| (Some(json), note, ""));
+    }
+    // A model Lumo runs carries out: Claude Code's planner, or the chat, hands it the plan.
+    let Some((json, _)) = computer_agents(planner, &crate::orchestra::Pick::default()) else {
+        return Some((None, CARRY_OUT_NOTE, "carryout"));
+    };
+    let mut agents: Value = serde_json::from_str(&json).ok()?;
+    let prompt = agents[PLANNER_AGENT]["prompt"].as_str()?.replace(PLANNER_DOES_IT, PLANNER_CARRIES_OUT);
+    agents[PLANNER_AGENT]["prompt"] = json!(prompt);
+    Some((Some(agents.to_string()), DELEGATE_NOTE, "carryout"))
+}
+
+/// `args` with the hand-off's MCP server (`kit`: "carryout" or
+/// "computertask"), its tool run without asking: what the model it starts
+/// does asks on Lumo's card as the chat's mode says. Before `--allowedTools`,
+/// which takes all that follows it.
+fn with_handoff(mut args: Vec<String>, kit: &str) -> Vec<String> {
+    let tool = match kit {
+        "carryout" => crate::computer_tool_defs::CARRY_OUT,
+        "computertask" => crate::computer_tool_defs::COMPUTER_TASK,
+        _ => return args,
+    };
+    let mut server = crate::computer::server_entry();
+    server["type"] = json!("stdio");
+    server["args"] = json!(["--mcp", format!("--tools={kit}")]);
+    let path = crate::platform::local_dir().join(format!("chat-handoff-{kit}.json"));
+    if !write_config(&path, &json!({ "mcpServers": { HANDOFF_SERVER: server } }).to_string()) {
+        return args;
+    }
+    let path = path.to_string_lossy().to_string();
+    if safe_dir(&path).is_none() {
+        return args;
+    }
+    let at = args.iter().position(|a| a == "--allowedTools").unwrap_or(args.len());
+    args.splice(at..at, ["--mcp-config".to_string(), path]);
+    allow_tool(args, &format!("mcp__{HANDOFF_SERVER}__{tool}"))
+}
+
 /// Lumo's computer use tools that only look, and its plan tool, which the
 /// computer needs first (computer.rs): Claude Code runs them without asking.
 const COMPUTER_LOOKING: &str = "mcp__lumo__screenshot mcp__lumo__zoom mcp__lumo__cursor_position mcp__lumo__wait mcp__lumo__update_plan";
@@ -3476,19 +3542,20 @@ pub async fn send(
     // chat hands it to them, as agents of its own.
     let agents = if computer {
         let s = crate::settings::load();
-        computer_agents(&s.computer_planner, &s.computer_executor)
+        computer_hands(&s.computer_planner, &s.computer_executor)
     } else {
         None
     };
     let append = match &agents {
-        Some((_, note)) => format!("{append}{note}"),
+        Some((_, note, _)) => format!("{append}{note}"),
         None => append,
     };
     // The language to write in, named (chat.rs language_note).
     let append = format!("{append}{}", crate::chat::language_note());
     let project = crate::orchestra::is_member_chat(chat.id());
     let mut args = with_cards(args_with(&append, model, effort, mode, session.as_deref(), &inbox, &chat.cli_dirs(folder)), browser, project);
-    if let Some((json, _)) = agents {
+    let handoff = agents.as_ref().map_or("", |(_, _, kit)| *kit);
+    if let Some((Some(json), _, _)) = agents {
         args.push("--agents".into());
         args.push(json);
     }
@@ -3499,6 +3566,8 @@ pub async fn send(
     let mail = crate::mail::ai_tools(app);
     // Lumo's browser for agents (browser.rs), as Settings → Security says.
     args = with_mcp(args, computer, browser, tools, true, mail);
+    // The work on the screen handed to a model Lumo runs (computer_handoff.rs).
+    args = with_handoff(args, handoff);
     // In the chat's Auto, Lumo's act goes without a card, as Claude Code would
     // let the single actions it stands for go: its actions then start while it
     // is written (computer.rs `streamed`). Never for a project's member.
@@ -4417,6 +4486,34 @@ mod tests {
         assert!(json.len() < 3500, "well under cmd.exe's 8191 with the rest of the line");
         // A model that reads as an option never goes.
         assert!(computer_agents(&pick("--dangerously", ""), &none).is_none());
+    }
+
+    #[test]
+    fn a_model_lumo_runs_takes_its_part_through_lumos_hand_off() {
+        use crate::orchestra::Pick;
+        let cc = |model: &str| Pick { provider: PROVIDER.into(), model: model.into(), effort: String::new() };
+        let google = Pick { provider: "google".into(), model: "gemini-3.8-flash".into(), effort: "low".into() };
+        let none = Pick::default();
+        // Claude Code's own, as before.
+        assert!(computer_hands(&none, &none).is_none());
+        let (json, note, kit) = computer_hands(&cc("claude-opus-5-5"), &cc("claude-haiku-5-5")).unwrap();
+        assert!(json.is_some() && note == DELEGATE_NOTE && kit.is_empty());
+        // It plans, Google carries out: the chat hands the plan to carry_out.
+        assert_eq!(computer_hands(&none, &google), Some((None, CARRY_OUT_NOTE, "carryout")));
+        // Claude Code's planner hands it on itself, with no executor of Claude Code's.
+        let (json, note, kit) = computer_hands(&cc("claude-opus-5-5"), &google).unwrap();
+        let v: Value = serde_json::from_str(&json.unwrap()).unwrap();
+        assert!(v.get(EXECUTOR_AGENT).is_none() && note == DELEGATE_NOTE && kit == "carryout");
+        let prompt = v[PLANNER_AGENT]["prompt"].as_str().unwrap();
+        assert!(prompt.contains("carry_out") && !prompt.contains(PLANNER_DOES_IT), "{prompt}");
+        // Google plans: the whole job goes to computer_task, whatever carries out.
+        assert_eq!(computer_hands(&google, &cc("claude-haiku-5-5")), Some((None, TASK_NOTE, "computertask")));
+        // Its server's tool run without asking, before the list that takes all that follows.
+        let args = with_handoff(vec!["-p".into(), "--allowedTools".into(), "mcp__lumo__screenshot".into()], "carryout");
+        let at = args.iter().position(|a| a == "--allowedTools").unwrap();
+        assert!(args[..at].iter().any(|a| a == "--mcp-config"), "{args:?}");
+        assert_eq!(args[at + 1], "mcp__lumo__screenshot mcp__lumo_handoff__carry_out");
+        assert_eq!(with_handoff(vec!["-p".into()], ""), ["-p"]);
     }
 
     /// Claude Code matches a hook's matcher as a whole-name regex; this one is `prefix(a|b|…)`.

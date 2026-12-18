@@ -530,8 +530,13 @@ async fn send_turn(
     tools.push(crate::api_agents::tool());
     // A member of an orchestra: its role's tools and words (orchestra.rs).
     crate::orchestra::shape_tools(chat.id(), &mut tools);
+    // The work on the screen handed to the models picked for it (computer_handoff.rs).
+    let hands = if computer { crate::computer_handoff::hands_now(app, chat.id(), chat::ANTHROPIC) } else { crate::computer_handoff::Hands::Own };
+    if computer {
+        crate::computer_handoff::shape_tools(chat.id(), hands, &mut tools);
+    }
     let browsing = if browser && mode != "plan" { crate::browser::note() } else { String::new() };
-    let screen = screen.unwrap_or_default();
+    let screen = format!("{}{}", screen.unwrap_or_default(), if computer { crate::computer_handoff::note(chat.id(), hands) } else { "" });
     let system = format!("{}{}{browsing}{screen}{plan}{}{}", chat::system_prompt_in(chat, true, true), chat::api_tools_note(mail), crate::api_agents::NOTE, crate::orchestra::note(chat.id(), true));
     let mut body = with_user_tools(request_body(model, &system, &turn.history, &user, known.max_tokens), &tools);
     if NO_CACHE.load(Ordering::Relaxed) {

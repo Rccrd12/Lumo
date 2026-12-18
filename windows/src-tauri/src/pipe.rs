@@ -234,6 +234,11 @@ async fn handle(app: AppHandle, mut pipe: impl Relay) {
         // puts the chat in "waiting for your permission" (computer.rs serve).
         let out = in_chat(&app, request, Box::pin(crate::computer::serve(&app, request))).await;
         Some(with_chat_mail(&app, request, out))
+    } else if let Some(request) = payload.get("lumo_handoff") {
+        // The work on the screen handed to the models picked in Settings
+        // (computer_handoff.rs): the chat waits on it, alive, for the whole job.
+        let out = in_chat(&app, request, Box::pin(crate::computer_handoff::serve(&app, request))).await;
+        Some(with_chat_mail(&app, request, out))
     } else if let Some(request) = payload.get("lumo_computer_turn") {
         // A computer tool's turn (computer_turns.rs): waited for while the
         // relay is there; gone, its place is kept a while for the next try.

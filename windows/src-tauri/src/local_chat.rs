@@ -1119,13 +1119,15 @@ async fn send_turn(
         .unwrap_or(DEFAULT_TOOL_ROUNDS as usize);
     // The agents' browser, when the user let them browse (browser.rs).
     let browser = caps.tools != Some(false) && tauri::async_runtime::spawn_blocking(crate::browser::enabled).await.unwrap_or(false);
+    let computer = screen.is_some();
+    // The work on the screen handed to the models picked for it (computer_handoff.rs).
+    let hands = if computer { crate::computer_handoff::hands_now(app, chat.id(), server.id) } else { crate::computer_handoff::Hands::Own };
     // Every tool the chat could have; a local model starts with the core ones
     // and those of the groups the question names (local_profile.rs).
     let all = if caps.tools == Some(false) {
         Vec::new()
     } else {
         let sandbox_high = sandbox != "low";
-        let computer = screen.is_some();
         let all = tauri::async_runtime::spawn_blocking(move || {
             let mut all = crate::tools::chat_tools(mail, web, true, browser, computer);
             // Commands in its folder, in the Windows sandbox, when the user let it (terminal.rs).
@@ -1141,6 +1143,10 @@ async fn send_turn(
         all.push(crate::api_agents::tool());
         // A member of an orchestra: its role's tools (orchestra.rs).
         crate::orchestra::shape_tools(chat.id(), &mut all);
+        // The work on the screen handed to the models picked for it (computer_handoff.rs).
+        if computer {
+            crate::computer_handoff::shape_tools(chat.id(), hands, &mut all);
+        }
         all
     };
     let user_tools: Vec<_> = all.iter().filter(|(id, _, _)| profile::group_of(id) == Some(profile::Group::User)).cloned().collect();
@@ -1190,6 +1196,9 @@ async fn send_turn(
         // The screen, for a turn that may use it (computer.rs).
         if tools {
             prompt.push_str(screen.unwrap_or_default());
+            if computer {
+                prompt.push_str(crate::computer_handoff::note(chat.id(), hands));
+            }
         }
         prompt
     };

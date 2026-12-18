@@ -76,6 +76,9 @@ const MAIL_SEND_BUDGET: Duration = Duration::from_secs(300 + 130 + 12);
 /// leaves room for a slow first tab.
 const BROWSER_CALL_BUDGET: Duration = Duration::from_secs(108 + 60 + 12);
 /// What Lumo may answer with, at most: a screenshot is well under this.
+/// A hand-off of the work on the screen (`carry_out`, `computer_task`): the
+/// models it starts work through the whole job, minutes of it.
+const HANDOFF_BUDGET: Duration = Duration::from_secs(30 * 60);
 const MAX_ANSWER: usize = 24 * 1024 * 1024;
 /// The protocol version answered when the client names none we know.
 const PROTOCOL: &str = "2025-06-18";
@@ -141,6 +144,11 @@ pub struct Kit {
     pub mail_manage: bool,
     /// Lumo's browser for agents: hidden tabs of their own (browser.rs in the app).
     pub browser: bool,
+    /// The hand-off of the work on the screen to the models picked in
+    /// Settings: `carry_out` (`--tools=carryout`) or `computer_task`
+    /// (`--tools=computertask`), which run in Lumo (computer_handoff.rs).
+    pub carry_out: bool,
+    pub computer_task: bool,
     /// With `browser`: a CLI that lets Lumo's tools run unasked
     /// (`--tools=browsercard`): Lumo asks on its card for each call that
     /// changes a page, and refuses those that come outside the CLI's turn.
@@ -150,7 +158,19 @@ pub struct Kit {
 impl Kit {
     /// The computer only, as `lumo-hook --mcp` always gave.
     pub const COMPUTER: Kit =
-        Kit { computer: true, mail: false, plan: false, user: false, island: false, mail_send: false, mail_manage: false, browser: false, browser_card: false };
+        Kit {
+        computer: true,
+        mail: false,
+        plan: false,
+        user: false,
+        island: false,
+        mail_send: false,
+        mail_manage: false,
+        browser: false,
+        carry_out: false,
+        computer_task: false,
+        browser_card: false,
+    };
 
     /// From the command line: `--tools=computer,mail`; the computer without it.
     pub fn from_args(args: impl Iterator<Item = String>) -> Kit {
@@ -166,6 +186,8 @@ impl Kit {
                     mail_send: has("mailsend"),
                     mail_manage: has("mailmanage"),
                     browser: has("browser") || has("browsercard"),
+                    carry_out: has("carryout"),
+                    computer_task: has("computertask"),
                     browser_card: has("browsercard"),
                 }
             }
@@ -184,6 +206,12 @@ impl Kit {
         let mut all = Vec::new();
         if self.computer {
             all.extend(tools());
+        }
+        if self.carry_out {
+            all.push(crate::computer_tools::carry_out_tool());
+        }
+        if self.computer_task {
+            all.push(crate::computer_tools::computer_task_tool());
         }
         if self.mail {
             all.extend(mail_tools());
@@ -651,6 +679,11 @@ fn call(params: &Value, kit: Kit, lumo: &dyn Fn(&Value) -> Result<Value, String>
         }
         return answer(lumo(&json!({ "lumo_browser": call })));
     }
+    // The work on the screen handed to the models picked for it: Lumo runs
+    // them, which takes as long as the job does (HANDOFF_BUDGET).
+    if crate::computer_tools::HANDOFF_NAMES.contains(&name) {
+        return answer(lumo(&json!({ "lumo_handoff": { "tool": name, "input": input, "chat": chat_id() } })));
+    }
     if mail_tool(name) {
         // With the chat it came from (`LUMO_CHAT_ID`): an email's file is
         // saved in that chat's folder of the inbox, the one its CLI reads, and
@@ -734,6 +767,8 @@ fn call_lumo(request: &Value) -> Result<Value, String> {
         COMPUTER_CALL_BUDGET
     } else if request.get("lumo_browser").is_some() {
         BROWSER_CALL_BUDGET
+    } else if request.get("lumo_handoff").is_some() {
+        HANDOFF_BUDGET
     } else {
         CALL_BUDGET
     };
@@ -843,13 +878,35 @@ mod tests {
     }
 
     #[test]
+    fn the_hand_off_tools_come_alone_and_go_to_lumo_as_a_hand_off() {
+        let kit = Kit::from_args(["--mcp".to_string(), "--tools=carryout".to_string()].into_iter());
+        assert!(kit.carry_out && !kit.computer_task && !kit.computer);
+        let v: Value = serde_json::from_str(&handle_with(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#, kit, &never).unwrap()).unwrap();
+        let names: Vec<&str> = v["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["carry_out"]);
+        let lumo = |req: &Value| -> Result<Value, String> {
+            assert_eq!(req["lumo_handoff"]["tool"], "carry_out");
+            assert_eq!(req["lumo_handoff"]["input"]["steps"], json!(["Open Notepad"]));
+            assert!(req["lumo_handoff"]["chat"].is_string());
+            Ok(json!({ "text": "Done: Notepad is open." }))
+        };
+        let line = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"carry_out","arguments":{"goal":"x","steps":["Open Notepad"]}}}"#;
+        let v: Value = serde_json::from_str(&handle_with(line, kit, &lumo).unwrap()).unwrap();
+        assert_eq!(v["result"]["content"], json!([{ "type": "text", "text": "Done: Notepad is open." }]));
+        let task = Kit::from_args(["--tools=computertask".to_string()].into_iter());
+        assert!(task.computer_task && !task.carry_out);
+        // The job takes minutes: its budget is the longest.
+        assert!(HANDOFF_BUDGET > TOOL_CALL_BUDGET);
+    }
+
+    #[test]
     fn the_email_tools_come_with_tools_mail_and_go_to_lumo_as_mail() {
         let args = |a: &[&str]| Kit::from_args(a.iter().map(|s| s.to_string()));
         assert_eq!(args(&["--mcp"]), Kit::COMPUTER, "as before");
-        assert_eq!(args(&["--mcp", "--tools=mail"]), Kit { computer: false, mail: true, plan: false, user: false, island: false, mail_send: false, mail_manage: false, browser: false, browser_card: false });
-        assert_eq!(args(&["--mcp", "--tools=computer,mail"]), Kit { computer: true, mail: true, plan: false, user: false, island: false, mail_send: false, mail_manage: false, browser: false, browser_card: false });
+        assert_eq!(args(&["--mcp", "--tools=mail"]), Kit { computer: false, mail: true, plan: false, user: false, island: false, mail_send: false, mail_manage: false, browser: false, carry_out: false, computer_task: false, browser_card: false });
+        assert_eq!(args(&["--mcp", "--tools=computer,mail"]), Kit { computer: true, mail: true, plan: false, user: false, island: false, mail_send: false, mail_manage: false, browser: false, carry_out: false, computer_task: false, browser_card: false });
 
-        let mail = Kit { computer: false, mail: true, plan: false, user: false, island: false, mail_send: false, mail_manage: false, browser: false, browser_card: false };
+        let mail = Kit { computer: false, mail: true, plan: false, user: false, island: false, mail_send: false, mail_manage: false, browser: false, carry_out: false, computer_task: false, browser_card: false };
         let v: Value = serde_json::from_str(&handle_with(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#, mail, &never).unwrap()).unwrap();
         let names: Vec<&str> = v["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
         assert_eq!(names, MAIL_NAMES, "the email only");
@@ -878,7 +935,7 @@ mod tests {
     #[test]
     fn mail_send_comes_only_with_mailsend_and_goes_to_lumo_as_mail() {
         let kit = Kit::from_args(["--mcp", "--tools=plan,mail,mailsend,island"].iter().map(|s| s.to_string()));
-        assert_eq!(kit, Kit { computer: false, mail: true, plan: true, user: false, island: true, mail_send: true, mail_manage: false, browser: false, browser_card: false });
+        assert_eq!(kit, Kit { computer: false, mail: true, plan: true, user: false, island: true, mail_send: true, mail_manage: false, browser: false, carry_out: false, computer_task: false, browser_card: false });
         let v: Value = serde_json::from_str(&handle_with(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#, kit, &never).unwrap()).unwrap();
         let names: Vec<&str> = v["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
         assert!(names.contains(&MAIL_SEND));
@@ -943,7 +1000,7 @@ mod tests {
     #[test]
     fn the_plan_tool_answers_on_its_own() {
         let kit = Kit::from_args(["--mcp", "--tools=plan,mail"].iter().map(|s| s.to_string()));
-        assert_eq!(kit, Kit { computer: false, mail: true, plan: true, user: false, island: false, mail_send: false, mail_manage: false, browser: false, browser_card: false });
+        assert_eq!(kit, Kit { computer: false, mail: true, plan: true, user: false, island: false, mail_send: false, mail_manage: false, browser: false, carry_out: false, computer_task: false, browser_card: false });
         let v: Value = serde_json::from_str(&handle_with(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#, kit, &never).unwrap()).unwrap();
         let names: Vec<&str> = v["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
         assert_eq!(names, ["mail_recent", "mail_search", "mail_read", "mail_attachment", "mail_folders", "update_plan"]);
@@ -1097,7 +1154,7 @@ mod tests {
     #[test]
     fn the_island_tools_go_to_lumo_with_their_chat_and_need_no_card() {
         let kit = Kit::from_args(["--mcp", "--tools=plan,island"].iter().map(|s| s.to_string()));
-        assert_eq!(kit, Kit { computer: false, mail: false, plan: true, user: false, island: true, mail_send: false, mail_manage: false, browser: false, browser_card: false });
+        assert_eq!(kit, Kit { computer: false, mail: false, plan: true, user: false, island: true, mail_send: false, mail_manage: false, browser: false, carry_out: false, computer_task: false, browser_card: false });
         let v: Value = serde_json::from_str(&handle_with(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#, kit, &never).unwrap()).unwrap();
         let names: Vec<&str> = v["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
         assert_eq!(names, ["update_plan", "set_timer", "listen", "stop_listening", "list_listening"]);
@@ -1154,7 +1211,7 @@ mod tests {
     #[test]
     fn the_browser_tools_go_to_lumo_with_their_chat_and_need_no_card_of_the_hooks() {
         let kit = Kit::from_args(["--mcp", "--tools=browser,island"].iter().map(|s| s.to_string()));
-        assert_eq!(kit, Kit { computer: false, mail: false, plan: false, user: false, island: true, mail_send: false, mail_manage: false, browser: true, browser_card: false });
+        assert_eq!(kit, Kit { computer: false, mail: false, plan: false, user: false, island: true, mail_send: false, mail_manage: false, browser: true, carry_out: false, computer_task: false, browser_card: false });
         let v: Value = serde_json::from_str(&handle_with(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#, kit, &never).unwrap()).unwrap();
         let names: Vec<&str> = v["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
         assert_eq!(names[..BROWSER_NAMES.len()], *BROWSER_NAMES, "one list of names");
@@ -1243,7 +1300,7 @@ mod tests {
     #[test]
     fn the_users_tools_are_asked_of_lumo_and_their_calls_go_to_it() {
         let kit = Kit::from_args(["--mcp".to_string(), "--tools=user".to_string()].into_iter());
-        assert_eq!(kit, Kit { computer: false, mail: false, plan: false, user: true, island: false, mail_send: false, mail_manage: false, browser: false, browser_card: false });
+        assert_eq!(kit, Kit { computer: false, mail: false, plan: false, user: true, island: false, mail_send: false, mail_manage: false, browser: false, carry_out: false, computer_task: false, browser_card: false });
         let lumo = |req: &Value| -> Result<Value, String> {
             if req.get("lumo_tools").is_some() {
                 return Ok(json!({ "tools": [

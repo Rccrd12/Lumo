@@ -180,3 +180,50 @@ pub const COMPUTER_NAMES: &[&str] = &[
     "screenshot", "zoom", "left_click", "right_click", "middle_click", "double_click", "triple_click", "mouse_move",
     "left_click_drag", "scroll", "type", "key", "wait", "cursor_position", "act",
 ];
+
+// ── Handing the work on the screen to the models picked in Settings ─────────
+
+/// The plan, handed to the model picked to carry it out (Settings →
+/// Security → Carries out): it does every step and says what it did.
+pub const CARRY_OUT: &str = "carry_out";
+
+/// The whole job on the screen, handed to the model picked to plan it
+/// (Settings → Security → Plans), which has it carried out and checks it.
+pub const COMPUTER_TASK: &str = "computer_task";
+
+/// The hand-off tools' names, as `handoff_tools()` lists them.
+pub const HANDOFF_NAMES: &[&str] = &[CARRY_OUT, COMPUTER_TASK];
+
+/// `carry_out`: the plan's steps and what the job is for.
+pub fn carry_out_tool() -> Value {
+    tool(
+        CARRY_OUT,
+        "Hands your plan to the model the user picked to carry out work on the screen: it does every step in a row, \
+without stopping, and answers with what it did and what the screen shows at the end. Give the steps as goals, in \
+order, with anything it must know: names, text to type, where things are. Then check the result yourself with a \
+screenshot.",
+        json!({
+            "goal": { "type": "string", "description": "What the whole job is for, in one sentence." },
+            "steps": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 30,
+                "items": { "type": "string", "minLength": 1 },
+                "description": "The plan's steps, in order, each a goal.",
+            },
+        }),
+        &["goal", "steps"],
+    )
+}
+
+/// `computer_task`: the job, in the user's words and with what it needs.
+pub fn computer_task_tool() -> Value {
+    tool(
+        COMPUTER_TASK,
+        "Hands a job on the user's screen to the models the user picked for it: one plans it, one carries it out, \
+and you get back what was done. Use it for anything that needs an app or a website on the screen. Say the whole \
+job and everything it needs, as the models see only this.",
+        json!({ "task": { "type": "string", "minLength": 1, "description": "The job, with every detail it needs." } }),
+        &["task"],
+    )
+}

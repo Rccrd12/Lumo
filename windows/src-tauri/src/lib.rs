@@ -47,6 +47,7 @@ mod codex_chat;
 mod codex_plan;
 mod act_stream;
 mod computer;
+mod computer_handoff;
 mod computer_turns;
 mod config_file;
 mod confirmed;

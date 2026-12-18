@@ -1618,6 +1618,11 @@ async fn call_in_chat(
             ),
         };
     }
+    // The work on the screen handed to the models picked for it (computer_handoff.rs).
+    if crate::computer_tool_defs::HANDOFF_NAMES.contains(&id) {
+        let (text, failed) = Box::pin(crate::computer_handoff::call(app, chat_id, id, &input)).await;
+        return (text, failed, None);
+    }
     // The screen, for a turn that may use it (computer.rs OtherTurn): Lumo
     // asks for each action as for the CLIs', and a picture goes back.
     if crate::computer_tool_defs::COMPUTER_NAMES.contains(&id) {
@@ -1649,6 +1654,11 @@ async fn call_plain(app: &AppHandle, chat_id: &str, provider: &str, id: &str, in
                 let noted = crate::computer::note_plan(app, &json!({ "input": input, "chat": chat_id }));
                 if let Some(e) = noted.get("error").and_then(Value::as_str) {
                     return (e.to_string(), true);
+                }
+                // A model at work for another chat (computer_handoff.rs): its plan shows in that chat.
+                let shown = crate::computer_handoff::shown_chat(chat_id);
+                if shown != chat_id {
+                    show_plan(app, shown, provider, &input);
                 }
             } else {
                 show_plan(app, chat_id, provider, &input);

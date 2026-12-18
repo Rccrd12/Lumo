@@ -1153,12 +1153,14 @@ impl Chats {
         self.pinned.lock().unwrap().remove(id);
     }
 
-    /// The Stop button of one chat; the others keep being answered.
+    /// The Stop button of one chat; the others keep being answered. The
+    /// models at work on its screen for it stop too (computer_handoff.rs).
     pub fn stop(&self, id: &str) {
         let chat = self.map.lock().unwrap().get(id).cloned();
         if let Some(chat) = chat {
             chat.stop();
         }
+        crate::computer_handoff::stop(id);
     }
 }
 
@@ -1638,7 +1640,7 @@ fn untag_session(saved: &str) -> (&str, &str) {
 
 /// The providers that run a signed-in CLI on this computer. Given paths, they
 /// read dropped files and screenshots themselves.
-fn is_cli(provider: &str) -> bool {
+pub(crate) fn is_cli(provider: &str) -> bool {
     provider == claude_code::PROVIDER || provider == antigravity_cli::PROVIDER || provider == codex_chat::PROVIDER || acp_chat::Agent::of(provider).is_some()
 }
 
@@ -1662,6 +1664,13 @@ fn with_screen(provider: &str, vision: bool, screen: Option<&ScreenContext>, que
 
 /// One chat turn with the provider chosen in the settings. `screen` is what
 /// the user added from the screen button, sent with this question only.
+/// `send` for a chat Lumo starts itself from inside a turn's tool call
+/// (computer_handoff.rs): boxed with its type erased, so that the turn that
+/// calls the tool doesn't hold its own type within itself.
+pub fn send_boxed(app: AppHandle, chat: Arc<Chat>, settings: Settings, query: String) -> std::pin::Pin<Box<dyn Future<Output = Result<ChatReply, String>> + Send>> {
+    Box::pin(async move { send(&app, &chat, &settings, query, None, None).await })
+}
+
 pub async fn send(
     app: &AppHandle,
     chat: &Chat,

@@ -386,7 +386,9 @@ async fn send_turn(
     let browser = tauri::async_runtime::spawn_blocking(crate::browser::enabled).await.unwrap_or(false);
     let browsing = if browser && mode != "plan" { crate::browser::note() } else { String::new() };
     let computer = screen.is_some();
-    let screen = screen.unwrap_or_default();
+    // The work on the screen handed to the models picked for it (computer_handoff.rs).
+    let hands = if computer { crate::computer_handoff::hands_now(app, chat.id(), p.id) } else { crate::computer_handoff::Hands::Own };
+    let screen = format!("{}{}", screen.unwrap_or_default(), if computer { crate::computer_handoff::note(chat.id(), hands) } else { "" });
     let system = format!(
         "{}{}{}{browsing}{screen}{plan}{}",
         chat::system_prompt_in(chat, web, true),
@@ -406,6 +408,9 @@ async fn send_turn(
     let launch = Launch { p, model: model.to_string(), effort: effort.to_string(), key: key.clone(), tools: crate::api_agents::sub_tools(&tools), asking, sandbox_high, budget: Default::default() };
     tools.push(crate::api_agents::tool());
     crate::orchestra::shape_tools(chat.id(), &mut tools);
+    if computer {
+        crate::computer_handoff::shape_tools(chat.id(), hands, &mut tools);
+    }
     if !tools.is_empty() {
         body["tools"] = function_tools(&tools);
     }
