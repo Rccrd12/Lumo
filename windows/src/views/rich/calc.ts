@@ -20,7 +20,7 @@
 // An input is `symbol | name | min..max | value | unit`, the unit optional, a
 // step after the range (`0..10 step 0.5`) or as a sixth field. An output is
 // `symbol | name | expression | unit`, its expression over the inputs and
-// the outputs above it. A chart draws one to three `y:` curves of x over
+// the outputs above it. A chart draws one to six `y:` curves of x over
 // `x: min..max` (else -10..10), between `yrange: min..max` or, without one,
 // what its curves span wherever its sliders go (see autoRange), so a
 // slider's change shows against a fixed frame. The formulas are read by
@@ -519,14 +519,9 @@ export function parsePlot(title: string, body: string): Plot | null {
       if (!r) return null;
       y = [r.min, r.max];
     } else if (CURVE_KEYS.has(line.key)) {
-      let expr: Expr;
-      try {
-        expr = compile(line.value);
-      } catch {
-        return null;
-      }
-      if (!expr.vars.every((v) => known.has(v))) return null;
-      curves.push({ expr, source: line.value });
+      const found = curvesOf(line.value);
+      if (!found || !found.every((c) => c.expr.vars.every((v) => known.has(v)))) return null;
+      curves.push(...found);
     } else if (REGION_KEYS.has(line.key)) {
       // y is the plane's here, so no input may be called so.
       if (inputs.some((i) => i.name === "y")) return null;
@@ -552,6 +547,32 @@ export function parsePlot(title: string, body: string): Plot | null {
     plot.y = [...frame];
   }
   return plot;
+}
+
+/**
+ * A `y:` line's curves: its expression, or, when that can't be read, the
+ * ones its commas outside parentheses separate, as a model writes a curve
+ * and a threshold on one line (`y: V0*exp(-x/tau), 2`). A comma between two
+ * digits is a decimal one (`1,5*x`), never a separator: that line stays
+ * unread. Null when a curve can't be read.
+ */
+export function curvesOf(text: string): Plot["curves"] | null {
+  try {
+    return [{ expr: compile(text), source: text.trim() }];
+  } catch {
+    if (text.includes("|") || /\d,\d/.test(text)) return null;
+  }
+  const parts = fieldsOf(text);
+  if (parts.length < 2 || parts.some((p) => !p)) return null;
+  const curves: Plot["curves"] = [];
+  for (const source of parts) {
+    try {
+      curves.push({ expr: compile(source), source });
+    } catch {
+      return null;
+    }
+  }
+  return curves;
 }
 
 /** The auto frames of the charts read lately, by their block's text. */
