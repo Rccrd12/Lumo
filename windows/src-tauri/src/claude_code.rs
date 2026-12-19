@@ -701,7 +701,7 @@ const COMPUTER_TURN_TIMEOUT: u64 = 110;
 /// Lumo's computer tools as Claude Code names them (lumo-hook mcp.rs NAMES).
 const COMPUTER_TOOLS: &[&str] = &[
     "screenshot", "zoom", "left_click", "right_click", "middle_click", "double_click", "triple_click", "mouse_move",
-    "left_click_drag", "scroll", "type", "key", "wait", "cursor_position", "act",
+    "left_click_drag", "scroll", "type", "key", "wait", "cursor_position", "press", "set_text", "act",
 ];
 
 fn computer_matcher() -> String {

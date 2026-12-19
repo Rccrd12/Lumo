@@ -45,6 +45,14 @@ test("typed text is shown whole, with its Enters and Tabs, and keys", () => {
   assert.equal(say("key", { text: "Tab", repeat: 3 }), "Press · Tab ×3");
 });
 
+test("an element of the window: pressed at its point, a field filled with its text whole", () => {
+  assert.equal(say("press", { element: 12 }), "Press · #12");
+  assert.equal(say("press", { element: 12, coordinate: [5, 6] }), "Press · 5, 6");
+  assert.equal(say("set_text", { element: 3, text: "appunti.txt" }), "Fill in a field · appunti.txt");
+  assert.deepEqual(computerPoint("mcp__lumo__press", { element: 12, coordinate: [5, 6] }), [5, 6]);
+  assert.equal(computerPoint("mcp__lumo__set_text", { element: 3, text: "x", coordinate: [5, 6] }), null);
+});
+
 test("looking needs no detail", () => {
   assert.equal(say("screenshot"), "Look at the screen");
   assert.equal(say("zoom", { region: [0, 0, 10, 10] }), "Look closer at the screen");

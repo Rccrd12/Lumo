@@ -1588,7 +1588,8 @@ with `--mcp-config` to the chat's runs only; your Claude Code settings are not
 touched), with the tools of Claude's own computer use: `screenshot`, `zoom`,
 `left_click`, `right_click`, `double_click`, `triple_click`, `middle_click`,
 `mouse_move`, `left_click_drag`, `scroll`, `type`, `key`, `wait` and
-`cursor_position`, and Lumo's `update_plan` for its plan. It runs on your
+`cursor_position`, Lumo's `press` and `set_text` for the window's elements
+and `act` for several actions at once, and Lumo's `update_plan` for its plan. It runs on your
 plan, with no API key.
 
 - **Antigravity CLI** gets the same tools when it is the chat's provider
@@ -1700,6 +1701,19 @@ plan, with no API key.
   the action, 2 s at most) and answers with a screenshot of it, so Claude sees
   what the action did without a turn of its own to ask for one; after a
   `wait`, the screenshot comes at once. A pause or a Stop meanwhile and no screenshot comes.
+- **The window's elements, by number**: with a screenshot Lumo reads the
+  buttons, fields, links, menus, tabs and list items of the window in front
+  through Windows UI Automation (`computer_elements.rs`, on a thread of its
+  own, in parallel with the screenshot, left out when it takes more than
+  0.9 s; at most 150, only the ones on screen, never Lumo's own) and lists
+  them under the picture: `#12 button "Save" [640, 320]`. `press` presses
+  one by its number (invoke, toggle, select, expand or its default action)
+  and `set_text` fills a field with its text whole, without moving the mouse
+  or using the keyboard, so the user's mouse stays where it is; `act` takes
+  both. Before acting Lumo checks that the element is still the one listed
+  (same kind, same name, about the same place), otherwise it asks for a new
+  screenshot. For an element that can't be pressed this way the model is
+  told to click its point. The card shows the screen at the element's point, as for a click.
 - **Several actions in one call, each started as soon as it is written**:
   `act` (lumo-hook) takes a list of the single tools' actions (clicks, keys,
   text, scrolls, drags, a wait, at most 12). Lumo does them in order, waits

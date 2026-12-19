@@ -47,6 +47,7 @@ mod codex_chat;
 mod codex_plan;
 mod act_stream;
 mod computer;
+mod computer_elements;
 mod computer_handoff;
 mod computer_turns;
 mod config_file;
@@ -1984,6 +1985,7 @@ pub fn run() {
             computer::computer_stop,
             computer::computer_ask,
             computer::computer_peek,
+            computer::computer_element,
             live::live_computer_ready,
             live::live_microphone,
             typing::live_type,

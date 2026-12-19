@@ -10,7 +10,7 @@ import { N_, t } from "../i18n/i18n";
 /** Lumo's tools (lumo-hook --mcp, hook/src/mcp.rs NAMES). */
 const NAMES = new Set([
   "screenshot", "zoom", "left_click", "right_click", "middle_click", "double_click", "triple_click", "mouse_move",
-  "left_click_drag", "scroll", "type", "key", "wait", "cursor_position",
+  "left_click_drag", "scroll", "type", "key", "wait", "cursor_position", "press", "set_text",
 ]);
 
 /**
@@ -36,6 +36,7 @@ export const COMPUTER_TEXT = {
   drag: N_("Drag"),
   type: N_("Type"),
   key: N_("Press"),
+  fill: N_("Fill in a field"),
   screenshot: N_("Look at the screen"),
   zoom: N_("Look closer at the screen"),
   wait: N_("Wait"),
@@ -107,7 +108,7 @@ function point(v: unknown): string | null {
 }
 
 /** The tools that act on a point of the screen: the card shows it (the drag: where it ends). */
-const POINTED = new Set(["left_click", "right_click", "middle_click", "double_click", "triple_click", "mouse_move", "left_click_drag", "scroll"]);
+const POINTED = new Set(["left_click", "right_click", "middle_click", "double_click", "triple_click", "mouse_move", "left_click_drag", "scroll", "press"]);
 
 /**
  * The point a computer use action acts on, in the pixels of the agent's last
@@ -200,6 +201,17 @@ export function describeComputerAction(tool: string, input: Record<string, unkno
       // relay marks one it had to cut, which can't be allowed.
       const text = typeof input.text === "string" ? typedText(input.text) : "";
       return line(COMPUTER_TEXT.type, text);
+    }
+    case "press": {
+      // An element of the list Lumo gave with the screenshot, pressed through
+      // Windows: the card shows the screen at its point (Lumo adds it), else its number.
+      const el = typeof input.element === "number" || typeof input.element === "string" ? `#${String(input.element).replace(/^#/, "")}` : "";
+      return line(COMPUTER_TEXT.key, point(input.coordinate) ?? el);
+    }
+    case "set_text": {
+      // The whole text it puts in the field, as typing shows it.
+      const text = typeof input.text === "string" ? typedText(input.text) : "";
+      return line(COMPUTER_TEXT.fill, text);
     }
     case "key": {
       const keys = typeof input.text === "string" ? input.text.trim() : "";

@@ -382,6 +382,8 @@ async fn handle(app: AppHandle, mut pipe: impl Relay) {
         with_auto_allowable(|set| set.insert(id.clone()));
     }
     payload["request_id"] = json!(id);
+    // A press on an element: its point, for the card's look at the screen.
+    crate::computer::with_element_point(&mut payload);
     let payload_cut = payload.get("lumo_input_cut") == Some(&json!(true));
     // Arguments the relay couldn't read (lumo-hook normalize.rs): the agent
     // reads them one way, Lumo another, so nothing allows them from here.

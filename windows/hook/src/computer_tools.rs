@@ -13,7 +13,9 @@ updated: mark each step completed as soon as it is done and the next one in_prog
 your next action, never in a message of its own, so the work never stops for it. Take a screenshot first, \
 then click, type and press keys at coordinates in that screenshot's pixels. After each action Lumo answers \
 with a screenshot of the screen once it has stopped changing: take a new one only when something was still \
-loading. When the screenshot tells you the next few actions, send them together in one act call: each starts \
+loading. With a screenshot Lumo often lists the elements of the window in front, numbered: press one with press \
+or fill a field with set_text, by its number, rather than clicking its point: it is faster and surer, and the \
+mouse stays the user's. When the screenshot tells you the next few actions, send them together in one act call: each starts \
 as soon as you have written it, which is much faster than one call each. Keep the plan short: only the steps \
 the job needs, a step being a goal, never a click or a key. Prefer other tools (commands, files) when they can do the job. The user can \
 press Esc at any time to pause you: your next call then waits until they resume from Lumo's island, and may \
@@ -42,6 +44,11 @@ fn coordinate(what: &str) -> Value {
         "maxItems": 2,
         "description": format!("[x, y] {what}, in the pixels of the last screenshot: one array of two numbers, e.g. [562, 790], not x and y apart."),
     })
+}
+
+/// An element of the list that comes with a screenshot, by its number.
+fn element() -> Value {
+    json!({ "type": "integer", "minimum": 1, "description": "The element's number in the list, #12 being 12." })
 }
 
 fn modifiers() -> Value {
@@ -131,6 +138,22 @@ Coordinates for every other tool are in this screenshot's pixels.",
         ),
         tool("cursor_position", "Where the mouse is, in the pixels of the last screenshot.", json!({}), &[]),
         tool(
+            "press",
+            "Presses an element of the window by its number in the list that came with the last screenshot: a \
+button, a menu item, a tab, a link, a check box. Lumo presses it through Windows itself, without moving the \
+mouse, and answers with a screenshot. Use it rather than a click for anything the list has.",
+            json!({ "element": element() }),
+            &["element"],
+        ),
+        tool(
+            "set_text",
+            "Puts text in a field of the window by its number in the list that came with the last screenshot, in \
+place of what it holds, without moving the mouse or typing key by key; an empty text clears it. It doesn't press \
+Return: press it with key after, if the field needs it.",
+            json!({ "element": element(), "text": { "type": "string", "maxLength": 5000 } }),
+            &["element", "text"],
+        ),
+        tool(
             "act",
             "Does several actions in a row in one call: the clicks, keys and text you would otherwise send one \
 by one, e.g. click a field, select all, type, press Return. Lumo starts each one as soon as you have written it, \
@@ -147,9 +170,10 @@ tools only when you must see the screen between two actions.",
                         "type": "object",
                         "properties": {
                             "action": { "type": "string", "enum": ACT_ACTIONS },
+                            "element": element(),
                             "coordinate": coordinate("where to click, move or scroll, or where a drag ends"),
                             "start_coordinate": coordinate("where a drag starts"),
-                            "text": { "type": "string", "maxLength": 5000, "description": "type: the text. key: the key or combination. A click or a scroll: keys to hold." },
+                            "text": { "type": "string", "maxLength": 5000, "description": "type and set_text: the text. key: the key or combination. A click or a scroll: keys to hold." },
                             "repeat": { "type": "integer", "minimum": 1, "maximum": 100 },
                             "scroll_direction": { "type": "string", "enum": ["up", "down", "left", "right"] },
                             "scroll_amount": { "type": "integer", "minimum": 1, "maximum": 30 },
@@ -169,7 +193,7 @@ tools only when you must see the screen between two actions.",
 /// the screen, and a wait (computer.rs reads them the same way).
 pub const ACT_ACTIONS: &[&str] = &[
     "left_click", "right_click", "middle_click", "double_click", "triple_click", "mouse_move", "left_click_drag", "scroll", "type", "key",
-    "wait",
+    "press", "set_text", "wait",
 ];
 
 /// At most this many actions in one `act`.
@@ -178,7 +202,7 @@ pub const ACT_MAX: usize = 12;
 /// Every tool's name, as `computer_tools()` lists them.
 pub const COMPUTER_NAMES: &[&str] = &[
     "screenshot", "zoom", "left_click", "right_click", "middle_click", "double_click", "triple_click", "mouse_move",
-    "left_click_drag", "scroll", "type", "key", "wait", "cursor_position", "act",
+    "left_click_drag", "scroll", "type", "key", "wait", "cursor_position", "press", "set_text", "act",
 ];
 
 // ── Handing the work on the screen to the models picked in Settings ─────────
