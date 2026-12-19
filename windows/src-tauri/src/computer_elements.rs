@@ -152,6 +152,37 @@ pub fn unknown(id: u32, count: usize) -> String {
     }
 }
 
+/// The element of `items` meant by its number `id` and its name `name`, as
+/// the agent wrote them: the number when its element has that name (or no
+/// name was written), else the only element with that name. A small model
+/// can pick a number off by a few, as #28 "Quattro" for "Uno": the name says
+/// what it meant.
+pub fn pick(items: &[Item], id: u32, name: &str) -> Result<u32, String> {
+    let wanted = one_line(name).to_lowercase();
+    let is = |item: &Item| one_line(&item.name).to_lowercase() == wanted;
+    if wanted.is_empty() || items.is_empty() {
+        return Ok(id);
+    }
+    if (id as usize).checked_sub(1).and_then(|i| items.get(i)).is_some_and(is) {
+        return Ok(id);
+    }
+    let named: Vec<u32> = items.iter().enumerate().filter(|(_, item)| is(item)).map(|(i, _)| i as u32 + 1).collect();
+    match named.as_slice() {
+        [one] => Ok(*one),
+        [] => Err(format!("The list has no element called \"{}\". Take a screenshot for a new list.", one_line(name))),
+        more => Err(format!(
+            "More than one element is called \"{}\": {}. Write the number of the one you mean.",
+            one_line(name),
+            more.iter().map(|n| format!("#{n}")).collect::<Vec<_>>().join(", ")
+        )),
+    }
+}
+
+/// `pick` in the last list.
+pub fn which(id: u32, name: &str) -> Result<u32, String> {
+    pick(&imp::all_listed(), id, name)
+}
+
 /// An element of the last list, for the island's card: what it is, its
 /// name, and its point on the screen.
 pub fn listed(id: u32) -> Option<Item> {
@@ -243,6 +274,10 @@ mod imp {
 
     pub fn listed(id: u32) -> Option<Item> {
         LISTED.lock().unwrap_or_else(|e| e.into_inner()).get((id as usize).checked_sub(1)?).cloned()
+    }
+
+    pub fn all_listed() -> Vec<Item> {
+        LISTED.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub fn begin_read(rect: (i32, i32, i32, i32)) -> Option<std::sync::mpsc::Receiver<Option<super::List>>> {
@@ -523,6 +558,10 @@ mod imp {
         None
     }
 
+    pub fn all_listed() -> Vec<Item> {
+        Vec::new()
+    }
+
     pub fn begin_read(_rect: (i32, i32, i32, i32)) -> Option<std::sync::mpsc::Receiver<Option<super::List>>> {
         None
     }
@@ -596,5 +635,19 @@ mod tests {
         assert!(!same(&a, &item("menu item", "Save", (10, 10, 90, 40))));
         assert_eq!(named(3, &a), "#3 button \"Save\"");
         assert!(unknown(9, 4).contains("#1 to #4") && unknown(1, 0).contains("take a screenshot"));
+    }
+
+    #[test]
+    fn the_name_says_which_element_was_meant() {
+        let keys: Vec<Item> = ["Uno", "Due", "Tre", "Quattro", "Cinque"].iter().map(|n| item("button", n, (0, 0, 10, 10))).collect();
+        assert_eq!(pick(&keys, 2, "Due"), Ok(2), "number and name agree");
+        assert_eq!(pick(&keys, 4, "Uno"), Ok(1), "the number was off: the name wins");
+        assert_eq!(pick(&keys, 4, " quattro "), Ok(4), "case and spaces don't count");
+        assert_eq!(pick(&keys, 9, "Tre"), Ok(3), "a number past the list, a name in it");
+        assert_eq!(pick(&keys, 3, ""), Ok(3), "no name: the number");
+        assert!(pick(&keys, 3, "Sei").unwrap_err().contains("no element called \"Sei\""));
+        let twice = vec![item("button", "OK", (0, 0, 10, 10)), item("button", "OK", (20, 0, 30, 10)), item("edit", "Nome", (0, 20, 10, 30))];
+        assert!(pick(&twice, 3, "OK").unwrap_err().contains("#1, #2"));
+        assert_eq!(pick(&[], 7, "Uno"), Ok(7), "no list: the number, and press says why");
     }
 }

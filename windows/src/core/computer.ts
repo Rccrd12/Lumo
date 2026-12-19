@@ -204,9 +204,10 @@ export function describeComputerAction(tool: string, input: Record<string, unkno
     }
     case "press": {
       // An element of the list Lumo gave with the screenshot, pressed through
-      // Windows: the card shows the screen at its point (Lumo adds it), else its number.
+      // Windows: the card shows the screen at its point (Lumo adds it), else its name or its number.
       const el = typeof input.element === "number" || typeof input.element === "string" ? `#${String(input.element).replace(/^#/, "")}` : "";
-      return line(COMPUTER_TEXT.key, point(input.coordinate) ?? el);
+      const name = typeof input.name === "string" && input.name.trim() ? `"${input.name.trim()}"` : "";
+      return line(COMPUTER_TEXT.key, point(input.coordinate) ?? (name || el));
     }
     case "set_text": {
       // The whole text it puts in the field, as typing shows it.

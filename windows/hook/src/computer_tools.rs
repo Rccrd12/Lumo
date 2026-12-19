@@ -15,8 +15,8 @@ then click, type and press keys at coordinates in that screenshot's pixels. Afte
 with a screenshot of the screen once it has stopped changing: take a new one only when something was still \
 loading. When only part of the screen changed, that screenshot shows the region alone and says where it is; when \
 nothing changed, none comes. With a screenshot Lumo often lists the elements of the window in front, numbered: press one with press \
-or fill a field with set_text, by its number, rather than clicking its point: it is faster and surer, and the \
-mouse stays the user's. When the screenshot tells you the next few actions, send them together in one act call: each starts \
+or fill a field with set_text, by its number and its name, rather than clicking its point: it is faster and \
+surer. Numbers and text go in with type or set_text, never key by key on an on-screen keypad. When the screenshot tells you the next few actions, send them together in one act call: each starts \
 as soon as you have written it, which is much faster than one call each. Keep the plan short: only the steps \
 the job needs, a step being a goal, never a click or a key. Prefer other tools (commands, files) when they can do the job. The user can \
 press Esc at any time to pause you: your next call then waits until they resume from Lumo's island, and may \
@@ -50,6 +50,13 @@ fn coordinate(what: &str) -> Value {
 /// An element of the list that comes with a screenshot, by its number.
 fn element() -> Value {
     json!({ "type": "integer", "minimum": 1, "description": "The element's number in the list, #12 being 12." })
+}
+
+fn element_name() -> Value {
+    json!({
+        "type": "string",
+        "description": "The element's name as the list writes it, \"Save\" for #12 button \"Save\": Lumo goes by the name when the number doesn't match it."
+    })
 }
 
 fn modifiers() -> Value {
@@ -143,16 +150,16 @@ Coordinates for every other tool are in this screenshot's pixels.",
             "Presses an element of the window by its number in the list that came with the last screenshot: a \
 button, a menu item, a tab, a link, a check box. Lumo presses it through Windows itself, without moving the \
 mouse, and answers with a screenshot. Use it rather than a click for anything the list has.",
-            json!({ "element": element() }),
-            &["element"],
+            json!({ "element": element(), "name": element_name() }),
+            &["element", "name"],
         ),
         tool(
             "set_text",
             "Puts text in a field of the window by its number in the list that came with the last screenshot, in \
 place of what it holds, without moving the mouse or typing key by key; an empty text clears it. It doesn't press \
 Return: press it with key after, if the field needs it.",
-            json!({ "element": element(), "text": { "type": "string", "maxLength": 5000 } }),
-            &["element", "text"],
+            json!({ "element": element(), "name": element_name(), "text": { "type": "string", "maxLength": 5000 } }),
+            &["element", "name", "text"],
         ),
         tool(
             "act",
@@ -172,6 +179,7 @@ tools only when you must see the screen between two actions.",
                         "properties": {
                             "action": { "type": "string", "enum": ACT_ACTIONS },
                             "element": element(),
+                            "name": element_name(),
                             "coordinate": coordinate("where to click, move or scroll, or where a drag ends"),
                             "start_coordinate": coordinate("where a drag starts"),
                             "text": { "type": "string", "maxLength": 5000, "description": "type and set_text: the text. key: the key or combination. A click or a scroll: keys to hold." },

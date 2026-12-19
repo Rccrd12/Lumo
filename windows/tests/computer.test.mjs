@@ -47,6 +47,7 @@ test("typed text is shown whole, with its Enters and Tabs, and keys", () => {
 
 test("an element of the window: pressed at its point, a field filled with its text whole", () => {
   assert.equal(say("press", { element: 12 }), "Press · #12");
+  assert.equal(say("press", { element: 28, name: "Uno" }), "Press · \"Uno\"", "its name rather than its number");
   assert.equal(say("press", { element: 12, coordinate: [5, 6] }), "Press · 5, 6");
   assert.equal(say("set_text", { element: 3, text: "appunti.txt" }), "Fill in a field · appunti.txt");
   assert.deepEqual(computerPoint("mcp__lumo__press", { element: 12, coordinate: [5, 6] }), [5, 6]);

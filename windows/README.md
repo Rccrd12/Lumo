@@ -1716,7 +1716,11 @@ plan, with no API key.
   through Windows UI Automation (`computer_elements.rs`, on a thread of its
   own, in parallel with the screenshot, left out when it takes more than
   0.9 s; at most 150, only the ones on screen, never Lumo's own) and lists
-  them under the picture: `#12 button "Save" [640, 320]`. `press` presses
+  them under the picture: `#12 button "Save" [640, 320]`. The model writes
+  an element's number and its name, and Lumo goes by the name when the two
+  don't match (a small model once pressed #28 "Quattro" for "Uno"); it is
+  also told to enter numbers and text with `type` or `set_text`, never key
+  by key on an on-screen keypad. `press` presses
   one by its number (invoke, toggle, select, expand or its default action)
   and `set_text` fills a field with its text whole, without moving the mouse
   or using the keyboard, so the user's mouse stays where it is; `act` takes
