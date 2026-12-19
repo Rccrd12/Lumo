@@ -18,7 +18,7 @@ const SECURITY = {
   get onItsOwn() { return t("What it may do on its own"); },
   get permissions() { return t("Default permissions"); },
   get permissionsHint() { return t("How free the agents are in a new chat."); },
-  get computerHint() { return t("Claude uses the mouse and keyboard once it has shown you its plan."); },
+  get computerHint() { return t("The AI uses the mouse and keyboard once it has shown you its plan."); },
   get webHint() { return t("Lumo searches the web for the models that can't."); },
   get sees() { return t("What it sees with every message"); },
   get seesHint() { return t("Lumo adds them to every message in the chat."); },
@@ -157,7 +157,7 @@ const MAIL_IMAGES = {
 };
 
 const COMPUTER_SETTINGS = {
-  get label() { return t("Let Claude use the computer"); },
+  get label() { return t("Let the AI use the computer"); },
 };
 
 /** The agents' own hidden browser tabs (browser.rs), for every chat provider. */

@@ -1,4 +1,4 @@
-// Settings → Security, under "Let Claude use the computer": the model the
+// Settings → Security, under "Let the AI use the computer": the model the
 // chat hands its work on the screen to, which plans it and checks the
 // result, and the one that does its steps. Claude Code's are its own agents
 // (claude_code.rs computer_agents); an API model or a local one Lumo runs

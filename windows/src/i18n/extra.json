@@ -8137,17 +8137,17 @@
    "id": "Penggunaan komputer",
    "it": "Uso del computer"
   },
-  "Let Claude use the computer": {
-   "zh-Hans": "让 Claude 使用电脑",
-   "hi": "Claude को कंप्यूटर इस्तेमाल करने दें",
-   "es": "Dejar que Claude use el ordenador",
-   "ar": "السماح لـ Claude باستخدام الكمبيوتر",
-   "fr": "Laisser Claude utiliser l'ordinateur",
-   "bn": "Claude-কে কম্পিউটার ব্যবহার করতে দিন",
-   "pt-BR": "Deixar o Claude usar o computador",
-   "ru": "Разрешить Claude управлять компьютером",
-   "id": "Izinkan Claude memakai komputer",
-   "it": "Lascia che Claude usi il computer"
+  "Let the AI use the computer": {
+   "zh-Hans": "让 AI 使用电脑",
+   "hi": "AI को कंप्यूटर इस्तेमाल करने दें",
+   "es": "Dejar que la IA use el ordenador",
+   "ar": "السماح للذكاء الاصطناعي باستخدام الكمبيوتر",
+   "fr": "Laisser l'IA utiliser l'ordinateur",
+   "bn": "AI-কে কম্পিউটার ব্যবহার করতে দিন",
+   "pt-BR": "Deixar a IA usar o computador",
+   "ru": "Разрешить ИИ управлять компьютером",
+   "id": "Izinkan AI memakai komputer",
+   "it": "Lascia che l'IA usi il computer"
   },
   "Scroll up": {
    "zh-Hans": "向上滚动",
@@ -22417,17 +22417,17 @@
    "id": "Dihentikan di langkah {step} dari {total} · terakhir selesai: {text}",
    "it": "Fermato al passo {step} di {total} · ultimo completato: {text}"
   },
-  "Claude uses the mouse and keyboard once it has shown you its plan.": {
-   "zh-Hans": "Claude 向你展示计划后使用鼠标和键盘。",
-   "hi": "Claude आपको अपनी योजना दिखाने के बाद माउस और कीबोर्ड का उपयोग करता है।",
-   "es": "Claude usa el ratón y el teclado después de mostrarte su plan.",
-   "ar": "يستخدم Claude الفأرة ولوحة المفاتيح بعد أن يعرض عليك خطته.",
-   "fr": "Claude utilise la souris et le clavier une fois son plan montré.",
-   "bn": "Claude আপনাকে তার পরিকল্পনা দেখানোর পর মাউস ও কীবোর্ড ব্যবহার করে।",
-   "pt-BR": "O Claude usa o mouse e o teclado depois de mostrar o plano.",
-   "ru": "Claude управляет мышью и клавиатурой, показав вам свой план.",
-   "id": "Claude memakai mouse dan keyboard setelah menunjukkan rencananya.",
-   "it": "Claude usa mouse e tastiera dopo averti mostrato il piano."
+  "The AI uses the mouse and keyboard once it has shown you its plan.": {
+   "zh-Hans": "AI 向你展示计划后使用鼠标和键盘。",
+   "hi": "AI आपको अपनी योजना दिखाने के बाद माउस और कीबोर्ड का उपयोग करता है।",
+   "es": "La IA usa el ratón y el teclado después de mostrarte su plan.",
+   "ar": "يستخدم الذكاء الاصطناعي الفأرة ولوحة المفاتيح بعد أن يعرض عليك خطته.",
+   "fr": "L'IA utilise la souris et le clavier une fois son plan montré.",
+   "bn": "AI আপনাকে তার পরিকল্পনা দেখানোর পর মাউস ও কীবোর্ড ব্যবহার করে।",
+   "pt-BR": "A IA usa o mouse e o teclado depois de mostrar o plano.",
+   "ru": "ИИ управляет мышью и клавиатурой, показав вам свой план.",
+   "id": "AI memakai mouse dan keyboard setelah menunjukkan rencananya.",
+   "it": "L'IA usa mouse e tastiera dopo averti mostrato il piano."
   },
   "Waiting its turn · {place} in line": {
    "zh-Hans": "等待轮到它 · 第 {place} 位",

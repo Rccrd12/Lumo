@@ -2396,7 +2396,7 @@ pub async fn serve(app: &AppHandle, request: &Value) -> Value {
     let chat = request.get("chat").and_then(Value::as_str).unwrap_or("").to_string();
     let on = app.state::<crate::Shared>().settings.lock().unwrap().chat_computer_use;
     if !on {
-        return refuse("Computer use is off in Lumo. The user can turn it on in Lumo's Settings, under Security: Let Claude use the computer.");
+        return refuse("Computer use is off in Lumo. The user can turn it on in Lumo's Settings, under Security: Let the AI use the computer.");
     }
     if !(TURN.load(Ordering::SeqCst) > 0) {
         return refuse("Lumo lets you use the computer only while you answer in the island's chat.");

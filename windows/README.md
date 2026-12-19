@@ -1574,9 +1574,9 @@ you send, never in the background. With it off, the chat sees no folder unless
 you pick it from the menu; Claude Code says so, and points you to the button and
 to this setting.
 
-### Let Claude use the computer
+### Let the AI use the computer
 
-**Settings… → Security → Let Claude use the computer** (off by
+**Settings… → Security → Let the AI use the computer** (off by
 default, Windows only) lets Claude Code, as the chat's provider or for Gemini
 Live, see your screen and use it — click, type, press keys, scroll and drag — for what a
 command or a file can't do: an app with no command line, a website, a form.
@@ -1750,7 +1750,7 @@ plan, with no API key.
   another chat or agent on the computer: the call then runs as any. The
   model is also told to keep the plan short, a step being a goal, never a
   click or a key.
-- **A model that plans, one that carries out**: under Let Claude use the
+- **A model that plans, one that carries out**: under Let the AI use the
   computer, Settings → Security has Plans and Carries out, each a model and
   its effort picked from a menu like the projects' one, of any provider but
   Antigravity CLI, which Google's terms keep from running unasked; in Carries

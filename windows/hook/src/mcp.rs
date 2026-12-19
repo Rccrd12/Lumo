@@ -1,6 +1,6 @@
 //! `lumo-hook --mcp`: Lumo's computer use, as an MCP server Claude Code starts
 //! for the island's chat (claude_code.rs passes it with `--mcp-config` when
-//! Settings → Chat → "Let Claude use the computer" is on).
+//! Settings → Chat → "Let the AI use the computer" is on).
 //!
 //! It speaks MCP over stdin and stdout (JSON-RPC, one message per line) and
 //! hands every tool call to Lumo over the same pipe or socket as the hooks
@@ -752,7 +752,7 @@ fn call_lumo(request: &Value) -> Result<Value, String> {
     } else if request.get("lumo_browser").is_some() {
         "Lumo isn't running, so its browser isn't there. Ask the user to open Lumo and turn on Let agents browse the web in Settings, under Security."
     } else {
-        "Lumo isn't running, or its computer use is off. Ask the user to open Lumo and turn on Let Claude use the computer in Settings, under Security."
+        "Lumo isn't running, or its computer use is off. Ask the user to open Lumo and turn on Let the AI use the computer in Settings, under Security."
     };
     let closed = || why.to_string();
     let line = format!("{request}\n");

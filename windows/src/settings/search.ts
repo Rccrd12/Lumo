@@ -91,7 +91,7 @@ const WORDS: Record<string, string> = {
   [N_("Mute or unmute Lumo")]: "volume muto mute audio silenzio",
   // Security
   [N_("Default permissions")]: "permessi autorizzazioni consenti approva approvals",
-  [N_("Let Claude use the computer")]: "computer use mouse tastiera controllo",
+  [N_("Let the AI use the computer")]: "computer use mouse tastiera controllo",
   [N_("Let agents browse the web")]: "browser internet navigare siti",
   [N_("Let local models use a terminal")]: "shell comandi powershell cmd sandbox",
   [N_("Internet in commands")]: "rete network online",
