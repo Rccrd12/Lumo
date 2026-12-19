@@ -1613,6 +1613,11 @@ async fn call_in_chat(
     if crate::pc_tools::NAMES.contains(&id) {
         return crate::pc_tools::call(app, chat_id, id, &input, asking).await;
     }
+    // The work on the screen handed to the models picked for it (computer_handoff.rs).
+    if crate::computer_tool_defs::HANDOFF_NAMES.contains(&id) {
+        let (text, failed) = Box::pin(crate::computer_handoff::call(app, chat_id, id, &input)).await;
+        return (text, failed, None);
+    }
     // Computer Use for API providers (computer.rs): served through computer::serve,
     // forwarding any screenshot PNG (base64) in the third tuple element.
     if crate::computer::NAMES.contains(&id) {
@@ -1622,7 +1627,7 @@ async fn call_in_chat(
             None => (
                 answer.get("text").and_then(Value::as_str).unwrap_or("Done.").to_string(),
                 false,
-                answer.get("image").and_then(Value::as_str).map(str::to_string),
+                answer.get("image").and_then(Value::as_str).filter(|d| !d.is_empty()).map(str::to_string),
             ),
         };
     }
@@ -1641,6 +1646,11 @@ async fn call_plain(app: &AppHandle, chat_id: &str, provider: &str, id: &str, in
             if crate::computer::has_turn(chat_id) {
                 crate::island_tools::remember_plan(chat_id, &input);
                 let _ = crate::computer::note_plan(app, &json!({ "input": input, "chat": chat_id }));
+                // A model at work for another chat (computer_handoff.rs): its plan shows in that chat.
+                let shown = crate::computer_handoff::shown_chat(chat_id);
+                if shown != chat_id {
+                    show_plan(app, shown, provider, &input);
+                }
             } else {
                 show_plan(app, chat_id, provider, &input);
             }

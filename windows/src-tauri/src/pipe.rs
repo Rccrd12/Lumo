@@ -234,6 +234,11 @@ async fn handle(app: AppHandle, mut pipe: impl Relay) {
         // puts the chat in "waiting for your permission" (computer.rs serve).
         let out = in_chat(&app, request, Box::pin(crate::computer::serve(&app, request))).await;
         Some(with_chat_mail(&app, request, out))
+    } else if let Some(request) = payload.get("lumo_handoff") {
+        // The work on the screen handed to the models picked in Settings
+        // (computer_handoff.rs): the chat waits on it, alive, for the whole job.
+        let out = in_chat(&app, request, Box::pin(crate::computer_handoff::serve(&app, request))).await;
+        Some(with_chat_mail(&app, request, out))
     } else if let Some(request) = payload.get("lumo_computer_turn") {
         // A computer tool's turn (computer_turns.rs): waited for while the
         // relay is there; gone, its place is kept a while for the next try.
@@ -377,6 +382,8 @@ async fn handle(app: AppHandle, mut pipe: impl Relay) {
         with_auto_allowable(|set| set.insert(id.clone()));
     }
     payload["request_id"] = json!(id);
+    // A press on an element: its point, for the card's look at the screen.
+    crate::computer::with_element_point(&mut payload);
     let payload_cut = payload.get("lumo_input_cut") == Some(&json!(true));
     // Arguments the relay couldn't read (lumo-hook normalize.rs): the agent
     // reads them one way, Lumo another, so nothing allows them from here.

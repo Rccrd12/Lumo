@@ -1574,9 +1574,9 @@ you send, never in the background. With it off, the chat sees no folder unless
 you pick it from the menu; Claude Code says so, and points you to the button and
 to this setting.
 
-### Let Claude use the computer
+### Let the AI use the computer
 
-**Settings… → Security → Let Claude use the computer** (off by
+**Settings… → Security → Let the AI use the computer** (off by
 default, Windows only) lets Claude Code, as the chat's provider or for Gemini
 Live, see your screen and use it — click, type, press keys, scroll and drag — for what a
 command or a file can't do: an app with no command line, a website, a form.
@@ -1588,7 +1588,8 @@ with `--mcp-config` to the chat's runs only; your Claude Code settings are not
 touched), with the tools of Claude's own computer use: `screenshot`, `zoom`,
 `left_click`, `right_click`, `double_click`, `triple_click`, `middle_click`,
 `mouse_move`, `left_click_drag`, `scroll`, `type`, `key`, `wait` and
-`cursor_position`, and Lumo's `update_plan` for its plan. It runs on your
+`cursor_position`, Lumo's `press` and `set_text` for the window's elements
+and `act` for several actions at once, and Lumo's `update_plan` for its plan. It runs on your
 plan, with no API key.
 
 - **Antigravity CLI** gets the same tools when it is the chat's provider
@@ -1606,7 +1607,15 @@ plan, with no API key.
   it, then as a short reminder. Its Gemini models give and read points on a
   0–999 grid over the screenshot, the way Gemini counts them: Lumo turns them
   into the screenshot's pixels and back, so a click lands where the model
-  meant. Codex, Copilot CLI and Cursor CLI don't get the computer.
+  meant.
+
+- **Every other provider** gets the same tools too: Codex, Copilot CLI and
+  Cursor CLI through Lumo's server in their own MCP configuration for the
+  chat's runs, each action asked by Lumo as for Antigravity CLI (a Codex plan
+  of its own counts as the plan); the API providers (Anthropic, Google AI,
+  OpenAI, OpenRouter) and the local models as tools of their own, the local
+  ones only with a model that takes tools and sees pictures. A model that
+  doesn't see pictures can't use the screenshots.
 
 - **Gemini Live** hands what is to be done on the screen ("click Send", "open
   the display settings and turn on night light") to Claude Code with its own
@@ -1686,10 +1695,91 @@ plan, with no API key.
   nothing yet. It is saved with the chat, on this computer only, with the
   pictures of the last few recaps (older ones keep their steps without
   pictures, and pictures go first, never a chat, when space runs short).
+- **The screen comes back with each action**: after a click, a key, a text, a
+  scroll or a drag, Lumo waits for the screen to stop changing (a small grey
+  picture of it, compared every 100 ms: two alike in a row, from 0.35 s after
+  the action, 2 s at most) and answers with a screenshot of it, so Claude sees
+  what the action did without a turn of its own to ask for one; after a
+  `wait`, the screenshot comes at once. A pause or a Stop meanwhile and no screenshot comes.
+- **Only what changed**, as freefall streams only the frames where the
+  screen changes (`computer_frames.rs`): after an action Lumo compares the
+  screen with the last one the model saw. Nothing changed, and no picture
+  goes, only a line saying so; a small part changed (a menu, a field, a
+  dialog: at most 40 % of the screen), and only that region goes, with a
+  margin around it and where it is, in the screenshot's pixels; more, and
+  the whole screen. After two regions in a row the whole screen goes again,
+  so the last whole one is always among the three newest pictures a turn
+  keeps (the older ones are said in words). A model on Gemini's 0–999 grid
+  always gets the whole screen.
+- **The window's elements, by number**: with a screenshot Lumo reads the
+  buttons, fields, links, menus, tabs and list items of the window in front
+  through Windows UI Automation (`computer_elements.rs`, on a thread of its
+  own, in parallel with the screenshot, left out when it takes more than
+  0.9 s; at most 150, only the ones on screen, never Lumo's own) and lists
+  them under the picture: `#12 button "Save" [640, 320]`. The model writes
+  an element's number and its name, and Lumo goes by the name when the two
+  don't match (a small model once pressed #28 "Quattro" for "Uno"); it is
+  also told to enter numbers and text with `type` or `set_text`, never key
+  by key on an on-screen keypad. `press` presses
+  one by its number (invoke, toggle, select, expand or its default action)
+  and `set_text` fills a field with its text whole, without using the
+  keyboard; the mouse glides to the element first all the same, so the
+  light and the arrow stay together; `act` takes
+  both. Before acting Lumo checks that the element is still the one listed
+  (same kind, same name, about the same place), otherwise it asks for a new
+  screenshot. For an element that can't be pressed this way the model is
+  told to click its point. The card shows the screen at the element's point, as for a click.
+- **Several actions in one call, each started as soon as it is written**:
+  `act` (lumo-hook) takes a list of the single tools' actions (clicks, keys,
+  text, scrolls, drags, a wait, at most 12). Lumo does them in order, waits
+  after each for the screen to stop changing, stops at the first that fails
+  and answers with one screenshot at the end, so a click, ctrl+a, a name and
+  Return are one turn of the model instead of four. In the chat's Auto,
+  Claude Code lets `act` through without a card, and Lumo reads the call
+  while Claude Code writes it (`act_stream.rs`, from its
+  `input_json_delta`s): each action starts as soon as its closing brace
+  arrives, while the next ones are still being written, as freefall does;
+  the call then brings the whole list and answers once all of it is done.
+  The same for the API providers (Anthropic's events, the chat completions'
+  chunks of OpenAI, Google AI and OpenRouter) and the local models, whose
+  streams Lumo reads line by line (`act_stream.rs` `Lines`), when the chat's
+  mode asks nothing for an action; the CLIs (Codex, Copilot CLI, Cursor
+  CLI, Antigravity CLI) send a call only once it is whole.
+  Nothing starts early without a plan, while paused, with a card up or with
+  another chat or agent on the computer: the call then runs as any. The
+  model is also told to keep the plan short, a step being a goal, never a
+  click or a key.
+- **A model that plans, one that carries out**: under Let the AI use the
+  computer, Settings → Security has Plans and Carries out, each a model and
+  its effort picked from a menu like the projects' one, of any provider but
+  Antigravity CLI, which Google's terms keep from running unasked; in Carries
+  out's menu the quick models (Haiku, Flash and Flash-Lite, mini, nano, lite)
+  are marked **Fast**. The chat's
+  Claude Code hands its work on the screen to Claude Code picks as agents of
+  its own (`--agents`): Plans gets the whole job, writes the plan the island shows and
+  checks the result; Carries out is started once for the whole plan and does
+  every step in a row, with only the computer's tools and update_plan, marking
+  each step as it goes, then says what the screen shows. Only Plans: it does
+  the steps itself; only Carries out: the chat plans and hands it the whole
+  plan; neither: the chat does it all, as before. Every agent marks a step
+  done in update_plan in the same message as its next action, so the work
+  never stops for the plan the island shows. An agent that starts
+  another and waits for it lends it the computer at once, so a step never
+  waits for the one that handed it over. A pick of another provider runs in
+  a chat of its own you don't see (`computer_handoff.rs`), reached with one
+  more tool: `carry_out` hands it the plan's steps, `computer_task` the whole
+  job, and its plan shows on the chat's island. Every chat, whatever its
+  provider, hands its work on the same way; Stop stops the hidden one too.
+  With `carry_out` comes `check_screen`: a short question about the screen
+  as it is now ("did the dialog close?"), answered in a line by the model
+  picked to carry out, in one request at its lightest effort with a JPEG of
+  the screen (`claude::look`, `openai_compat::look`, `local_chat::look`), so
+  the model that plans checks a result without a screenshot of its own. A
+  CLI picked to carry out can't answer it: the planner is told to look itself.
 - One screen at a time: the one under the mouse at the first screenshot (or
-  the one Claude asks for). Screenshots are sent at 1456 px on the long edge
-  at most, about 1.15 megapixels; Lumo turns Claude's coordinates back into
-  your screen's, whatever its scaling.
+  the one Claude asks for). Screenshots are sent as JPEG at 1280 px on the
+  long edge at most, about a megapixel; Lumo turns Claude's coordinates back
+  into your screen's, whatever its scaling.
 - Lumo's island is left out of the screenshots and lets clicks through while
   Claude clicks; nothing is typed while the keyboard is
   in the island (Claude has to click the window first). A click on the

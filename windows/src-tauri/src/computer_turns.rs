@@ -28,6 +28,9 @@ use tauri::{AppHandle, Emitter, Runtime};
 
 /// The conversation itself, not one of its agents.
 pub const MAIN: &str = "main";
+/// The "tool" of an ask that is no computer tool: its agent starts an agent
+/// of its own and waits for it (lumo-hook --computer-turn), so it lends the computer.
+pub const STARTS_AGENT: &str = "Agent";
 /// How long a caller waits in line in one go: the relay gives up a little
 /// later (lumo-hook COMPUTER_TURN_BUDGET), and Claude Code's hook timeout
 /// later still (claude_code.rs).
@@ -184,6 +187,17 @@ impl Turns {
             changed = true;
         }
         changed
+    }
+
+    /// `agent` of `chat` starts an agent of its own and waits for it: it lets
+    /// the computer go, so the agent it started, which would otherwise wait
+    /// for it, has it at once. Not in the middle of one of its calls.
+    pub fn lend(&mut self, chat: &str, agent: &str) -> bool {
+        if self.holds(chat, agent) && self.holder.as_ref().is_some_and(|h| h.calls == 0) {
+            self.holder = None;
+            return true;
+        }
+        false
     }
 
     /// "Give it the turn": first in line.
@@ -365,6 +379,19 @@ pub fn turn_end<R: Runtime>(app: &AppHandle<R>, chat: &str) {
     with(app, |t| ((), t.turn_end(chat)));
 }
 
+/// Nobody of another chat holds the computer, and nobody waits for it: a call
+/// of `chat` would go at once (computer.rs, an act started while written).
+pub fn free_for(chat: &str) -> bool {
+    let turns = TURNS.lock().unwrap_or_else(|e| e.into_inner());
+    turns.holder.as_ref().is_none_or(|h| h.chat == chat) && turns.waiting.is_empty()
+}
+
+/// `agent` of `chat` starts an agent of its own and waits for it (Claude
+/// Code's Agent tool, lumo-hook --computer-turn): the computer is free for it.
+pub fn lend<R: Runtime>(app: &AppHandle<R>, chat: &str, agent: &str) {
+    with(app, |t| ((), t.lend(chat, agent)));
+}
+
 pub fn put_first<R: Runtime>(app: &AppHandle<R>, chat: &str, agent: &str) {
     with(app, |t| ((), t.put_first(chat, agent)));
 }
@@ -453,6 +480,39 @@ mod tests {
         assert_eq!(t.ask("c", "a3", 90_003), Ask::Go);
         // Nobody waits: an idle holder keeps it.
         assert!(!t.pass_if_due(500_000, false));
+    }
+
+    #[test]
+    fn free_for_says_whether_a_call_of_a_chat_would_go_at_once() {
+        // (The line itself: the app's own `free_for` reads the same fields.)
+        let free = |t: &Turns, chat: &str| t.holder.as_ref().is_none_or(|h| h.chat == chat) && t.waiting.is_empty();
+        let mut t = Turns::default();
+        assert!(free(&t, "c"));
+        t.ask("c", MAIN, 0);
+        assert!(free(&t, "c") && !free(&t, "d"));
+        t.ask("d", MAIN, 10);
+        assert!(!free(&t, "c"), "someone waits");
+    }
+
+    #[test]
+    fn an_agent_that_starts_one_of_its_own_lends_it_the_computer_at_once() {
+        // The planner looked at the screen, then hands a step to the executor
+        // it starts: no 20 s for the executor to wait.
+        let mut t = Turns::default();
+        assert_eq!(t.ask("c", "planner", 0), Ask::Go);
+        assert!(t.lend("c", "planner"));
+        assert_eq!(t.ask("c", "executor", 100), Ask::Go);
+        // The planner looks again while the executor is at work: it waits,
+        // and has it back once the executor ends.
+        assert_eq!(t.ask("c", "planner", 200), Ask::Wait { place: 1, of: 1 });
+        assert!(t.agents_open("c", &[s("planner")]));
+        assert_eq!(t.ask("c", "planner", 300), Ask::Go);
+        // Only the holder lends it, and never in the middle of a call.
+        assert!(!t.lend("c", "someone else"));
+        let call = t.call_start(400);
+        assert!(!t.lend("c", "planner"));
+        t.call_done(500, call.as_ref());
+        assert!(t.lend("c", "planner") && t.view().holder.is_none());
     }
 
     #[test]

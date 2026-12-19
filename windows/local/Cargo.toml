@@ -9,7 +9,8 @@ publish = false
 [dependencies]
 serde_json = { version = "1", features = ["preserve_order"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
-tokio = { version = "1", features = ["time"] }
+# rt for the task-local reader of a stream's lines (transport.rs LINES).
+tokio = { version = "1", features = ["rt", "time"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt", "time", "net"] }

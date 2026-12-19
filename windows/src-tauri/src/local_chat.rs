@@ -699,7 +699,8 @@ async fn agent_turn(app: &AppHandle, chat_id: &str, l: &Launch<'_>, task: crate:
     };
     let names: Vec<String> = l.tools.iter().map(|(id, _, _)| id.clone()).collect();
     let mut hooks = AgentHooks { app, chat_id, server: l.server.id, names, asking: l.asking, sandbox_high: l.sandbox_high, sink, pictures: Pictures::default(), sees: l.sees, settled: 0 };
-    let outcome = lumo_local::run(l.to, &mut body, &rules, &mut hooks).await.map_err(|f| failure(l.server, l.model, l.base, f))?;
+    // Its own streams, not the chat's: no act of the chat's read in them.
+    let outcome = crate::act_stream::unread(lumo_local::run(l.to, &mut body, &rules, &mut hooks)).await.map_err(|f| failure(l.server, l.model, l.base, f))?;
     let answer = without_note(&outcome.answer());
     if answer.trim().is_empty() {
         return Err(t("No response text."));
@@ -1101,6 +1102,32 @@ pub async fn send(
     shared: &[String],
     usage: &mut Option<crate::chat_usage::ChatUsage>,
 ) -> Result<ChatReply, String> {
+    // The screen, when Security lets the AI use it, for a model that takes
+    // tools and sees pictures.
+    let sees = caps.tools != Some(false) && caps.vision != Some(false);
+    let screen = if model.is_empty() { None } else { crate::computer::api_turn(app, server.id, chat.id(), crate::tools::chat_mode(mode), model, sees) };
+    let note = screen.as_ref().map(|(_, note)| note.clone());
+    let reply = Box::pin(send_turn(app, chat, server, model, caps, effort, mode, sandbox, query, context, shared, usage, note.as_deref())).await;
+    crate::computer::with_recap(screen.map(|(turn, _)| turn), reply)
+}
+
+/// `send`'s turn; `screen`: the computer note, when the turn may use it.
+#[allow(clippy::too_many_arguments)]
+async fn send_turn(
+    app: &AppHandle,
+    chat: &Chat,
+    server: &Server,
+    model: &str,
+    caps: &Caps,
+    effort: &str,
+    mode: &str,
+    sandbox: &str,
+    query: String,
+    context: Option<ChatContext>,
+    shared: &[String],
+    usage: &mut Option<crate::chat_usage::ChatUsage>,
+    screen: Option<&str>,
+) -> Result<ChatReply, String> {
     let base = base_url(server)?;
     if model.is_empty() {
         return Err(t("Pick a model above the chat box first."));
@@ -1122,6 +1149,9 @@ pub async fn send(
         .unwrap_or(DEFAULT_TOOL_ROUNDS as usize);
     // The agents' browser, when the user let them browse (browser.rs).
     let browser = caps.tools != Some(false) && tauri::async_runtime::spawn_blocking(crate::browser::enabled).await.unwrap_or(false);
+    let computer = screen.is_some();
+    // The work on the screen handed to the models picked for it (computer_handoff.rs).
+    let hands = if computer { crate::computer_handoff::hands_now(app, chat.id(), server.id) } else { crate::computer_handoff::Hands::Own };
     // Every tool the chat could have; a local model starts with the core ones
     // and those of the groups the question names (local_profile.rs).
     let all = if caps.tools == Some(false) {
@@ -1130,6 +1160,10 @@ pub async fn send(
         let sandbox_high = sandbox != "low";
         let all = tauri::async_runtime::spawn_blocking(move || {
             let mut all = crate::tools::chat_tools(mail, web, true, browser);
+            // The screen, for a turn that may use it (computer.rs).
+            if computer {
+                all.extend(crate::computer::api_tools());
+            }
             // Commands in its folder, in the Windows sandbox, when the user let it (terminal.rs).
             if crate::terminal::offered(sandbox_high) {
                 all.push(crate::terminal::api_tool());
@@ -1143,6 +1177,10 @@ pub async fn send(
         all.push(crate::api_agents::tool());
         // A member of an orchestra: its role's tools (orchestra.rs).
         crate::orchestra::shape_tools(chat.id(), &mut all);
+        // The work on the screen handed to the models picked for it (computer_handoff.rs).
+        if computer {
+            crate::computer_handoff::shape_tools(chat.id(), hands, &mut all);
+        }
         all
     };
     let user_tools: Vec<_> = all.iter().filter(|(id, _, _)| profile::group_of(id) == Some(profile::Group::User)).cloned().collect();
@@ -1189,6 +1227,13 @@ pub async fn send(
         }
         // A member of an orchestra: its role (orchestra.rs).
         prompt.push_str(&orchestra_note);
+        // The screen, for a turn that may use it (computer.rs).
+        if tools {
+            prompt.push_str(screen.unwrap_or_default());
+            if computer {
+                prompt.push_str(crate::computer_handoff::note(chat.id(), hands));
+            }
+        }
         prompt
     };
     let mut system = prompt_for(&loaded, !tools.is_empty());
@@ -1323,7 +1368,8 @@ pub async fn send(
             budget: Default::default(),
         };
         let mut island = Island { app, chat, events: &events, shown: &mut shown, ran: &mut ran, all: &all, prompt_for: &prompt_for, asking, sandbox_high, server: server.id, context: context_size, hushed: false, launch: &launch, pictures: Pictures::default() };
-        let outcome = lumo_local::run(&to, &mut body, &rules, &mut island).await;
+        // An act read as it is written (act_stream.rs), its actions started at once.
+        let outcome = crate::act_stream::reading(chat.id(), lumo_local::run(&to, &mut body, &rules, &mut island)).await;
         log_turn(server, model, prompt_chars / 3, tools.len(), &outcome);
         outcome.map_err(|f| failure(server, model, &base, f))
     };
@@ -1451,6 +1497,34 @@ pub async fn unsloth_search(query: &str, range: &str) -> Result<String, String> 
         return Err("it answered with no link: no search was made".into());
     }
     Ok(format!("Web search by Unsloth Studio for \"{query}\" (its engines, its summary of the pages):\n\n{answer}"))
+}
+
+/// One question about a picture (`jpeg`, base64), with the least reasoning
+/// the model takes: a quick look at the screen (computer_handoff.rs `check`).
+pub async fn look(server: &Server, model: &str, system: &str, question: &str, jpeg: &str) -> Result<String, String> {
+    let base = base_url(server)?;
+    if model.is_empty() {
+        return Err(t("Pick a model above the chat box first."));
+    }
+    let user = json!({ "role": "user", "content": [
+        { "type": "text", "text": question },
+        { "type": "image_url", "image_url": { "url": format!("data:image/jpeg;base64,{jpeg}") } },
+    ] });
+    let mut body = request_body(model, system, &[], &user);
+    set_server_options(&mut body, server);
+    if server.id == "mantissa" {
+        set_answer_room(&mut body, server.id, 0, 0);
+    }
+    let caps = crate::local_models::caps(server, model).await;
+    if let Some(level) = least_reasoning(&caps) {
+        set_reasoning(&mut body, server.id, level);
+    }
+    let to = endpoint(server, &base)?;
+    let answer = lumo_local::transport::stream(&to, &body, |_| {}).await.map_err(|f| failure(server, model, &base, f))?.text;
+    if answer.is_empty() {
+        return Err(t("No response text."));
+    }
+    Ok(answer)
 }
 
 /// One question with no conversation: the supervisor's review of a tool
