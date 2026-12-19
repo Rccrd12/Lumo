@@ -37,7 +37,17 @@ export const COMPUTER_MODELS = {
   get chatsModel() { return t("The chat's model"); },
   get samePlanner() { return t("The one that plans"); },
   get which() { return t("Every provider but Antigravity CLI, with a model that sees images."); },
+  get fast() { return t("Fast"); },
+  get fastHint() { return t("Answers quickly, a good pick to carry out a plan."); },
 };
+
+/** The small, quick models of each provider, by their names: Haiku, Flash and Flash-Lite, mini, nano, lite, luna. */
+const FAST = /\b(haiku|flash|flash-lite|mini|nano|lite|luna)\b/i;
+
+/** Whether the model `id` (`label`, as listed) is one of the quick ones, marked in Carries out's menu. */
+export function isFast(id: string, label = ""): boolean {
+  return FAST.test(`${id} ${label}`);
+}
 
 type Role = "computerPlanner" | "computerExecutor";
 
@@ -165,10 +175,11 @@ function open(btn: HTMLElement, role: Role, changed: (models?: ModelInfo[]) => v
     drawList();
     void drawEffort();
   };
-  const option = (name: string, accent: string, on: boolean, pick: () => void, title = "") => {
+  const option = (name: string, accent: string, on: boolean, pick: () => void, title = "", fast = false) => {
     const b = h("button", { class: on ? "cm-opt on" : "cm-opt", type: "button", title },
       h("i", { class: "cm-dot", style: `background:${accent}` }),
       h("span", { class: "cm-opt-name", text: name }),
+      fast ? h("span", { class: "cm-fast", text: COMPUTER_MODELS.fast, title: COMPUTER_MODELS.fastHint }) : null,
       on ? svg(ICONS.check, 10, { stroke: 2.4 }) : null);
     b.addEventListener("click", pick);
     return b;
@@ -193,7 +204,8 @@ function open(btn: HTMLElement, role: Role, changed: (models?: ModelInfo[]) => v
       const rows = ms
         .filter((m) => !words || `${m.label} ${m.id} ${name}`.toLowerCase().includes(words))
         .map((m) => option(m.label || shortModel(p.id, m.id), p.accent, mine && now.model === m.id,
-          () => set({ provider: p.id, model: m.id, effort: mine && now.model === m.id ? now.effort : "" }), m.id));
+          () => set({ provider: p.id, model: m.id, effort: mine && now.model === m.id ? now.effort : "" }), m.id,
+          role === "computerExecutor" && isFast(m.id, m.label)));
       if (rows.length) list.append(h("div", { class: "cm-grp", text: name }), ...rows);
     }
     list.scrollTop = top;

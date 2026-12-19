@@ -14,7 +14,7 @@ document.querySelector = () => null;
 globalThis.innerHeight = 900;
 globalThis.addEventListener ??= () => {};
 globalThis.removeEventListener ??= () => {};
-const { computerModelRows, pickName, placeMenu } = await import("../src/settings/computer-models.ts");
+const { computerModelRows, isFast, pickName, placeMenu } = await import("../src/settings/computer-models.ts");
 const store = await import("../src/settings/store.ts");
 const { DEFAULT_SETTINGS } = await import("../src/core/state.ts");
 
@@ -66,6 +66,9 @@ test("a model and its effort picked from the menu, then back to none", async () 
   assert.deepEqual(names(), ["The one that plans", "Opus 5.5", "Haiku 5.5", "GPT-5.5 Codex", "gemini-3.8-flash"]);
   assert.deepEqual(menu.find(".cm-grp").map((g) => g.textContent), ["Default", "Claude Code", "Codex", "Google"]);
   assert.ok(menu.find(".cm-effort")[0].hidden, "no effort without a model");
+  // The quick models are marked, in Carries out's menu.
+  const marked = menu.find(".cm-opt").filter((o) => o.find(".cm-fast").length).map((o) => o.find(".cm-opt-name")[0].textContent);
+  assert.deepEqual(marked, ["Haiku 5.5", "gemini-3.8-flash"]);
 
   menu.find(".cm-opt")[2].fire("click");
   assert.deepEqual(store.settings.computerExecutor, { provider: "claude-code", model: "claude-haiku-5-5", effort: "" });
@@ -125,4 +128,10 @@ test("the menu opens above the field when there is more room there, its effort a
   assert.equal(p.classes.has("up"), true);
   assert.equal(p.list.style.maxHeight, `${250 - 6 - 8 - 110}px`);
   globalThis.innerHeight = 900;
+});
+
+test("the quick models are known by their names", () => {
+  for (const id of ["claude-haiku-5-5", "gemini-3.1-flash-lite", "gpt-6-mini", "gpt-5-nano", "Flash Lite"]) assert.ok(isFast(id), id);
+  for (const id of ["claude-opus-5-5", "gemini-3-pro", "gpt-5.5-codex", "gemini-2.5-pro", "minimax-m2"]) assert.ok(!isFast(id), id);
+  assert.ok(isFast("x-1", "GPT mini"), "by its label too");
 });

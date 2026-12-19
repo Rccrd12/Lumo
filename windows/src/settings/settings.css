@@ -1775,6 +1775,17 @@ html.look-new body.embedded .searching .content {
   color: #f2d38e;
 }
 
+/* Carries out's menu: the quick models. */
+.cm-fast {
+  flex: none;
+  padding: 1px 7px;
+  border: 1px solid rgba(45, 212, 191, 0.4);
+  border-radius: 999px;
+  background: rgba(45, 212, 191, 0.13);
+  color: #2dd4bf;
+  font-size: 11px;
+}
+
 .cm-note {
   padding: 5px 8px;
   font-size: 11.5px;
