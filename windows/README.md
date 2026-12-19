@@ -1769,6 +1769,12 @@ plan, with no API key.
   more tool: `carry_out` hands it the plan's steps, `computer_task` the whole
   job, and its plan shows on the chat's island. Every chat, whatever its
   provider, hands its work on the same way; Stop stops the hidden one too.
+  With `carry_out` comes `check_screen`: a short question about the screen
+  as it is now ("did the dialog close?"), answered in a line by the model
+  picked to carry out, in one request at its lightest effort with a JPEG of
+  the screen (`claude::look`, `openai_compat::look`, `local_chat::look`), so
+  the model that plans checks a result without a screenshot of its own. A
+  CLI picked to carry out can't answer it: the planner is told to look itself.
 - One screen at a time: the one under the mouse at the first screenshot (or
   the one Claude asks for). Screenshots are sent as JPEG at 1280 px on the
   long edge at most, about a megapixel; Lumo turns Claude's coordinates back

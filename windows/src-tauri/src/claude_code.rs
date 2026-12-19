@@ -206,12 +206,14 @@ fn computer_agents(planner: &crate::orchestra::Pick, executor: &crate::orchestra
 /// How the planner hands its steps to a model Lumo runs (computer_handoff.rs).
 const PLANNER_CARRIES_OUT: &str = "Then hand the whole plan to Lumo's carry_out tool once: every step in the same words as your plan, \
 the goal, and anything the model that carries it out needs to know, as it sees only that. It marks the steps in update_plan itself, \
-so do not call update_plan while it works. When it answers, look at the screen once: if the job is done, finish; if it stopped, \
+so do not call update_plan while it works. When it answers, check the result with Lumo's check_screen tool, a short question the same \
+model answers at once from the screen, or look at the screen once when you need to see it: if the job is done, finish; if it stopped, \
 fix the plan with update_plan and hand on only the steps left and what went wrong. ";
 /// What the chat's own instructions add when it plans and a model Lumo runs carries out.
 const CARRY_OUT_NOTE: &str = " When a job needs the computer, write its plan with update_plan as said above and take a screenshot, \
 then hand the whole plan to Lumo's carry_out tool once instead of clicking and typing yourself: every step in the same words, the goal, \
-and anything it needs to know. It marks the steps in update_plan itself. When it answers, look at the screen once and hand on what is left, if anything. ";
+and anything it needs to know. It marks the steps in update_plan itself. When it answers, check the result with Lumo's check_screen tool, \
+a short question the same model answers at once from the screen, or look at the screen once when you need to see it, and hand on what is left, if anything. ";
 /// What they add when a model Lumo runs plans the job.
 const TASK_NOTE: &str = " When a job needs the computer, do not do it yourself, whatever is said above about using it: \
 hand the whole job to Lumo's computer_task tool, in one call that says what the user wants and everything it needs to know, and wait for it. \
@@ -266,7 +268,12 @@ fn with_handoff(mut args: Vec<String>, kit: &str) -> Vec<String> {
     }
     let at = args.iter().position(|a| a == "--allowedTools").unwrap_or(args.len());
     args.splice(at..at, ["--mcp-config".to_string(), path]);
-    allow_tool(args, &format!("mcp__{HANDOFF_SERVER}__{tool}"))
+    let args = allow_tool(args, &format!("mcp__{HANDOFF_SERVER}__{tool}"));
+    // With carry_out, the quick look at the screen by the same model.
+    if tool == crate::computer_tool_defs::CARRY_OUT {
+        return allow_tool(args, &format!("mcp__{HANDOFF_SERVER}__{}", crate::computer_tool_defs::CHECK_SCREEN));
+    }
+    args
 }
 
 /// Lumo's computer use tools that only look, and its plan tool, which the

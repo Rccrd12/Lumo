@@ -1499,6 +1499,34 @@ pub async fn unsloth_search(query: &str, range: &str) -> Result<String, String> 
     Ok(format!("Web search by Unsloth Studio for \"{query}\" (its engines, its summary of the pages):\n\n{answer}"))
 }
 
+/// One question about a picture (`jpeg`, base64), with the least reasoning
+/// the model takes: a quick look at the screen (computer_handoff.rs `check`).
+pub async fn look(server: &Server, model: &str, system: &str, question: &str, jpeg: &str) -> Result<String, String> {
+    let base = base_url(server)?;
+    if model.is_empty() {
+        return Err(t("Pick a model above the chat box first."));
+    }
+    let user = json!({ "role": "user", "content": [
+        { "type": "text", "text": question },
+        { "type": "image_url", "image_url": { "url": format!("data:image/jpeg;base64,{jpeg}") } },
+    ] });
+    let mut body = request_body(model, system, &[], &user);
+    set_server_options(&mut body, server);
+    if server.id == "mantissa" {
+        set_answer_room(&mut body, server.id, 0, 0);
+    }
+    let caps = crate::local_models::caps(server, model).await;
+    if let Some(level) = least_reasoning(&caps) {
+        set_reasoning(&mut body, server.id, level);
+    }
+    let to = endpoint(server, &base)?;
+    let answer = lumo_local::transport::stream(&to, &body, |_| {}).await.map_err(|f| failure(server, model, &base, f))?.text;
+    if answer.is_empty() {
+        return Err(t("No response text."));
+    }
+    Ok(answer)
+}
+
 /// One question with no conversation: the supervisor's review of a tool
 /// (tool_review.rs), a chat's name (chat_title.rs), its summary (chat.rs).
 /// `light`: with the least reasoning the model takes, for a job that needs

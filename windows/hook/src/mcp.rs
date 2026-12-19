@@ -209,6 +209,7 @@ impl Kit {
         }
         if self.carry_out {
             all.push(crate::computer_tools::carry_out_tool());
+            all.push(crate::computer_tools::check_screen_tool());
         }
         if self.computer_task {
             all.push(crate::computer_tools::computer_task_tool());
@@ -883,7 +884,7 @@ mod tests {
         assert!(kit.carry_out && !kit.computer_task && !kit.computer);
         let v: Value = serde_json::from_str(&handle_with(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#, kit, &never).unwrap()).unwrap();
         let names: Vec<&str> = v["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["carry_out"]);
+        assert_eq!(names, ["carry_out", "check_screen"], "with it, the quick look by the same model");
         let lumo = |req: &Value| -> Result<Value, String> {
             assert_eq!(req["lumo_handoff"]["tool"], "carry_out");
             assert_eq!(req["lumo_handoff"]["input"]["steps"], json!(["Open Notepad"]));

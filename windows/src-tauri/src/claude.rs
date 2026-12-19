@@ -1106,6 +1106,24 @@ pub async fn complete(model: &str, system: &str, prompt: &str) -> Result<String,
     Ok(interpret(&response)?.1)
 }
 
+/// One question about a picture (`jpeg`, base64), with no conversation and
+/// no tools: a quick look at the screen (computer_handoff.rs `check`).
+pub async fn look(model: &str, system: &str, question: &str, jpeg: &str) -> Result<String, String> {
+    let key = secrets::get(KEY).ok_or_else(|| t("API key missing. Open settings."))?;
+    let endpoint = endpoint()?;
+    let body = json!({
+        "model": model,
+        "max_tokens": REVIEW_MAX_TOKENS,
+        "system": system,
+        "messages": [{ "role": "user", "content": [
+            { "type": "image", "source": { "type": "base64", "media_type": "image/jpeg", "data": jpeg } },
+            { "type": "text", "text": question },
+        ] }],
+    });
+    let response = call(&endpoint, &key, &body, &mut None).await?;
+    Ok(interpret(&response)?.1)
+}
+
 async fn call(endpoint: &Url, key: &str, body: &Value, usage: &mut Option<ChatUsage>) -> Result<Value, String> {
     let response = net::client(endpoint, Duration::from_secs(90))?
         .post(endpoint.clone())

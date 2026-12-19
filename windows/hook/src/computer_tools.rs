@@ -216,8 +216,24 @@ pub const CARRY_OUT: &str = "carry_out";
 /// (Settings → Security → Plans), which has it carried out and checks it.
 pub const COMPUTER_TASK: &str = "computer_task";
 
-/// The hand-off tools' names, as `handoff_tools()` lists them.
-pub const HANDOFF_NAMES: &[&str] = &[CARRY_OUT, COMPUTER_TASK];
+/// A short question about the screen as it is now, answered by the fast
+/// model picked to carry out work on it (Settings → Security → Carries out).
+pub const CHECK_SCREEN: &str = "check_screen";
+
+/// The hand-off tools' names.
+pub const HANDOFF_NAMES: &[&str] = &[CARRY_OUT, COMPUTER_TASK, CHECK_SCREEN];
+
+/// `check_screen`: the question.
+pub fn check_screen_tool() -> Value {
+    tool(
+        CHECK_SCREEN,
+        "Asks the fast model the user picked to carry out work on the screen a short question about the screen as \
+it is now, such as whether a window opened or a field is filled, and gives back its answer in a line: much faster \
+than a screenshot of your own. Take a screenshot when you need to see the screen yourself.",
+        json!({ "question": { "type": "string", "minLength": 1, "maxLength": 500, "description": "The question, answered at a glance from the screen." } }),
+        &["question"],
+    )
+}
 
 /// `carry_out`: the plan's steps and what the job is for.
 pub fn carry_out_tool() -> Value {

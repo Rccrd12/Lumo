@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Manager};
 
 use crate::chat::Chat;
-use crate::computer_tool_defs::{CARRY_OUT, COMPUTER_NAMES, COMPUTER_TASK};
+use crate::computer_tool_defs::{CARRY_OUT, CHECK_SCREEN, COMPUTER_NAMES, COMPUTER_TASK};
 use crate::orchestra::Pick;
 
 /// The chat of the model that plans, after the chat's id.
@@ -164,6 +164,7 @@ pub fn shape_tools(chat: &str, hands: Hands, tools: &mut Vec<(String, String, Va
                 tools.retain(|(id, _, _)| !screen(id) || LOOKING.contains(&id.as_str()));
             }
             tools.push(api_tool(crate::computer_tool_defs::carry_out_tool()));
+            tools.push(api_tool(crate::computer_tool_defs::check_screen_tool()));
         }
         Hands::Task => {
             tools.retain(|(id, _, _)| !screen(id));
@@ -175,8 +176,9 @@ pub fn shape_tools(chat: &str, hands: Hands, tools: &mut Vec<(String, String, Va
 /// What the chat's model hands on, said in its system prompt (text the model reads).
 pub const CARRY_OUT_NOTE: &str = "\n\nFor work on the screen, the user picked another model to carry it out: \
 give your plan with update_plan and look with a screenshot, then hand the steps to carry_out instead of clicking \
-and typing yourself, in the same message as the plan. When it answers, check the result with a screenshot and \
-hand on what is left, if anything.";
+and typing yourself, in the same message as the plan. When it answers, check the result with check_screen, a short \
+question the same model answers at once from the screen, or with a screenshot when you need to see it, and hand on \
+what is left, if anything.";
 
 /// What a chat that hands the whole job on is told.
 pub const TASK_NOTE: &str = "\n\nFor work on the screen, the user picked other models to do it: hand the whole \
@@ -187,7 +189,8 @@ yourself.";
 pub const PLANS_NOTE: &str = "\n\nYou plan a job on the user's screen and have it carried out by another model \
 the user picked. Give your plan with update_plan, short, each step a goal, in the same message as a screenshot to \
 see where things stand. Then hand the steps to carry_out, with everything it must know: it sees only what you give \
-it. Never click or type yourself. When it answers, check the result with a screenshot and hand on what is left. \
+it. Never click or type yourself. When it answers, check the result with check_screen, a short question the same \
+model answers at once from the screen, or with a screenshot when you need to see it, and hand on what is left. \
 When the job is done, or can't be done, answer in a few sentences with what was done, in the user's language.";
 
 /// What the one that carries the plan out is told, after the computer's note.
@@ -288,6 +291,37 @@ async fn run(app: &AppHandle, parent: &str, part: Part, query: String) -> Result
     Ok(if text.is_empty() { "It answered nothing: take a screenshot to see what it did.".into() } else { text })
 }
 
+/// What the fast model is told for a quick look (text the model reads).
+const CHECK_SYSTEM: &str = "You look at a screenshot of the user's screen and answer a question about it in one \
+short sentence, yes or no first when it asks one. Say only what the screenshot shows; if it doesn't show it, say so.";
+
+/// Whether the model `pick` can answer a quick question about a picture
+/// with one request: an API provider's or a local one's, not a CLI's.
+fn looks_quickly(pick: &Pick) -> bool {
+    pick.provider == crate::chat::ANTHROPIC || crate::openai_compat::provider(&pick.provider).is_some() || crate::local_chat::is_local(&pick.provider)
+}
+
+/// `check_screen`: the question asked of the model picked to carry out, with
+/// the screen as it is now, in one request at its lightest.
+async fn check(app: &AppHandle, question: &str) -> Result<String, String> {
+    let pick = pick_for(app, Part::CarriesOut).filter(looks_quickly).ok_or(
+        "The model picked to carry out can't answer quick questions about the screen: take a screenshot yourself.",
+    )?;
+    let app2 = app.clone();
+    let jpeg = tauri::async_runtime::spawn_blocking(move || crate::computer::screen_for_check(&app2)).await.map_err(|e| e.to_string())??;
+    let answer = if pick.provider == crate::chat::ANTHROPIC {
+        crate::claude::look(&pick.model, CHECK_SYSTEM, question, &jpeg).await
+    } else if let Some(p) = crate::openai_compat::provider(&pick.provider) {
+        crate::openai_compat::look(p, &pick.model, CHECK_SYSTEM, question, &jpeg).await
+    } else {
+        let settings = app.state::<crate::Shared>().settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let server = crate::local_chat::server(&settings, &pick.provider).ok_or("The local server picked to carry out isn't set up anymore.")?;
+        crate::local_chat::look(&server, &pick.model, CHECK_SYSTEM, question, &jpeg).await
+    };
+    let answer = answer.map_err(|e| format!("The quick look failed ({e}): take a screenshot yourself."))?;
+    Ok(format!("The fast model looked at the screen now: {}", answer.trim()))
+}
+
 /// A call of `carry_out` or `computer_task` from chat `chat`: what goes back,
 /// and whether it failed.
 pub async fn call(app: &AppHandle, chat: &str, tool: &str, input: &Value) -> (String, bool) {
@@ -300,6 +334,10 @@ pub async fn call(app: &AppHandle, chat: &str, tool: &str, input: &Value) -> (St
         COMPUTER_TASK => match input["task"].as_str().map(str::trim).filter(|t| !t.is_empty()) {
             Some(task) => run(app, &parent, Part::Plans, format!("The job: {task}")).await,
             None => Err("computer_task needs the task, with every detail it needs. Nothing was done.".into()),
+        },
+        CHECK_SCREEN => match input["question"].as_str().map(str::trim).filter(|q| !q.is_empty()) {
+            Some(question) => check(app, question).await,
+            None => Err("check_screen needs the question.".into()),
         },
         other => Err(format!("Lumo has no tool called {other}.")),
     };
@@ -368,6 +406,13 @@ mod tests {
     }
 
     #[test]
+    fn a_quick_look_is_one_request_to_an_api_or_local_model() {
+        assert!(["anthropic", "google", "openai", "openrouter", "ollama"].iter().all(|p| looks_quickly(&pick(p))));
+        assert!(!["codex", "copilot-cli", "cursor-cli", "claude-code", ""].iter().any(|p| looks_quickly(&pick(p))));
+        assert!(CARRY_OUT_NOTE.contains("check_screen") && PLANS_NOTE.contains("check_screen"));
+    }
+
+    #[test]
     fn each_part_has_only_the_tools_its_part_needs() {
         let all = || -> Vec<(String, String, Value)> {
             ["screenshot", "left_click", "act", "zoom", "update_plan", "mail_send", "set_timer"].iter().map(|n| (n.to_string(), String::new(), json!({}))).collect()
@@ -378,10 +423,10 @@ mod tests {
         assert_eq!(names(&t), ["screenshot", "left_click", "act", "zoom", "update_plan"]);
         let mut t = all();
         shape_tools("c#plans", Hands::CarryOut, &mut t);
-        assert_eq!(names(&t), ["screenshot", "zoom", "update_plan", "carry_out"]);
+        assert_eq!(names(&t), ["screenshot", "zoom", "update_plan", "carry_out", "check_screen"]);
         let mut t = all();
         shape_tools("c", Hands::CarryOut, &mut t);
-        assert_eq!(names(&t), ["screenshot", "zoom", "update_plan", "mail_send", "set_timer", "carry_out"]);
+        assert_eq!(names(&t), ["screenshot", "zoom", "update_plan", "mail_send", "set_timer", "carry_out", "check_screen"]);
         let mut t = all();
         shape_tools("c", Hands::Task, &mut t);
         assert_eq!(names(&t), ["update_plan", "mail_send", "set_timer", "computer_task"]);

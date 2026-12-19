@@ -3035,6 +3035,29 @@ fn with_screen_after(app: &AppHandle, chat: &str, v: &mut Value, settles: bool) 
     true
 }
 
+/// The screen the agent works on as it is now, as a base64 JPEG, for a quick
+/// question about it (computer_handoff.rs `check`): only during a turn, never
+/// while the user paused it. Blocking.
+pub fn screen_for_check(app: &AppHandle) -> Result<String, String> {
+    if !(TURN.load(Ordering::SeqCst) > 0) {
+        return Err("Lumo shows the screen only while you answer in the island's chat.".into());
+    }
+    if PAUSED.load(Ordering::SeqCst) || STOPPED.load(Ordering::SeqCst) {
+        return Err("The user paused the computer: the screen is theirs for now. Wait, then take a screenshot.".into());
+    }
+    let view = match view() {
+        Ok(v) => v,
+        Err(_) => {
+            let rects = crate::screen::monitor_rects();
+            let index = crate::screen::display_under_cursor().unwrap_or(0);
+            View::new(index, *rects.get(index).or(rects.first()).ok_or("No screen was found.")?)
+        }
+    };
+    let bgr = grab_bgr(app, view.rect, view.w, view.h)?;
+    fx(app, json!({ "kind": "look" }));
+    jpeg(view.w, view.h, &bgr)
+}
+
 /// `w` × `h` BGR pixels as the base64 JPEG a model is sent.
 fn jpeg(w: u32, h: u32, bgr: &[u8]) -> Result<String, String> {
     crate::screen::encode_jpeg(w, h, bgr, crate::computer_frames::JPEG_QUALITY).map(|j| base64(&j))

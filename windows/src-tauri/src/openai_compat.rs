@@ -966,6 +966,21 @@ pub async fn complete(p: &'static Provider, model: &str, system: &str, prompt: &
     reply_text(p, &json)
 }
 
+/// One question about a picture (`jpeg`, base64), with no conversation and
+/// no tools: a quick look at the screen (computer_handoff.rs `check`).
+pub async fn look(p: &'static Provider, model: &str, system: &str, question: &str, jpeg: &str) -> Result<String, String> {
+    let key = secrets::get(p.key).ok_or_else(|| tf("{name} API key missing. Add it in Settings.", &[("name", p.name)]))?;
+    let user = json!({ "role": "user", "content": [
+        { "type": "text", "text": question },
+        { "type": "image_url", "image_url": { "url": format!("data:image/jpeg;base64,{jpeg}") } },
+    ] });
+    let mut body = request_body(model, system, &[], &user);
+    body[p.max_tokens_field] = json!(REVIEW_MAX_TOKENS);
+    let endpoint = url(p, "chat/completions")?;
+    let json = post(p, &endpoint, &key, &body, &mut None).await.map_err(|(_, e)| e)?;
+    reply_text(p, &json)
+}
+
 /// Parses an HTTP `Retry-After` header (integer seconds, capped at `MAX_RETRY_AFTER`).
 fn parse_retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
     let raw = headers.get(reqwest::header::RETRY_AFTER)?.to_str().ok()?.trim();
