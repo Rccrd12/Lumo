@@ -36,9 +36,10 @@ pub struct ActStream {
     calls: Vec<Call>,
 }
 
-/// Whether Claude Code's tool `name` is Lumo's `act`.
+/// Whether the tool `name` is Lumo's `act`: Claude Code's name for it, or
+/// the API providers' and local models' own.
 pub fn is_act(name: &str) -> bool {
-    name == "mcp__lumo__act"
+    name == "mcp__lumo__act" || name == "act"
 }
 
 impl ActStream {
@@ -47,9 +48,13 @@ impl ActStream {
         if line.get("type").and_then(Value::as_str) != Some("stream_event") {
             return Vec::new();
         }
-        let parent = line.get("parent_tool_use_id").and_then(Value::as_str).unwrap_or("").to_string();
-        let event = &line["event"];
-        let at = (parent, event["index"].as_u64().unwrap_or(0));
+        let parent = line.get("parent_tool_use_id").and_then(Value::as_str).unwrap_or("");
+        self.feed_event(parent, &line["event"])
+    }
+
+    /// One event of the Messages API's stream (of the agent `parent`'s, "" for the main conversation).
+    pub fn feed_event(&mut self, parent: &str, event: &Value) -> Vec<Streamed> {
+        let at = (parent.to_string(), event["index"].as_u64().unwrap_or(0));
         match event["type"].as_str() {
             Some("message_start") => {
                 self.calls.retain(|c| c.at.0 != at.0);
@@ -94,6 +99,126 @@ impl ActStream {
             _ => Vec::new(),
         }
     }
+}
+
+/// A call being written in an OpenAI chat completion's stream.
+#[derive(Debug, Default)]
+struct Piecewise {
+    index: Option<u64>,
+    id: String,
+    key: String,
+    act: bool,
+    arguments: String,
+    given: usize,
+}
+
+/// Reads the `act` calls of a model's stream line by line, as they come:
+/// the Messages API's events (Anthropic) and the chat completions' chunks
+/// (OpenAI, Google AI, OpenRouter, the local models' servers).
+#[derive(Debug, Default)]
+pub struct Lines {
+    messages: ActStream,
+    calls: Vec<Piecewise>,
+    /// Calls with no id of their own, numbered.
+    unnamed: u64,
+}
+
+impl Lines {
+    /// One line of the stream (`data: {…}`); what it says about `act` calls.
+    pub fn line(&mut self, line: &str) -> Vec<Streamed> {
+        let Some(data) = line.strip_prefix("data:").map(str::trim) else { return Vec::new() };
+        // Most lines are text: only those that may be about a call are read.
+        let maybe = ["tool", "input_json", "content_block_stop", "message_start", "finish_reason"];
+        if !maybe.iter().any(|m| data.contains(m)) {
+            return Vec::new();
+        }
+        let Ok(v) = serde_json::from_str::<Value>(data) else { return Vec::new() };
+        if v.get("choices").is_none() && v.get("type").and_then(Value::as_str).is_some() {
+            return self.messages.feed_event("", &v);
+        }
+        self.chunk(&v)
+    }
+
+    /// One chunk of a chat completion.
+    fn chunk(&mut self, v: &Value) -> Vec<Streamed> {
+        let Some(choice) = v.pointer("/choices/0") else { return Vec::new() };
+        let mut out = Vec::new();
+        for piece in choice.pointer("/delta/tool_calls").and_then(Value::as_array).into_iter().flatten() {
+            let index = piece["index"].as_u64();
+            let id = piece["id"].as_str().filter(|id| !id.is_empty());
+            // Its call: the one at its index (unless another id says it is a
+            // new one), else the one of its id, else the last one.
+            let at = match (index, id) {
+                (Some(i), _) => self.calls.iter().rposition(|c| c.index == Some(i) && id.is_none_or(|id| c.id.is_empty() || c.id == id)),
+                (None, Some(id)) => self.calls.iter().rposition(|c| c.id == id),
+                (None, None) => self.calls.len().checked_sub(1),
+            };
+            let at = match at {
+                Some(at) => at,
+                None => {
+                    let key = match id {
+                        Some(id) => id.to_string(),
+                        None => {
+                            self.unnamed += 1;
+                            format!("act-{}", self.unnamed)
+                        }
+                    };
+                    self.calls.push(Piecewise { index, id: id.unwrap_or("").to_string(), key, ..Piecewise::default() });
+                    self.calls.len() - 1
+                }
+            };
+            let call = &mut self.calls[at];
+            if let Some(name) = piece.pointer("/function/name").and_then(Value::as_str).filter(|n| !n.is_empty()) {
+                call.act = is_act(name);
+            }
+            match piece.pointer("/function/arguments") {
+                Some(Value::String(more)) => call.arguments.push_str(more),
+                // Some servers give the arguments whole, as an object.
+                Some(whole @ Value::Object(_)) => call.arguments = whole.to_string(),
+                _ => {}
+            }
+            if call.act {
+                let whole = whole_actions(&call.arguments);
+                for (index, item) in whole.into_iter().enumerate().skip(call.given) {
+                    out.push(Streamed::Item { key: call.key.clone(), index, item });
+                    call.given = index + 1;
+                }
+            }
+        }
+        if choice["finish_reason"].as_str().is_some() {
+            for call in std::mem::take(&mut self.calls).into_iter().filter(|c| c.act) {
+                if let Ok(v) = serde_json::from_str::<Value>(&call.arguments) {
+                    for (index, item) in v["actions"].as_array().cloned().unwrap_or_default().into_iter().enumerate().skip(call.given) {
+                        out.push(Streamed::Item { key: call.key.clone(), index, item });
+                    }
+                }
+                out.push(Streamed::End { key: call.key });
+            }
+        }
+        out
+    }
+}
+
+/// `fut`, a model's stream for the chat `chat`, with Lumo reading its `act`
+/// calls as they are written (computer.rs `streamed`), so each action can
+/// start before the call is whole.
+pub async fn reading<F: std::future::Future>(chat: &str, fut: F) -> F::Output {
+    let chat = chat.to_string();
+    let lines = std::sync::Mutex::new(Lines::default());
+    let read: std::sync::Arc<dyn Fn(&str) + Send + Sync> = std::sync::Arc::new(move |line: &str| {
+        let said = lines.lock().unwrap_or_else(|e| e.into_inner()).line(line);
+        for s in said {
+            crate::computer::streamed(&chat, s);
+        }
+    });
+    lumo_local::transport::LINES.scope(read, fut).await
+}
+
+/// `fut` with no reader of the streams in it: an agent's turn within a
+/// chat's, whose streams are not the chat's own.
+pub async fn unread<F: std::future::Future>(fut: F) -> F::Output {
+    let none: std::sync::Arc<dyn Fn(&str) + Send + Sync> = std::sync::Arc::new(|_: &str| {});
+    lumo_local::transport::LINES.scope(none, fut).await
 }
 
 /// The whole objects of the `actions` array in `input`, a JSON object being
@@ -246,5 +371,69 @@ mod tests {
         got.extend(s.feed(&stop(None, 0)));
         assert_eq!(got.len(), 3);
         assert_eq!(got[2], Streamed::End { key: "t".into() });
+    }
+
+    fn data(v: Value) -> String {
+        format!("data: {v}")
+    }
+
+    #[test]
+    fn the_messages_api_stream_is_read_too() {
+        let mut l = Lines::default();
+        let mut got = Vec::new();
+        for line in [
+            data(json!({ "type": "message_start", "message": {} })),
+            data(json!({ "type": "content_block_start", "index": 1, "content_block": { "type": "tool_use", "id": "toolu_1", "name": "act", "input": {} } })),
+            data(json!({ "type": "content_block_delta", "index": 1, "delta": { "type": "input_json_delta", "partial_json": "{\"actions\": [{\"action\": \"key\", \"text\": \"ctrl+a\"}, {\"act" } })),
+            data(json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": "Ciao" } })),
+            data(json!({ "type": "content_block_delta", "index": 1, "delta": { "type": "input_json_delta", "partial_json": "ion\": \"type\", \"text\": \"x\"}]}" } })),
+            data(json!({ "type": "content_block_stop", "index": 1 })),
+        ] {
+            got.extend(l.line(&line));
+        }
+        assert_eq!(got[0], Streamed::Item { key: "toolu_1".into(), index: 0, item: json!({ "action": "key", "text": "ctrl+a" }) });
+        assert_eq!(got[1], Streamed::Item { key: "toolu_1".into(), index: 1, item: json!({ "action": "type", "text": "x" }) });
+        assert_eq!(got[2], Streamed::End { key: "toolu_1".into() });
+        assert_eq!(got.len(), 3);
+    }
+
+    #[test]
+    fn a_chat_completion_stream_hands_each_action_on_as_it_is_written() {
+        let mut l = Lines::default();
+        let piece = |index: u64, id: Option<&str>, name: Option<&str>, args: &str| {
+            let mut call = json!({ "index": index, "function": { "arguments": args } });
+            if let Some(id) = id {
+                call["id"] = json!(id);
+            }
+            if let Some(name) = name {
+                call["function"]["name"] = json!(name);
+            }
+            data(json!({ "choices": [{ "delta": { "tool_calls": [call] }, "finish_reason": null }] }))
+        };
+        assert!(l.line(&piece(0, Some("c0"), Some("screenshot"), "{}")).is_empty(), "another tool");
+        assert!(l.line(&piece(1, Some("c1"), Some("act"), "{\"actions\": [{\"action\": \"left_click\", ")).is_empty());
+        let got = l.line(&piece(1, None, None, "\"coordinate\": [5, 6]}, {\"action\": \"type\""));
+        assert_eq!(got, [Streamed::Item { key: "c1".into(), index: 0, item: json!({ "action": "left_click", "coordinate": [5, 6] }) }]);
+        assert!(l.line(&data(json!({ "choices": [{ "delta": { "content": "x" }, "finish_reason": null }] }))).is_empty());
+        let got = l.line(&piece(1, None, None, ", \"text\": \"ciao\"}]}"));
+        assert_eq!(got, [Streamed::Item { key: "c1".into(), index: 1, item: json!({ "action": "type", "text": "ciao" }) }]);
+        let end = l.line(&data(json!({ "choices": [{ "delta": {}, "finish_reason": "tool_calls" }] })));
+        assert_eq!(end, [Streamed::End { key: "c1".into() }]);
+        assert!(l.line("data: [DONE]").is_empty() && l.line(": ping").is_empty());
+    }
+
+    #[test]
+    fn arguments_given_whole_and_calls_without_an_id_still_count() {
+        let mut l = Lines::default();
+        // Google's way: a call whole in one chunk, no index; the end with it.
+        let whole = data(json!({ "choices": [{ "delta": { "tool_calls": [{ "id": "", "function": { "name": "act", "arguments": "{\"actions\":[{\"action\":\"key\",\"text\":\"Return\"}]}" } }] }, "finish_reason": "stop" }] }));
+        let got = l.line(&whole);
+        assert_eq!(got[0], Streamed::Item { key: "act-1".into(), index: 0, item: json!({ "action": "key", "text": "Return" }) });
+        assert_eq!(got[1], Streamed::End { key: "act-1".into() });
+        // Arguments as an object, at an index another id had: a new call.
+        let mut l = Lines::default();
+        l.line(&data(json!({ "choices": [{ "delta": { "tool_calls": [{ "index": 0, "id": "a", "function": { "name": "act", "arguments": "" } }] } }] })));
+        let got = l.line(&data(json!({ "choices": [{ "delta": { "tool_calls": [{ "index": 0, "id": "b", "function": { "name": "act", "arguments": { "actions": [{ "action": "wait", "duration": 1 }] } } }] } }] })));
+        assert_eq!(got, [Streamed::Item { key: "b".into(), index: 0, item: json!({ "action": "wait", "duration": 1 }) }]);
     }
 }

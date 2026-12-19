@@ -23,6 +23,23 @@ fn turn(replies: Vec<Reply>, body: &mut Value, rules: &Rules, island: &mut Islan
 }
 
 #[test]
+fn a_reader_hears_each_line_of_the_stream_within_its_scope() {
+    use std::sync::{Arc, Mutex};
+    let heard = Arc::new(Mutex::new(Vec::<String>::new()));
+    let keep = heard.clone();
+    let read: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(move |line: &str| keep.lock().unwrap().push(line.to_string()));
+    let mut island = Island::default();
+    let mut body = question("Ciao", &[]);
+    let fake = serve(vec![answer("Ciao Anna.")]);
+    let outcome = block_on(lumo_local::transport::LINES.scope(read, run(&fake.endpoint(), &mut body, &rules("plain", "Ciao"), &mut island)));
+    assert_eq!(outcome.unwrap().text, "Ciao Anna.");
+    let heard = heard.lock().unwrap();
+    assert!(heard.iter().any(|l| l.starts_with("data:") && l.contains("Ciao")), "{heard:?}");
+    // Outside it, nothing is heard and nothing fails.
+    lumo_local::transport::heard("data: {}");
+}
+
+#[test]
 fn a_plain_answer_streams_in() {
     let mut island = Island::default();
     let mut body = question("Ciao", &[]);

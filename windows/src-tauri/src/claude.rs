@@ -909,7 +909,7 @@ pub async fn send(
                 }
                 *shown.lock().unwrap_or_else(|p| p.into_inner()) = all;
             };
-            let response = match stream_call(&endpoint, &key, &req, usage, show, || events.signal(app)).await {
+            let response = match crate::act_stream::reading(chat.id(), stream_call(&endpoint, &key, &req, usage, show, || events.signal(app))).await {
                 Ok(response) => response,
                 // A model with a smaller ceiling than its list said (or a gateway's).
                 Err(Failed::Status(400, e)) if !smaller && e.contains("max_tokens") => {
@@ -1309,6 +1309,8 @@ impl Assembly {
 
     /// One line of the event stream; true when the text grew.
     fn line(&mut self, line: &str) -> Result<bool, String> {
+        // An act being written, read as it comes (act_stream.rs `reading`).
+        lumo_local::transport::heard(line);
         let Some(data) = line.strip_prefix("data:") else { return Ok(false) };
         let Ok(event) = serde_json::from_str::<Value>(data.trim()) else { return Ok(false) };
         self.event(&event)

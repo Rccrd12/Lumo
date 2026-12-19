@@ -2363,14 +2363,18 @@ pub async fn serve(app: &AppHandle, request: &Value) -> Value {
             Err(e) => return refuse(e),
         }
     };
-    // An act Lumo started while Claude Code wrote it (`streamed`): the call
+    // An act Lumo started while its model wrote it (`streamed`): the call
     // brings the whole list, and answers once every action of it is done.
-    if batch && other.is_none() {
+    if batch {
         let items = input.get("actions").and_then(Value::as_array).cloned().unwrap_or_default();
         let (app2, chat2) = (app.clone(), chat.clone());
         let early = tauri::async_runtime::spawn_blocking(move || claim_early(&app2, &chat2, &items, deadline)).await.ok().flatten();
         if let Some(answer) = early {
-            return answer;
+            let view_now = VIEW.lock().unwrap_or_else(|e| e.into_inner()).as_ref().copied();
+            return match view_now {
+                Some(view) if grid => on_grid(answer, view),
+                _ => answer,
+            };
         }
     }
     // One agent at a time (computer_turns.rs): a call that skipped the line
@@ -2580,20 +2584,25 @@ pub fn act_without_card(chat: &str, on: bool) {
 }
 
 /// Whether an act of `chat` may start while it is written: as a call would
-/// go now without a card, a wait or a refusal.
+/// go now without a card, a wait or a refusal. Claude Code's when it lets
+/// act through (`act_without_card`); another agent's when Lumo would ask
+/// nothing for it (`asks_now`).
 fn may_start_early(app: &AppHandle, chat: &str) -> bool {
-    EARLY_CHATS.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|c| c == chat)
-        && app.state::<crate::Shared>().settings.lock().unwrap().chat_computer_use
+    let free = match other_of(chat) {
+        Some(other) => asks_now(app, &other) == Asks::Free,
+        None => EARLY_CHATS.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|c| c == chat),
+    };
+    free && app.state::<crate::Shared>().settings.lock().unwrap().chat_computer_use
         && TURN.load(Ordering::SeqCst) > 0
         && !STOPPED.load(Ordering::SeqCst)
         && !PAUSED.load(Ordering::SeqCst)
         && CARDS.load(Ordering::SeqCst) == 0
-        && other_of(chat).is_none()
         && gate(&job(), chat).is_ok()
         && crate::computer_turns::free_for(chat)
 }
 
-/// What Claude Code's stream says about an act being written (claude_code.rs).
+/// What a model's stream says about an act being written: Claude Code's
+/// (claude_code.rs), an API provider's or a local model's (`act_stream::ACT_CHAT`).
 pub fn streamed(chat: &str, s: crate::act_stream::Streamed) {
     use crate::act_stream::Streamed;
     let Some(app) = APP.get().cloned() else { return };
@@ -2635,6 +2644,8 @@ fn act_early(app: &AppHandle, chat: &str, key: &str) {
         EARLY_CHANGED.notify_all();
     };
     let Some(_call) = crate::computer_turns::call_start() else { return end(&|x| x.gave_up = true) };
+    // A model on the grid writes its points on it.
+    let view = other_of(chat).filter(|o| o.grid).and_then(|_| VIEW.lock().unwrap_or_else(|e| e.into_inner()).as_ref().copied());
     let start = match begin_acting(app, chat) {
         Ok(start) => start,
         Err(_) => return end(&|x| x.gave_up = true),
@@ -2659,7 +2670,7 @@ fn act_early(app: &AppHandle, chat: &str, key: &str) {
             }
         };
         let Some(item) = next else { break };
-        let v = match act_item(&item, None) {
+        let v = match act_item(&item, view) {
             Ok(action) => run(app, action, start && i == 0, chat, deadline, false),
             Err(e) => refuse(e),
         };

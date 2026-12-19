@@ -1735,6 +1735,11 @@ plan, with no API key.
   `input_json_delta`s): each action starts as soon as its closing brace
   arrives, while the next ones are still being written, as freefall does;
   the call then brings the whole list and answers once all of it is done.
+  The same for the API providers (Anthropic's events, the chat completions'
+  chunks of OpenAI, Google AI and OpenRouter) and the local models, whose
+  streams Lumo reads line by line (`act_stream.rs` `Lines`), when the chat's
+  mode asks nothing for an action; the CLIs (Codex, Copilot CLI, Cursor
+  CLI, Antigravity CLI) send a call only once it is whole.
   Nothing starts early without a plan, while paused, with a card up or with
   another chat or agent on the computer: the call then runs as any. The
   model is also told to keep the plan short, a step being a goal, never a

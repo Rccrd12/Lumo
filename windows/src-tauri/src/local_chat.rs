@@ -699,7 +699,8 @@ async fn agent_turn(app: &AppHandle, chat_id: &str, l: &Launch<'_>, task: crate:
     };
     let names: Vec<String> = l.tools.iter().map(|(id, _, _)| id.clone()).collect();
     let mut hooks = AgentHooks { app, chat_id, server: l.server.id, names, asking: l.asking, sandbox_high: l.sandbox_high, sink, pictures: Pictures::default(), sees: l.sees, settled: 0 };
-    let outcome = lumo_local::run(l.to, &mut body, &rules, &mut hooks).await.map_err(|f| failure(l.server, l.model, l.base, f))?;
+    // Its own streams, not the chat's: no act of the chat's read in them.
+    let outcome = crate::act_stream::unread(lumo_local::run(l.to, &mut body, &rules, &mut hooks)).await.map_err(|f| failure(l.server, l.model, l.base, f))?;
     let answer = without_note(&outcome.answer());
     if answer.trim().is_empty() {
         return Err(t("No response text."));
@@ -1367,7 +1368,8 @@ async fn send_turn(
             budget: Default::default(),
         };
         let mut island = Island { app, chat, events: &events, shown: &mut shown, ran: &mut ran, all: &all, prompt_for: &prompt_for, asking, sandbox_high, server: server.id, context: context_size, hushed: false, launch: &launch, pictures: Pictures::default() };
-        let outcome = lumo_local::run(&to, &mut body, &rules, &mut island).await;
+        // An act read as it is written (act_stream.rs), its actions started at once.
+        let outcome = crate::act_stream::reading(chat.id(), lumo_local::run(&to, &mut body, &rules, &mut island)).await;
         log_turn(server, model, prompt_chars / 3, tools.len(), &outcome);
         outcome.map_err(|f| failure(server, model, &base, f))
     };

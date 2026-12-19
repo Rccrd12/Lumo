@@ -438,7 +438,7 @@ pub async fn send(
             // A whole answer tells nothing until it comes (a reasoning model:
             // minutes): alive all the same.
             let sent = if streaming {
-                stream_post(p, &endpoint, &key, &req, usage, show, || events.signal(app)).await
+                crate::act_stream::reading(events.chat_id(), stream_post(p, &endpoint, &key, &req, usage, show, || events.signal(app))).await
             } else {
                 crate::chat_agents::alive_while(app, events.chat_id(), Box::pin(post(p, &endpoint, &key, &req, usage))).await
             };
@@ -1294,6 +1294,8 @@ impl Assembly {
 
     /// One line of the event stream; true when the text grew.
     fn line(&mut self, line: &str) -> Result<bool, String> {
+        // An act being written, read as it comes (act_stream.rs `reading`).
+        lumo_local::transport::heard(line);
         let Some(data) = line.strip_prefix("data:").map(str::trim) else { return Ok(false) };
         if data == "[DONE]" {
             self.done = true;
