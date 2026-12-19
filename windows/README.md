@@ -1722,8 +1722,9 @@ plan, with no API key.
   also told to enter numbers and text with `type` or `set_text`, never key
   by key on an on-screen keypad. `press` presses
   one by its number (invoke, toggle, select, expand or its default action)
-  and `set_text` fills a field with its text whole, without moving the mouse
-  or using the keyboard, so the user's mouse stays where it is; `act` takes
+  and `set_text` fills a field with its text whole, without using the
+  keyboard; the mouse glides to the element first all the same, so the
+  light and the arrow stay together; `act` takes
   both. Before acting Lumo checks that the element is still the one listed
   (same kind, same name, about the same place), otherwise it asks for a new
   screenshot. For an element that can't be pressed this way the model is

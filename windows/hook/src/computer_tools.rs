@@ -148,15 +148,15 @@ Coordinates for every other tool are in this screenshot's pixels.",
         tool(
             "press",
             "Presses an element of the window by its number in the list that came with the last screenshot: a \
-button, a menu item, a tab, a link, a check box. Lumo presses it through Windows itself, without moving the \
-mouse, and answers with a screenshot. Use it rather than a click for anything the list has.",
+button, a menu item, a tab, a link, a check box. Lumo presses it through Windows itself, sure of the \
+element, and answers with a screenshot. Use it rather than a click for anything the list has.",
             json!({ "element": element(), "name": element_name() }),
             &["element", "name"],
         ),
         tool(
             "set_text",
             "Puts text in a field of the window by its number in the list that came with the last screenshot, in \
-place of what it holds, without moving the mouse or typing key by key; an empty text clears it. It doesn't press \
+place of what it holds, without typing key by key; an empty text clears it. It doesn't press \
 Return: press it with key after, if the field needs it.",
             json!({ "element": element(), "name": element_name(), "text": { "type": "string", "maxLength": 5000 } }),
             &["element", "name", "text"],

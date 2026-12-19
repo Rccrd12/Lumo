@@ -4,8 +4,8 @@
 // they are in the screenshot's pixels. The list comes with each screenshot
 // (computer.rs), and the agent acts on an element by its number: `press`
 // presses it and `set_text` fills it through Windows itself, without
-// moving the mouse or typing key by key, so it is faster, surer than a
-// pixel, and the mouse stays the user's.
+// typing key by key, so it is faster and surer than a pixel. The mouse
+// glides there first all the same, so the light and the arrow go together.
 //
 // One thread asks UI Automation (as computer.rs `automation_thread`): it
 // keeps the elements of the last list, so an action finds its element again

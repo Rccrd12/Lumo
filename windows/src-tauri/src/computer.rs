@@ -3287,6 +3287,12 @@ fn perform(app: &AppHandle, chat: &str, action: Action) -> Result<Value, String>
         }
         Action::Press { element } => {
             if let (Ok(view), Some(item)) = (view(), crate::computer_elements::listed(element)) {
+                // The mouse goes to the element first, so the light and the
+                // arrow stay together, though Windows presses it without them.
+                hands_off(app, || glide_to(app, &view, item.center(), true))?;
+                if interrupted() {
+                    return Err("Stopped before pressing it.".to_string());
+                }
                 fx(app, json!({ "kind": "click", "at": rel(&view, item.center()), "button": "left", "count": 1 }));
             }
             let text = crate::computer_elements::press(element)?;
@@ -3294,6 +3300,10 @@ fn perform(app: &AppHandle, chat: &str, action: Action) -> Result<Value, String>
         }
         Action::SetText { element, text } => {
             if let (Ok(view), Some(item)) = (view(), crate::computer_elements::listed(element)) {
+                hands_off(app, || glide_to(app, &view, item.center(), false))?;
+                if interrupted() {
+                    return Err("Stopped before filling it in.".to_string());
+                }
                 fx(app, json!({ "kind": "type", "at": rel(&view, item.center()), "text": text }));
             }
             let text = crate::computer_elements::set_text(element, &text)?;
