@@ -1662,18 +1662,24 @@ plan, with no API key.
   again, for your apps and the island. The pause lasts until you resume or
   stop it, or the answer ends; no picture for the recap is taken meanwhile.
 - **You can see it work**: the screen it uses glows softly around its edges
-  (on whichever display it is), the mouse turns into an orange arrow and
-  glides from point to point instead of jumping, and each action shows where
+  (on whichever display it is), Claude's own arrow, drawn there beside your
+  mouse, glides from point to point instead of jumping, and each action shows where
   it happens — rings for clicks, a trail for drags, chevrons for scrolling, a
   bubble with the text being typed or the keys pressed. None of it is in
   Claude's screenshots.
-- **The mouse is Claude's while it answers**: your hand's moves and clicks
-  are held back (a low-level mouse hook drops them; only Lumo's own input goes
-  through), except while a card on the island waits for your click. Move or
-  click it meanwhile and a small note by your pointer says who is using the
-  mouse and that Esc pauses. Esc gives it back at once, and so does the end of
-  the answer. Should Lumo close meanwhile, the hook goes with it, and the
-  usual arrow comes back at the next start (or at once on quitting).
+- **Claude's screen is Claude's while it answers, the others are yours**:
+  on the screen it works on your hand's moves and clicks are held back (a
+  low-level mouse hook drops them; only Lumo's own input goes through),
+  except while a card on the island waits for your click; with more than one
+  screen your mouse goes to the nearest other one and stops at the edge of
+  Claude's, so you go on working there. Claude's arrow is its own, drawn on
+  its screen: for a click, a drag or a scroll Lumo takes the real mouse for a
+  moment, holding your hand still, and puts it back where it was; for typed
+  text and keys it holds your keys back meanwhile (but Esc), brings Claude's
+  window to the front when yours on another screen had it, and gives the front
+  back after. Move or click on its screen and a small note by your pointer says who is using it
+  and that Esc pauses. Esc gives it back at once, and so does the end of the
+  answer. Should Lumo close meanwhile, the hooks go with it.
 - **One agent at a time**: when the agents Claude Code started want the
   computer too, the first to ask gets it, and the others wait in line on the
   chat's Agents card: "uses the computer" on the one that has it, "Waiting

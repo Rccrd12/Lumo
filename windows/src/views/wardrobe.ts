@@ -13,6 +13,7 @@ import {
 } from "../character/wardrobe";
 import type { ViewActions, ViewHost } from "./views";
 import { tl, type Msg } from "../i18n/i18n";
+import { drawArrow } from "../computer/arrow";
 
 const ICON = 28;
 
@@ -24,21 +25,6 @@ const EDGE_NAMES: Record<EdgeLight, Msg> = {
   glow: tl("Glow only"),
 };
 
-/** Claude's arrow, a rounded kite (computer.rs arrow_pixels, on its 32-pixel grid). */
-const KITE: [number, number][] = [[4.2, 4.2], [22.6, 11.4], [15.05, 15.05], [11.4, 22.6]];
-
-function kite(ctx: CanvasRenderingContext2D, fill: string | CanvasGradient, width: number) {
-  ctx.beginPath();
-  KITE.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
-  ctx.closePath();
-  ctx.fillStyle = fill;
-  ctx.strokeStyle = fill;
-  ctx.lineWidth = width;
-  ctx.lineJoin = "round";
-  ctx.fill();
-  ctx.stroke();
-}
-
 /** A wardrobe button's picture of Claude's mouse, as computer.rs draws it. */
 function drawCursorIcon(ctx: CanvasRenderingContext2D, size: number, cursor: ComputerCursor) {
   ctx.clearRect(0, 0, size, size);
@@ -47,21 +33,7 @@ function drawCursorIcon(ctx: CanvasRenderingContext2D, size: number, cursor: Com
   const k = (size / 32) * 0.95;
   ctx.translate(size / 2 - 13.4 * k, size / 2 - 13.4 * k);
   ctx.scale(k, k);
-  if (cursor === "lucciola") {
-    const glow = ctx.createRadialGradient(17, 17, 0, 17, 17, 6);
-    glow.addColorStop(0, "rgba(255,224,158,0.8)");
-    glow.addColorStop(1, "rgba(255,224,158,0)");
-    ctx.fillStyle = glow;
-    ctx.fillRect(10, 10, 14, 14);
-    kite(ctx, "#1a1412", 4.66);
-    const body = ctx.createLinearGradient(4, 4, 18, 18);
-    body.addColorStop(0, "#fff6d8");
-    body.addColorStop(1, "#f3d98a");
-    kite(ctx, body, 1.64);
-  } else {
-    kite(ctx, "#ffffff", 5.36);
-    kite(ctx, "#1a1412", 2.56);
-  }
+  drawArrow(ctx, cursor === "lucciola" ? "lucciola" : "direct");
   ctx.restore();
 }
 
