@@ -4553,7 +4553,7 @@ mod tests {
         let args = with_handoff(vec!["-p".into(), "--allowedTools".into(), "mcp__lumo__screenshot".into()], "carryout");
         let at = args.iter().position(|a| a == "--allowedTools").unwrap();
         assert!(args[..at].iter().any(|a| a == "--mcp-config"), "{args:?}");
-        assert_eq!(args[at + 1], "mcp__lumo__screenshot mcp__lumo_handoff__carry_out");
+        assert_eq!(args[at + 1], "mcp__lumo__screenshot mcp__lumo_handoff__carry_out mcp__lumo_handoff__check_screen", "with its quick look");
         assert_eq!(with_handoff(vec!["-p".into()], ""), ["-p"]);
     }
 
