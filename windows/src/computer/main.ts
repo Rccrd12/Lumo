@@ -1,21 +1,19 @@
 // The computer use overlay: a window over the screen Claude works on
 // (computer.rs), click-through and left out of every screenshot. It draws a
 // light along the screen's edge, brightest by Claude's mouse, while Claude uses
-// the computer; Claude's own arrow, beside the user's mouse, which stays
-// theirs; a halo that follows the arrow as it glides and settles with a
+// the computer; a halo that follows the mouse as it glides and settles with a
 // small bounce where it lands; corners that close in on where it is about to
 // click (Aim, switched off in the wardrobe); and what each action does: a ring
 // and sparks for clicks, a trail for drags, chevrons for scrolling, a bubble
 // for typed text and keys.
 //
-// The arrow and the halo glide here only: Rust takes the real mouse for the
-// moment of a click, a drag or a scroll, then gives it back where it was.
+// Rust moves the real mouse on the same curve and over the same time as the
+// halo here (fx.ts ease), so the two land together.
 
 import "./computer.css";
 import { Bridge, onEvent } from "../core/bridge";
 import type { Settings } from "../core/state";
 import { N_, resolveLanguage, setLanguage, systemLanguages, t } from "../i18n/i18n";
-import { ARROW_TIP, drawArrow, type ArrowLook } from "./arrow";
 import { HINT_MS, aimBox, aimSide, along, hintBox, keyCaps, sparks, toCss, typedTail, type Fx } from "./fx";
 
 const root = document.createElement("div");
@@ -24,25 +22,7 @@ const glow = document.createElement("div");
 glow.className = "glow";
 const halo = document.createElement("div");
 halo.className = "halo";
-/** Claude's arrow: the size of the system's, its tip where Claude's mouse is. */
-const ARROW = 32;
-const arrow = document.createElement("canvas");
-arrow.className = "arrow";
-root.append(glow, halo, arrow);
-
-function paintArrow(look: ArrowLook) {
-  const dpr = window.devicePixelRatio || 1;
-  arrow.width = Math.round(ARROW * dpr);
-  arrow.height = Math.round(ARROW * dpr);
-  arrow.style.width = arrow.style.height = `${ARROW}px`;
-  const ctx = arrow.getContext("2d");
-  if (!ctx) return;
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.clearRect(0, 0, arrow.width, arrow.height);
-  ctx.scale((ARROW * dpr) / 32, (ARROW * dpr) / 32);
-  drawArrow(ctx, look);
-}
-paintArrow("direct");
+root.append(glow, halo);
 document.body.append(root);
 // The window is only shown while Claude uses the computer: on at once.
 root.className = "on";
@@ -72,8 +52,6 @@ function place(el: HTMLElement | SVGElement, p: { x: number; y: number }) {
 function setHalo(p: { x: number; y: number }, moving: boolean) {
   at = p;
   halo.style.transform = `translate(${p.x}px, ${p.y}px)`;
-  arrow.style.transform = `translate(${p.x - ARROW_TIP}px, ${p.y - ARROW_TIP}px)`;
-  arrow.classList.add("on");
   // The edge lights up nearest the mouse.
   root.style.setProperty("--x", `${p.x}px`);
   root.style.setProperty("--y", `${p.y}px`);
@@ -377,7 +355,6 @@ function handle(fx: Fx) {
       root.style.display = "";
       lucciola = fx.cursor === "lucciola";
       root.className = lucciola ? "on lucciola" : "on";
-      paintArrow(lucciola ? "lucciola" : "direct");
       break;
     case "resume":
       root.classList.remove("paused");
@@ -397,7 +374,6 @@ function handle(fx: Fx) {
       aimAt(null);
       root.className = "";
       halo.classList.remove("on", "idle");
-      arrow.classList.remove("on");
       at = null;
       // Faded out: nothing left to animate while the window is hidden.
       window.setTimeout(() => {

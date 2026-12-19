@@ -27,13 +27,11 @@
 //
 // While Claude uses the computer, the screen it works on glows (an overlay
 // window, computer.html, click-through and left out of screenshots), its
-// mouse is an arrow drawn there (the one picked in the wardrobe), gliding from
-// point to point beside the user's own, and the user's mouse is kept off that
-// screen (a low-level hook drops what the hand does there; what Claude sends
-// goes through), free on the others. A click, a drag or a scroll takes the
-// real mouse for a moment and puts it back; typing holds the hand's keys
-// meanwhile. When a card waits on the island, the hand gets the mouse back to
-// answer it.
+// mouse is an arrow drawn here (the one picked in the wardrobe), gliding from
+// point to point, and the
+// user's own mouse is held still (a low-level hook drops what the hand does;
+// what Claude sends goes through). When a card waits on the island, the hand
+// gets the mouse back to answer it.
 //
 // One screen at a time: the one under the mouse at the first screenshot of a
 // turn, or the one Claude asks for. Screenshots are scaled down to what every
@@ -195,76 +193,6 @@ fn mouse_to_claude() -> bool {
         imp::take_mouse(true);
     }
     wanted
-}
-
-/// Whether the point `p` is in `rect` (left, top, right, bottom; right and bottom outside it).
-fn inside(rect: (i32, i32, i32, i32), p: (i32, i32)) -> bool {
-    p.0 >= rect.0 && p.0 < rect.2 && p.1 >= rect.1 && p.1 < rect.3
-}
-
-/// Where the agent's own arrow is (physical pixels), drawn on the overlay:
-/// the user's mouse stays theirs. None before its first move in the turn.
-static AGENT_AT: Mutex<Option<(i32, i32)>> = Mutex::new(None);
-
-fn agent_at() -> Option<(i32, i32)> {
-    *AGENT_AT.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-fn set_agent_at(p: Option<(i32, i32)>) {
-    *AGENT_AT.lock().unwrap_or_else(|e| e.into_inner()) = p;
-}
-
-/// The agent works on the screen `rect`: the user's mouse is kept off it,
-/// free on the others. With other screens, a mouse on it goes to the
-/// nearest of them, so the user can go on there.
-fn claim_screen(rect: (i32, i32, i32, i32)) {
-    imp::set_screen(Some(rect));
-    let Some(here) = imp::cursor().filter(|p| inside(rect, *p)) else { return };
-    if let Some(to) = nearest_other(&crate::screen::monitor_rects(), rect, here) {
-        let _ = imp::put(to);
-    }
-}
-
-/// The middle of the screen of `screens`, other than `rect`, nearest to `p`.
-fn nearest_other(screens: &[(i32, i32, i32, i32)], rect: (i32, i32, i32, i32), p: (i32, i32)) -> Option<(i32, i32)> {
-    screens
-        .iter()
-        .filter(|r| **r != rect)
-        .map(|r| ((r.0 + r.2) / 2, (r.1 + r.3) / 2))
-        .min_by_key(|c| ((c.0 - p.0) as i64).pow(2) + ((c.1 - p.1) as i64).pow(2))
-}
-
-/// `f` done with the real mouse at `at` for a moment (a click, a drag, a
-/// scroll): the user's hand held still meanwhile, then its mouse put back
-/// where it was, and on two screens the user's window in front again.
-fn with_mouse<T>(at: (i32, i32), f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
-    imp::hold(true);
-    let back = imp::cursor();
-    let front = imp::front();
-    let out = imp::put(at).and_then(|_| {
-        std::thread::sleep(Duration::from_millis(15));
-        f()
-    });
-    if let Some(b) = back.filter(|b| *b != at) {
-        let _ = imp::put(b);
-    }
-    imp::front_back(front);
-    imp::hold(false);
-    out
-}
-
-/// `f` done with the real keyboard (typing, keys): the user's keys held
-/// meanwhile, the agent's window in front for them when the user's had it
-/// on another screen, and the user's back after.
-fn with_keys<T>(f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
-    imp::hold(true);
-    let back = imp::target_to_front();
-    let out = f();
-    if let Some(id) = back {
-        imp::front_back(id);
-    }
-    imp::hold(false);
-    out
 }
 
 /// The mouse to the user, whatever the turn says.
@@ -804,7 +732,6 @@ pub async fn queue(app: &AppHandle, request: &Value) -> String {
 pub fn begin_turn(who: Who, chat: &str) {
     *VIEW.lock().unwrap_or_else(|e| e.into_inner()) = None;
     crate::computer_frames::forget();
-    set_agent_at(None);
     // The plan's Stop stops the computer for the turns under way: one that
     // starts meanwhile (another chat) doesn't hand it back to them.
     let mut job = job();
@@ -1286,7 +1213,7 @@ const DENIED_TEXT: &str = "The user said no to this action on Lumo's card. Don't
 const PLAN_TEXT: &str = "The chat is in Plan only: you may look at the screen, but not click, type or press keys. Say what you would do instead.";
 
 /// The agent starts using the computer in this turn: the screen glows, the
-/// agent's arrow shows on it and the hand's mouse is kept off it, and the island
+/// mouse wears the agent's arrow and the hand lets go of it, and the island
 /// opens on the plan for a moment. True when it starts now (not already).
 fn engage(app: &AppHandle) -> bool {
     if ENGAGED.swap(true, Ordering::SeqCst) {
@@ -1304,7 +1231,6 @@ fn engage(app: &AppHandle) -> bool {
             crate::screen::display_under_cursor().and_then(|i| rects.get(i).copied()).or_else(|| rects.first().copied())
         });
     if let Some(rect) = rect {
-        claim_screen(rect);
         overlay_show(app, rect);
     }
     // The island closes to its compact form while the agent works, after
@@ -1323,7 +1249,6 @@ fn disengage<R: Runtime>(app: &AppHandle<R>) {
     if !ENGAGED.swap(false, Ordering::SeqCst) {
         return;
     }
-    imp::set_screen(None);
     mouse_to_user();
     fx(app, json!({ "kind": "hide" }));
     let _ = app.emit_to(crate::island::WINDOW_LABEL, "computer-engaged", false);
@@ -1561,7 +1486,7 @@ pub fn computer_ask(app: AppHandle, text: String) {
 /// that Esc pauses (the overlay, src/computer).
 fn hint() {
     let Some(app) = APP.get() else { return };
-    if !ENGAGED.load(Ordering::SeqCst) || PAUSED.load(Ordering::SeqCst) {
+    if !imp::held() || !ENGAGED.load(Ordering::SeqCst) || PAUSED.load(Ordering::SeqCst) {
         return;
     }
     let Some(win) = app.get_webview_window(OVERLAY) else { return };
@@ -3178,7 +3103,7 @@ fn rel(view: &View, p: (i32, i32)) -> [i32; 2] {
 
 /// Where Claude's mouse is now (or `fallback`), from the overlay's corner.
 fn mouse_rel(view: &View, fallback: (i32, i32)) -> [i32; 2] {
-    rel(view, agent_at().unwrap_or(fallback))
+    rel(view, imp::cursor().unwrap_or(fallback))
 }
 
 /// The mouse glides to `to`, and the overlay's halo with it; `aim`: it goes
@@ -3195,23 +3120,12 @@ fn glide_to(app: &AppHandle, view: &View, to: (i32, i32), aim: bool) -> Result<(
             std::thread::sleep(Duration::from_millis(20));
         }
     }
-    // From where the agent's arrow is; at first, the user's mouse if on its screen, else the middle.
-    let mid = ((view.rect.0 + view.rect.2) / 2, (view.rect.1 + view.rect.3) / 2);
-    let from = agent_at().or_else(|| imp::cursor().filter(|p| inside(view.rect, *p))).unwrap_or(mid);
+    let from = imp::cursor().unwrap_or(to);
     let ms = glide_ms(from, to);
     if ms > 0 {
         fx(app, json!({ "kind": "move", "from": rel(view, from), "to": rel(view, to), "ms": ms, "aim": aim }));
     }
-    // Only the arrow on the overlay glides: the real mouse stays the user's.
-    let until = std::time::Instant::now() + Duration::from_millis(ms);
-    while std::time::Instant::now() < until && !interrupted() {
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    if interrupted() {
-        return Err("Stopped.".into());
-    }
-    set_agent_at(Some(to));
-    Ok(())
+    imp::glide(from, to, ms, &interrupted)
 }
 
 fn perform(app: &AppHandle, chat: &str, action: Action) -> Result<Value, String> {
@@ -3238,10 +3152,6 @@ fn perform(app: &AppHandle, chat: &str, action: Action) -> Result<Value, String>
                 if let Some(win) = app.get_webview_window(OVERLAY) {
                     overlay_place(&win, rect);
                 }
-                if ENGAGED.load(Ordering::SeqCst) {
-                    claim_screen(rect);
-                }
-                set_agent_at(None);
             }
             fx(app, json!({ "kind": "look" }));
             Ok(json!({
@@ -3278,8 +3188,7 @@ fn perform(app: &AppHandle, chat: &str, action: Action) -> Result<Value, String>
                 if interrupted() {
                     return Err("Stopped before the click.".to_string());
                 }
-                let mid = ((view.rect.0 + view.rect.2) / 2, (view.rect.1 + view.rect.3) / 2);
-                let here = target.or_else(agent_at).unwrap_or(mid);
+                let here = imp::cursor().or(target).unwrap_or((view.rect.0, view.rect.1));
                 not_on_lumo(app, here)?;
                 let name = match button {
                     Button::Left => "left",
@@ -3287,8 +3196,7 @@ fn perform(app: &AppHandle, chat: &str, action: Action) -> Result<Value, String>
                     Button::Middle => "middle",
                 };
                 fx(app, json!({ "kind": "click", "at": rel(&view, here), "button": name, "count": count }));
-                set_agent_at(Some(here));
-                with_mouse(here, || imp::click(button, count, &hold))?;
+                imp::click(button, count, &hold)?;
                 Ok(here)
             })?;
             let (x, y) = view.point_in_shot(here.0, here.1);
@@ -3298,11 +3206,6 @@ fn perform(app: &AppHandle, chat: &str, action: Action) -> Result<Value, String>
             let view = view()?;
             let to = view.to_screen(at.0, at.1)?;
             hands_off(app, || glide_to(app, &view, to, false))?;
-            // Hovering needs the real mouse there: on the only screen it stays
-            // (the hand's is held there anyway); with others, it is the user's.
-            if crate::screen::monitor_rects().len() <= 1 {
-                imp::put(to)?;
-            }
             Ok(json!({ "text": "Done." }))
         }
         Action::Drag { from, to } => {
@@ -3315,8 +3218,7 @@ fn perform(app: &AppHandle, chat: &str, action: Action) -> Result<Value, String>
                 not_on_lumo(app, a)?;
                 let ms = glide_ms(a, b).max(300) + 150;
                 fx(app, json!({ "kind": "drag", "from": rel(&view, a), "to": rel(&view, b), "ms": ms }));
-                set_agent_at(Some(b));
-                with_mouse(a, || imp::drag(a, b, ms))
+                imp::drag(a, b, ms)
             })?;
             Ok(json!({ "text": "Done. Take a screenshot to see what changed." }))
         }
@@ -3330,10 +3232,8 @@ fn perform(app: &AppHandle, chat: &str, action: Action) -> Result<Value, String>
                 if let Some(t) = target {
                     glide_to(app, &view, t, false)?;
                 }
-                let mid = ((view.rect.0 + view.rect.2) / 2, (view.rect.1 + view.rect.3) / 2);
-                let here = agent_at().unwrap_or(mid);
-                fx(app, json!({ "kind": "scroll", "at": rel(&view, here), "dx": dx, "dy": dy }));
-                with_mouse(here, || imp::scroll(dx, dy, &hold, &interrupted))
+                fx(app, json!({ "kind": "scroll", "at": mouse_rel(&view, (view.rect.0, view.rect.1)), "dx": dx, "dy": dy }));
+                imp::scroll(dx, dy, &hold, &interrupted)
             })?;
             Ok(json!({ "text": "Done." }))
         }
@@ -3342,7 +3242,7 @@ fn perform(app: &AppHandle, chat: &str, action: Action) -> Result<Value, String>
             if let Ok(view) = view() {
                 fx(app, json!({ "kind": "type", "at": mouse_rel(&view, (view.rect.0, view.rect.1)), "text": text }));
             }
-            let typed = with_keys(|| imp::type_text(&text, &interrupted))?;
+            let typed = imp::type_text(&text, &interrupted)?;
             Ok(json!({ "text": format!("Typed {typed} characters.") }))
         }
         Action::Keys { keys, repeat, label } => {
@@ -3355,7 +3255,7 @@ fn perform(app: &AppHandle, chat: &str, action: Action) -> Result<Value, String>
             if escape {
                 release_stop_key(app);
             }
-            let result = with_keys(|| imp::press(&keys, repeat, &interrupted));
+            let result = imp::press(&keys, repeat, &interrupted);
             // Not after a stop, nor while paused: Esc is the user's then.
             if escape && !stopped() && !PAUSED.load(Ordering::SeqCst) {
                 hold_stop_key(app);
@@ -3380,10 +3280,6 @@ fn perform(app: &AppHandle, chat: &str, action: Action) -> Result<Value, String>
         }
         Action::Press { element } => {
             if let (Ok(view), Some(item)) = (view(), crate::computer_elements::listed(element)) {
-                // The agent's arrow goes there, as for a click: the user's mouse stays put.
-                if inside(view.rect, item.center()) {
-                    glide_to(app, &view, item.center(), false)?;
-                }
                 fx(app, json!({ "kind": "click", "at": rel(&view, item.center()), "button": "left", "count": 1 }));
             }
             let text = crate::computer_elements::press(element)?;
@@ -3391,9 +3287,6 @@ fn perform(app: &AppHandle, chat: &str, action: Action) -> Result<Value, String>
         }
         Action::SetText { element, text } => {
             if let (Ok(view), Some(item)) = (view(), crate::computer_elements::listed(element)) {
-                if inside(view.rect, item.center()) {
-                    glide_to(app, &view, item.center(), false)?;
-                }
                 fx(app, json!({ "kind": "type", "at": rel(&view, item.center()), "text": text }));
             }
             let text = crate::computer_elements::set_text(element, &text)?;
@@ -3401,7 +3294,7 @@ fn perform(app: &AppHandle, chat: &str, action: Action) -> Result<Value, String>
         }
         Action::Cursor => {
             let view = view()?;
-            let (px, py) = agent_at().or_else(imp::cursor).ok_or("The mouse can't be found.")?;
+            let (px, py) = imp::cursor().ok_or("The mouse can't be found.")?;
             let (x, y) = view.point_in_shot(px, py);
             let off = x < 0 || y < 0 || x >= view.w as i64 || y >= view.h as i64;
             Ok(json!({ "text": if off { format!("[{x}, {y}] — outside this screen.") } else { format!("[{x}, {y}]") } }))
@@ -3471,46 +3364,6 @@ mod imp {
         let mut pid = 0u32;
         unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
         pid == std::process::id()
-    }
-
-    /// The window in front, as a number (0: none).
-    pub fn front() -> isize {
-        unsafe { GetForegroundWindow() }.0 as isize
-    }
-
-    /// Whether the window `id` is in the middle of the agent's screen.
-    fn on_agents(id: isize) -> bool {
-        use ::windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
-        let mut r = ::windows::Win32::Foundation::RECT::default();
-        let hwnd = HWND(id as *mut _);
-        id != 0 && unsafe { GetWindowRect(hwnd, &mut r) }.is_ok() && on_agents_screen((r.left + r.right) / 2, (r.top + r.bottom) / 2)
-    }
-
-    /// The user's window `id`, on a screen of theirs, in front again after
-    /// the agent's action took the front.
-    pub fn front_back(id: isize) {
-        let hwnd = HWND(id as *mut _);
-        if id == 0 || on_agents(id) || front() == id || is_lumo(hwnd) || !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
-            return;
-        }
-        let _ = unsafe { SetForegroundWindow(hwnd) };
-    }
-
-    /// The window the agent works in, in front for its keys when the user's
-    /// own window, on another screen, has the front: the window that had it.
-    pub fn target_to_front() -> Option<isize> {
-        let was = front();
-        let target = TARGET.load(Ordering::Relaxed);
-        let hwnd = HWND(target as *mut _);
-        if target == 0 || was == target || was == 0 || on_agents(was) || is_lumo(HWND(was as *mut _)) {
-            return None;
-        }
-        if !unsafe { IsWindow(Some(hwnd)) }.as_bool() || !on_screen(hwnd) || !on_agents(target) {
-            return None;
-        }
-        let _ = unsafe { SetForegroundWindow(hwnd) };
-        std::thread::sleep(Duration::from_millis(80));
-        Some(was)
     }
 
     /// Lumo has the keyboard: back to the window Claude clicked last, if it is still there.
@@ -3836,7 +3689,7 @@ mod imp {
         })
     }
 
-    // ── Claude's screen: the hand's mouse kept off it, and held for a moment ──
+    // ── Claude's mouse: its arrow, and the hand held still ───────────────────
 
     use ::windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
     use ::windows::Win32::Graphics::Gdi::{
@@ -3847,9 +3700,8 @@ mod imp {
     use ::windows::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, CopyIcon, CreateIconIndirect, DestroyIcon, GetMessageW, GetSystemMetrics, PostThreadMessageW,
         SetSystemCursor, SetWindowsHookExW, SystemParametersInfoW, UnhookWindowsHookEx, HCURSOR, HICON, ICONINFO,
-        KBDLLHOOKSTRUCT, LLKHF_INJECTED, LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, SM_CXCURSOR, SPI_SETCURSORS,
-        SYSTEM_CURSOR_ID, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_LBUTTONUP,
-        WM_MBUTTONUP, WM_QUIT, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_XBUTTONUP,
+        LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, SM_CXCURSOR, SPI_SETCURSORS, SYSTEM_CURSOR_ID,
+        SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WH_MOUSE_LL, WM_QUIT,
     };
     use std::sync::atomic::{AtomicU32, AtomicU64};
 
@@ -3858,7 +3710,7 @@ mod imp {
     /// whatever it is over.
     const CURSORS: &[u32] = &[32512, 32513, 32514, 32515, 32516, 32642, 32643, 32644, 32645, 32646, 32648, 32649, 32650, 32651];
 
-    /// The hand's mouse and keys are held still for a moment (the hooks drop what they do).
+    /// The hand's mouse is held still (the hook drops what it does).
     static HELD: AtomicBool = AtomicBool::new(false);
     /// The thread that runs the hook, while there is one.
     static HOOK_THREAD: AtomicU32 = AtomicU32::new(0);
@@ -3870,53 +3722,18 @@ mod imp {
         crate::settings::local_dir().join("computer-cursor")
     }
 
-    /// The agent takes its screen (the hand's mouse kept off it, `set_screen`),
-    /// or gives it back. The hand's own arrow stays the system's: the agent's
-    /// is drawn on the overlay (src/computer).
+    /// Claude takes the mouse (its arrow, the hand held still), or gives it back.
     pub fn take_mouse(on: bool) {
         // From the turn, the cards and Esc at once: one change at a time.
         static ONE: Mutex<()> = Mutex::new(());
         let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        HELD.store(on, Ordering::SeqCst);
         if on {
             start_hook();
         } else {
-            HELD.store(false, Ordering::SeqCst);
             stop_hook();
         }
-        // Worn by a Lumo before this one: the system's arrows back.
-        wear(false);
-    }
-
-    /// The hand's mouse and keys held still for a moment (an action of the
-    /// agent's with the real mouse or keyboard), or let go. Esc and a
-    /// button let go always pass.
-    pub fn hold(on: bool) {
-        HELD.store(on, Ordering::SeqCst);
-    }
-
-    /// The screen the agent works on (physical pixels), none when it works on
-    /// none: the hand's mouse stays off it, free on the others.
-    static SCREEN_ON: AtomicBool = AtomicBool::new(false);
-    static SCREEN: [std::sync::atomic::AtomicI32; 4] =
-        [const { std::sync::atomic::AtomicI32::new(0) }; 4];
-
-    pub fn set_screen(rect: Option<(i32, i32, i32, i32)>) {
-        if let Some(r) = rect {
-            for (slot, v) in SCREEN.iter().zip([r.0, r.1, r.2, r.3]) {
-                slot.store(v, Ordering::SeqCst);
-            }
-        }
-        SCREEN_ON.store(rect.is_some(), Ordering::SeqCst);
-    }
-
-    /// Whether `(x, y)` is on the agent's screen.
-    pub fn on_agents_screen(x: i32, y: i32) -> bool {
-        SCREEN_ON.load(Ordering::Relaxed) && super::inside((SCREEN[0].load(Ordering::Relaxed), SCREEN[1].load(Ordering::Relaxed), SCREEN[2].load(Ordering::Relaxed), SCREEN[3].load(Ordering::Relaxed)), (x, y))
-    }
-
-    /// Puts the real mouse at `p` at once.
-    pub fn put(p: (i32, i32)) -> Result<(), String> {
-        unsafe { SetCursorPos(p.0, p.1) }.map_err(|_| "Windows refused to move the mouse.".to_string())
+        wear(on);
     }
 
     pub fn recover() {
@@ -3999,6 +3816,11 @@ mod imp {
     /// The hint shows at most this often (ms).
     const HINT_EVERY_MS: u64 = 3000;
 
+    /// The hand holds the mouse still (the agent has it).
+    pub fn held() -> bool {
+        HELD.load(Ordering::Relaxed)
+    }
+
     /// From the hook: the hand tried the mouse. Quick and never waiting (no
     /// lock held long, nothing allocated): the helper thread does the rest.
     fn ask_hint() {
@@ -4014,28 +3836,13 @@ mod imp {
         }
     }
 
-    /// Drops the hand's mouse moves, clicks and wheel on the agent's screen,
-    /// and anywhere while `HELD`; what Lumo sends (injected) goes through, and
-    /// a button let go always does (never one stuck down).
+    /// Drops the hand's mouse moves, clicks and wheel while `HELD`; what
+    /// Lumo sends (injected) goes through.
     unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-        if code >= 0 {
-            let info = unsafe { &*(lparam.0 as *const MSLLHOOKSTRUCT) };
-            let up = matches!(wparam.0 as u32, WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_XBUTTONUP);
-            if info.flags & LLMHF_INJECTED == 0 && !up && (HELD.load(Ordering::Relaxed) || on_agents_screen(info.pt.x, info.pt.y)) {
-                ask_hint();
-                return LRESULT(1);
-            }
-        }
-        unsafe { CallNextHookEx(None, code, wparam, lparam) }
-    }
-
-    /// Drops the hand's keys pressed while `HELD` (the agent types), but Esc,
-    /// which pauses it; a key let go always passes.
-    unsafe extern "system" fn keys_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         if code >= 0 && HELD.load(Ordering::Relaxed) {
-            let info = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
-            let down = matches!(wparam.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
-            if down && (info.flags.0 & LLKHF_INJECTED.0) == 0 && info.vkCode != u32::from(VK_ESCAPE) {
+            let info = unsafe { &*(lparam.0 as *const MSLLHOOKSTRUCT) };
+            if info.flags & LLMHF_INJECTED == 0 {
+                ask_hint();
                 return LRESULT(1);
             }
         }
@@ -4062,18 +3869,11 @@ mod imp {
                 let _ = tx.send(0);
                 return;
             };
-            let keys = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keys_hook), module, 0).ok();
-            if keys.is_none() {
-                crate::log::line("computer use: the keyboard hook could not be set");
-            }
             let _ = tx.send(GetCurrentThreadId());
             // A low-level hook runs on its thread's messages, until WM_QUIT.
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {}
             let _ = UnhookWindowsHookEx(hhook);
-            if let Some(keys) = keys {
-                let _ = UnhookWindowsHookEx(keys);
-            }
         });
         if let Ok(id) = rx.recv_timeout(Duration::from_secs(2)) {
             HOOK_THREAD.store(id, Ordering::SeqCst);
@@ -4924,17 +4724,6 @@ mod tests {
         assert!(!Action::Click { at: None, button: Button::Left, count: 1, hold: vec![] }.looks());
         assert!(!Action::Type { text: "a".into() }.looks() && !Action::Move { at: (1, 1) }.looks());
         assert!(!Action::Keys { keys: vec![], repeat: 1, label: String::new() }.looks());
-    }
-
-    #[test]
-    fn the_users_mouse_goes_to_the_nearest_other_screen() {
-        let left = (0, 0, 1920, 1080);
-        let right = (1920, 0, 3840, 1080);
-        let above = (0, -1440, 2560, 0);
-        assert!(inside(left, (0, 0)) && inside(left, (1919, 1079)) && !inside(left, (1920, 5)) && !inside(left, (5, -1)));
-        assert_eq!(nearest_other(&[left], left, (10, 10)), None, "one screen: it stays");
-        assert_eq!(nearest_other(&[left, right], left, (1900, 500)), Some((2880, 540)));
-        assert_eq!(nearest_other(&[left, right, above], left, (300, 20)), Some((1280, -720)), "the nearest of two");
     }
 
     #[test]
