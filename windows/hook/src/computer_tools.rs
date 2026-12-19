@@ -13,7 +13,8 @@ updated: mark each step completed as soon as it is done and the next one in_prog
 your next action, never in a message of its own, so the work never stops for it. Take a screenshot first, \
 then click, type and press keys at coordinates in that screenshot's pixels. After each action Lumo answers \
 with a screenshot of the screen once it has stopped changing: take a new one only when something was still \
-loading. With a screenshot Lumo often lists the elements of the window in front, numbered: press one with press \
+loading. When only part of the screen changed, that screenshot shows the region alone and says where it is; when \
+nothing changed, none comes. With a screenshot Lumo often lists the elements of the window in front, numbered: press one with press \
 or fill a field with set_text, by its number, rather than clicking its point: it is faster and surer, and the \
 mouse stays the user's. When the screenshot tells you the next few actions, send them together in one act call: each starts \
 as soon as you have written it, which is much faster than one call each. Keep the plan short: only the steps \

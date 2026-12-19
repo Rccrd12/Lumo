@@ -1701,6 +1701,16 @@ plan, with no API key.
   the action, 2 s at most) and answers with a screenshot of it, so Claude sees
   what the action did without a turn of its own to ask for one; after a
   `wait`, the screenshot comes at once. A pause or a Stop meanwhile and no screenshot comes.
+- **Only what changed**, as freefall streams only the frames where the
+  screen changes (`computer_frames.rs`): after an action Lumo compares the
+  screen with the last one the model saw. Nothing changed, and no picture
+  goes, only a line saying so; a small part changed (a menu, a field, a
+  dialog: at most 40 % of the screen), and only that region goes, with a
+  margin around it and where it is, in the screenshot's pixels; more, and
+  the whole screen. After two regions in a row the whole screen goes again,
+  so the last whole one is always among the three newest pictures a turn
+  keeps (the older ones are said in words). A model on Gemini's 0–999 grid
+  always gets the whole screen.
 - **The window's elements, by number**: with a screenshot Lumo reads the
   buttons, fields, links, menus, tabs and list items of the window in front
   through Windows UI Automation (`computer_elements.rs`, on a thread of its
@@ -1749,9 +1759,9 @@ plan, with no API key.
   job, and its plan shows on the chat's island. Every chat, whatever its
   provider, hands its work on the same way; Stop stops the hidden one too.
 - One screen at a time: the one under the mouse at the first screenshot (or
-  the one Claude asks for). Screenshots are sent at 1456 px on the long edge
-  at most, about 1.15 megapixels; Lumo turns Claude's coordinates back into
-  your screen's, whatever its scaling.
+  the one Claude asks for). Screenshots are sent as JPEG at 1280 px on the
+  long edge at most, about a megapixel; Lumo turns Claude's coordinates back
+  into your screen's, whatever its scaling.
 - Lumo's island is left out of the screenshots and lets clicks through while
   Claude clicks; nothing is typed while the keyboard is
   in the island (Claude has to click the window first). A click on the

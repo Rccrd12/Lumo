@@ -48,6 +48,7 @@ mod codex_plan;
 mod act_stream;
 mod computer;
 mod computer_elements;
+mod computer_frames;
 mod computer_handoff;
 mod computer_turns;
 mod config_file;
