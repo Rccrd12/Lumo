@@ -4268,7 +4268,7 @@ mod tests {
         assert_eq!(act_failed(&[], "No plan."), "Action 1 wasn't done, nor the ones after it: No plan.");
         // The same names and the same limit as lumo-hook's act.
         assert_eq!(ACT, "act");
-        assert!(ACT_ACTIONS.iter().all(|a| parse(a, &json!({ "coordinate": [1, 1], "start_coordinate": [1, 1], "text": "ctrl", "scroll_direction": "down", "duration": 1 })).is_ok()), "each one reads");
+        assert!(ACT_ACTIONS.iter().all(|a| parse(a, &json!({ "coordinate": [1, 1], "start_coordinate": [1, 1], "text": "ctrl", "scroll_direction": "down", "duration": 1, "element": 1 })).is_ok()), "each one reads");
     }
 
 
