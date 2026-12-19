@@ -1753,7 +1753,9 @@ plan, with no API key.
 - **A model that plans, one that carries out**: under Let Claude use the
   computer, Settings → Security has Plans and Carries out, each a model and
   its effort picked from a menu like the projects' one, of any provider but
-  Antigravity CLI, which Google's terms keep from running unasked. The chat's
+  Antigravity CLI, which Google's terms keep from running unasked; in Carries
+  out's menu the quick models (Haiku, Flash and Flash-Lite, mini, nano, lite)
+  are marked **Fast**. The chat's
   Claude Code hands its work on the screen to Claude Code picks as agents of
   its own (`--agents`): Plans gets the whole job, writes the plan the island shows and
   checks the result; Carries out is started once for the whole plan and does
