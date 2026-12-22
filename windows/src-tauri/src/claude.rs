@@ -136,6 +136,10 @@ static NO_CACHE: AtomicBool = AtomicBool::new(false);
 
 fn request_body(model: &str, system: &str, history: &[Value], user: &Value, max_tokens: u64) -> Value {
     let mut messages = history.to_vec();
+    // A chat saved with a server tool's call cut from its result is answered again.
+    if pair_server_calls(&mut messages) {
+        crate::log::line("chat: Claude history had a server tool call without its result: left out");
+    }
     messages.push(user.clone());
     json!({
         "model": model,
@@ -386,11 +390,18 @@ fn kept_rounds(messages: &[Value], from: usize) -> Vec<Value> {
     let slice = messages.get(from..).unwrap_or_default();
     let mut out = Vec::new();
     let mut i = 0;
-    while i + 1 < slice.len() {
-        let a = &slice[i];
-        let u = &slice[i + 1];
-        let is_tool_use = a["role"] == "assistant"
-            && a["content"].as_array().is_some_and(|b| b.iter().any(|x| x["type"] == "tool_use"));
+    while i < slice.len() {
+        if slice[i]["role"] != "assistant" {
+            i += 1;
+            continue;
+        }
+        // An answer handed back halfway (pause_turn) goes on in the next
+        // assistant message, which may open with the result of a server tool
+        // called in the first: one answer, kept whole.
+        let end = i + slice[i..].iter().take_while(|m| m["role"] == "assistant").count();
+        let Some(u) = slice.get(end) else { break };
+        let a = json!({ "role": "assistant", "content": assistant_blocks(&slice[i..end]) });
+        let is_tool_use = a["content"].as_array().is_some_and(|b| b.iter().any(|x| x["type"] == "tool_use"));
         let is_tool_res = u["role"] == "user"
             && u["content"].as_array().is_some_and(|b| b.iter().any(|x| x["type"] == "tool_result"));
         if is_tool_use && is_tool_res {
@@ -437,12 +448,86 @@ fn kept_rounds(messages: &[Value], from: usize) -> Vec<Value> {
                 }
             }
             out.push(u);
-            i += 2;
+            i = end + 1;
         } else {
-            i += 1;
+            i = end;
         }
     }
     out
+}
+
+/// The blocks of consecutive assistant messages, in order: one answer that
+/// paused (pause_turn) and went on.
+fn assistant_blocks(messages: &[Value]) -> Vec<Value> {
+    messages.iter().flat_map(|m| m["content"].as_array().cloned().unwrap_or_default()).collect()
+}
+
+/// The answers that paused (pause_turn) at the end of `messages`, after
+/// `from`: the beginning of the last answer, whose rest the final response is.
+fn paused_tail(messages: &[Value], from: usize) -> Vec<Value> {
+    let slice = messages.get(from..).unwrap_or_default();
+    let tail = slice.iter().rev().take_while(|m| m["role"] == "assistant").count();
+    assistant_blocks(&slice[slice.len() - tail..])
+}
+
+/// A server tool's result (web_search_tool_result, code_execution_tool_result…),
+/// not the tool_result Lumo sends for its own tools.
+fn is_server_result(block: &Value) -> bool {
+    block["type"].as_str().is_some_and(|t| t.ends_with("_tool_result") && t != "tool_result")
+}
+
+/// Whether `blocks` hold a server tool's call or result.
+fn has_server_blocks(blocks: &[Value]) -> bool {
+    blocks.iter().any(|b| b["type"] == "server_tool_use" || is_server_result(b))
+}
+
+/// `blocks` without thinking, never empty: what a kept answer is stored as.
+fn without_thinking(mut blocks: Vec<Value>) -> Vec<Value> {
+    blocks.retain(|b| !matches!(b["type"].as_str(), Some("thinking" | "redacted_thinking")));
+    if blocks.is_empty() {
+        blocks.push(json!({ "type": "text", "text": "..." }));
+    }
+    blocks
+}
+
+/// Takes out of a saved conversation every server tool call left without its
+/// result, and every result left without its call (with the calls of Lumo's
+/// tools made from inside one, and their results): the API refuses the whole
+/// request for one of them ("`code_execution` tool use … without a
+/// corresponding `code_execution_tool_result` block"), so a chat saved that
+/// way could never be answered again. True when something was taken out.
+fn pair_server_calls(messages: &mut [Value]) -> bool {
+    let blocks = |messages: &[Value]| -> Vec<Value> { messages.iter().flat_map(|m| m["content"].as_array().cloned().unwrap_or_default()).collect() };
+    let all = blocks(messages);
+    let ids = |pick: &dyn Fn(&Value) -> Option<String>| -> std::collections::HashSet<String> { all.iter().filter_map(pick).collect() };
+    let calls = ids(&|b| (b["type"] == "server_tool_use").then(|| b["id"].as_str().map(str::to_string)).flatten());
+    let results = ids(&|b| is_server_result(b).then(|| b["tool_use_id"].as_str().map(str::to_string)).flatten());
+    let open: std::collections::HashSet<String> = calls.difference(&results).cloned().collect();
+    let lone: std::collections::HashSet<String> = results.difference(&calls).cloned().collect();
+    if open.is_empty() && lone.is_empty() {
+        return false;
+    }
+    // Lumo's own tools called from inside a call taken out (programmatic calls).
+    let inner = ids(&|b| {
+        (b["type"] == "tool_use" && b.pointer("/caller/tool_id").and_then(Value::as_str).is_some_and(|c| open.contains(c)))
+            .then(|| b["id"].as_str().map(str::to_string))
+            .flatten()
+    });
+    for message in messages.iter_mut() {
+        let Some(content) = message["content"].as_array_mut() else { continue };
+        let before = content.len();
+        content.retain(|b| {
+            let id = |field: &str| b[field].as_str().unwrap_or_default().to_string();
+            !((b["type"] == "server_tool_use" && open.contains(&id("id")))
+                || (is_server_result(b) && lone.contains(&id("tool_use_id")))
+                || (b["type"] == "tool_use" && inner.contains(&id("id")))
+                || (b["type"] == "tool_result" && inner.contains(&id("tool_use_id"))))
+        });
+        if content.is_empty() && before > 0 {
+            content.push(json!({ "type": "text", "text": "..." }));
+        }
+    }
+    true
 }
 
 /// Read-only tools that can safely execute in parallel within a single round.
@@ -977,6 +1062,10 @@ pub async fn send(
             let results = if stopped_for_tools { Box::pin(run_user_tools(app, chat, &blocks, &tools, asking, sandbox_high, &launch)).await } else { Vec::new() };
             {
                 let mut b = body_cell.lock().unwrap_or_else(|p| p.into_inner());
+                // The code a web search ran goes on in the same container.
+                if let Some(id) = response.pointer("/container/id").and_then(Value::as_str) {
+                    b["container"] = json!(id);
+                }
                 if let Some(messages) = b["messages"].as_array_mut() {
                     messages.push(json!({ "role": "assistant", "content": blocks }));
                     if !results.is_empty() {
@@ -1013,12 +1102,14 @@ pub async fn send(
     };
     let said_now = text.clone();
     let text = with_cut_note(text, &response);
-    let kept = body_cell
-        .into_inner()
-        .unwrap_or_else(|p| p.into_inner())["messages"]
-        .as_array()
-        .map(|m| kept_rounds(m, rounds_from))
-        .unwrap_or_default();
+    let messages = body_cell.into_inner().unwrap_or_else(|p| p.into_inner())["messages"].as_array().cloned().unwrap_or_default();
+    let kept = kept_rounds(&messages, rounds_from);
+    // The whole last answer: what it wrote before pausing, then the rest. A
+    // server tool's result may come in a later response than its call (after
+    // a pause, or after Lumo's tools ran): kept as the API gave it, never
+    // only its text, or the call would be left without it.
+    let mut whole = paused_tail(&messages, rounds_from);
+    whole.extend(blocks.iter().cloned());
 
     // Store the whole content — tool_use / tool_result blocks included — so the
     // next turn has the right context. When tools ran, their rounds stay with
@@ -1026,13 +1117,19 @@ pub async fn send(
     if said.is_empty() && kept.is_empty() {
         // An answer cut while it was still writing a tool call keeps only its
         // text: the call never ran, and left open it would break the chat.
-        let content = if calls_left_open(&blocks) { json!(said_now) } else { json!(blocks) };
+        let content = if calls_left_open(&whole) { json!(said_now) } else { json!(whole) };
         chat.commit(&turn, user, json!({ "role": "assistant", "content": content }), &plain, &text);
         return Ok(ChatReply { computer, ..ChatReply::answer(text, None) });
     }
     said.push(text);
     let text = said.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
-    let final_msg = if said_now.trim().is_empty() { text.clone() } else { said_now };
+    let final_msg = if has_server_blocks(&whole) && !calls_left_open(&whole) {
+        json!(without_thinking(whole))
+    } else if said_now.trim().is_empty() {
+        json!(text.clone())
+    } else {
+        json!(said_now)
+    };
     chat.commit_with_rounds(&turn, user, kept, json!({ "role": "assistant", "content": final_msg }), &plain, &text);
     Ok(ChatReply { computer, ..ChatReply::answer(text, None) })
 }
@@ -1631,6 +1728,84 @@ mod tests {
         assert!(!calls_left_open(&[search.clone(), found, text.clone()]));
         assert!(calls_left_open(&[search, text.clone()]), "a search cut before its result");
         assert!(!calls_left_open(&[text]));
+    }
+
+    /// The chat of the report: a web search ran code (dynamic filtering)
+    /// while Lumo's own tool ran, and the code's result came in the next
+    /// response, which was saved as its text only.
+    fn chat_cut_from_its_result() -> Vec<Value> {
+        vec![
+            json!({"role":"user","content":[{"type":"text","text":"Qwen?"}]}),
+            json!({"role":"assistant","content":[
+                {"type":"server_tool_use","id":"srvtoolu_1","name":"code_execution","input":{"code":"print(1)"}},
+                {"type":"tool_use","id":"toolu_1","name":"web_fetch","input":{"url":"https://e.x"}}
+            ]}),
+            json!({"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"page"}]}),
+            json!({"role":"assistant","content":"It depends."}),
+        ]
+    }
+
+    #[test]
+    fn a_chat_saved_with_a_server_call_cut_from_its_result_is_answered_again() {
+        let user = json!({"role":"user","content":[{"type":"text","text":"And now?"}]});
+        let body = request_body("claude-x", "sys", &chat_cut_from_its_result(), &user, 64_000);
+        let messages = body["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 5, "no message is taken out: the turns stay in order");
+        assert_eq!(messages[1]["content"], json!([{"type":"tool_use","id":"toolu_1","name":"web_fetch","input":{"url":"https://e.x"}}]));
+        assert_eq!(messages[2], chat_cut_from_its_result()[2], "Lumo's own tool and its result stay");
+        assert_eq!(messages[4], user);
+        // Kept whole, a call and its result are left as they are, in two responses too.
+        let mut whole = chat_cut_from_its_result();
+        whole[3] = json!({"role":"assistant","content":[
+            {"type":"code_execution_tool_result","tool_use_id":"srvtoolu_1","content":{"stdout":"1"}},
+            {"type":"text","text":"It depends."}
+        ]});
+        let mut same = whole.clone();
+        assert!(!pair_server_calls(&mut same));
+        assert_eq!(same, whole);
+    }
+
+    #[test]
+    fn a_server_result_without_its_call_and_the_calls_made_from_inside_one_are_taken_out() {
+        let mut messages = vec![
+            json!({"role":"user","content":"a"}),
+            json!({"role":"assistant","content":[
+                {"type":"server_tool_use","id":"srvtoolu_2","name":"code_execution","input":{}},
+                {"type":"tool_use","id":"toolu_2","name":"read_file","input":{},"caller":{"type":"code_execution_20260120","tool_id":"srvtoolu_2"}}
+            ]}),
+            json!({"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_2","content":"x"}]}),
+            json!({"role":"assistant","content":[
+                {"type":"web_search_tool_result","tool_use_id":"srvtoolu_gone","content":[]},
+                {"type":"text","text":"Done."}
+            ]}),
+        ];
+        assert!(pair_server_calls(&mut messages));
+        assert_eq!(messages[1]["content"], json!([{"type":"text","text":"..."}]), "never an empty message");
+        assert_eq!(messages[2]["content"], json!([{"type":"text","text":"..."}]));
+        assert_eq!(messages[3]["content"], json!([{"type":"text","text":"Done."}]));
+    }
+
+    #[test]
+    fn an_answer_that_paused_is_kept_whole_with_the_result_it_went_on_with() {
+        let call = json!({"type":"server_tool_use","id":"srvtoolu_3","name":"code_execution","input":{}});
+        let result = json!({"type":"code_execution_tool_result","tool_use_id":"srvtoolu_3","content":{}});
+        let fetch = json!({"type":"tool_use","id":"toolu_3","name":"web_fetch","input":{}});
+        let fetched = json!({"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_3","content":"page"}]});
+        let messages = vec![
+            json!({"role":"user","content":"q"}),
+            json!({"role":"assistant","content":[call.clone()]}),
+            json!({"role":"assistant","content":[result.clone(), fetch.clone()]}),
+            fetched.clone(),
+            json!({"role":"assistant","content":[call.clone()]}),
+        ];
+        let kept = kept_rounds(&messages, 1);
+        assert_eq!(kept.len(), 2, "{kept:?}");
+        assert_eq!(kept[0]["content"], json!([call.clone(), result, fetch]));
+        assert_eq!(kept[1], fetched);
+        assert_eq!(paused_tail(&messages, 1), vec![call.clone()], "the last answer's beginning, before its rest");
+        assert!(paused_tail(&messages[..4], 1).is_empty());
+        assert!(has_server_blocks(&[call]));
+        assert!(!has_server_blocks(&[json!({"type":"tool_result","tool_use_id":"toolu_3"})]));
     }
 
     #[test]
