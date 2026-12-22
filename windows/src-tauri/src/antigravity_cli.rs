@@ -3958,7 +3958,9 @@ fn done_waiting(result_at: Option<Instant>, stopped: bool, grace: Duration) -> b
 
 /// The models of `agy models`, whatever its layout: JSON, one per line, or a
 /// table whose first column is the model. A line that names no model (a
-/// heading, a hint) is left out: every model name has a digit in it.
+/// heading, a hint) is left out: a model's id has a digit in it
+/// (`gemini-4-neon-high`) or is words joined by dashes (`gemini-helium-high`),
+/// a heading neither (`MODEL`).
 fn parse_models(text: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut add = |id: &str| {
@@ -3967,7 +3969,7 @@ fn parse_models(text: &str) -> Vec<String> {
         let id = ["(current)", "(default)", "(selected)", "*"]
             .iter()
             .fold(id, |s, mark| s.strip_suffix(mark).unwrap_or(s).trim_end());
-        if let Some(m) = safe_model(id).filter(|m| m.chars().any(|c| c.is_ascii_digit()) || is_orchestrator_row(m)) {
+        if let Some(m) = safe_model(id).filter(|m| m.chars().any(|c| c.is_ascii_digit()) || (m.contains('-') && !m.contains(' '))) {
             if !out.iter().any(|o| o == m) && out.len() < MAX_MODELS {
                 out.push(m.to_string());
             }
@@ -5996,6 +5998,16 @@ claude-sonnet-5-5-medium       Claude Sonnet 5.5 (Medium)
         assert_eq!(parse_models(r#"{"models":[{"slug":"gemini-3-pro"}]}"#), ["gemini-3-pro"]);
         assert_eq!(parse_models("--evil-1\ngemini-3 & calc\n"), Vec::<String>::new());
         assert!(parse_models("").is_empty());
+    }
+
+    #[test]
+    fn a_model_with_no_digit_in_its_id_is_listed() {
+        // agy 1.5.32 lists Gemini Helium without the 4 the other Gemini 4 models have.
+        let text = "gemini-4-carbon-low            Gemini 4 Carbon (Low)\ngemini-helium-high             Gemini Helium (High)\ngemini-helium-xhigh            Gemini Helium (XHigh)\ngemini-helium-low              Gemini Helium (Low)\n";
+        assert_eq!(parse_models(text), ["gemini-4-carbon-low", "gemini-helium-high", "gemini-helium-xhigh", "gemini-helium-low"]);
+        let labels: HashMap<String, String> = parse_labels(text).into_iter().collect();
+        assert_eq!(labels["gemini-helium-high"], "Gemini Helium (High)");
+        assert!(parse_models("MODEL            NAME\nModels\n").is_empty(), "headings stay out");
     }
 
     #[test]
