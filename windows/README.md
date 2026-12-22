@@ -797,11 +797,12 @@ version) runs at once, and any other is first judged by the chat's own model,
 asked apart as in a new chat that never saw this one: what it finds safe runs
 (and isn't judged again in that chat and folder), what it finds risky asks on
 a card with its reason, and so does a check that fails. Changes of files go;
-**Plan only** keeps `pc_read`, `pc_glob` and `pc_grep` alone. Reading never asks, but in these modes a file of keys or
+**Plan only** keeps `pc_read`, `pc_glob` and `pc_grep` alone. Reading never asks, but in every mode a file of keys or
 passwords (read, changed or named in a command), Lumo's own data, and a change
-in Windows' and the programs' folders ask each time. **Run automatically** never
-asks and has nothing judged, those files and folders included, and runs the
-user's own tools without a card too; an email still waits for the click. Network paths are never opened. A project's coordinator never
+in Windows' and the programs' folders ask each time, and `pc_grep` leaves
+such files out of a folder's search. **Run automatically** asks for nothing else and has
+nothing judged, and runs your own tools without a card too; an email still waits
+for the click. Network paths are never opened. A project's coordinator never
 gets them.
 
 With these providers and Anthropic's API the picker has an **Effort** slider

@@ -206,9 +206,10 @@ const LOCAL_TEXT: Record<PermissionMode, { name: string; note: string }> = {
 
 /**
  * Run automatically with a provider called by its API: runs commands, edits
- * and tools directly on this PC without asking for confirmation.
+ * and tools directly on this PC, asking only for what is guarded in every mode
+ * (pc_tools.rs guarded).
  */
-const API_OFF_NOTE = N_("Runs commands, edits and tools automatically without asking.");
+const API_OFF_NOTE = N_("Asks only for files of keys and system folders.");
 
 /** A mode's name and note with `provider`. */
 export function modeText(provider: ProviderDef, mode: PermissionMode): { name: string; note: string } {

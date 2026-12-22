@@ -16207,17 +16207,17 @@
    "id": "Tidak pernah bertanya. Kode tetap di sandbox.",
    "it": "Non chiede mai. Il codice resta nella sandbox."
   },
-  "Runs commands, edits and tools automatically without asking.": {
-   "zh-Hans": "自动执行命令、编辑和工具，无需询问。",
-   "hi": "बिना पूछे कमांड, बदलाव और टूल अपने आप चलाता है।",
-   "es": "Ejecuta comandos, cambios y herramientas automáticamente sin preguntar.",
-   "ar": "ينفّذ الأوامر والتعديلات والأدوات تلقائيًا دون سؤال.",
-   "fr": "Exécute automatiquement les commandes, modifications et outils sans demander.",
-   "bn": "জিজ্ঞাসা না করেই স্বয়ংক্রিয়ভাবে কমান্ড, পরিবর্তন ও টুল চালায়।",
-   "pt-BR": "Executa comandos, edições e ferramentas automaticamente sem perguntar.",
-   "ru": "Автоматически выполняет команды, правки и инструменты без подтверждения.",
-   "id": "Menjalankan perintah, suntingan, dan alat secara otomatis tanpa bertanya.",
-   "it": "Esegue comandi, modifiche e strumenti automaticamente senza chiedere conferme."
+  "Asks only for files of keys and system folders.": {
+   "zh-Hans": "仅在涉及密钥文件和系统文件夹时询问。",
+   "hi": "केवल कुंजियों वाली फ़ाइलों और सिस्टम फ़ोल्डरों के लिए पूछता है।",
+   "es": "Solo pregunta por archivos de claves y carpetas del sistema.",
+   "ar": "يسأل فقط عن ملفات المفاتيح ومجلدات النظام.",
+   "fr": "Ne demande que pour les fichiers de clés et les dossiers système.",
+   "bn": "শুধু কী-এর ফাইল ও সিস্টেম ফোল্ডারের জন্য জিজ্ঞাসা করে।",
+   "pt-BR": "Só pergunta por arquivos de chaves e pastas do sistema.",
+   "ru": "Спрашивает только о файлах ключей и системных папках.",
+   "id": "Hanya bertanya untuk file kunci dan folder sistem.",
+   "it": "Chiede solo per file di chiavi e cartelle di sistema."
   },
   "Gets none of your tools: it only answers and plans.": {
    "zh-Hans": "不使用你的任何工具：只回答和规划。",
