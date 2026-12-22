@@ -772,33 +772,36 @@ answered meanwhile, as a record of what was said; that holds after the chat is
 opened again from Past chats too. With an Anthropic API key, Lumo's
 instructions, its tools and the conversation so far are read from Claude's
 prompt cache when the next request comes within five minutes. These providers get the island's
-tools, the email and listening tools and your own tools. With **Lumo's web search** turned on they can also
-search the web (Bing, with Bing News for the latest, and Wikipedia only when neither answers; Bing is asked once more when its results ignore the question, and the model is told when they still do; with Unsloth Studio, its own web search when Lumo has its key) and read a page; it is off
+tools, the email and listening tools and your own tools. Anthropic, Google AI and OpenAI can also search the web and read a page, as the CLIs do; OpenRouter only with **Lumo's web search** turned on (Bing, with Bing News for the latest, and Wikipedia only when neither answers; Bing is asked once more when its results ignore the question, and the model is told when they still do; with Unsloth Studio, its own web search when Lumo has its key), which is off
 until you turn it on. Under it, **Search service** picks Tavily, Brave Search or Exa with your own API key (kept in Windows Credential Manager): Lumo then always asks that service first, and the free search answers only when the service gives nothing (no answer, the key refused, no credits left), the model being told so. `/compact` summarises a long chat into a short one.
 
 **This PC, as a CLI has it**: the API providers (Anthropic, Google AI, OpenAI,
 OpenRouter) work on your computer as Claude Code, Codex and Antigravity CLI do
-(`pc_tools.rs`): `pc_read` reads a file or lists a folder, `pc_write` and
+(`pc_tools.rs`): `pc_read` reads a file (an image as a picture) or lists a
+folder, `pc_glob` finds files by name and `pc_grep` searches inside them,
+`pc_write` and
 `pc_edit` write and change your files where they are, and `pc_run` runs a
 command with `cmd.exe` or PowerShell, with your own rights (your programs, the
 graphics card, the internet), stopped with everything it started after 2
 minutes, or up to 10 when the model asks. A server or a long job (`llama-server`,
 a dev server) runs in the background instead: its output goes to a log in
 `%LOCALAPPDATA%\com.rccrd12.lumo\pc-runs` the model reads, and `pc_stop`
-ends it; it also ends when its chat goes or Lumo quits. The commands show under
-the answer and the files in the chat's files, as a CLI's. The chat's shield
+ends it; it also ends when its chat goes or Lumo quits. The commands show
+while they run and the files in the chat's files, as a CLI's. The chat's shield
 decides the cards, on the island's own Bash, PowerShell, Write and Edit cards:
 **Ask for approval** asks for every change and command, and **Allow for this
 session** lets that chat's next ones of the same kind go until Lumo quits;
-**Approve for me** and **Run automatically** work as Claude Code's Auto: a
+**Approve for me** works as Claude Code's Auto: a
 command that only looks (`dir`, `type`, `git status`, a program asked its
 version) runs at once, and any other is first judged by the chat's own model,
 asked apart as in a new chat that never saw this one: what it finds safe runs
 (and isn't judged again in that chat and folder), what it finds risky asks on
 a card with its reason, and so does a check that fails. Changes of files go;
-**Plan only** keeps `pc_read` alone. Reading never asks, but in every mode a file of keys or
+**Plan only** keeps `pc_read`, `pc_glob` and `pc_grep` alone. Reading never asks, but in these modes a file of keys or
 passwords (read, changed or named in a command), Lumo's own data, and a change
-in Windows' and the programs' folders ask each time. Network paths are never opened. A project's coordinator never
+in Windows' and the programs' folders ask each time. **Run automatically** never
+asks and has nothing judged, those files and folders included, and runs the
+user's own tools without a card too; an email still waits for the click. Network paths are never opened. A project's coordinator never
 gets them.
 
 With these providers and Anthropic's API the picker has an **Effort** slider
