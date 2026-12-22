@@ -163,7 +163,7 @@ test("the shield picks what Claude Code and Antigravity CLI may do without askin
   assert.equal($(".perm-btn").hidden, false);
   $(".perm-btn").fire("click");
   assert.deepEqual(view.el.find(".perm-row").map((r) => r.querySelector(".picker-model-name").textContent), ["Ask for approval", "Approve for me", "Run automatically", "Plan only"]);
-  assert.equal(view.el.find(".perm-row")[2].querySelector(".perm-note").textContent, "Runs commands, edits and tools automatically without asking.");
+  assert.equal(view.el.find(".perm-row")[2].querySelector(".perm-note").textContent, "Asks only for files of keys and system folders.");
   assert.equal($(".sandbox-chip"), null, "API providers work directly on the PC, no sandbox chip");
   $(".perm-btn").fire("click");
   assert.ok(!$(".chat-body").classList.contains("authorizing"));

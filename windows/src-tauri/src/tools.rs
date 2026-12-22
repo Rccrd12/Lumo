@@ -1765,7 +1765,8 @@ pub enum Asking {
     /// it, as Approve for me.
     Sandboxed,
     /// Run automatically for an API provider (mode "off"): never asks on a
-    /// card for tools, web, browser (including localhost) or PC actions.
+    /// card for tools, web, browser (including localhost) or PC actions, but
+    /// for a file of keys, Lumo's data and system folders (pc_tools.rs guarded).
     Never,
 }
 

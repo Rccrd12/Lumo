@@ -16,15 +16,17 @@
 // Bash / PowerShell / Write / Edit / Read cards:
 //   * Ask for approval: every change and every command, until "Allow for
 //     this session" lets the chat's next ones of that kind go (until Lumo quits);
-//   * Approve for me and Run automatically, as Claude Code's Auto: a command
+//   * Approve for me, as Claude Code's Auto: a command
 //     that only looks (dir, type, git status, a version: looks_only) runs; any
 //     other is judged first by the chat's own model, asked apart as in a new
 //     chat that never saw this one (judge): what it finds safe runs, the rest
 //     asks on a card with its reason, and so does a check that fails. Changes
 //     of files go, as Claude Code's accepted edits;
+//   * Run automatically: nothing asks and nothing is judged, but for the next line;
 //   * every mode: a file of keys or passwords (read, changed or named in a
 //     command), Lumo's own data, and a change in Windows' and the programs'
-//     folders, each time (guarded, names_secret);
+//     folders, each time (guarded, names_secret); pc_grep leaves such files out
+//     of a folder's search;
 //   * reads ask for nothing else, as Claude Code's;
 //   * Plan only: pc_read alone (tools.rs tools_for_mode).
 // Network paths are never opened (they hand the server the user's login).
@@ -206,9 +208,6 @@ pub enum Kind {
 /// folder (always, never kept for the chat); `chat_allowed`: "Allow for this
 /// session" for that kind in this chat.
 pub fn needs_card(kind: Kind, asking: Asking, guarded: bool, chat_allowed: bool) -> bool {
-    if asking == Asking::Never {
-        return false;
-    }
     if guarded {
         return true;
     }
@@ -231,15 +230,15 @@ pub enum Step {
 
 /// What a command takes, `asking` as the chat's shield says: one that names
 /// a file of keys (`secret`) always asks; Ask for approval asks for every one
-/// until "Allow for this session"; past that, and on Approve for me and Run
-/// automatically, as Claude Code's Auto: one that only looks (`looks`) runs,
-/// and the chat's model judges the others.
+/// until "Allow for this session"; past that, and on Approve for me, as Claude
+/// Code's Auto: one that only looks (`looks`) runs, and the chat's model judges
+/// the others. Run automatically (`Never`) runs them all.
 pub fn command_step(asking: Asking, secret: bool, chat_allowed: bool, looks: bool) -> Step {
-    if asking == Asking::Never {
-        return Step::Run;
-    }
     if secret {
         return Step::Card { keep: false };
+    }
+    if asking == Asking::Never {
+        return Step::Run;
     }
     if matches!(asking, Asking::Always | Asking::Untrusted) && !chat_allowed {
         return Step::Card { keep: true };
@@ -484,14 +483,22 @@ fn under(path: &str, dir: &Path) -> bool {
     !dir.is_empty() && (path == dir || path.starts_with(&format!("{}\\", dir.trim_end_matches('\\'))))
 }
 
+/// The logs of the commands left running in the background.
+fn runs_dir() -> PathBuf {
+    crate::platform::local_dir().join("pc-runs")
+}
+
 /// Whether `path` always asks: a file of keys or passwords, or Lumo's own
-/// data; for a change (`change`) also Windows' and the programs' folders.
+/// data (live.rs is_sensitive: all but the inbox and the chats' and projects'
+/// folders, which are the user's files); for a change (`change`) also Windows'
+/// and the programs' folders. The log of a command left running is only read.
 pub fn guarded(path: &Path, change: bool) -> bool {
-    if crate::live::is_sensitive(path) {
-        return true;
-    }
     let p = plain(path);
-    if under(&p, &crate::platform::config_dir()) || under(&p, &crate::platform::local_dir()) {
+    if !change && under(&p, &runs_dir()) {
+        return false;
+    }
+    // The plain path too, so ".." can't lead into Lumo's data unseen.
+    if crate::live::is_sensitive(path) || crate::live::is_sensitive(Path::new(&p)) {
         return true;
     }
     change
@@ -1001,7 +1008,7 @@ fn log_tail(log: &Path) -> String {
 /// Starts `command` for chat `chat` and lets it run, its output in a log. Blocking.
 fn start(chat: &str, shell: Shell, command: &str, cwd: &Path) -> (String, bool) {
     let id = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = crate::platform::local_dir().join("pc-runs");
+    let dir = runs_dir();
     if let Err(e) = std::fs::create_dir_all(&dir) {
         return (format!("The log's folder couldn't be made: {e}"), true);
     }
@@ -1747,6 +1754,10 @@ fn grep_search(
 ) -> Result<String, String> {
     let re = SimpleRegex::compile(pattern, case_insensitive)?;
     let meta = std::fs::metadata(target).map_err(|_| format!("{} doesn't exist, or can't be read.", target.display()))?;
+    // A guarded target was allowed on its card; a guarded file met in the
+    // search of a folder wasn't: it is left out, and the model told.
+    let allowed_whole = meta.is_file() || guarded(target, false);
+    let mut left_out = 0usize;
     let mut files = Vec::new();
     let root = if meta.is_file() {
         files.push(target.to_path_buf());
@@ -1768,6 +1779,10 @@ fn grep_search(
             if !glob_matches(pat, &rel) {
                 continue;
             }
+        }
+        if !allowed_whole && guarded(&file, false) {
+            left_out += 1;
+            continue;
         }
         let Ok(fmeta) = std::fs::metadata(&file) else { continue };
         if fmeta.len() > MAX_FILE {
@@ -1835,10 +1850,13 @@ fn grep_search(
     }
 
     if out.is_empty() {
-        return Ok("No matches found.".into());
+        out.push_str("No matches found.\n");
     }
     if truncated {
-        out.push_str(&format!("… stopped at {matches} matches."));
+        out.push_str(&format!("… stopped at {matches} matches.\n"));
+    }
+    if left_out > 0 {
+        out.push_str(&format!("({left_out} files of keys or passwords were left out: read one by its path and the user is asked.)"));
     }
     Ok(out.trim_end().to_string())
 }
@@ -1952,6 +1970,15 @@ mod tests {
         assert!(guarded(&crate::platform::local_dir().join("lumo.log"), false));
         assert!(guarded(&crate::platform::config_dir().join("settings.json"), true));
         assert!(!guarded(&home.join("Documents").join("report.md"), true));
+        // A project's shared folder is the user's, but for a file of keys in it; ".." out of it is not.
+        let shared = crate::platform::local_dir().join("workspaces").join("project");
+        assert!(!guarded(&shared.join("report.md"), true));
+        assert!(guarded(&shared.join(".env"), false));
+        assert!(guarded(&shared.join("..").join("..").join("lumo.log"), false));
+        // The log of a command left running is read freely, never changed so.
+        assert!(!guarded(&runs_dir().join("server.log"), false));
+        assert!(guarded(&runs_dir().join("server.log"), true));
+        assert!(guarded(&runs_dir().join("..").join("lumo.log"), false));
         // ".." doesn't lead out of the check.
         assert!(guarded(&home.join("Documents").join("..").join(".ssh").join("id_rsa"), false));
         if let Some(windows) = std::env::var_os("SystemRoot") {
@@ -2027,19 +2054,17 @@ mod tests {
     }
 
     #[test]
-    fn asking_never_skips_cards_and_judge_while_blocking_network_paths() {
-        for kind in [Kind::Read, Kind::Change, Kind::Command] {
-            for guarded in [false, true] {
-                for chat_allowed in [false, true] {
-                    assert!(!needs_card(kind, Asking::Never, guarded, chat_allowed));
-                }
+    fn run_automatically_asks_only_for_a_guarded_file_and_never_opens_network_paths() {
+        for kind in [Kind::Read, Kind::Change] {
+            for chat_allowed in [false, true] {
+                assert!(!needs_card(kind, Asking::Never, false, chat_allowed));
+                assert!(needs_card(kind, Asking::Never, true, chat_allowed), "a guarded file asks each time");
             }
         }
-        for secret in [false, true] {
-            for chat_allowed in [false, true] {
-                for looks in [false, true] {
-                    assert_eq!(command_step(Asking::Never, secret, chat_allowed, looks), Step::Run);
-                }
+        for chat_allowed in [false, true] {
+            for looks in [false, true] {
+                assert_eq!(command_step(Asking::Never, false, chat_allowed, looks), Step::Run);
+                assert_eq!(command_step(Asking::Never, true, chat_allowed, looks), Step::Card { keep: false });
             }
         }
         assert!(full_path(r"\\server\share\secret.txt").is_err());
@@ -2127,6 +2152,13 @@ mod tests {
 
         let limited = grep_search(&dir, "hello_world", None, true, 0, 1).unwrap();
         assert!(limited.contains("stopped at 1 matches"), "{limited}");
+
+        // A file of keys in the folder is left out, and said; named itself, it was allowed on its card.
+        std::fs::write(dir.join("src/server.key"), "hello_key = 1234\n").unwrap();
+        let hidden = grep_search(&dir, "hello_key", None, true, 0, 10).unwrap();
+        assert!(!hidden.contains("1234") && hidden.contains("No matches found") && hidden.contains("1 files of keys"), "{hidden}");
+        let named = grep_search(&dir.join("src/server.key"), "hello_key", None, true, 0, 10).unwrap();
+        assert!(named.contains("1234"), "{named}");
 
         // Names, reads, api_tools and activity include pc_glob and pc_grep.
         assert!(NAMES.contains(&GLOB) && NAMES.contains(&GREP));
