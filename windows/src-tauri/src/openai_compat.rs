@@ -381,7 +381,9 @@ pub async fn send(
         crate::api_agents::NOTE,
         crate::orchestra::note(chat.id(), true)
     );
-    let system = if use_computer { crate::computer::with_note(&system, grid, true) } else { system };
+    // The work on the screen handed to the models picked for it (computer_handoff.rs).
+    let hands = if use_computer { crate::computer_handoff::hands_now(app, chat.id(), p.id) } else { crate::computer_handoff::Hands::Own };
+    let system = if use_computer { format!("{}{}", crate::computer::with_note(&system, grid, true), crate::computer_handoff::note(chat.id(), hands)) } else { system };
     let computer_turn = use_computer.then(|| crate::computer::OtherTurn::begin(app, p.id, chat.id(), p.id, mode, grid));
     let mut body = request_body(model, &system, &turn.history, &user);
     let mut all = tauri::async_runtime::spawn_blocking(move || crate::tools::chat_tools(mail, web, false, browser)).await.unwrap_or_default();
@@ -396,6 +398,9 @@ pub async fn send(
     let launch = Launch { p, model: model.to_string(), effort: effort.to_string(), key: key.clone(), tools: crate::api_agents::sub_tools(&tools), asking, sandbox_high, budget: Default::default() };
     tools.push(crate::api_agents::tool());
     crate::orchestra::shape_tools(chat.id(), &mut tools);
+    if use_computer {
+        crate::computer_handoff::shape_tools(chat.id(), hands, &mut tools);
+    }
     if !tools.is_empty() {
         body["tools"] = function_tools(&tools);
     }
@@ -433,7 +438,7 @@ pub async fn send(
             // A whole answer tells nothing until it comes (a reasoning model:
             // minutes): alive all the same.
             let sent = if streaming {
-                stream_post(p, &endpoint, &key, &req, usage, show, || events.signal(app)).await
+                crate::act_stream::reading(events.chat_id(), stream_post(p, &endpoint, &key, &req, usage, show, || events.signal(app))).await
             } else {
                 crate::chat_agents::alive_while(app, events.chat_id(), Box::pin(post(p, &endpoint, &key, &req, usage))).await
             };
@@ -961,6 +966,21 @@ pub async fn complete(p: &'static Provider, model: &str, system: &str, prompt: &
     reply_text(p, &json)
 }
 
+/// One question about a picture (`jpeg`, base64), with no conversation and
+/// no tools: a quick look at the screen (computer_handoff.rs `check`).
+pub async fn look(p: &'static Provider, model: &str, system: &str, question: &str, jpeg: &str) -> Result<String, String> {
+    let key = secrets::get(p.key).ok_or_else(|| tf("{name} API key missing. Add it in Settings.", &[("name", p.name)]))?;
+    let user = json!({ "role": "user", "content": [
+        { "type": "text", "text": question },
+        { "type": "image_url", "image_url": { "url": format!("data:image/jpeg;base64,{jpeg}") } },
+    ] });
+    let mut body = request_body(model, system, &[], &user);
+    body[p.max_tokens_field] = json!(REVIEW_MAX_TOKENS);
+    let endpoint = url(p, "chat/completions")?;
+    let json = post(p, &endpoint, &key, &body, &mut None).await.map_err(|(_, e)| e)?;
+    reply_text(p, &json)
+}
+
 /// Parses an HTTP `Retry-After` header (integer seconds, capped at `MAX_RETRY_AFTER`).
 fn parse_retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
     let raw = headers.get(reqwest::header::RETRY_AFTER)?.to_str().ok()?.trim();
@@ -1289,6 +1309,8 @@ impl Assembly {
 
     /// One line of the event stream; true when the text grew.
     fn line(&mut self, line: &str) -> Result<bool, String> {
+        // An act being written, read as it comes (act_stream.rs `reading`).
+        lumo_local::transport::heard(line);
         let Some(data) = line.strip_prefix("data:").map(str::trim) else { return Ok(false) };
         if data == "[DONE]" {
             self.done = true;

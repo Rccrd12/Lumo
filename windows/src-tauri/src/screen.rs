@@ -360,6 +360,11 @@ fn shot_of(display: usize, path: PathBuf, width: u32, height: u32) -> Result<Sho
     })
 }
 
+/// A pixel's brightness, 0–255, as the eye weighs red, green and blue.
+pub fn gray(r: u8, g: u8, b: u8) -> u8 {
+    ((299 * r as u32 + 587 * g as u32 + 114 * b as u32) / 1000) as u8
+}
+
 // ── Platform ──────────────────────────────────────────────────────────────────
 
 /// An app's executable name from its process id ("chrome", "WINWORD").
@@ -414,6 +419,26 @@ pub fn grab_png(rect: (i32, i32, i32, i32), w: u32, h: u32, settle: bool) -> Res
     imp::grab_png(rect, w, h, settle)
 }
 
+/// The part `rect` of the desktop as `w` × `h` BGR pixels, three bytes each,
+/// row after row, not yet a picture: what computer.rs compares with the last
+/// one it sent and encodes with `encode_jpeg`. `settle` as for `grab_png`. Blocking.
+pub fn grab_bgr(rect: (i32, i32, i32, i32), w: u32, h: u32, settle: bool) -> Result<Vec<u8>, String> {
+    imp::grab_bgr(rect, w, h, settle)
+}
+
+/// `w` × `h` BGR pixels (`grab_bgr`) as a JPEG of `quality` (0 to 1): a
+/// screenshot several times lighter than its PNG for a model to read. Blocking.
+pub fn encode_jpeg(w: u32, h: u32, bgr: &[u8], quality: f32) -> Result<Vec<u8>, String> {
+    imp::encode_jpeg(w, h, bgr, quality)
+}
+
+/// The part `rect` of the desktop as a small `w` × `h` gray picture, one
+/// byte a pixel: what computer.rs compares to see the screen stop changing.
+/// Lumo's windows are not kept out here: the caller does it. Blocking.
+pub fn grab_gray(rect: (i32, i32, i32, i32), w: u32, h: u32) -> Result<Vec<u8>, String> {
+    imp::grab_gray(rect, w, h)
+}
+
 /// The display the cursor is on, in menu order: what "Ask about my screen" captures.
 pub fn display_under_cursor() -> Option<usize> {
     imp::display_under_cursor()
@@ -460,9 +485,11 @@ mod imp {
         BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HALFTONE, HDC, HMONITOR, MONITORINFO, SRCCOPY,
     };
     use ::windows::Win32::Graphics::Imaging::{
-        CLSID_WICImagingFactory, GUID_ContainerFormatPng, GUID_WICPixelFormat24bppBGR, IWICImagingFactory,
-        WICBitmapEncoderNoCache,
+        CLSID_WICImagingFactory, GUID_ContainerFormatJpeg, GUID_ContainerFormatPng, GUID_WICPixelFormat24bppBGR,
+        IWICImagingFactory, WICBitmapEncoderNoCache,
     };
+    use ::windows::Win32::System::Com::StructuredStorage::PROPBAG2;
+    use ::windows::Win32::System::Variant::VARIANT;
     use ::windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
     use ::windows::Win32::System::Threading::{
         OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -514,7 +541,7 @@ mod imp {
             let dir = crate::settings::local_dir();
             crate::platform::ensure_private_dir(&dir).map_err(|e| e.to_string())?;
             let path = dir.join(format!("computer-{}-{}.png", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-            let written = write_png(&path, w, h, &pixels).map_err(|e| e.message());
+            let written = write_image(&path, w, h, &pixels, None).map_err(|e| e.message());
             let bytes = written.and_then(|_| std::fs::read(&path).map_err(|e| e.to_string()));
             let _ = std::fs::remove_file(&path);
             bytes
@@ -523,6 +550,48 @@ mod imp {
             unsafe { CoUninitialize() };
         }
         result.map_err(|e| crate::i18n::tf("Couldn't take the screenshot: {error}", &[("error", &e)]))
+    }
+
+    pub fn grab_bgr(rect: (i32, i32, i32, i32), w: u32, h: u32, settle: bool) -> Result<Vec<u8>, String> {
+        let r = RECT { left: rect.0, top: rect.1, right: rect.2, bottom: rect.3 };
+        if w == 0 || h == 0 || r.right <= r.left || r.bottom <= r.top {
+            return Err(t("That screen isn't connected anymore."));
+        }
+        if settle {
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        grab(r, w, h).map_err(|e| crate::i18n::tf("Couldn't take the screenshot: {error}", &[("error", &e)]))
+    }
+
+    pub fn encode_jpeg(w: u32, h: u32, bgr: &[u8], quality: f32) -> Result<Vec<u8>, String> {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        if w == 0 || h == 0 || bgr.len() != w as usize * h as usize * 3 {
+            return Err("The picture has no pixels".into());
+        }
+        let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let result = (|| {
+            // WIC writes to a file: a private one, read back and deleted at once.
+            let dir = crate::settings::local_dir();
+            crate::platform::ensure_private_dir(&dir).map_err(|e| e.to_string())?;
+            let path = dir.join(format!("computer-{}-{}.jpg", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+            let written = write_image(&path, w, h, bgr, Some(quality)).map_err(|e| e.message());
+            let bytes = written.and_then(|_| std::fs::read(&path).map_err(|e| e.to_string()));
+            let _ = std::fs::remove_file(&path);
+            bytes
+        })();
+        if com.is_ok() {
+            unsafe { CoUninitialize() };
+        }
+        result.map_err(|e| crate::i18n::tf("Couldn't take the screenshot: {error}", &[("error", &e)]))
+    }
+
+    pub fn grab_gray(rect: (i32, i32, i32, i32), w: u32, h: u32) -> Result<Vec<u8>, String> {
+        let r = RECT { left: rect.0, top: rect.1, right: rect.2, bottom: rect.3 };
+        if w == 0 || h == 0 || r.right <= r.left || r.bottom <= r.top {
+            return Err(t("That screen isn't connected anymore."));
+        }
+        Ok(grab(r, w, h)?.as_chunks::<3>().0.iter().map(|p| gray(p[2], p[1], p[0])).collect())
     }
 
     pub fn displays() -> Result<Vec<Display>, String> {
@@ -815,17 +884,30 @@ mod imp {
 
     /// Writes 24-bit BGR rows as a PNG with the Windows Imaging Component.
     fn write_png(path: &std::path::Path, w: u32, h: u32, bgr: &[u8]) -> ::windows::core::Result<()> {
+        write_image(path, w, h, bgr, None)
+    }
+
+    /// BGR rows as a PNG, or as a JPEG of `jpeg` quality (0 to 1).
+    fn write_image(path: &std::path::Path, w: u32, h: u32, bgr: &[u8], jpeg: Option<f32>) -> ::windows::core::Result<()> {
         let wide: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
         unsafe {
             let factory: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
             let stream = factory.CreateStream()?;
             stream.InitializeFromFilename(PCWSTR(wide.as_ptr()), GENERIC_WRITE.0)?;
-            let encoder = factory.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())?;
+            let container = if jpeg.is_some() { GUID_ContainerFormatJpeg } else { GUID_ContainerFormatPng };
+            let encoder = factory.CreateEncoder(&container, std::ptr::null())?;
             encoder.Initialize(&stream, WICBitmapEncoderNoCache)?;
             let mut frame = None;
             let mut options = None;
             encoder.CreateNewFrame(&mut frame, &mut options)?;
             let frame = frame.ok_or_else(::windows::core::Error::empty)?;
+            if let (Some(quality), Some(bag)) = (jpeg, options.as_ref()) {
+                // WIC's own default is 0.9; a lower one is ignored when refused.
+                let mut name: Vec<u16> = "ImageQuality".encode_utf16().chain(std::iter::once(0)).collect();
+                let option = PROPBAG2 { pstrName: PWSTR(name.as_mut_ptr()), ..Default::default() };
+                let value = VARIANT::from(quality.clamp(0.0, 1.0));
+                let _ = bag.Write(1, &option, &value);
+            }
             frame.Initialize(options.as_ref())?;
             frame.SetSize(w, h)?;
             let mut format: GUID = GUID_WICPixelFormat24bppBGR;

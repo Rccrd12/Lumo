@@ -342,13 +342,14 @@ fn server(args: &[&str]) -> Value {
 }
 
 /// Lumo's MCP servers for the chat: the island's timer and GitHub tools
-/// (`lumo`, island_tools.rs) with the email's as Security lets the AI have
-/// them (mail.rs ai_tools), and the user's tools while one of them is on
+/// (`lumo`, island_tools.rs) with those `kit` names (`--tools=`): the email's
+/// as Security lets the AI have them (mail.rs ai_tools), the screen's and its
+/// hand-off's while a turn may use it (computer_handoff.rs), and the user's tools while one of them is on
 /// (`lumo_tools`, tools.rs), and the agents' browser while Security lets
 /// agents browse (what changes a page asks on Lumo's card, browser.rs
 /// `AskTurn`). By name.
-fn servers(tools: bool, mail: &str, browser: bool) -> Vec<(String, Value)> {
-    let kit = crate::browser::kit(mail, browser);
+fn servers(tools: bool, kit: &str, browser: bool) -> Vec<(String, Value)> {
+    let kit = crate::browser::kit(kit, browser);
     let mut out = vec![(LUMO_SERVER.to_string(), server(&["--mcp", &kit]))];
     if tools {
         out.push((crate::tools::SERVER.to_string(), server(&["--mcp", "--tools=user"])));
@@ -358,9 +359,9 @@ fn servers(tools: bool, mail: &str, browser: bool) -> Vec<(String, Value)> {
 
 /// The servers as ACP's `session/new` takes them (Copilot): command, args,
 /// and the environment as a list, with the chat they serve.
-fn acp_servers(chat_id: &str, tools: bool, mail: &str, browser: bool) -> Value {
+fn acp_servers(chat_id: &str, tools: bool, kit: &str, browser: bool) -> Value {
     Value::Array(
-        servers(tools, mail, browser)
+        servers(tools, kit, browser)
             .into_iter()
             .map(|(name, entry)| {
                 let mut env: Vec<Value> = entry["env"]
@@ -385,10 +386,10 @@ fn acp_servers(chat_id: &str, tools: bool, mail: &str, browser: bool) -> Value {
 /// themselves). Whatever else either file holds is kept; one Lumo can't read
 /// is the user's and left alone. Returns the servers written, for the key
 /// that tells when Cursor must start again to read them.
-fn cursor_workspace(work: &Path, tools: bool, mail: &str, browser: bool) -> Value {
+fn cursor_workspace(work: &Path, tools: bool, kit: &str, browser: bool) -> Value {
     let dir = work.join(".cursor");
     let mut wanted = serde_json::Map::new();
-    for (name, mut entry) in servers(tools, mail, browser) {
+    for (name, mut entry) in servers(tools, kit, browser) {
         entry["env"]["LUMO_CHAT_ID"] = json!("${env:LUMO_CHAT_ID}");
         wanted.insert(name, entry);
     }
@@ -2544,7 +2545,7 @@ pub fn ready(provider: &str) -> bool {
 // ── One turn ──────────────────────────────────────────────────────────────────
 
 /// One chat turn through Copilot CLI, Cursor CLI or Antigravity CLI.
-/// `computer`: Lumo's computer use, agy's only (each action asked by Lumo).
+/// `computer`: Lumo's computer use (each action asked by Lumo).
 #[allow(clippy::too_many_arguments)]
 pub async fn send(
     app: &AppHandle,
@@ -2591,22 +2592,29 @@ pub async fn send(
     // Lumo's browser: what changes a page asks on Lumo's card while this turn runs.
     let _browser = browser.then(|| crate::browser::AskTurn::begin(agent.provider(), chat.id(), agent.tag(), mode));
     let dir = claude_code::work_dir();
-    // Computer use (agy's): the note in front of the question, whole the
-    // first time this session hears it, then a short reminder.
-    let computer = agy && computer && cfg!(windows);
+    // Computer use: the note in front of the question, whole the first time
+    // this session hears it, then a short reminder.
+    let computer = computer && cfg!(windows);
     let grid = crate::computer::uses_grid(agent.provider(), model);
     let note_full = computer && !crate::computer::note_heard(chat.id(), session.as_deref(), grid);
+    // The work on the screen handed to the models picked for it (computer_handoff.rs).
+    let hands = if computer { crate::computer_handoff::hands_now(app, chat.id(), agent.provider()) } else { crate::computer_handoff::Hands::Own };
+    let handoff = crate::computer_handoff::note(chat.id(), hands);
+    // lumo-hook's tools besides the email's: the screen's and the hand-off's.
+    let screen = if computer { crate::computer_handoff::kits(if agy { "" } else { "computer" }, crate::computer_handoff::cli_kit(hands)) } else { String::new() };
+    let kit = crate::computer_handoff::kits(&screen, mail);
     let (mcp, extra_key) = match agent {
-        Agent::Copilot => (acp_servers(chat.id(), tools, mail, browser), String::new()),
+        Agent::Copilot => (acp_servers(chat.id(), tools, &kit, browser), String::new()),
         Agent::Cursor => {
             let work = dir.clone();
-            let written = tauri::async_runtime::spawn_blocking(move || cursor_workspace(&work, tools, mail, browser)).await.map_err(|e| e.to_string())?;
+            let written = tauri::async_runtime::spawn_blocking(move || cursor_workspace(&work, tools, &kit, browser)).await.map_err(|e| e.to_string())?;
             (json!([]), written.to_string())
         }
         Agent::Antigravity => {
             let work = dir.clone();
-            tauri::async_runtime::spawn_blocking(move || crate::computer::agy_workspace(&work, mail, tools, computer, browser)).await.map_err(|e| e.to_string())?;
-            (json!([]), format!("{mail}|{tools}|{computer}|{browser}"))
+            let key = format!("{kit}|{tools}|{computer}|{browser}");
+            tauri::async_runtime::spawn_blocking(move || crate::computer::agy_workspace(&work, &kit, tools, computer, browser)).await.map_err(|e| e.to_string())?;
+            (json!([]), key)
         }
     };
     let mut args = agent.args(effort);
@@ -2646,7 +2654,7 @@ pub async fn send(
         // A resumed session gets the turns another provider answered since it last did.
         let unseen = if fresh { "" } else { catch_up.as_str() };
         let text = format!("{unseen}{}", claude_code::prompt(context2.as_ref(), carried, &files, &query2));
-        let text = if computer { crate::computer::with_note(&text, grid, note_full || fresh) } else { text };
+        let text = if computer { crate::computer::with_note(&crate::computer_handoff::before(handoff, &text), grid, note_full || fresh) } else { text };
         if !fresh {
             return text;
         }

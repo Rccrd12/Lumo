@@ -1191,12 +1191,14 @@ impl Chats {
         self.pinned.lock().unwrap().remove(id);
     }
 
-    /// The Stop button of one chat; the others keep being answered.
+    /// The Stop button of one chat; the others keep being answered. The
+    /// models at work on its screen for it stop too (computer_handoff.rs).
     pub fn stop(&self, id: &str) {
         let chat = self.map.lock().unwrap().get(id).cloned();
         if let Some(chat) = chat {
             chat.stop();
         }
+        crate::computer_handoff::stop(id);
     }
 }
 
@@ -1681,7 +1683,7 @@ fn untag_session(saved: &str) -> (&str, &str) {
 
 /// The providers that run a signed-in CLI on this computer. Given paths, they
 /// read dropped files and screenshots themselves.
-fn is_cli(provider: &str) -> bool {
+pub(crate) fn is_cli(provider: &str) -> bool {
     provider == claude_code::PROVIDER || provider == antigravity_cli::PROVIDER || provider == codex_chat::PROVIDER || acp_chat::Agent::of(provider).is_some()
 }
 
@@ -1705,6 +1707,13 @@ fn with_screen(provider: &str, vision: bool, screen: Option<&ScreenContext>, que
 
 /// One chat turn with the provider chosen in the settings. `screen` is what
 /// the user added from the screen button, sent with this question only.
+/// `send` for a chat Lumo starts itself from inside a turn's tool call
+/// (computer_handoff.rs): boxed with its type erased, so that the turn that
+/// calls the tool doesn't hold its own type within itself.
+pub fn send_boxed(app: AppHandle, chat: Arc<Chat>, settings: Settings, query: String) -> std::pin::Pin<Box<dyn Future<Output = Result<ChatReply, String>> + Send>> {
+    Box::pin(async move { send(&app, &chat, &settings, query, None, None).await })
+}
+
 pub async fn send(
     app: &AppHandle,
     chat: &Chat,
@@ -1968,9 +1977,8 @@ async fn send_to(
                 chat.cli_dirs(Some(dir.to_string_lossy().to_string()));
             }
         }
-        // Computer use: Claude Code's as it always was; Antigravity CLI's
-        // each action asked for by Lumo (computer.rs OtherTurn). Codex,
-        // Copilot CLI and Cursor CLI don't get it.
+        // Computer use: Claude Code's as it always was; the other CLIs'
+        // each action asked for by Lumo (computer.rs OtherTurn).
         let computer = settings.chat_computer_use;
         // Lumo's browser for agents (browser.rs): every CLI's. Claude Code asks
         // for its own calls; the others' wait for Lumo's card (AskTurn).
@@ -1985,10 +1993,10 @@ async fn send_to(
             return Box::pin(acp_chat::send(app, chat, provider, &model, "", &mode, computer, browser, query, context, folder)).await;
         }
         if provider == codex_chat::PROVIDER {
-            return Box::pin(codex_chat::send(app, chat, &model, &settings.chat_effort, &settings.chat_permission_mode, browser, query, context, folder)).await;
+            return Box::pin(codex_chat::send(app, chat, &model, &settings.chat_effort, &settings.chat_permission_mode, computer, browser, query, context, folder)).await;
         }
         if acp_chat::Agent::of(provider).is_some() {
-            return Box::pin(acp_chat::send(app, chat, provider, &model, &settings.chat_effort, &settings.chat_permission_mode, false, browser, query, context, folder)).await;
+            return Box::pin(acp_chat::send(app, chat, provider, &model, &settings.chat_effort, &settings.chat_permission_mode, computer, browser, query, context, folder)).await;
         }
         // A project's coordinator opens no file: what the user attached goes in its message.
         let attached: Vec<String> = if crate::orchestra::is_coordinator_chat(chat.id()) {
@@ -2008,7 +2016,7 @@ async fn send_to(
             crate::pc_tools::set_chat_cwd(chat.id(), &cwd);
         }
         let effort = settings.chat_effort.as_str();
-        let computer = matches!(p.id, "openai" | "google") && settings.chat_computer_use;
+        let computer = settings.chat_computer_use;
         return Box::pin(openai_compat::send(app, chat, p, &model, effort, &settings.chat_permission_mode, &settings.local_sandbox, computer, query, context, &images, usage)).await;
     }
     if let Some(server) = local {

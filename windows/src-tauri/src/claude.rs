@@ -942,6 +942,11 @@ pub async fn send(
     tools.push(crate::api_agents::tool());
     // A member of an orchestra: its role's tools and words (orchestra.rs).
     crate::orchestra::shape_tools(chat.id(), &mut tools);
+    // The work on the screen handed to the models picked for it (computer_handoff.rs).
+    let hands = if use_computer { crate::computer_handoff::hands_now(app, chat.id(), chat::ANTHROPIC) } else { crate::computer_handoff::Hands::Own };
+    if use_computer {
+        crate::computer_handoff::shape_tools(chat.id(), hands, &mut tools);
+    }
     let browsing = if browser && mode != "plan" { crate::browser::note() } else { String::new() };
     let system = format!(
         "{}{}{browsing}{plan}{}{}",
@@ -950,7 +955,7 @@ pub async fn send(
         crate::api_agents::NOTE,
         crate::orchestra::note(chat.id(), true)
     );
-    let system = if use_computer { crate::computer::with_note(&system, grid, true) } else { system };
+    let system = if use_computer { format!("{}{}", crate::computer::with_note(&system, grid, true), crate::computer_handoff::note(chat.id(), hands)) } else { system };
     let computer_turn = use_computer.then(|| crate::computer::OtherTurn::begin(app, chat::ANTHROPIC, chat.id(), "anthropic", mode, grid));
     let mut body = with_user_tools(request_body(model, &system, &turn.history, &user, known.max_tokens), &tools);
     if NO_CACHE.load(Ordering::Relaxed) {
@@ -989,7 +994,7 @@ pub async fn send(
                 }
                 *shown.lock().unwrap_or_else(|p| p.into_inner()) = all;
             };
-            let response = match stream_call(&endpoint, &key, &req, usage, show, || events.signal(app)).await {
+            let response = match crate::act_stream::reading(chat.id(), stream_call(&endpoint, &key, &req, usage, show, || events.signal(app))).await {
                 Ok(response) => response,
                 // A model with a smaller ceiling than its list said (or a gateway's).
                 Err(Failed::Status(400, e)) if !smaller && e.contains("max_tokens") => {
@@ -1198,6 +1203,24 @@ pub async fn complete(model: &str, system: &str, prompt: &str) -> Result<String,
     Ok(interpret(&response)?.1)
 }
 
+/// One question about a picture (`jpeg`, base64), with no conversation and
+/// no tools: a quick look at the screen (computer_handoff.rs `check`).
+pub async fn look(model: &str, system: &str, question: &str, jpeg: &str) -> Result<String, String> {
+    let key = secrets::get(KEY).ok_or_else(|| t("API key missing. Open settings."))?;
+    let endpoint = endpoint()?;
+    let body = json!({
+        "model": model,
+        "max_tokens": REVIEW_MAX_TOKENS,
+        "system": system,
+        "messages": [{ "role": "user", "content": [
+            { "type": "image", "source": { "type": "base64", "media_type": "image/jpeg", "data": jpeg } },
+            { "type": "text", "text": question },
+        ] }],
+    });
+    let response = call(&endpoint, &key, &body, &mut None).await?;
+    Ok(interpret(&response)?.1)
+}
+
 async fn call(endpoint: &Url, key: &str, body: &Value, usage: &mut Option<ChatUsage>) -> Result<Value, String> {
     let response = net::client(endpoint, Duration::from_secs(90))?
         .post(endpoint.clone())
@@ -1401,6 +1424,8 @@ impl Assembly {
 
     /// One line of the event stream; true when the text grew.
     fn line(&mut self, line: &str) -> Result<bool, String> {
+        // An act being written, read as it comes (act_stream.rs `reading`).
+        lumo_local::transport::heard(line);
         let Some(data) = line.strip_prefix("data:") else { return Ok(false) };
         let Ok(event) = serde_json::from_str::<Value>(data.trim()) else { return Ok(false) };
         self.event(&event)

@@ -1,6 +1,6 @@
 //! `lumo-hook --mcp`: Lumo's computer use, as an MCP server Claude Code starts
 //! for the island's chat (claude_code.rs passes it with `--mcp-config` when
-//! Settings → Chat → "Let Claude use the computer" is on).
+//! Settings → Chat → "Let the AI use the computer" is on).
 //!
 //! It speaks MCP over stdin and stdout (JSON-RPC, one message per line) and
 //! hands every tool call to Lumo over the same pipe or socket as the hooks
@@ -76,19 +76,14 @@ const MAIL_SEND_BUDGET: Duration = Duration::from_secs(300 + 130 + 12);
 /// leaves room for a slow first tab.
 const BROWSER_CALL_BUDGET: Duration = Duration::from_secs(108 + 60 + 12);
 /// What Lumo may answer with, at most: a screenshot is well under this.
+/// A hand-off of the work on the screen (`carry_out`, `computer_task`): the
+/// models it starts work through the whole job, minutes of it.
+const HANDOFF_BUDGET: Duration = Duration::from_secs(30 * 60);
 const MAX_ANSWER: usize = 24 * 1024 * 1024;
 /// The protocol version answered when the client names none we know.
 const PROTOCOL: &str = "2025-06-18";
 const KNOWN_PROTOCOLS: &[&str] = &["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
 
-const INSTRUCTIONS: &str = "Lumo's tools to see and use the user's Windows desktop. Before any of them, give \
-the user your plan with update_plan (one step is enough): Lumo refuses them until it has one. Keep the plan \
-updated: mark each step completed as soon as it is done and the next one in_progress. Take a screenshot first, \
-then click, type and press keys at coordinates in that screenshot's pixels. Take a new screenshot after \
-acting to check what happened. Prefer other tools (commands, files) when they can do the job. The user can \
-press Esc at any time to pause you: your next call then waits until they resume from Lumo's island, and may \
-bring you their message, which you answer in update_plan's explanation. While paused, wait by calling \
-screenshot, never by making an action again.";
 
 const MAIL_INSTRUCTIONS: &str = "Lumo's tools to read the user's email, read only: list the newest emails of a folder \
 (read or not), search every folder, read one email in full with the list of its files, save one of those files \
@@ -149,6 +144,11 @@ pub struct Kit {
     pub mail_manage: bool,
     /// Lumo's browser for agents: hidden tabs of their own (browser.rs in the app).
     pub browser: bool,
+    /// The hand-off of the work on the screen to the models picked in
+    /// Settings: `carry_out` (`--tools=carryout`) or `computer_task`
+    /// (`--tools=computertask`), which run in Lumo (computer_handoff.rs).
+    pub carry_out: bool,
+    pub computer_task: bool,
     /// With `browser`: a CLI that lets Lumo's tools run unasked
     /// (`--tools=browsercard`): Lumo asks on its card for each call that
     /// changes a page, and refuses those that come outside the CLI's turn.
@@ -158,7 +158,19 @@ pub struct Kit {
 impl Kit {
     /// The computer only, as `lumo-hook --mcp` always gave.
     pub const COMPUTER: Kit =
-        Kit { computer: true, mail: false, plan: false, user: false, island: false, mail_send: false, mail_manage: false, browser: false, browser_card: false };
+        Kit {
+        computer: true,
+        mail: false,
+        plan: false,
+        user: false,
+        island: false,
+        mail_send: false,
+        mail_manage: false,
+        browser: false,
+        carry_out: false,
+        computer_task: false,
+        browser_card: false,
+    };
 
     /// From the command line: `--tools=computer,mail`; the computer without it.
     pub fn from_args(args: impl Iterator<Item = String>) -> Kit {
@@ -174,6 +186,8 @@ impl Kit {
                     mail_send: has("mailsend"),
                     mail_manage: has("mailmanage"),
                     browser: has("browser") || has("browsercard"),
+                    carry_out: has("carryout"),
+                    computer_task: has("computertask"),
                     browser_card: has("browsercard"),
                 }
             }
@@ -192,6 +206,13 @@ impl Kit {
         let mut all = Vec::new();
         if self.computer {
             all.extend(tools());
+        }
+        if self.carry_out {
+            all.push(crate::computer_tools::carry_out_tool());
+            all.push(crate::computer_tools::check_screen_tool());
+        }
+        if self.computer_task {
+            all.push(crate::computer_tools::computer_task_tool());
         }
         if self.mail {
             all.extend(mail_tools());
@@ -255,122 +276,13 @@ impl Kit {
     }
 }
 
-/// One tool: its name, what it does, and the JSON schema of its input.
-fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> Value {
-    json!({
-        "name": name,
-        "description": description,
-        "inputSchema": {
-            "type": "object",
-            "properties": properties,
-            "required": required,
-            "additionalProperties": false,
-        },
-    })
-}
-
-fn coordinate(what: &str) -> Value {
-    json!({
-        "type": "array",
-        "items": { "type": "integer", "minimum": 0 },
-        "minItems": 2,
-        "maxItems": 2,
-        "description": format!("[x, y] {what}, in the pixels of the last screenshot: one array of two numbers, e.g. [562, 790], not x and y apart."),
-    })
-}
-
-fn modifiers() -> Value {
-    json!({ "type": "string", "description": "Keys to hold during the action, e.g. \"shift\" or \"ctrl+shift\"." })
-}
-
-/// Every tool Lumo offers, as `tools/list` gives them.
-pub fn tools() -> Vec<Value> {
-    let click = |name: &str, what: &str| {
-        tool(
-            name,
-            &format!("{what} at a point of the screen, given as coordinate: [x, y] (without a coordinate: where the mouse already is)."),
-            json!({ "coordinate": coordinate("where to click"), "text": modifiers() }),
-            &[],
-        )
-    };
-    vec![
-        tool(
-            "screenshot",
-            "Takes a screenshot of the screen Claude is working on. Lumo's own island is left out of it. \
-Coordinates for every other tool are in this screenshot's pixels.",
-            json!({ "display": { "type": "integer", "minimum": 1, "description": "Which screen, from 1, when there are several. Keeps the one in use when left out." } }),
-            &[],
-        ),
-        tool(
-            "zoom",
-            "A closer, sharper look at a region of the screen, to read small text. Coordinates stay those of the full screenshot.",
-            json!({
-                "region": {
-                    "type": "array",
-                    "items": { "type": "integer", "minimum": 0 },
-                    "minItems": 4,
-                    "maxItems": 4,
-                    "description": "[x0, y0, x1, y1]: top left and bottom right, in the pixels of the last screenshot.",
-                },
-            }),
-            &["region"],
-        ),
-        click("left_click", "Left click"),
-        click("right_click", "Right click"),
-        click("middle_click", "Middle click"),
-        click("double_click", "Double click"),
-        click("triple_click", "Triple click (selects a line or a paragraph)"),
-        tool(
-            "mouse_move",
-            "Moves the mouse without clicking, e.g. to show a tooltip or open a menu on hover.",
-            json!({ "coordinate": coordinate("where to move the mouse") }),
-            &["coordinate"],
-        ),
-        tool(
-            "left_click_drag",
-            "Presses the left button at one point, drags to another and lets go.",
-            json!({ "start_coordinate": coordinate("where the drag starts"), "coordinate": coordinate("where it ends") }),
-            &["start_coordinate", "coordinate"],
-        ),
-        tool(
-            "scroll",
-            "Turns the mouse wheel at a point (or where the mouse is).",
-            json!({
-                "coordinate": coordinate("where to scroll"),
-                "scroll_direction": { "type": "string", "enum": ["up", "down", "left", "right"] },
-                "scroll_amount": { "type": "integer", "minimum": 1, "maximum": 30, "description": "Wheel clicks, 3 is about a few lines." },
-                "text": modifiers(),
-            }),
-            &["scroll_direction"],
-        ),
-        tool(
-            "type",
-            "Types text where the keyboard is (click the field first). A line break presses Enter.",
-            json!({ "text": { "type": "string", "maxLength": 5000 } }),
-            &["text"],
-        ),
-        tool(
-            "key",
-            "Presses a key or a combination: \"Return\", \"Tab\", \"Escape\", \"ctrl+s\", \"alt+tab\", \"Page_Down\", \"super\".",
-            json!({
-                "text": { "type": "string" },
-                "repeat": { "type": "integer", "minimum": 1, "maximum": 100, "description": "How many times, 1 by default." },
-            }),
-            &["text"],
-        ),
-        tool(
-            "wait",
-            "Waits, e.g. for a page or an app to load, then go on with a screenshot.",
-            json!({ "duration": { "type": "number", "minimum": 0, "maximum": 60, "description": "Seconds." } }),
-            &["duration"],
-        ),
-        tool("cursor_position", "Where the mouse is, in the pixels of the last screenshot.", json!({}), &[]),
-    ]
-}
 
 // Lumo's email tools (mail_tools.rs, which the app reads too for the chat's
 // API providers).
 pub use crate::browser_tools::{browser_tools, BROWSER_INSTRUCTIONS, BROWSER_NAMES};
+// The computer tools (computer_tools.rs, which the app reads too for the
+// chat's API providers and local models).
+pub use crate::computer_tools::{computer_tools as tools, tool, COMPUTER_INSTRUCTIONS as INSTRUCTIONS, COMPUTER_NAMES as NAMES};
 pub use crate::mail_tools::{mail_manage_tools, mail_send_tools, mail_tool, mail_tools, MAIL_MANAGE_NAMES, MAIL_NAMES, MAIL_SEND_NAMES};
 #[cfg(test)]
 use crate::mail_tools::MAIL_SEND;
@@ -424,11 +336,6 @@ pub use crate::island_tools::island_tools;
 /// The name the server has in the island's `--mcp-config`: its tools are `mcp__lumo__<tool>`.
 pub const SERVER: &str = "lumo";
 
-/// Every tool's name, as `tools()` lists them.
-pub const NAMES: &[&str] = &[
-    "screenshot", "zoom", "left_click", "right_click", "middle_click", "double_click", "triple_click", "mouse_move",
-    "left_click_drag", "scroll", "type", "key", "wait", "cursor_position",
-];
 
 /// Which of Lumo's tools an agent's tool name is, whatever the agent puts in
 /// front: "mcp__lumo__screenshot" (Claude Code), "mcp_lumo_screenshot",
@@ -773,6 +680,11 @@ fn call(params: &Value, kit: Kit, lumo: &dyn Fn(&Value) -> Result<Value, String>
         }
         return answer(lumo(&json!({ "lumo_browser": call })));
     }
+    // The work on the screen handed to the models picked for it: Lumo runs
+    // them, which takes as long as the job does (HANDOFF_BUDGET).
+    if crate::computer_tools::HANDOFF_NAMES.contains(&name) {
+        return answer(lumo(&json!({ "lumo_handoff": { "tool": name, "input": input, "chat": chat_id() } })));
+    }
     if mail_tool(name) {
         // With the chat it came from (`LUMO_CHAT_ID`): an email's file is
         // saved in that chat's folder of the inbox, the one its CLI reads, and
@@ -819,8 +731,9 @@ pub fn plan_answer(input: &Value) -> String {
         .unwrap_or("");
     format!(
         "Plan shown to the user. Work on this step only now: \"{now}\". As soon as it is done, call update_plan \
-again with it completed and the next one in_progress, before any tool of the next step: the user follows \
-the plan step by step and must see each one move on, not all of them at the end."
+again with it completed and the next one in_progress, in the same message as the first tool call of the next \
+step, so the work goes on without waiting for it: the user follows the plan step by step and must see each \
+one move on, not all of them at the end."
     )
 }
 
@@ -839,7 +752,7 @@ fn call_lumo(request: &Value) -> Result<Value, String> {
     } else if request.get("lumo_browser").is_some() {
         "Lumo isn't running, so its browser isn't there. Ask the user to open Lumo and turn on Let agents browse the web in Settings, under Security."
     } else {
-        "Lumo isn't running, or its computer use is off. Ask the user to open Lumo and turn on Let Claude use the computer in Settings, under Security."
+        "Lumo isn't running, or its computer use is off. Ask the user to open Lumo and turn on Let the AI use the computer in Settings, under Security."
     };
     let closed = || why.to_string();
     let line = format!("{request}\n");
@@ -855,6 +768,8 @@ fn call_lumo(request: &Value) -> Result<Value, String> {
         COMPUTER_CALL_BUDGET
     } else if request.get("lumo_browser").is_some() {
         BROWSER_CALL_BUDGET
+    } else if request.get("lumo_handoff").is_some() {
+        HANDOFF_BUDGET
     } else {
         CALL_BUDGET
     };
@@ -934,6 +849,12 @@ mod tests {
         }
         assert_eq!(names[..NAMES.len()], *NAMES, "one list of names");
         assert_eq!(names[NAMES.len()..], [PLAN_NAME], "and the plan, which the computer needs first");
+        // act: several of the single tools' actions in one call, each with its own fields.
+        let act = v["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "act").unwrap();
+        let actions = &act["inputSchema"]["properties"]["actions"];
+        assert_eq!(actions["maxItems"], crate::computer_tools::ACT_MAX);
+        let kinds: Vec<&str> = actions["items"]["properties"]["action"]["enum"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        assert!(kinds.iter().all(|k| NAMES.contains(k)) && !kinds.contains(&"screenshot") && !kinds.contains(&"act"));
         let v = ask(r#"{"jsonrpc":"2.0","id":2,"method":"initialize","params":{}}"#, &never);
         let said = v["result"]["instructions"].as_str().unwrap();
         assert!(said.contains("update_plan") && said.contains("pause you"), "{said}");
@@ -958,13 +879,35 @@ mod tests {
     }
 
     #[test]
+    fn the_hand_off_tools_come_alone_and_go_to_lumo_as_a_hand_off() {
+        let kit = Kit::from_args(["--mcp".to_string(), "--tools=carryout".to_string()].into_iter());
+        assert!(kit.carry_out && !kit.computer_task && !kit.computer);
+        let v: Value = serde_json::from_str(&handle_with(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#, kit, &never).unwrap()).unwrap();
+        let names: Vec<&str> = v["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["carry_out", "check_screen"], "with it, the quick look by the same model");
+        let lumo = |req: &Value| -> Result<Value, String> {
+            assert_eq!(req["lumo_handoff"]["tool"], "carry_out");
+            assert_eq!(req["lumo_handoff"]["input"]["steps"], json!(["Open Notepad"]));
+            assert!(req["lumo_handoff"]["chat"].is_string());
+            Ok(json!({ "text": "Done: Notepad is open." }))
+        };
+        let line = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"carry_out","arguments":{"goal":"x","steps":["Open Notepad"]}}}"#;
+        let v: Value = serde_json::from_str(&handle_with(line, kit, &lumo).unwrap()).unwrap();
+        assert_eq!(v["result"]["content"], json!([{ "type": "text", "text": "Done: Notepad is open." }]));
+        let task = Kit::from_args(["--tools=computertask".to_string()].into_iter());
+        assert!(task.computer_task && !task.carry_out);
+        // The job takes minutes: its budget is the longest.
+        assert!(HANDOFF_BUDGET > TOOL_CALL_BUDGET);
+    }
+
+    #[test]
     fn the_email_tools_come_with_tools_mail_and_go_to_lumo_as_mail() {
         let args = |a: &[&str]| Kit::from_args(a.iter().map(|s| s.to_string()));
         assert_eq!(args(&["--mcp"]), Kit::COMPUTER, "as before");
-        assert_eq!(args(&["--mcp", "--tools=mail"]), Kit { computer: false, mail: true, plan: false, user: false, island: false, mail_send: false, mail_manage: false, browser: false, browser_card: false });
-        assert_eq!(args(&["--mcp", "--tools=computer,mail"]), Kit { computer: true, mail: true, plan: false, user: false, island: false, mail_send: false, mail_manage: false, browser: false, browser_card: false });
+        assert_eq!(args(&["--mcp", "--tools=mail"]), Kit { computer: false, mail: true, plan: false, user: false, island: false, mail_send: false, mail_manage: false, browser: false, carry_out: false, computer_task: false, browser_card: false });
+        assert_eq!(args(&["--mcp", "--tools=computer,mail"]), Kit { computer: true, mail: true, plan: false, user: false, island: false, mail_send: false, mail_manage: false, browser: false, carry_out: false, computer_task: false, browser_card: false });
 
-        let mail = Kit { computer: false, mail: true, plan: false, user: false, island: false, mail_send: false, mail_manage: false, browser: false, browser_card: false };
+        let mail = Kit { computer: false, mail: true, plan: false, user: false, island: false, mail_send: false, mail_manage: false, browser: false, carry_out: false, computer_task: false, browser_card: false };
         let v: Value = serde_json::from_str(&handle_with(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#, mail, &never).unwrap()).unwrap();
         let names: Vec<&str> = v["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
         assert_eq!(names, MAIL_NAMES, "the email only");
@@ -993,7 +936,7 @@ mod tests {
     #[test]
     fn mail_send_comes_only_with_mailsend_and_goes_to_lumo_as_mail() {
         let kit = Kit::from_args(["--mcp", "--tools=plan,mail,mailsend,island"].iter().map(|s| s.to_string()));
-        assert_eq!(kit, Kit { computer: false, mail: true, plan: true, user: false, island: true, mail_send: true, mail_manage: false, browser: false, browser_card: false });
+        assert_eq!(kit, Kit { computer: false, mail: true, plan: true, user: false, island: true, mail_send: true, mail_manage: false, browser: false, carry_out: false, computer_task: false, browser_card: false });
         let v: Value = serde_json::from_str(&handle_with(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#, kit, &never).unwrap()).unwrap();
         let names: Vec<&str> = v["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
         assert!(names.contains(&MAIL_SEND));
@@ -1058,7 +1001,7 @@ mod tests {
     #[test]
     fn the_plan_tool_answers_on_its_own() {
         let kit = Kit::from_args(["--mcp", "--tools=plan,mail"].iter().map(|s| s.to_string()));
-        assert_eq!(kit, Kit { computer: false, mail: true, plan: true, user: false, island: false, mail_send: false, mail_manage: false, browser: false, browser_card: false });
+        assert_eq!(kit, Kit { computer: false, mail: true, plan: true, user: false, island: false, mail_send: false, mail_manage: false, browser: false, carry_out: false, computer_task: false, browser_card: false });
         let v: Value = serde_json::from_str(&handle_with(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#, kit, &never).unwrap()).unwrap();
         let names: Vec<&str> = v["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
         assert_eq!(names, ["mail_recent", "mail_search", "mail_read", "mail_attachment", "mail_folders", "update_plan"]);
@@ -1212,7 +1155,7 @@ mod tests {
     #[test]
     fn the_island_tools_go_to_lumo_with_their_chat_and_need_no_card() {
         let kit = Kit::from_args(["--mcp", "--tools=plan,island"].iter().map(|s| s.to_string()));
-        assert_eq!(kit, Kit { computer: false, mail: false, plan: true, user: false, island: true, mail_send: false, mail_manage: false, browser: false, browser_card: false });
+        assert_eq!(kit, Kit { computer: false, mail: false, plan: true, user: false, island: true, mail_send: false, mail_manage: false, browser: false, carry_out: false, computer_task: false, browser_card: false });
         let v: Value = serde_json::from_str(&handle_with(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#, kit, &never).unwrap()).unwrap();
         let names: Vec<&str> = v["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
         assert_eq!(names, ["update_plan", "set_timer", "listen", "stop_listening", "list_listening"]);
@@ -1269,7 +1212,7 @@ mod tests {
     #[test]
     fn the_browser_tools_go_to_lumo_with_their_chat_and_need_no_card_of_the_hooks() {
         let kit = Kit::from_args(["--mcp", "--tools=browser,island"].iter().map(|s| s.to_string()));
-        assert_eq!(kit, Kit { computer: false, mail: false, plan: false, user: false, island: true, mail_send: false, mail_manage: false, browser: true, browser_card: false });
+        assert_eq!(kit, Kit { computer: false, mail: false, plan: false, user: false, island: true, mail_send: false, mail_manage: false, browser: true, carry_out: false, computer_task: false, browser_card: false });
         let v: Value = serde_json::from_str(&handle_with(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#, kit, &never).unwrap()).unwrap();
         let names: Vec<&str> = v["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
         assert_eq!(names[..BROWSER_NAMES.len()], *BROWSER_NAMES, "one list of names");
@@ -1358,7 +1301,7 @@ mod tests {
     #[test]
     fn the_users_tools_are_asked_of_lumo_and_their_calls_go_to_it() {
         let kit = Kit::from_args(["--mcp".to_string(), "--tools=user".to_string()].into_iter());
-        assert_eq!(kit, Kit { computer: false, mail: false, plan: false, user: true, island: false, mail_send: false, mail_manage: false, browser: false, browser_card: false });
+        assert_eq!(kit, Kit { computer: false, mail: false, plan: false, user: true, island: false, mail_send: false, mail_manage: false, browser: false, carry_out: false, computer_task: false, browser_card: false });
         let lumo = |req: &Value| -> Result<Value, String> {
             if req.get("lumo_tools").is_some() {
                 return Ok(json!({ "tools": [

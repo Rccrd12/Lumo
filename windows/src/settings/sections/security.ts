@@ -1,13 +1,14 @@
 // Settings → Security: what the AI may read and do, and what it asks first.
 
 import { Bridge } from "../../core/bridge";
-import { hasComputerUse, parsePermissionMode, permissionModesFor } from "../../core/providers";
+import { parsePermissionMode, permissionModesFor } from "../../core/providers";
 import { aiReads } from "../../core/state";
 import { h } from "../../views/dom";
 import { group, sectionHead, setting, statusDot } from "../parts";
 import { N_, t } from "../../i18n/i18n";
 import { declaredViews, save, select, settings, toggle, whileShown } from "../store";
 import { CHAT_STRINGS } from "./chat";
+import { computerModelRows } from "../computer-models";
 
 // ── Security ─────────────────────────────────────────────────────────────────
 
@@ -17,7 +18,7 @@ const SECURITY = {
   get onItsOwn() { return t("What it may do on its own"); },
   get permissions() { return t("Default permissions"); },
   get permissionsHint() { return t("How free the agents are in a new chat."); },
-  get computerHint() { return t("Claude uses the mouse and keyboard once it has shown you its plan."); },
+  get computerHint() { return t("The AI uses the mouse and keyboard once it has shown you its plan."); },
   get webHint() { return t("Lumo searches the web for the models that can't."); },
   get sees() { return t("What it sees with every message"); },
   get seesHint() { return t("Lumo adds them to every message in the chat."); },
@@ -156,8 +157,7 @@ const MAIL_IMAGES = {
 };
 
 const COMPUTER_SETTINGS = {
-  get label() { return t("Let Claude use the computer"); },
-  get claudeOnly() { return t("In the chat, pick Claude Code, Antigravity CLI, Anthropic, Google or OpenAI as the provider to use it."); },
+  get label() { return t("Let the AI use the computer"); },
 };
 
 /** The agents' own hidden browser tabs (browser.rs), for every chat provider. */
@@ -237,11 +237,12 @@ export function securitySection(): HTMLElement {
   void showAccounts();
   declaredViews.push(() => void showAccounts());
   whileShown(githubRow, "focus", () => void showAccounts());
-  const note = h("p", { class: "hint", text: COMPUTER_SETTINGS.claudeOnly });
-  const showNote = () => {
-    note.hidden = !(settings.chatComputerUse && !hasComputerUse(settings.chatProvider));
+  // The models the chat hands its work on the screen to, only while computer use is on.
+  const computerModels = computerModelRows();
+  const showComputerModels = () => {
+    for (const row of computerModels) row.hidden = settings.chatComputerUse !== true;
   };
-  showNote();
+  showComputerModels();
   // The terminal's own rows, only while it is on.
   const terminalNetwork = setting(TERMINAL_SETTINGS.network, TERMINAL_SETTINGS.networkHint,
     select([["ask", TERMINAL_SETTINGS.ask], ["never", TERMINAL_SETTINGS.never]], settings.localTerminalNetwork === "never" ? "never" : "ask", (v) => {
@@ -276,11 +277,11 @@ export function securitySection(): HTMLElement {
     setting(COMPUTER_SETTINGS.label, SECURITY.computerHint,
       toggle(settings.chatComputerUse === true, (on) => {
         settings.chatComputerUse = on;
-        showNote();
+        showComputerModels();
         void save();
       }),
     ),
-    note,
+    ...computerModels,
     setting(BROWSER_SETTINGS.label, BROWSER_SETTINGS.hint,
       toggle(settings.chatBrowser === true, (on) => {
         settings.chatBrowser = on;

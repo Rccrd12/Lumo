@@ -4,6 +4,10 @@
 #[path = "../../hook/src/browser_tools.rs"]
 #[allow(dead_code)]
 mod browser_tool_defs;
+/// Lumo's computer tools as lumo-hook lists them: the same file, for the chat's API providers and local models (tools.rs).
+#[path = "../../hook/src/computer_tools.rs"]
+#[allow(dead_code)]
+mod computer_tool_defs;
 /// Lumo's email tools as lumo-hook lists them: the same file, for the chat's API providers (tools.rs).
 #[path = "../../hook/src/mail_tools.rs"]
 #[allow(dead_code)]
@@ -41,7 +45,11 @@ mod acp_chat;
 mod api_agents;
 mod codex_chat;
 mod codex_plan;
+mod act_stream;
 mod computer;
+mod computer_elements;
+mod computer_frames;
+mod computer_handoff;
 mod computer_turns;
 mod config_file;
 mod confirmed;
@@ -1978,6 +1986,7 @@ pub fn run() {
             computer::computer_stop,
             computer::computer_ask,
             computer::computer_peek,
+            computer::computer_element,
             live::live_computer_ready,
             live::live_microphone,
             typing::live_type,

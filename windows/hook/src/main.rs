@@ -33,6 +33,7 @@ use serde_json::Value;
 mod agy_rules;
 mod background;
 mod browser_tools;
+mod computer_tools;
 mod island_tools;
 mod mail_tools;
 mod mcp;
@@ -320,9 +321,14 @@ fn computer_turn(raw: &[u8], env: &dyn Fn(&str) -> Option<String>) {
 /// The ask for the turn, as one line: the chat (LUMO_CHAT_ID), the agent
 /// (Claude Code's `agent_id`, "main" for the conversation) and the tool.
 /// None for anything else than one of Lumo's computer tools, or with no chat.
+/// An agent that starts one of its own and waits for it (Claude Code's
+/// Agent tool, Task before it) asks too, as "Agent": it lends that one the
+/// computer. One started in the background is not waited for: no ask.
 fn computer_ask(raw: &[u8], env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
     let v = serde_json::from_slice::<Value>(without_bom(raw)).ok()?;
-    let tool = mcp::lumo_tool(v["tool_name"].as_str()?).filter(|t| mcp::NAMES.contains(t))?;
+    let name = v["tool_name"].as_str()?;
+    let starts_agent = matches!(name, "Agent" | "Task") && v["tool_input"]["run_in_background"] != Value::Bool(true);
+    let tool = if starts_agent { "Agent" } else { mcp::lumo_tool(name).filter(|t| mcp::NAMES.contains(t))? };
     let chat = env("LUMO_CHAT_ID").filter(|c| !c.is_empty() && !c.starts_with("${"))?;
     let agent = v["agent_id"].as_str().filter(|a| !a.is_empty()).unwrap_or("main");
     Some(format!("{}\n", serde_json::json!({ "lumo_computer_turn": { "chat": chat, "agent": agent, "tool": tool } })))
@@ -966,6 +972,11 @@ mod tests {
         assert_eq!(ask(sub).unwrap()["lumo_computer_turn"], serde_json::json!({ "chat": "chat-7", "agent": "a79d00bacacf190b5", "tool": "left_click" }));
         let main = r#"{"hook_event_name":"PreToolUse","tool_name":"mcp__lumo__screenshot","tool_input":{}}"#;
         assert_eq!(ask(main).unwrap()["lumo_computer_turn"]["agent"], "main");
+        // An agent starting one it waits for lends it the computer; one in the background, no.
+        let starts = r#"{"tool_name":"Agent","agent_id":"p1","tool_input":{"subagent_type":"computer-executor"}}"#;
+        assert_eq!(ask(starts).unwrap()["lumo_computer_turn"], serde_json::json!({ "chat": "chat-7", "agent": "p1", "tool": "Agent" }));
+        assert_eq!(ask(&starts.replace("\"Agent\"", "\"Task\"")).unwrap()["lumo_computer_turn"]["tool"], "Agent");
+        assert!(ask(r#"{"tool_name":"Agent","tool_input":{"run_in_background":true}}"#).is_none());
         // Lumo's other tools, and anyone else's, go on as they are.
         for other in ["mcp__lumo__mail_send", "mcp__lumo__set_timer", "Bash", "mcp__other__screenshot"] {
             assert!(ask(&format!(r#"{{"tool_name":"{other}"}}"#)).is_none(), "{other}");

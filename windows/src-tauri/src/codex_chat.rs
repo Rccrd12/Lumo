@@ -144,14 +144,22 @@ fn policy(mode: &str) -> (&'static str, Value) {
 /// `lumo_hook_gives_up_before_codex` reads those budgets in hook/src/mcp.rs.
 const TOOL_TIMEOUT_SECS: u64 = 750;
 
+/// The same with a hand-off tool (`carry_out`, `computer_task`), which waits
+/// for the model it starts as long as the job takes, past lumo-hook's
+/// HANDOFF_BUDGET (30 minutes).
+const HANDOFF_TIMEOUT_SECS: u64 = 31 * 60;
+
 /// Lumo's MCP servers for the chat's thread, as Codex configuration: the
 /// island's timer and GitHub tools (`lumo`, island_tools.rs), and the user's
 /// tools while one of them is on (`lumo_tools`, which ask on the island
 /// themselves, tools.rs), with the email's tools as Security lets the AI have
 /// them (`mail`, mail.rs ai_tools; sending and changing an email ask on Lumo's own card), and
 /// the agents' browser while Security lets agents browse (`browser`; what changes a page asks on
-/// Lumo's own card, browser.rs `AskTurn`). Codex calls Lumo's own tools without asking.
-fn mcp_config(chat_id: &str, tools: bool, mail: &str, browser: bool) -> Value {
+/// Lumo's own card, browser.rs `AskTurn`), and the screen's and its hand-off's
+/// while a turn may use it (in `kit` with the email's, computer_handoff.rs).
+/// Codex calls Lumo's own tools without asking.
+fn mcp_config(chat_id: &str, tools: bool, kit: &str, browser: bool) -> Value {
+    let hands_on = kit.split(',').any(|k| matches!(k.trim(), "carryout" | "computertask"));
     let server = |args: &[&str]| {
         let mut entry = crate::computer::server_entry();
         entry["args"] = json!(args);
@@ -164,8 +172,12 @@ fn mcp_config(chat_id: &str, tools: bool, mail: &str, browser: bool) -> Value {
         entry
     };
     let mut servers = serde_json::Map::new();
-    let kit = crate::browser::kit(mail, browser);
-    servers.insert("lumo".into(), server(&["--mcp", &kit]));
+    let kit = crate::browser::kit(kit, browser);
+    let mut lumo = server(&["--mcp", &kit]);
+    if hands_on {
+        lumo["tool_timeout_sec"] = json!(HANDOFF_TIMEOUT_SECS);
+    }
+    servers.insert("lumo".into(), lumo);
     if tools {
         servers.insert(crate::tools::SERVER.into(), server(&["--mcp", "--tools=user"]));
     }
@@ -1604,7 +1616,8 @@ pub fn ready() -> bool {
 
 // ── One turn ──────────────────────────────────────────────────────────────────
 
-/// One chat turn through Codex.
+/// One chat turn through Codex. `computer`: Lumo's computer use, each
+/// action asked for by Lumo (computer.rs OtherTurn).
 #[allow(clippy::too_many_arguments)]
 pub async fn send(
     app: &AppHandle,
@@ -1612,6 +1625,29 @@ pub async fn send(
     model: &str,
     effort: &str,
     mode: &str,
+    computer: bool,
+    browser: bool,
+    query: String,
+    context: Option<ChatContext>,
+    folder: Option<String>,
+) -> Result<ChatReply, String> {
+    let computer = computer && cfg!(windows);
+    let grid = crate::computer::uses_grid(PROVIDER, model);
+    // The computer usable while this turn runs; what it did there goes under the answer.
+    let screen = computer.then(|| crate::computer::OtherTurn::begin(app, PROVIDER, chat.id(), "codex", mode, grid));
+    let reply = Box::pin(send_turn(app, chat, model, effort, mode, computer.then_some(grid), browser, query, context, folder)).await;
+    crate::computer::with_recap(screen, reply)
+}
+
+/// `send`'s turn; `screen`: whether it may use the computer, with points on a grid or not.
+#[allow(clippy::too_many_arguments)]
+async fn send_turn(
+    app: &AppHandle,
+    chat: &Chat,
+    model: &str,
+    effort: &str,
+    mode: &str,
+    screen: Option<bool>,
     browser: bool,
     query: String,
     context: Option<ChatContext>,
@@ -1635,12 +1671,20 @@ pub async fn send(
     let _mail = (!mail.is_empty()).then(crate::mail::agent_turn);
     // Lumo's browser: what changes a page asks on Lumo's card while this turn runs.
     let _browser = browser.then(|| crate::browser::AskTurn::begin(PROVIDER, chat.id(), "codex", mode));
+    // Computer use: the note in front of the question, whole the first time
+    // this thread hears it, then a short reminder; the work handed to the
+    // models picked for it (computer_handoff.rs).
+    let note_full = screen.is_some_and(|grid| !crate::computer::note_heard(chat.id(), thread.as_deref(), grid));
+    let hands = if screen.is_some() { crate::computer_handoff::hands_now(app, chat.id(), PROVIDER) } else { crate::computer_handoff::Hands::Own };
+    let handoff = crate::computer_handoff::note(chat.id(), hands);
+    let kit = if screen.is_some() { crate::computer_handoff::kits("computer", crate::computer_handoff::cli_kit(hands)) } else { String::new() };
+    let kit = crate::computer_handoff::kits(&kit, mail);
     let spec = TurnSpec {
         exe,
         dir: claude_code::work_dir(),
         chat_id: chat.id().to_string(),
         thread,
-        config: mcp_config(chat.id(), tools, mail, browser),
+        config: mcp_config(chat.id(), tools, &kit, browser),
         model: model.to_string(),
         effort: effort.to_string(),
         mode: mode.to_string(),
@@ -1654,6 +1698,10 @@ pub async fn send(
         // A resumed session gets the turns another provider answered since it last did.
         let unseen = if fresh { "" } else { catch_up.as_str() };
         let text = format!("{unseen}{}", claude_code::prompt(context2.as_ref(), carried, &files, &query2));
+        let text = match screen {
+            Some(grid) => crate::computer::with_note(&crate::computer_handoff::before(handoff, &text), grid, note_full || fresh),
+            None => text,
+        };
         if fresh && workshop {
             format!("<lumo_instructions>\n{}\n</lumo_instructions>\n\n{text}", crate::chat::workshop_note!().trim())
         } else {
@@ -1686,6 +1734,11 @@ pub async fn send(
             |activity| events.activity(&app2, activity),
             |file| events.file(&app2, file),
             |plan| {
+                // A turn on the screen: the plan its gate waits for (computer.rs).
+                if crate::computer::has_turn(&plan_chat) {
+                    crate::island_tools::remember_plan(&plan_chat, plan);
+                    let _ = crate::computer::note_plan(&app2, &json!({ "input": plan, "chat": plan_chat }));
+                }
                 crate::orchestra::cli_plan(&app2, &plan_chat, "update_plan", plan);
                 let _ = app2.emit_to(crate::island::WINDOW_LABEL, "chat-plan", json!({ "chat": plan_chat, "tool": "update_plan", "input": plan, "agent": "Codex", "color": COLOR }));
             },
@@ -1701,6 +1754,10 @@ pub async fn send(
     // A stopped turn keeps its thread too: Codex has the question and what it wrote.
     if let Some(id) = &thread {
         chat.set_cli_session(&turn, id);
+        // The thread has the whole note of computer use now.
+        if let Some(grid) = screen {
+            crate::computer::note_given(chat.id(), id, grid);
+        }
     }
     let plain = chat::plain_question(true, context.as_ref(), &query);
     if state.stopped {
@@ -1963,6 +2020,11 @@ mod tests {
     #[test]
     fn lumos_tools_go_to_codex_as_its_mcp_servers() {
         let config = mcp_config("chat-1", false, "", false);
+        assert_eq!(config["mcp_servers"]["lumo"]["tool_timeout_sec"], TOOL_TIMEOUT_SECS);
+        // The screen and its hand-off: long enough for the model it starts.
+        let screen = mcp_config("chat-1", false, "computer,carryout,mail", false);
+        assert_eq!(screen["mcp_servers"]["lumo"]["args"], json!(["--mcp", "--tools=computer,carryout,mail,island"]));
+        assert_eq!(screen["mcp_servers"]["lumo"]["tool_timeout_sec"], HANDOFF_TIMEOUT_SECS);
         let lumo = &config["mcp_servers"]["lumo"];
         assert_eq!(lumo["args"], json!(["--mcp", "--tools=island"]));
         assert_eq!(lumo["env"]["LUMO_ISLAND_RUN"], "1");

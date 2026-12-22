@@ -78,14 +78,6 @@ export function isApiProvider(id: string): boolean {
 }
 
 /**
- * The providers that support Computer Use (mouse and keyboard control):
- * Claude Code, Antigravity CLI, Anthropic, Google AI and OpenAI.
- */
-export function hasComputerUse(id: string): boolean {
-  return id === "claude-code" || id === "antigravity-cli" || id === "anthropic" || id === "google" || id === "openai";
-}
-
-/**
  * The providers whose actions are Lumo's own tools, run on this computer as
  * the chat's turn goes (tools.rs call_for_chat): the model servers (with the
  * Windows sandbox behind them), and the providers called by their API (working

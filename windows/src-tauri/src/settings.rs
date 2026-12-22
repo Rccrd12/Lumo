@@ -202,6 +202,12 @@ pub struct Settings {
     /// The chat's Claude Code may see the screen, click and type (computer.rs,
     /// lumo-hook --mcp), Windows only. Off until the user turns it on.
     pub chat_computer_use: bool,
+    /// Settings → Security, under computer use: the model the chat's Claude
+    /// Code hands the work on the screen to, which plans it and checks the
+    /// result, and the one that does its steps (claude_code.rs
+    /// `computer_agents`). An empty model: the chat's own does it.
+    pub computer_planner: crate::orchestra::Pick,
+    pub computer_executor: crate::orchestra::Pick,
     /// Settings → Security → "Let agents browse the web": the chat's Claude
     /// Code and its agents open the sites they choose in hidden tabs of their
     /// own (browser.rs, lumo-hook --mcp --tools=browser), apart from the
@@ -487,6 +493,8 @@ impl Default for Settings {
             chat_share_tabs: false,
             chat_other_files: false,
             chat_computer_use: false,
+            computer_planner: Default::default(),
+            computer_executor: Default::default(),
             chat_browser: false,
             chat_web_search: false,
             web_search_service: String::new(),
@@ -927,6 +935,8 @@ mod tests {
   "chatShareTabs": true,
   "chatOtherFiles": true,
   "chatComputerUse": true,
+  "computerPlanner": { "provider": "claude-code", "model": "claude-opus-5-5", "effort": "high" },
+  "computerExecutor": { "provider": "claude-code", "model": "claude-haiku-5-5", "effort": "low" },
   "chatBrowser": true,
   "chatWebSearch": true,
   "webSearchService": "brave",
@@ -1569,6 +1579,8 @@ mod tests {
                 "chatShareTabs",
                 "chatOtherFiles",
                 "chatComputerUse",
+                "computerPlanner",
+                "computerExecutor",
                 "chatBrowser",
                 "chatWebSearch",
                 "webSearchService",

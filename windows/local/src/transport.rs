@@ -288,6 +288,18 @@ fn secs_between(from: u64, to: u64) -> f64 {
     to.saturating_sub(from) as f64 / 1e9
 }
 
+tokio::task_local! {
+    /// Each line of the streams read within it, as it comes, for a reader of
+    /// the calls being written: the app starts a computer act's actions as
+    /// soon as each is written. Set around one stream at a time.
+    pub static LINES: std::sync::Arc<dyn Fn(&str) + Send + Sync>;
+}
+
+/// Hands a stream's `line` to the reader of `LINES`, when there is one.
+pub fn heard(line: &str) {
+    let _ = LINES.try_with(|read| read(line));
+}
+
 /// Posts the request and reads the event stream. `on` gets the visible text at
 /// most 15 times a second and once more at the end, `Reasoning` once when the
 /// model reasons before any visible text (and again each time it goes back to
@@ -368,6 +380,7 @@ pub async fn stream(to: &Endpoint, body: &Value, mut on: impl FnMut(Seen)) -> Re
     // silence was asked about (`still_writing`).
     let mut written = None;
     let mut take = |line: &str, text: &mut String, on: &mut dyn FnMut(Seen)| -> Result<(), Failure> {
+        heard(line);
         if let Some(reason) = finish_reason_of(line) {
             finished.store(true, Ordering::Relaxed);
             if reason == "length" {
