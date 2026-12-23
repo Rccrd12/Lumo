@@ -1,9 +1,5 @@
 # Changelog
 
-## Unreleased
-
-- **The whole chat follows a change of model** (concept: `bug-contesto-gemini-63k`): a long chat moved to Antigravity CLI, Claude Code, Codex, Copilot CLI or Cursor CLI took only its last 24,000 characters along, and one long pasted text cut off everything before it: Gemini could start from a single message out of 250, with the context stuck at 63k. Each model now gets as much of the chat as it has room for (about 480,000 characters with Gemini), and a text too long to fit is shortened instead of ending the record
-
 ## Windows 0.26.0 — December 22, 2026
 
 - **Computer use, much faster** (concept: `computer-use-freefall`): each action answers with the screen as soon as it stops changing, so the AI no longer spends a turn asking for a screenshot after every click. It can send up to 12 actions in one go (`act`: click, Ctrl+A, a name, Enter), done in order and stopped at the first that fails; with Claude Code in Auto, and with the API providers and local models when the chat's mode asks nothing, each one starts while the next are still being written. Screenshots are lighter, and after an action only the part of the screen that changed is sent
