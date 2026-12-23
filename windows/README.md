@@ -769,7 +769,11 @@ provider's format is ever sent to another. Back on a CLI (Claude Code,
 Antigravity CLI, Codex, Copilot CLI, Cursor CLI), the chat continues that CLI's
 own session, one for each, and its next question carries the turns the others
 answered meanwhile, as a record of what was said; that holds after the chat is
-opened again from Past chats too. With an Anthropic API key, Lumo's
+opened again from Past chats too. The record holds as much of the
+chat as the model has room for: about 480,000 characters with Gemini in
+Antigravity CLI and Claude's 1M models, 240,000 with the other Claude models and
+Codex, 120,000 with the rest. The newest turns go first, and a very long pasted
+text is shortened rather than taking away what came before it. With an Anthropic API key, Lumo's
 instructions, its tools and the conversation so far are read from Claude's
 prompt cache when the next request comes within five minutes. These providers get the island's
 tools, the email and listening tools and your own tools. Anthropic, Google AI and OpenAI can also search the web and read a page, as the CLIs do; OpenRouter only with **Lumo's web search** turned on (Bing, with Bing News for the latest, and Wikipedia only when neither answers; Bing is asked once more when its results ignore the question, and the model is told when they still do; with Unsloth Studio, its own web search when Lumo has its key), which is off
