@@ -203,7 +203,12 @@ export function chatFilesSection(): HTMLElement {
   const showFolder = (list: ChatBackups | null) => {
     if (!list) return;
     intro.textContent = t("The chats' folders are in {path}.", { path: list.chatsDir });
-    folderHint.textContent = t("{path} · one folder per chat · {size} more on the disk", { path: list.root, size: formatSize(list.onDisk) || "0 B" });
+    // The size comes later: every file of the backups is opened to count it.
+    folderHint.textContent = list.root;
+    void Bridge.backupOnDisk().then((bytes) => {
+      if (bytes === null || folderHint.textContent !== list.root) return;
+      folderHint.textContent = t("{path} · one folder per chat · {size} more on the disk", { path: list.root, size: formatSize(bytes) || "0 B" });
+    });
   };
   void loadBackups().then(showFolder);
   const change = h("button", { text: t("Change…") });
@@ -306,10 +311,13 @@ function backupRow(b: ChatBackup, history: SavedChat[]): HTMLElement {
 /** Settings → Chat → Chat backups: the chats whose backup has something to give back. */
 export function chatBackupsSection(): HTMLElement {
   const section = h("section", {}, ...sectionHead(t("Chat backups"), t("Every chat and its files, saved in case one is deleted by mistake.")));
+  const reading = setting(t("Reading the backups…"), null);
+  section.append(reading);
   void (backups.current ?? loadBackups()).then((list) => {
     const history = loadChats();
     const folders = new Set(history.map((c) => folderOf(c.id)));
     const rows = (list?.chats ?? []).filter((b) => restorable(b, folders));
+    reading.remove();
     if (rows.length === 0) {
       section.append(setting(t("Nothing to restore"), t("Every chat and its files are where they should be.")));
       return;
