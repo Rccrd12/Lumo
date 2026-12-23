@@ -2021,6 +2021,7 @@ pub fn run() {
             workspace::workspace_delete,
             backup::backup_chat,
             backup::backup_list,
+            backup::backup_on_disk,
             backup::backup_restore,
             backup::backup_reveal,
             backup::backup_move,

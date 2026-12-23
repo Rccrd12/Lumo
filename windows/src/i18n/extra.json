@@ -26503,6 +26503,18 @@
    "id": "Obrolan kembali ada di Obrolan sebelumnya.",
    "it": "La chat è di nuovo in Chat precedenti."
   },
+  "Reading the backups…": {
+   "zh-Hans": "正在读取备份…",
+   "hi": "बैकअप पढ़े जा रहे हैं…",
+   "es": "Leyendo las copias de seguridad…",
+   "ar": "جارٍ قراءة النسخ الاحتياطية…",
+   "fr": "Lecture des sauvegardes…",
+   "bn": "ব্যাকআপ পড়া হচ্ছে…",
+   "pt-BR": "Lendo os backups…",
+   "ru": "Читаю резервные копии…",
+   "id": "Membaca cadangan…",
+   "it": "Leggo i backup…"
+  },
   "Nothing to restore": {
    "zh-Hans": "没有需要恢复的内容",
    "hi": "पुनर्स्थापित करने को कुछ नहीं",
