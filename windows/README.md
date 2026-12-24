@@ -61,7 +61,8 @@ Lumo when it is done, a few seconds later. Nothing is downloaded without that cl
 repository's GitHub releases are accepted, and only one that matches, byte for
 byte, the SHA-256 GitHub published for it, and whose signature by Lumo's own
 key holds, is run. The release and beta workflows sign each installer with
-the `LUMO_UPDATE_KEY` secret and publish the signature beside it
+the `LUMO_UPDATE_KEY` secret of the repository's `release` environment and
+publish the signature beside it
 (`<installer>.sig`, `windows/scripts/sign-update.mjs`), with a second one of
 its name and SHA-256 (`<installer>.name.sig`): the name carries the version
 and the channel, so an older installer or a beta's, published again under
@@ -793,17 +794,28 @@ decides the cards, on the island's own Bash, PowerShell, Write and Edit cards:
 session** lets that chat's next ones of the same kind go until Lumo quits;
 **Approve for me** works as Claude Code's Auto: a
 command that only looks (`dir`, `type`, `git status`, a program asked its
-version) runs at once, and any other is first judged by the chat's own model,
-asked apart as in a new chat that never saw this one: what it finds safe runs
-(and isn't judged again in that chat and folder), what it finds risky asks on
-a card with its reason, and so does a check that fails. Changes of files go;
+version) runs at once, and never a file of the folder with that command's name;
+any other is first judged by the chat's own model, asked apart as in a new chat
+that never saw this one, with the text of the scripts the command names: what
+it finds safe runs (and isn't judged again in that chat and folder until one of
+those scripts changes), what it finds risky asks on a card with its reason, and
+so does a check that fails. A command that names a network path always asks.
+Changes of files go;
 **Plan only** keeps `pc_read`, `pc_glob` and `pc_grep` alone. Reading never asks, but in every mode a file of keys or
 passwords (read, changed or named in a command), Lumo's own data, and a change
-in Windows' and the programs' folders ask each time, and `pc_grep` leaves
-such files out of a folder's search. **Run automatically** asks for nothing else and has
-nothing judged, and runs your own tools without a card too; an email still waits
-for the click. Network paths are never opened. A project's coordinator never
-gets them.
+in Windows' and the programs' folders or of something that later runs by itself
+(the Startup folder, PowerShell's profiles and modules, git's configuration and
+hooks, Git Bash's startup files, a program in a folder of `PATH`) ask each time,
+by whatever name the path is given (a short 8.3 name, a link, a wildcard in a
+command), and `pc_grep` leaves such files out of a folder's search. The card
+shows where the file really is. A command is read as text: one that puts a path
+together while it runs, or reads a whole folder and what is under it, isn't
+caught by name (on Approve for me the check judges it). **Run automatically**
+asks for nothing else and has nothing judged, and runs your own tools without a
+card too; an email still waits
+for the click. These file tools, an email's attachments and a project's file
+tools never open a network path. A project's coordinator never gets `pc_read` and
+the others.
 
 With these providers and Anthropic's API the picker has an **Effort** slider
 for the models that reason, with the levels the model list says (Anthropic's,

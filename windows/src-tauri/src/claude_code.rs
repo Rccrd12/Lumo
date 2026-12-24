@@ -3809,16 +3809,15 @@ pub(crate) fn help(
 }
 
 /// The folder Gemini Live named for its helper, when it can be added: an
-/// existing folder Lumo can pass on, that holds no keys or sign-ins
-/// (live::is_sensitive), as Windows resolves it.
+/// existing folder of this computer Lumo can pass on, that holds no keys or
+/// sign-ins (live::leads_to_sensitive).
 pub(crate) fn helper_folder(folder: Option<&str>) -> Option<String> {
     let folder = folder?.trim();
     let path = std::path::Path::new(folder);
-    if safe_dir(folder).is_none() || !path.is_dir() {
+    if safe_dir(folder).is_none() || crate::live::is_network(folder) || !path.is_dir() {
         return None;
     }
-    let real = crate::file_moves::real_path(path);
-    (!crate::live::is_sensitive(path) && !crate::live::is_sensitive(&real)).then(|| folder.to_string())
+    (!crate::live::leads_to_sensitive(path)).then(|| folder.to_string())
 }
 
 /// One question for Claude Code, answered without acting (plan mode, in a

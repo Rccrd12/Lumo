@@ -5,10 +5,11 @@
 // It writes nothing anywhere and prints two lines:
 //   - PUBLIC: goes in src-tauri/src/updater.rs (UPDATE_PUBLIC_KEY), in git.
 //     Anyone may see it; Lumo checks every installer it downloads against it.
-//   - PRIVATE: goes in the repository's Actions secret LUMO_UPDATE_KEY
-//     (Settings → Secrets and variables → Actions) and in a password manager,
-//     nowhere else. The release and beta workflows sign the installers with it
-//     (scripts/sign-update.mjs).
+//   - PRIVATE: goes in the secret LUMO_UPDATE_KEY of the repository's
+//     `release` environment (Settings → Environments → release), which only
+//     main and the windows-v* tags may use, and in a password manager, nowhere
+//     else. The release and beta workflows sign the installers with it
+//     (scripts/sign-update.mjs), in their publish job only.
 //
 // A new key pair only works for the Lumo builds that carry its public key: the
 // ones already installed refuse installers signed with another key, so their

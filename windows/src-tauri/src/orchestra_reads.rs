@@ -103,12 +103,6 @@ fn shown(path: &Path) -> String {
     s.strip_prefix(r"\\?\").map(str::to_string).unwrap_or_else(|| s.to_string())
 }
 
-/// `\\server\share`, `\\?\UNC\…`, `//server`: opening one hands the server the user's Windows login.
-fn is_network(path: &str) -> bool {
-    let p = path.replace('/', "\\");
-    (p.starts_with("\\\\") && !p.starts_with(r"\\?\") && !p.starts_with(r"\\.\")) || p.to_ascii_uppercase().starts_with(r"\\?\UNC\") || p.starts_with(r"\\.\")
-}
-
 /// The places as they are on disk (links followed), those that are there.
 fn roots(places: &Places) -> Vec<PathBuf> {
     places.places.iter().filter_map(|(_, d)| std::fs::canonicalize(d).ok()).collect()
@@ -136,9 +130,9 @@ fn resolve(places: &Places, path: &str) -> Result<PathBuf, String> {
     if path.is_empty() {
         return Err("Say which file or folder.".into());
     }
-    if is_network(path) {
+    let Some(path) = crate::live::on_this_pc(path) else {
         return Err(format!("{path}: network paths are never opened."));
-    }
+    };
     let given = Path::new(path);
     let absolute = given.is_absolute() || given.has_root();
     let tries: Vec<PathBuf> = if absolute { vec![given.to_path_buf()] } else { places.places.iter().map(|(_, d)| d.join(given)).collect() };
@@ -435,7 +429,9 @@ mod tests {
         assert!(run(&places, READ_FILE, &json!({ "path": "../secret.txt" })).is_err());
         assert!(run(&places, READ_FILE, &json!({ "path": "game/../../secret.txt" })).is_err());
         assert!(run(&places, LIST_FILES, &json!({ "path": root.to_string_lossy() })).is_err());
-        assert!(run(&places, READ_FILE, &json!({ "path": r"\\server\share\a.txt" })).unwrap_err().contains("network"));
+        for network in [r"\\server\share\a.txt", "//server/share/a.txt", r"\\?\UNC\server\share\a.txt", r"\\?\GLOBALROOT\Device\Mup\server\share\a.txt"] {
+            assert!(run(&places, READ_FILE, &json!({ "path": network })).unwrap_err().contains("network"), "{network}");
+        }
         // A file of keys inside a place: neither read nor listed.
         std::fs::write(root.join("project/.env"), "KEY=1").unwrap();
         assert!(run(&places, READ_FILE, &json!({ "path": root.join("project/.env").to_string_lossy() })).unwrap_err().contains("keys"));
