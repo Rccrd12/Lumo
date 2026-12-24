@@ -74,8 +74,7 @@
 // writing beside the conversation.
 
 import { h, svg, clear, gentleWheel } from "./dom";
-import { readPlace, putPlace, type ReadPlace } from "./read-place";
-import { watchEnd } from "./end-follow";
+import { keepChatPlace } from "./chat-place";
 import { ICONS } from "./icons";
 import { scheduledLine, writeClipboard } from "./markdown";
 import { forgetCardsFrom } from "./rich/index";
@@ -183,23 +182,6 @@ export {
 } from "./chat-messages";
 export { fileDetail } from "./chat-attach";
 
-/** Within this of the end the log is at its end, and stuck to it. */
-const STUCK_PX = 1;
-/** Further up from the end than this share of the log's height, the arrow down shows. */
-const TO_END_ARROW_SCREENS = 1;
-/** The island opening: the chat gets its width back once the island has held its size this long. */
-const PLACE_SETTLE_MS = 160;
-/** And no later than this, however long the island takes to open. */
-const PLACE_MAX_MS = 2000;
-
-/** Where the chat was read, kept while its log is out of sight: whether it was at its end, or the place. */
-interface KeptPlace {
-  chatId: string;
-  slot: typeof State.chatSlot;
-  stuck: boolean;
-  place: ReadPlace | null;
-}
-
 // ── View ──────────────────────────────────────────────────────────────────────
 
 /** `openSettings`: the island's Settings view (the window where there is no island, as in tests). */
@@ -271,218 +253,26 @@ export function buildPrompt(
   const chipRow = h("div", { class: "chip-row" });
   const log = h("div", { class: "chat-log" });
   // The log stays where it is read: sending a question and the answer being
-  // written never scroll it. Only a chat coming on screen opens at its end.
+  // written never scroll it, unless it is stuck to its end, and an arrow over
+  // it brings it back down there (views/chat-place.ts).
   gentleWheel(log);
-  let openedChat = true;
-  // Scrolled all the way down, the log is stuck to its end and follows what is
-  // written there, with no animation; the slightest scroll up by the user lets
-  // go of it, never the log growing (views/end-follow.ts). Away from the end,
-  // an arrow over the log brings it back down.
-  let stuck = true;
   const toEnd = h("button", { class: "chat-to-end", title: tl(STRINGS.toEnd) }, svg(ICONS.arrowDown, 11));
   toEnd.hidden = true;
-  const fromEnd = () => log.scrollHeight - log.clientHeight - log.scrollTop;
-  /** The arrow shows about a screenful up from the end, at the bottom of the log. */
-  function drawToEnd() {
-    const away = log.clientHeight > 0 && fromEnd() > log.clientHeight * TO_END_ARROW_SCREENS;
-    if (away) {
-      toEnd.style.top = `${log.offsetTop + log.clientHeight - 32}px`;
-      toEnd.style.left = `${log.offsetLeft + log.clientWidth / 2 - 13}px`;
-    }
-    if (toEnd.hidden === away) toEnd.hidden = !away;
-  }
-  /** Stuck: down to the end of what is there now. */
-  function follow() {
-    if (stuck && log.clientHeight > 0) {
-      log.scrollTop = log.scrollHeight;
-      ends.put();
-    }
-    drawToEnd();
-  }
-  const ends = watchEnd(log, follow);
-  log.addEventListener("scroll", () => {
-    if (log.clientHeight === 0) return; // hidden behind a panel
-    // The island closing or opening, or a panel leaving the log, moves the
-    // log, not the user: where it is read and whether it follows its end stay
-    // as they were, and the place goes back at once.
-    if (readAt) {
-      if (!wasOnScreen) return;
-      if (readAt.place && !readAt.stuck) putPlace(log, readAt.place);
-      else if (stuck) follow();
-      return;
-    }
-    if (fromEnd() <= STUCK_PX) stuck = true;
-    // Stuck, and the end moved away while the log stayed where it was put (it grew): back down to it.
-    else if (stuck && !ends.wentUp()) return follow();
-    else stuck = false;
-    drawToEnd();
-  }, { passive: true });
-  // Show more opens a question downwards, from where it is read: the log lets
-  // go of its end, so it is not carried to the question's last line.
-  log.addEventListener("click", (e) => {
-    if ((e.target as Element | null)?.closest?.(".msg-fold")) stuck = false;
-  }, true);
-  // A turn of the wheel upwards lets go at once, before the scroll it starts,
-  // when it scrolls the log: not when the log cannot go up, nor over a block
-  // that scrolls by itself.
-  log.addEventListener("wheel", (e) => {
-    if (ends.wheelsUp(e)) stuck = false;
-  }, { passive: true });
-  // Whatever grows the log (streamed text, the dots, a picture loading, the
-  // island resizing) keeps it at its end while it is stuck there.
-  if (typeof MutationObserver !== "undefined") {
-    new MutationObserver(follow).observe(log, { childList: true, subtree: true, characterData: true });
-  }
-  if (typeof ResizeObserver !== "undefined") new ResizeObserver(follow).observe(log);
-  log.addEventListener("load", follow, true);
-  // The log drawn again (an answer just finished) puts back the place it was
-  // read at. Its cards are new and fit themselves once laid out (rich/resize.ts),
-  // so for that first frame one can be taller than it was while written: the
-  // browser's scroll anchoring would hold on to that and leave the chat higher
-  // up than where it was read. It is off until the cards have fitted, two frames.
-  let anchorFrame = 0;
-  function holdPlace() {
-    if (typeof requestAnimationFrame === "undefined") return;
-    log.style.overflowAnchor = "none";
-    cancelAnimationFrame(anchorFrame);
-    anchorFrame = requestAnimationFrame(() => {
-      anchorFrame = requestAnimationFrame(() => {
-        anchorFrame = 0;
-        log.style.overflowAnchor = "";
-      });
-    });
-  }
-  // The island closing narrows the chat to its small size and opening widens
-  // it back. Followed frame by frame, every line of the chat wrapped again at
-  // each step of the island's spring: the text shook, the whole log was laid
-  // out again at every frame (the opening stuttered), and the browser's scroll
-  // anchoring could lose the place read. So as the chat leaves the screen its
-  // log keeps the width it had (the island clips it while it is smaller), and
-  // gets it back only once the island has held its size, open again. The
-  // place read is kept too, and put back after each step of the opening, in
-  // the same frame, before it is painted (its height still changes: the
-  // spring going past its size near the end clamped the log, which then held
-  // to its end), and once more when the width is let go, in case the island
-  // came back at another width.
-  let readAt: KeptPlace | null = null;
-  /** The width the log keeps while the island closes, is closed and opens; 0 when it follows the island. */
-  let heldWidth = 0;
-  let settleTimer: ReturnType<typeof setTimeout> | undefined;
-  let openedAt = 0;
-  const chatOnScreen = () => State.mode === "expanded" && State.view === "prompt";
-  let wasOnScreen = chatOnScreen();
-  /** Stops putting the place back (the user scrolled, another chat came): the width is still let go once the island holds its size. */
-  function stopPlacing() {
-    if (!readAt) return;
-    readAt = null;
-    drawToEnd();
-  }
-  function holdWidth() {
-    if (heldWidth || log.clientWidth <= 0) return;
-    heldWidth = log.getBoundingClientRect().width;
-    log.style.width = `${heldWidth}px`;
-  }
-  function releaseWidth() {
-    if (!heldWidth) return;
-    heldWidth = 0;
-    log.style.width = "";
-  }
-  /** After each step of the island opening: the place, then the width once it holds. */
-  const settleWatch = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
-    if (!wasOnScreen) return;
-    if (readAt?.place && !readAt.stuck) putPlace(log, readAt.place);
-    else if (stuck) follow();
-    settleLater();
-  });
-  function settleLater() {
-    if (settleTimer !== undefined) clearTimeout(settleTimer);
-    settleTimer = performance.now() - openedAt >= PLACE_MAX_MS ? undefined : setTimeout(settled, PLACE_SETTLE_MS);
-    if (settleTimer === undefined) settled();
-  }
-  function settled() {
-    if (settleTimer !== undefined) clearTimeout(settleTimer);
-    settleTimer = undefined;
-    settleWatch?.disconnect();
-    if (!wasOnScreen) return;
-    releaseWidth();
-    const at = readAt;
-    if (at?.place && !at.stuck) putPlace(log, at.place);
-    stopPlacing();
-    if (stuck) follow();
-  }
-  function keepPlace() {
-    if (settleTimer !== undefined) clearTimeout(settleTimer);
-    settleTimer = undefined;
-    settleWatch?.disconnect();
-    // Closed again while it was still opening: the place kept, and the width, stand.
-    // Closed behind a panel: the place it had when the panel opened.
-    if (!readAt) readAt = coveredAt ? { ...coveredAt } : { chatId: State.chatId, slot: State.chatSlot, stuck, place: stuck ? null : readPlace(log) };
-    holdWidth();
-  }
-  function putBackPlace() {
-    const at = readAt;
-    // Another chat came on screen meanwhile: it opens at its end (openedChat).
-    if (at && (at.chatId !== State.chatId || at.slot !== State.chatSlot)) stopPlacing();
-    else if (at) stuck = at.stuck;
-    openedAt = performance.now();
-    if (!settleWatch || !log.parentElement) {
-      settled();
-      return;
-    }
-    settleWatch.observe(log);
-    settleWatch.observe(log.parentElement);
-    settleLater();
-  }
-  State.subscribe(() => {
-    const onScreen = chatOnScreen();
-    if (onScreen === wasOnScreen) return;
-    wasOnScreen = onScreen;
-    if (onScreen) putBackPlace();
-    else keepPlace();
-  });
-  // A panel (the usage menu, the models, past chats, the files, Listening,
-  // the screen, the permissions) takes the log's place: hidden, it is laid
-  // out again when the panel goes, and the browser may then put it elsewhere
-  // (a card it had not drawn yet takes its real height above the place read,
-  // and the scroll that follows let go of the end). So the place read, or
-  // being at the end, is kept as the panel opens and put back as it closes,
-  // as for the island opening.
-  let coveredAt: KeptPlace | null = null;
+  const chatPlace = keepChatPlace(log, toEnd);
+  /** The panels that take the log's place, one at a time. */
   const COVERING = ["picking", "browsing", "filing", "screening", "authorizing", "metering", "hearing"];
   const covered = () => COVERING.some((c) => body.classList.contains(c));
-  /** Before a panel hides the log: where it is read. */
+  /** Before a panel hides the log: where it is read, or a project's conversation on screen. */
   function coverLog() {
-    // A project's conversation on screen: its place, kept by the projects.
     orchestra.coverLog();
-    if (coveredAt || log.clientHeight <= 0) return;
-    // Still being put back after the island opened: that place is the one read.
-    coveredAt = readAt ? { ...readAt } : { chatId: State.chatId, slot: State.chatSlot, stuck, place: stuck ? null : readPlace(log) };
+    chatPlace.cover();
   }
-  /** The panels all gone: the place back, frame by frame until the log holds its size. */
+  /** The panels all gone: the place back. */
   function uncoverLog() {
-    if (!covered()) orchestra.uncoverLog();
-    const at = coveredAt;
-    if (!at || covered()) return;
-    coveredAt = null;
-    // The island closed meanwhile: put back as it opens.
-    if (!wasOnScreen) {
-      if (!readAt?.place) readAt = at;
-      return;
-    }
-    readAt = at;
-    putBackPlace();
+    if (covered()) return;
+    orchestra.uncoverLog();
+    chatPlace.uncover();
   }
-  // The user scrolling, or about to, takes over from it.
-  for (const type of ["wheel", "pointerdown", "keydown", "touchstart"]) {
-    log.addEventListener(type, () => {
-      if (readAt && wasOnScreen) stopPlacing();
-    }, { passive: true, capture: true });
-  }
-  toEnd.addEventListener("click", () => {
-    stopPlacing();
-    stuck = true;
-    follow();
-  });
   // A text area of one line that grows with what is typed (up to a few lines,
   // then it scrolls): Enter sends, Shift+Enter starts a new line.
   const input = h("textarea", {
@@ -3448,7 +3238,7 @@ export function buildPrompt(
     writeAnswer(chat, live, text, fresh, messageScope(chat, nextMessage(run.history)));
     // The tokens so far go under the text from now on, not next to the dots.
     if (fresh || back) drawSpeed(run);
-    follow();
+    chatPlace.follow();
   });
 
   // One or more queued messages entered the running turn at its next step (chat.rs step_mail):
@@ -3556,7 +3346,7 @@ export function buildPrompt(
     else if (again && live) log.append(typingDots(runLabel(run)));
     // The tokens next to the dots follow what it does (none while it reads the prompt).
     drawSpeed(run);
-    follow();
+    chatPlace.follow();
   }
 
   /** What the dots say for `run`, with its seconds. */
@@ -5581,7 +5371,7 @@ export function buildPrompt(
     drawIslandActivity();
     const row = typingDots(compactingLabel);
     log.append(row);
-    follow();
+    chatPlace.follow();
     onHeightChange();
     try {
       const done = await Bridge.chatCompact(chatId);
@@ -5621,7 +5411,7 @@ export function buildPrompt(
   function compactSaid(chatId: string, text: string) {
     if (chatId !== State.chatId || !text) return;
     log.append(h("div", { class: "chat-row compact-said" }, h("div", { class: "msg-stopped", text })));
-    follow();
+    chatPlace.follow();
   }
 
   /**
@@ -5802,7 +5592,7 @@ export function buildPrompt(
         live = null;
         dropInk();
         renderedCount = -1;
-        openedChat = true;
+        chatPlace.opened();
         drawIslandActivity();
         drawChatFiles();
       }
@@ -6022,19 +5812,7 @@ export function buildPrompt(
         if (run && (!run.text || run.dots)) log.append(typingDots(runLabel(run)));
         if (run) drawSpeed(run);
         drawStall();
-        // The chat stays where it was read, or at its end when it is stuck
-        // there; one just opened shows its end.
-        if (openedChat) {
-          stopPlacing();
-          stuck = true;
-        }
-        if (!stuck && !readAt) holdPlace();
-        log.scrollTop = stuck ? log.scrollHeight : kept;
-        if (stuck) ends.put();
-        // Drawn again while the island is closed or opening: the place kept, found in the new log.
-        if (readAt?.place && !stuck) putPlace(log, readAt.place);
-        openedChat = false;
-        drawToEnd();
+        chatPlace.redrawn(kept);
       } else refreshTimes();
       // A permission card came or went: the agents and the dots' line say whether they wait for it.
       const cardsKey = chatCards().map((c) => `${c.sessionId}:${c.agentId ?? ""}`).join(",");
