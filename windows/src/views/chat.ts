@@ -128,8 +128,9 @@ import { AGY, CHAT_FILE_KINDS, COMPUTER_ICON, PICTURE_FILE, attachGroup, attachR
 import { splitFix } from "./chat-fix";
 import { orchestratorName, parseOrchestrator } from "../core/orchestrator";
 import { cliModelName } from "../core/model-names";
-import { FIRST_ACTIVITY_MS, MODEL_CHECK_WAIT_MS, PEEK_EVERY_MS, PLAN_ASK_GUARD_MS, TABS_WAIT_MS, THINKING, TIMED, WARNING_COLOR, activityLabel, activitySince, bubble, chatSpeaker, compactMark, checklistsToTell, checklistsTold, conversationTurn, drawAnswer, drawReply, failedParts, firstActivity, islandActivityLabel, messageOf, newMessageId, noteChecklists, noteChip, noticeAway, refreshTimes, runSpeaker, savedTurns, sendFromCard, sentAgo, sentBadges, sentTimes, setSendFromCard, setSentTimes, settle, smallPicture, speedLine, speedText, timedLabel, typingDots, uploadedChip, type Run } from "./chat-messages";
+import { FIRST_ACTIVITY_MS, MODEL_CHECK_WAIT_MS, PEEK_EVERY_MS, PLAN_ASK_GUARD_MS, TABS_WAIT_MS, THINKING, TIMED, WARNING_COLOR, activityLabel, activitySince, bubble, chatSpeaker, compactMark, checklistsToTell, checklistsTold, conversationTurn, drawAnswer, drawReply, failedParts, firstActivity, islandActivityLabel, messageOf, newMessageId, noteChecklists, noteChip, noticeAway, refreshTimes, runSpeaker, savedTurns, sendFromCard, sentAgo, sentBadges, sentTimes, setSendFromCard, setSentTimes, settle, shownSoFar, smallPicture, speedLine, speedText, timedLabel, typingDots, uploadedChip, type Run } from "./chat-messages";
 import { buildPicker, readyProviders } from "./chat-models";
+import { lendChats } from "./chat-door";
 import { buildOrchestra } from "./orchestra";
 import { Orchestra, type OrchestraAttached } from "../core/orchestra-bridge";
 import { AUTO_COMPACT_PCT, COMPACT_ICON, COMPACT_STRINGS, FILLED_ICONS, HOLD_TEXT, MAX_LISTEN_ASKS, RESTART_ON_EDIT, SANDBOX_TEXT, STRINGS, effortLabel, modeText, tc } from "./chat-strings";
@@ -1373,16 +1374,21 @@ export function buildPrompt(
       drawSend();
       return;
     }
-    const run = answering();
+    stopAnswer(State.chatId);
+  }
+
+  /** The answer of `chatId` ends here, whichever chat is on screen. */
+  function stopAnswer(chatId: string) {
+    const run = runs.get(chatId);
     if (!run || run.stopping) return;
     run.stopping = true;
     drawSend();
     // Its agents in the background go on: their cards say so, and offer to stop them too.
-    if (openCount(agentStore.get(run.chatId)) > 0) {
-      answerStopped.add(run.chatId);
-      drawAgents(run.chatId, false, false);
+    if (openCount(agentStore.get(chatId)) > 0) {
+      answerStopped.add(chatId);
+      drawAgents(chatId, false, false);
     }
-    void Bridge.chatStop(run.chatId);
+    void Bridge.chatStop(chatId);
   }
 
   // ── Copy and edit ─────────────────────────────────────────────────────────
@@ -2054,16 +2060,20 @@ export function buildPrompt(
     if (ids.size === 0) return dots;
     let saved: SavedChat[] | null = null;
     const savedChats = () => (saved ??= loadChats());
-    const cards = chatCards().length > 0;
     for (const chatId of ids) {
-      const run = runs.get(chatId);
-      const busy = run && !run.forgotten
-        ? (run.text === "" || run.dots ? activityLabel(run.activity) : t(COMPACT_TEXT.writing))
-        : State.activeChats.find((c) => c.chatId === chatId && !c.done)?.line ?? null;
-      const dot = chatDot({ onScreen: chatId === State.chatId, waiting: cards && turnWaiting(chatId, savedChats), working: busy }, marks[chatId]);
+      const dot = dotOf(chatId, savedChats, chatId === State.chatId);
       if (dot) dots.set(chatId, dot);
     }
     return dots;
+  }
+
+  /** Chat `chatId`'s dot; none for the one on screen, which is seen (`onScreen`). */
+  function dotOf(chatId: string, chats: () => SavedChat[], onScreen: boolean): ChatDot | null {
+    const run = runs.get(chatId);
+    const busy = run && !run.forgotten
+      ? (run.text === "" || run.dots ? activityLabel(run.activity) : t(COMPACT_TEXT.writing))
+      : State.activeChats.find((c) => c.chatId === chatId && !c.done)?.line ?? null;
+    return chatDot({ onScreen, waiting: chatCards().length > 0 && turnWaiting(chatId, chats), working: busy }, marks[chatId]);
   }
 
   /** What the dots last showed, to draw Past chats and the badge again only when one changes. */
@@ -4590,6 +4600,8 @@ export function buildPrompt(
     }
     const query = auto ?? queuedText ?? input.value.trim();
     const typed = auto == null && queuedText == null;
+    // Typed at this PC: somebody is in front of it again.
+    if (typed) fromDevice.delete(State.chatId);
     // Nothing written: what is attached goes by itself (a photo, a file).
     if ((!query && (auto != null || away != null || !attachmentsWaiting())) || preparing) return;
     // "/timer 10m pasta": a timer on the closed island, nothing sent to the AI.
@@ -4854,7 +4866,7 @@ export function buildPrompt(
       // agy's "/usage"), which would take it as its own words: it goes with
       // the next question.
       const ticked = auto || command ? null : checklistsToTell(run.chatId, run.history);
-      const reply = await Bridge.chatSend(run.chatId, ticked?.text ? `${asked}\n\n${ticked.text}` : asked, context, screenContext, { provider: run.provider, model: run.model, effort: run.effort }, run.permissions);
+      const reply = await Bridge.chatSend(run.chatId, ticked?.text ? `${asked}\n\n${ticked.text}` : asked, context, screenContext, { provider: run.provider, model: run.model, effort: run.effort }, run.permissions, fromDevice.has(run.chatId));
       // Drop any queued items Rust confirmed as delivered mid-turn (guards against event ordering).
       if (reply.deliveredMidTurn?.length) {
         const doneIds = new Set(reply.deliveredMidTurn);
@@ -5127,9 +5139,10 @@ export function buildPrompt(
 
   /**
    * Events with something for Claude to do, each with its chat and its line
-   * (core/heard.ts, `queued` there until it goes), waiting for that chat to be free.
+   * (core/heard.ts, `queued` there until it goes), waiting for that chat to be free;
+   * and the questions typed on another device (`device`, no line).
    */
-  const heard: { text: string; chatId: string; lineId: string }[] = [];
+  const heard: { text: string; chatId: string; lineId: string; device?: boolean }[] = [];
   /** Chats whose conversation Rust is loading for such a message (submitAway). */
   const loadingAway = new Set<string>();
   /**
@@ -5183,7 +5196,7 @@ export function buildPrompt(
    * in the background, as a chat left while it is answered is. Opened
    * meanwhile, it goes there as on screen.
    */
-  async function submitAway(next: { text: string; chatId: string; lineId: string }) {
+  async function submitAway(next: (typeof heard)[number]) {
     const { chatId, text } = next;
     const saved = loadChats().find((c) => c.id === chatId);
     // Rust takes every turn back as it is: each one's place there is its place here (as openChat).
@@ -5210,6 +5223,68 @@ export function buildPrompt(
     if (State.chatId === chatId) void submit(text);
     else void submit(text, undefined, { chatId, history, session });
   }
+
+  // ── Other devices ─────────────────────────────────────────────────────────
+
+  /**
+   * The chats whose last question was typed on another device (Settings →
+   * Other devices): their answers may not use the computer unless the user
+   * lets them (remote.rs), until a question is typed here.
+   */
+  const fromDevice = new Set<string>();
+
+  // What the page of another device shows of the chats, and does in them (island/remote.ts).
+  lendChats({
+    look(chatId, chats) {
+      const run = runs.get(chatId);
+      const parked = State.parkedChat();
+      const messages = run && !run.forgotten ? run.history
+        : chatId === State.chatId ? State.chatHistory
+        : parked?.chatId === chatId ? parked.chatHistory
+        : chats().find((c) => c.id === chatId)?.turns ?? null;
+      if (!messages) return null;
+      const hold = held.get(chatId);
+      return {
+        title: chatName(chatId, messages),
+        messages,
+        run: run && !run.forgotten ? { text: shownSoFar(run.text), label: run.text === "" || run.dots ? runLabel(run) : "", stopping: run.stopping } : null,
+        queued: [
+          ...(hold?.waiting && hold.edit == null ? [hold.text] : []),
+          ...(queued.get(chatId) ?? []).map((q) => q.text),
+          ...heard.filter((x) => x.device && x.chatId === chatId).map((x) => x.text),
+        ],
+        // Failed while another chat was on screen: its message is no longer there, its mark is.
+        problem: !run && marks[chatId]?.kind === "error" && !messages.some((m) => "failed" in m && m.failed) ? marks[chatId].text : "",
+      };
+    },
+    dot: (chatId, chats) => dotOf(chatId, chats, false),
+    settings: (chatId) => (chatId === State.chatId ? State.settings : onChatModel(State.settings, chatId ? chatModelOf(chatId) : null, readyProviders)),
+    modelName: (provider, model) => cliModelName(provider, model, picker.labelOf(provider, model)),
+    seen(chatId) {
+      if (marks[chatId]?.kind === "unread") unmark(chatId);
+    },
+    send(chatId, text) {
+      fromDevice.add(chatId);
+      heard.push({ text, chatId, lineId: "", device: true });
+      // The tool workshop was left on the closed island: the chat it put aside comes back first.
+      if (chatId === State.parkedChatId() && State.mode !== "expanded") {
+        State.useSlot("chat");
+        slotChanged();
+      }
+      runHeard();
+      // Something else was being prepared: a moment later.
+      if (preparing) window.setTimeout(() => runHeard(), 2000);
+    },
+    stop: stopAnswer,
+    setModel(chatId, provider, model) {
+      const effort = chatEffortOf({ ...State.settings, chatProvider: provider as ProviderId, chatEffort: chatModelOf(chatId)?.effort ?? State.settings.chatEffort });
+      setChatModel(chatId, provider, model, effort);
+      if (chatId !== State.chatId) return;
+      useChatModel({ provider, model, effort });
+      drawModelButton();
+      State.notify();
+    },
+  });
 
   /** The chat `chatId` is on screen, open: what it hears is seen at once. */
   function chatVisible(chatId: string): boolean {

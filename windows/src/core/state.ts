@@ -446,6 +446,18 @@ export interface Settings {
   localTerminalNetwork: "ask" | "never";
   /** The most a command may take, in seconds: 30, 120 or 600. */
   localTerminalTimeout: number;
+  /** Settings → Other devices: their page is served by this PC (remote.rs). Off until the user turns it on. */
+  remoteOn: boolean;
+  /** The port that page is on. */
+  remotePort: number;
+  /** The devices may answer permission requests and questions. */
+  remoteAnswer: boolean;
+  /** Allow from a device only after its Face ID, fingerprint or Windows Hello. */
+  remoteConfirm: boolean;
+  /** A message sent from a device may use the computer. */
+  remoteComputer: boolean;
+  /** While the devices may come in, this PC on mains stays awake. */
+  remoteAwake: boolean;
   /** A local model's chat compacts itself before a question once its context is over 80 % (settings.rs). */
   chatAutoCompact: boolean;
   /** A local model's answer shows the tokens it made and how many a second, on a line under it (settings.rs). */
@@ -637,6 +649,12 @@ export const DEFAULT_SETTINGS: Settings = {
   localTerminal: false,
   localTerminalNetwork: "ask",
   localTerminalTimeout: 120,
+  remoteOn: false,
+  remotePort: 4870,
+  remoteAnswer: true,
+  remoteConfirm: false,
+  remoteComputer: false,
+  remoteAwake: true,
   chatAutoCompact: true,
   chatTokenSpeed: true,
   localToolRounds: 100,

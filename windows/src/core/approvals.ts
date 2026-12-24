@@ -275,6 +275,20 @@ export function editStat(tool: string, input: Record<string, unknown>, sent: Sen
   return stat;
 }
 
+/**
+ * A request too long to reach the island whole (`cut`): the card shows its
+ * beginning and its end, and says so. Arguments the relay couldn't read
+ * (`unread`): no Allow at all.
+ */
+export const CUT_TEXT = {
+  note: N_("Too long to show here whole: its beginning and its end."),
+  noteSize: N_("Too long to show here whole: its beginning and its end, not the {hidden} in between ({size} in all)."),
+  unread: N_("Lumo can't read these arguments, so it can't allow them."),
+  elsewhere: N_("Reply in its own window"),
+  gap: N_("{hidden} not shown"),
+  gapAny: N_("The middle is not shown"),
+};
+
 /** What a permission card offers besides Deny (views.ts buildApproval). */
 export interface ApprovalOffer {
   /** Allow, or Approve on a plan. */

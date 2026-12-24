@@ -359,6 +359,27 @@ export const Bridge = {
   /** "Nobody can act on this" — Claude Code asks in the terminal right away. */
   approvalDecline: (requestId: string) => call<void>("approval_decline", { requestId }),
 
+  // ── Other devices (remote.rs) ─────────────────────────────────────────────
+  /** The island listens to what the devices ask from now on. */
+  remoteReady: () => call<void>("remote_ready"),
+  /** What a device asked, answered: a value, or why not in words. */
+  remoteReply: (id: number, value: unknown, error?: string) =>
+    call<void>("remote_reply", { id, value: value ?? null, error: error ?? null }),
+  /** What changed, for the open pages; with `chat`, for those that look at it. */
+  remotePublish: (name: "home" | "chat" | "live", value: unknown, chat?: string) =>
+    call<void>("remote_publish", { name, value, chat: chat ?? null }),
+  /** A notification for the devices whose page isn't open. */
+  remoteNotify: (notice: RemoteNotice) => call<void>("remote_notify", { notice }),
+  /** What `tag` was about is settled: its notification, if it still waits, doesn't go. */
+  remoteSettled: (tag: string) => call<void>("remote_settled", { tag }),
+  remoteStatus: () => call<RemoteStatus>("remote_status"),
+  /** The number a new device types; `fresh` makes another one. */
+  remoteNumber: (fresh: boolean) => call<RemoteNumber>("remote_number", { fresh }),
+  remoteDisconnect: (id: string) => call<void>("remote_disconnect", { id }),
+  remoteTailscale: () => call<RemoteTailscale>("remote_tailscale"),
+  /** The page's address outside home, given or taken back by Tailscale on this PC. */
+  remoteTailscaleSet: (on: boolean) => call<RemoteTailscale>("remote_tailscale_set", { on }),
+
   // ── Chat, files, secrets ──────────────────────────────────────────────────
   /**
    * One chat turn. The API key and any file bytes never leave Rust. `screen`
@@ -369,11 +390,12 @@ export const Bridge = {
    */
   chatSend: (
     chatId: string, query: string, context: ChatContext | null, screen?: ScreenContext | null, pick?: { provider: string; model: string; effort?: string },
-    permissions?: { chatPermissionMode: string; chatPermissionModeAgy: string },
+    permissions?: { chatPermissionMode: string; chatPermissionModeAgy: string }, fromDevice = false,
   ) =>
     callOrThrow<ChatReply>("chat_send", {
       chatId, query, context, ...(screen ? { screen } : {}), ...(pick ? { provider: pick.provider, model: pick.model, ...(pick.effort !== undefined ? { effort: pick.effort } : {}) } : {}),
       ...(permissions ? { permissionMode: permissions.chatPermissionMode, permissionModeAgy: permissions.chatPermissionModeAgy } : {}),
+      ...(fromDevice ? { fromDevice } : {}),
     }),
   /** The shield picked another mode in chat `chatId`: a turn of it still at work goes by it too (computer use). */
   chatPermissions: (chatId: string, permissions: { chatPermissionMode: string; chatPermissionModeAgy: string }) =>
@@ -1361,6 +1383,45 @@ export type SharedContext =
   /** The same, when the tab shows a file (a PDF): that file, already in the inbox. */
   | { kind: "file"; file: DroppedFile }
   | { kind: "problem"; message: string };
+
+/** A notification for the other devices (remote.rs Notice). */
+export interface RemoteNotice {
+  /** What it is about: a newer one on the same thing takes its place. */
+  tag: string;
+  title: string;
+  body: string;
+  /** Where a tap on it leads in the page. */
+  to: string;
+  /** How many requests wait, for the number on the app's icon. */
+  waiting: number;
+  /** Whoever is at this PC sees it here first: the devices hear of it only if it still waits. */
+  hereFirst: boolean;
+}
+
+/** The other devices, as Settings shows them (remote.rs). */
+export interface RemoteStatus {
+  running: boolean;
+  /** Why it doesn't run although it is on, in words. */
+  problem: string | null;
+  /** The page's addresses at home, the likeliest first. */
+  addresses: string[];
+  devices: { id: string; name: string; open: boolean; used: number; secure: boolean }[];
+}
+
+export interface RemoteNumber {
+  digits: string | null;
+  seconds: number;
+  /** Too many wrong ones were typed: only a new one opens again. */
+  locked: boolean;
+}
+
+export interface RemoteTailscale {
+  state: "missing" | "off" | "ready" | "on";
+  address: string | null;
+  /** A page Tailscale asks the user to visit first. */
+  visit: string | null;
+  problem: string | null;
+}
 
 export interface ModelInfo {
   id: string;

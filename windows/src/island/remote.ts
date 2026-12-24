@@ -1,0 +1,412 @@
+// Lumo on the user's other devices (Settings → Other devices), from the
+// island's side: it answers what their page asks (`remote-ask`, from
+// remote.rs) and tells it what changes. The chats and the requests stay the
+// island's; the page (src/remote/) only shows them.
+//
+// Nothing is worked out while no page is open (`remote-watched`) but the
+// notifications, and those only while the switch is on.
+
+import { Bridge, onEvent, type Decision } from "../core/bridge";
+import { State, isSessionTask, type AgentTask, type ApprovalInfo, type ChatMessage, type Settings } from "../core/state";
+import { CUT_TEXT, approvalOffer, cutEnds } from "../core/approvals";
+import { oneLine, DOT_COLORS, type ChatDot } from "../core/chat-marks";
+import { isComputerTool } from "../core/computer";
+import { loadChats, newChatId, onChatsStored, setChatModel, type SavedChat, type SavedTurn } from "../core/chats";
+import { lastTextStep } from "../core/diff";
+import { sessionAside } from "../core/pills";
+import { planFinished, planProgress } from "../core/agent-plan";
+import { activeModel, providerDef, visibleProviders, PROVIDERS } from "../core/providers";
+import { stepOf, type RemoteChat, type RemoteHome, type RemoteModel, type RemoteRequest, type RemoteTurn, type RemoteWhole, type RemoteWork } from "../core/remote";
+import { formatSize } from "../core/screen";
+import { TERMINAL_TEXT } from "../core/terminal";
+import { isWorkshopChat } from "../core/tools";
+import { atWork } from "../views/home";
+import { chatDoor } from "../views/chat-door";
+import { failedParts, warningWords } from "../views/chat-messages";
+import { N_, t } from "../i18n/i18n";
+import { answerQueued } from "./hooks";
+import type { Island } from "./island";
+
+/** How often an answer being written goes to the pages, at most. */
+const EVERY_MS = 120;
+/** A chat's messages sent to a page, at most: the newest. */
+const MAX_TURNS = 80;
+
+const TEXT = {
+  gone: N_("Already answered."),
+  onPc: N_("Answer this one on the PC."),
+  noChat: N_("This chat is no longer there."),
+  asksPermission: N_("{name} needs a permission"),
+  asksQuestion: N_("{name} has a question"),
+  asksPlan: N_("{name} wants to start a plan"),
+  answered: N_("The answer is ready."),
+  failed: N_("The answer didn't come."),
+  answering: N_("Answering"),
+  waiting: N_("Waiting for you"),
+};
+
+// ── What the pages show ───────────────────────────────────────────────────────
+
+/** Past chats as last written, while something here needs them (`needed`): reading them back each time costs. */
+let kept: SavedChat[] | null = null;
+const chats = () => (kept ??= loadChats());
+
+function modelOf(settings: Settings): RemoteModel {
+  const p = providerDef(settings.chatProvider);
+  const model = activeModel(settings);
+  return { provider: p.id, model, name: model ? chatDoor?.modelName(p.id, model) ?? model : t(p.name), color: p.accent };
+}
+
+const waiting = (): ApprovalInfo[] => [State.pendingApproval, ...State.approvalQueue].filter((r): r is ApprovalInfo => r != null && r.requestId !== "");
+
+/** A request as its card says it (views/views.ts buildApproval), for a device. */
+export function remoteRequest(req: ApprovalInfo, title: (chatId: string) => string | null = () => null): RemoteRequest {
+  const task = State.tasks.find((x) => x.id === req.pillId);
+  const offer = approvalOffer(req);
+  const computer = isComputerTool(req.tool);
+  const terminal = req.terminal ?? null;
+  const target = req.command || req.tool;
+  const tool = target.startsWith(`${req.tool} · `) ? req.tool : "";
+  const whole = tool ? target.slice(req.tool.length + 3) : target;
+  const ends = req.cut && !req.email && !req.plan?.length ? cutEnds(whole) : null;
+  const chat = req.fromChat && req.chat ? title(req.chat) : null;
+  const own = terminal?.agent ?? (req.fromChat ? "Lumo" : req.project ?? task?.name ?? "Lumo");
+  const warning = offer.unreadNote ? t(CUT_TEXT.unread)
+    : offer.cutNote ? (req.cutBytes && req.cutHidden ? t(CUT_TEXT.noteSize, { size: formatSize(req.cutBytes), hidden: formatSize(req.cutHidden) }) : t(CUT_TEXT.note))
+    : terminal?.internet ? t(TERMINAL_TEXT.online) : "";
+  return {
+    id: req.requestId,
+    name: chat || own,
+    aside: chat ? own : !req.fromChat && task ? asideOf(task, own) : "",
+    color: terminal?.color ?? task?.color ?? "#f5f6f8",
+    tool: terminal && tool ? t(TERMINAL_TEXT.tool) : tool,
+    command: req.questions || req.plan?.length ? "" : req.email ? req.email.subject || req.email.to.join(", ") : ends?.head ?? whole,
+    tail: ends?.tail ?? "",
+    about: req.reason ?? (req.kind ? t(req.kind.text, req.kind.vars) : ""),
+    warning,
+    edit: req.edit ? { added: req.edit.added, removed: req.edit.removed } : null,
+    plan: (req.plan ?? []).map((s) => s.text),
+    questions: (req.questions ?? []).map((q) => ({
+      question: q.question,
+      options: q.options.map((o) => ({ label: o.label, ...(o.description ? { description: o.description } : {}) })),
+      ...(q.multiSelect ? { multiSelect: true } : {}),
+    })),
+    allow: offer.allow,
+    always: offer.sessionAllow ? (terminal ? t(TERMINAL_TEXT.chatAllow) : t("Allow for this session")) : "",
+    edits: offer.planEdits,
+    // An email is read whole before it goes, a click on the screen is seen where it lands: both on the PC.
+    onlyHere: req.email != null || (computer && !State.settings.remoteComputer),
+  };
+}
+
+/** What to say next to a session's name. */
+function asideOf(task: AgentTask, name: string): string {
+  const aside = sessionAside(task);
+  return aside === name ? (task.name === name ? "" : task.name) : aside;
+}
+
+function workRow(task: AgentTask): RemoteWork {
+  const name = task.sessionTitle || task.name;
+  const plan = State.plans.find((p) => p.pillId === task.id && p.steps.length > 0 && !planFinished(p.steps));
+  const place = plan ? planProgress(plan.steps) : null;
+  return {
+    id: task.id,
+    name,
+    aside: task.sessionTitle ? task.name : asideOf(task, name),
+    color: task.color,
+    line: lastTextStep(task.steps) ?? t("Working"),
+    count: place ? `${place.done}/${place.total}` : "",
+  };
+}
+
+const DOT_LINES: Record<ChatDot["kind"], string> = {
+  waiting: TEXT.waiting,
+  working: TEXT.answering,
+  error: TEXT.failed,
+  unread: N_("New answer"),
+};
+
+function home(): RemoteHome {
+  const requests = waiting();
+  const asking = new Set(requests.filter((r) => !r.fromChat).map((r) => r.pillId));
+  return {
+    requests: requests.map((r) => remoteRequest(r, (id) => chats().find((c) => c.id === id)?.title ?? null)),
+    working: State.tasks.filter((x) => isSessionTask(x) && atWork(x) && !asking.has(x.id)).map(workRow),
+    chats: chats().filter((c) => !isWorkshopChat(c.id)).map((c) => {
+      const dot = chatDoor?.dot(c.id, chats) ?? null;
+      const p = PROVIDERS.find((x) => x.id === c.provider);
+      const model = p && c.model ? chatDoor?.modelName(p.id, c.model) ?? c.model : p ? t(p.name) : "";
+      return {
+        id: c.id,
+        title: c.title,
+        at: c.updatedAt,
+        color: dot && dot.kind !== "unread" ? (dot.kind === "working" ? "#3b9eff" : DOT_COLORS[dot.kind]) : p?.accent ?? "#7d828b",
+        line: dot ? (dot.kind === "working" && dot.detail) || t(DOT_LINES[dot.kind]) : model,
+        dot: dot?.kind ?? null,
+      };
+    }),
+    model: modelOf(chatDoor?.settings(null) ?? State.settings),
+  };
+}
+
+function turnOf(m: ChatMessage | SavedTurn): RemoteTurn {
+  const now = m as ChatMessage;
+  return {
+    role: m.role,
+    text: now.failed ? failedParts(m.content)[0] : m.content,
+    ...(m.sent?.length ? { files: m.sent.map((f) => f.label) } : {}),
+    ...(now.stopped ? { stopped: true } : {}),
+    ...(now.failed ? { failed: true } : {}),
+    ...(m.warning ? { warning: warningWords(m.warning).line } : {}),
+  };
+}
+
+function chat(id: string): RemoteChat | null {
+  if (isWorkshopChat(id)) return null;
+  const look = chatDoor?.look(id, chats);
+  if (!look) return null;
+  const turns = look.messages.slice(-MAX_TURNS).map(turnOf);
+  if (look.problem) turns.push({ role: "assistant", text: look.problem, failed: true });
+  return { id, title: look.title || t("Chat"), model: modelOf(chatDoor!.settings(id)), turns, live: look.run, queued: look.queued };
+}
+
+// ── What a device asks ────────────────────────────────────────────────────────
+
+type Body = Record<string, unknown>;
+const word = (body: Body, name: string) => (typeof body[name] === "string" ? (body[name] as string) : "");
+
+/** The answers picked on a device, checked against what was asked: only the options offered, every question answered. */
+export function pickedAnswers(req: Pick<ApprovalInfo, "questions">, raw: unknown): Record<string, string | string[]> | null {
+  if (!req.questions?.length || !raw || typeof raw !== "object") return null;
+  const out: Record<string, string | string[]> = {};
+  for (const q of req.questions) {
+    const given = (raw as Record<string, unknown>)[q.question];
+    const labels = new Set(q.options.map((o) => o.label));
+    if (q.multiSelect) {
+      if (!Array.isArray(given) || !given.length || !given.every((x) => labels.has(x as string))) return null;
+      out[q.question] = given as string[];
+    } else {
+      if (typeof given !== "string" || !labels.has(given)) return null;
+      out[q.question] = given;
+    }
+  }
+  return out;
+}
+
+/** A tap on a request of a device: that one request, only with what its card offers. */
+function decide(island: Pick<Island, "answered">, body: Body): unknown {
+  const req = waiting().find((r) => r.requestId === body.request);
+  if (!req) throw t(TEXT.gone);
+  const d = word(body, "decision");
+  const shown = remoteRequest(req);
+  if (shown.onlyHere && d !== "deny") throw t(TEXT.onPc);
+  let send: () => void;
+  if (d === "answer") {
+    const answers = pickedAnswers(req, body.answers);
+    if (!answers) throw t(TEXT.gone);
+    send = () => void Bridge.approvalAnswer(req.requestId, answers);
+  } else {
+    // A question is answered, not allowed.
+    const offered = !req.questions?.length && (d === "deny" || (d === "allow" && shown.allow) || (d === "always" && shown.always !== "") || (d === "edits" && shown.edits));
+    if (!offered) throw t(TEXT.onPc);
+    send = () => void Bridge.approvalDecision(req.requestId, d as Decision);
+  }
+  void Bridge.log(`decide ${d} req=${req.requestId} (another device)`);
+  if (State.pendingApproval === req) {
+    send();
+    island.answered();
+  } else answerQueued(req.requestId, send);
+  return {};
+}
+
+async function models(body: Body): Promise<unknown> {
+  const listed = await Bridge.chatProviders();
+  const ready = Array.isArray(listed) ? new Set(listed) : null;
+  const id = word(body, "provider");
+  if (!id) return { providers: visibleProviders(State.settings, ready).map((p) => ({ id: p.id, name: t(p.name), color: p.accent })) };
+  const list = await Bridge.chatModels(id);
+  return { models: list.map((m) => ({ id: m.id, name: chatDoor?.modelName(id, m.id) || m.label, ...(m.older ? { older: true } : {}), ...(m.missing ? { missing: m.missing } : {}) })) };
+}
+
+async function answerTo(island: Pick<Island, "answered">, what: string, body: Body): Promise<unknown> {
+  if (!chatDoor) throw t(TEXT.noChat);
+  const id = word(body, "chat");
+  switch (what) {
+    case "snapshot": {
+      if (id) chatDoor.seen(id);
+      // The pages already open get what they miss first: from here on they and this one are told the same.
+      if (watched.pages) publish();
+      const whole: RemoteWhole = { home: home(), chat: id ? chat(id) : null };
+      if (id) sent.set(id, { rest: whole.chat ? restOf(whole.chat) : "", text: whole.chat?.live?.text ?? "" });
+      return whole;
+    }
+    case "send": {
+      const to = id || newChatId();
+      if (isWorkshopChat(to) || (id && !asked.has(id) && !chatDoor.look(id, chats))) throw t(TEXT.noChat);
+      // A new chat starts on the model picked there.
+      if (!id && word(body, "provider") && word(body, "model")) setChatModel(to, word(body, "provider"), word(body, "model"));
+      asked.add(to);
+      chatDoor.send(to, word(body, "text").trim());
+      return { chat: to };
+    }
+    case "stop":
+      chatDoor.stop(id);
+      return {};
+    case "model":
+      chatDoor.setModel(id, word(body, "provider"), word(body, "model"));
+      changed();
+      return {};
+    case "models":
+      return models(body);
+    case "decide":
+      return decide(island, body);
+    default:
+      throw t(TEXT.noChat);
+  }
+}
+
+// ── What changes ──────────────────────────────────────────────────────────────
+
+/** The pages open now, and the chats they show. */
+let watched: { pages: number; chats: string[] } = { pages: 0, chats: [] };
+let sentHome = "";
+/** Each chat on a page, as it was last sent: all but its answer's text, and that text. */
+const sent = new Map<string, { rest: string; text: string }>();
+let last = -Infinity;
+let timer: ReturnType<typeof setTimeout> | null = null;
+
+const restOf = (c: RemoteChat) => JSON.stringify({ ...c, live: c.live != null });
+
+function publish() {
+  if (timer != null) clearTimeout(timer);
+  timer = null;
+  last = performance.now();
+  if (!watched.pages) return;
+  const now = home();
+  const key = JSON.stringify(now);
+  if (key !== sentHome) {
+    sentHome = key;
+    void Bridge.remotePublish("home", now);
+  }
+  for (const id of watched.chats) {
+    // A chat just opened there: its page gets it whole (`snapshot`) first.
+    const before = sent.get(id);
+    if (!before) continue;
+    const c = chat(id);
+    if (!c) {
+      // Deleted here.
+      if (before.rest) void Bridge.remotePublish("chat", null, id);
+      sent.set(id, { rest: "", text: "" });
+      continue;
+    }
+    const rest = restOf(c);
+    if (rest !== before.rest) {
+      sent.set(id, { rest, text: c.live?.text ?? "" });
+      void Bridge.remotePublish("chat", c, id);
+    } else if (c.live) {
+      const step = stepOf(id, before.text, c.live);
+      const label = labels.get(id) ?? "";
+      const said = `${step.label}\n${step.stopping}`;
+      if (!step.add && step.at === before.text.length && said === label) continue;
+      labels.set(id, said);
+      before.text = c.live.text;
+      void Bridge.remotePublish("live", step, id);
+    }
+  }
+}
+
+/** What each chat's answer was last said to be doing. */
+const labels = new Map<string, string>();
+
+/** Past chats are read again only when needed: with no page open and no answer to tell of they aren't kept. */
+const needed = () => watched.pages > 0 || asked.size > 0;
+
+/** Something changed: the open pages hear of it, a few times a second at most. */
+function changed() {
+  notices();
+  if (!watched.pages || timer != null) return;
+  const wait = last + EVERY_MS - performance.now();
+  if (wait <= 0) publish();
+  else timer = setTimeout(publish, wait);
+}
+
+// ── Notifications ─────────────────────────────────────────────────────────────
+
+/** The requests a notification went out for, still waiting. */
+const told = new Set<string>();
+/** The chats asked from a device, whose answer is told to the devices when it comes. */
+const asked = new Set<string>();
+/** Those being answered now. */
+const answering = new Set<string>();
+
+function notices() {
+  if (!State.settings.remoteOn) return;
+  const requests = waiting();
+  for (const id of told) {
+    if (requests.some((r) => r.requestId === id)) continue;
+    told.delete(id);
+    void Bridge.remoteSettled(id);
+  }
+  for (const req of requests) {
+    if (told.has(req.requestId)) continue;
+    told.add(req.requestId);
+    const shown = remoteRequest(req, (id) => chats().find((c) => c.id === id)?.title ?? null);
+    const words = shown.questions.length ? TEXT.asksQuestion : shown.plan.length ? TEXT.asksPlan : TEXT.asksPermission;
+    void Bridge.remoteNotify({
+      tag: req.requestId,
+      title: t(words, { name: shown.name }),
+      body: shown.questions[0]?.question ?? (shown.plan.length ? shown.plan[0] : [shown.tool, shown.command].filter(Boolean).join(" · ")),
+      to: `#/request/${encodeURIComponent(req.requestId)}`,
+      waiting: requests.length,
+      hereFirst: true,
+    });
+  }
+  if (!asked.size) return;
+  for (const id of asked) {
+    const look = chatDoor?.look(id, chats);
+    if (look?.run || look?.queued.length) {
+      if (look.run) answering.add(id);
+      continue;
+    }
+    if (!answering.delete(id)) continue;
+    asked.delete(id);
+    const end = look?.messages[look.messages.length - 1] as ChatMessage | undefined;
+    // Stopped by the user: nothing to tell.
+    if (!look || end?.stopped || (end?.role !== "assistant" && !look.problem)) continue;
+    void Bridge.remoteNotify({
+      tag: `chat-${id}`,
+      title: look.title || t("Chat"),
+      body: look.problem || end?.failed ? t(TEXT.failed) : oneLine(end?.content ?? "") || t(TEXT.answered),
+      to: `#/chat/${encodeURIComponent(id)}`,
+      waiting: requests.length,
+      hereFirst: false,
+    });
+  }
+  if (!needed()) kept = null;
+}
+
+/** Answers the devices from now on (main.ts, once the island is up). */
+export function registerRemote(island: Pick<Island, "answered">) {
+  void onEvent<{ id: number; what: string; body: Body }>("remote-ask", async ({ id, what, body }) => {
+    try {
+      await Bridge.remoteReply(id, await answerTo(island, what, body ?? {}));
+    } catch (err) {
+      await Bridge.remoteReply(id, null, String(err).replace(/^Error:\s*/, "") || t(TEXT.noChat));
+    }
+    if (!needed()) kept = null;
+  });
+  void onEvent<{ pages: number; chats: string[] }>("remote-watched", (now) => {
+    watched = now;
+    for (const id of sent.keys()) if (!now.chats.includes(id)) (sent.delete(id), labels.delete(id));
+    if (!now.pages) sentHome = "";
+    if (!needed()) kept = null;
+  });
+  onChatsStored((list) => {
+    kept = needed() ? [...list] : null;
+    changed();
+  });
+  State.subscribe(changed);
+  // The text of an answer in a chat that is not on screen changes nothing else here.
+  void onEvent("chat-delta", changed);
+  void Bridge.remoteReady();
+}
