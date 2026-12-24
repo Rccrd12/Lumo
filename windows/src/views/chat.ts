@@ -128,7 +128,8 @@ import { AGY, CHAT_FILE_KINDS, COMPUTER_ICON, PICTURE_FILE, attachGroup, attachR
 import { splitFix } from "./chat-fix";
 import { orchestratorName, parseOrchestrator } from "../core/orchestrator";
 import { cliModelName } from "../core/model-names";
-import { FIRST_ACTIVITY_MS, MODEL_CHECK_WAIT_MS, PEEK_EVERY_MS, PLAN_ASK_GUARD_MS, TABS_WAIT_MS, THINKING, TIMED, WARNING_COLOR, activityLabel, activitySince, bubble, chatSpeaker, compactMark, checklistsToTell, checklistsTold, conversationTurn, drawAnswer, drawReply, failedParts, firstActivity, islandActivityLabel, messageOf, newMessageId, noteChecklists, noteChip, noticeAway, refreshTimes, runSpeaker, savedTurns, sendFromCard, sentAgo, sentBadges, sentTimes, setSendFromCard, setSentTimes, settle, smallPicture, speedLine, speedText, timedLabel, typingDots, uploadedChip, type Run } from "./chat-messages";
+import { KeptRows, setChildren } from "./kept-rows";
+import { FIRST_ACTIVITY_MS, MODEL_CHECK_WAIT_MS, PEEK_EVERY_MS, PLAN_ASK_GUARD_MS, TABS_WAIT_MS, THINKING, TIMED, WARNING_COLOR, activityLabel, activitySince, bubble, type BubbleOptions, chatSpeaker, compactMark, checklistsToTell, checklistsTold, conversationTurn, drawAnswer, drawReply, failedParts, firstActivity, islandActivityLabel, messageOf, newMessageId, noteChecklists, noteChip, noticeAway, refreshTimes, runSpeaker, savedTurns, sendFromCard, sentAgo, sentBadges, sentTimes, setSendFromCard, setSentTimes, settle, smallPicture, speedLine, speedText, timedLabel, typingDots, uploadedChip, type Run } from "./chat-messages";
 import { buildPicker, readyProviders } from "./chat-models";
 import { buildOrchestra } from "./orchestra";
 import { Orchestra, type OrchestraAttached } from "../core/orchestra-bridge";
@@ -1004,6 +1005,8 @@ export function buildPrompt(
   /** The chat the log shows, to notice another one coming on screen. */
   let shownChat = State.chatId;
   let renderedCount = -1;
+  /** The messages on screen that come back as they are when the log is drawn again (views/kept-rows.ts). */
+  const keptRows = new KeptRows();
   /** What the screen button added, waiting for the next question. */
   let screen = emptyScreen();
   /** Screenshots taken and shown, not yet kept or cancelled. */
@@ -5947,9 +5950,10 @@ export function buildPrompt(
         renderedCount = count;
         live = null;
         const kept = log.scrollTop;
-        clear(log);
+        // The log's children up to its last message, put in it all at once (below).
+        const rows: HTMLElement[] = [];
         // A new chat opens on a few ways to start, now that it is home.
-        if (count === 0) log.append(workshop ? forgeWelcome() : welcome());
+        if (count === 0) rows.push(workshop ? forgeWelcome() : welcome());
         // What an edit would drop shows faded.
         const at = editing == null ? -1 : State.chatHistory.findIndex((m) => m.id === editing);
         // Which checklists are lists written again further down, before any is drawn.
@@ -5975,27 +5979,30 @@ export function buildPrompt(
         const keptTurns = history.filter((m) => !m.failed).length;
         const markAt = compacted && compacted.upto > 0 && compacted.upto <= keptTurns ? compacted.upto : -1;
         history.forEach((m, i) => {
-          for (const line of heardLines.before[i]) log.append(heardRow(line));
+          for (const line of heardLines.before[i]) rows.push(heardRow(line));
           // A message's scope is its place among those kept with the chat, as the checklists count them.
           const scope = messageScope(State.chatId, m.failed ? -1 : place++);
           // A failed answer with a card to put it right has its own Retry (views/chat-fix.ts).
           const retries = asked != null && (i === lastAsked || (i === lastAsked + 1 && (!m.failed || !!m.fix)));
           const last = i === history.length - 1 && m.role === "assistant" && !run;
           const shown = editing == null && (unanswered ? i === lastAsked : last);
-          lastBubble = bubble(m, {
+          const opts: BubbleOptions = {
             onEdit: startEdit, onRetry: retries && asked ? () => retry(asked) : undefined, shown,
             editing: i === at, dropped: at >= 0 && i > at, workshop, scope, onOpenSent: (msg, item) => void openSent(msg, item),
             onOpenAgents: openAgents, chat: State.chatId,
-          });
+          };
+          lastBubble = i === history.length - 1 ? bubble(m, opts) : keptRows.row(m, opts);
           // The messages the CLI sent its agents meanwhile, before its answer.
-          if (m.role === "assistant" && !m.failed) log.append(...talkBoxesFor(State.chatId, answer));
-          log.append(lastBubble);
+          if (m.role === "assistant" && !m.failed) rows.push(...talkBoxesFor(State.chatId, answer));
+          rows.push(lastBubble);
           if (m.role === "assistant" && !m.failed) {
-            log.append(...agentCardsFor(State.chatId, answer));
+            rows.push(...agentCardsFor(State.chatId, answer));
             answer++;
           }
-          if (compacted && !m.failed && place === markAt) log.append(compactMark(State.chatId, compacted.upto, compacted.summary));
+          if (compacted && !m.failed && place === markAt) rows.push(compactMark(State.chatId, compacted.upto, compacted.summary));
         });
+        keptRows.drawn();
+        setChildren(log, rows);
         // The agents of an answer that never came (stopped, failed) go after
         // its question, and its failed answer.
         if (!run) log.append(...talkBoxesFor(State.chatId, answers, true), ...agentCardsFor(State.chatId, answers, true));

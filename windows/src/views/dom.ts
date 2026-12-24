@@ -175,12 +175,22 @@ export function gentleWheel(el: HTMLElement) {
   let target = 0;
   let pos = 0;
   let frame = 0;
+  let height = 0;
   const stop = () => {
     if (frame) cancelAnimationFrame(frame);
     frame = 0;
   };
   const step = () => {
     frame = 0;
+    // What is above took its real height as it came near, and the browser moved
+    // the list by as much to keep what is read in place: the glide goes on from there.
+    const moved = el.scrollTop - Math.round(pos);
+    const grown = el.scrollHeight - height;
+    if (grown !== 0 && Math.abs(moved - grown) <= 2) {
+      pos += moved;
+      target += moved;
+    }
+    height = el.scrollHeight;
     // Moved by something else meanwhile (a chat opening at its end): that wins.
     if (Math.abs(el.scrollTop - Math.round(pos)) > 2) return;
     const max = Math.max(0, el.scrollHeight - el.clientHeight);
@@ -201,6 +211,7 @@ export function gentleWheel(el: HTMLElement) {
     if (!frame) {
       pos = el.scrollTop;
       target = pos;
+      height = el.scrollHeight;
     }
     target += dy * WHEEL_SHARE;
     if (!frame) frame = requestAnimationFrame(step);
