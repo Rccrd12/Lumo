@@ -30,6 +30,8 @@ tauri-plugin-global-shortcut = "2"
 tauri-plugin-dialog = "2"
 # The chat with a model on this machine: its stream, tool rounds and checks (../local).
 lumo-local = { path = "../local" }
+# The page for a phone, a tablet or another computer (../remote, remote.rs).
+lumo-remote = { path = "../remote" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 tokio = { version = "1", features = ["net", "io-util", "sync", "time", "rt"] }
@@ -76,6 +78,12 @@ windows = { version = "0.62", features = [
   "Win32_Graphics_Dwm",
   "Win32_Graphics_Gdi",
   "Win32_Graphics_Imaging",
+  # Lumo from other devices (remote.rs): this PC's addresses on the home
+  # network, and the user's first name for its greeting.
+  "Win32_NetworkManagement_IpHelper",
+  "Win32_NetworkManagement_Ndis",
+  "Win32_NetworkManagement_NetManagement",
+  "Win32_Networking_WinSock",
   "Win32_Security",
   "Win32_Security_Authorization",
   # An update's installer checked against the SHA-256 GitHub published (updater.rs).

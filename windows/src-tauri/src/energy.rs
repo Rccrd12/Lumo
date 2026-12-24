@@ -147,6 +147,8 @@ pub fn start(app: AppHandle) {
             store_power(now);
             let _ = app.emit("energy-power", now);
             refresh(&app);
+            // Only on mains does Lumo from other devices keep the PC awake.
+            crate::remote::refresh(&app);
         }
     });
 }

@@ -2333,6 +2333,9 @@ pub async fn serve(app: &AppHandle, request: &Value) -> Value {
     if !(TURN.load(Ordering::SeqCst) > 0) {
         return refuse("Lumo lets you use the computer only while you answer in the island's chat.");
     }
+    if crate::remote::keeps_off_computer(app, &chat) {
+        return refuse("The user wrote this message from another device, and computer use from there is off in Lumo's Settings, under Other devices. Do it without the screen, or tell the user what you would need.");
+    }
     if STOPPED.load(Ordering::SeqCst) {
         return refuse(STOPPED_TEXT);
     }

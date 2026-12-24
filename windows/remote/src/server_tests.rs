@@ -1,0 +1,333 @@
+// The whole server on a real socket, with an app made for the tests.
+
+use std::future::Future;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde_json::{json, Value};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+
+use crate::devices::Devices;
+use crate::passkey::tests::Authenticator;
+use crate::server::{App, Asked, Refusal, Rights, Server, Watched};
+
+#[derive(Default)]
+struct Fake {
+    rights: Mutex<Rights>,
+    asked: Mutex<Vec<(String, Value)>>,
+    watched: Mutex<Watched>,
+    saved: Mutex<u32>,
+}
+
+impl App for Fake {
+    fn asset(&self, path: &str) -> Option<Vec<u8>> {
+        ["remote.html", "assets/remote-1.js", "remote/sw.js"].contains(&path).then(|| path.as_bytes().to_vec())
+    }
+    fn ask<'a>(&'a self, what: &'static str, body: Value) -> Asked<'a> {
+        Box::pin(async move {
+            self.asked.lock().unwrap().push((what.into(), body.clone()));
+            match what {
+                "send" if body["text"] == "no" => Err(Refusal::Said("Not now".into())),
+                "models" => Err(Refusal::Away),
+                _ => Ok(json!({ "did": what })),
+            }
+        })
+    }
+    fn rights(&self) -> Rights {
+        *self.rights.lock().unwrap()
+    }
+    fn about(&self) -> Value {
+        json!({ "pc": "PC-CASA", "lang": "it", "version": "1" })
+    }
+    fn push_key(&self) -> Option<String> {
+        Some("KEY".into())
+    }
+    fn watched(&self, watched: Watched) {
+        *self.watched.lock().unwrap() = watched;
+    }
+    fn devices_changed(&self) {
+        *self.saved.lock().unwrap() += 1;
+    }
+}
+
+/// Runs a test with sockets and clocks.
+fn live(test: impl Future<Output = ()>) {
+    tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(test);
+}
+
+struct Run {
+    server: Arc<Server<Fake>>,
+    port: u16,
+}
+
+/// Headers `tailscale serve` adds.
+const SERVED: &str = "X-Forwarded-For: 100.101.102.103\r\nX-Forwarded-Proto: https\r\nX-Forwarded-Host: pc.tail1.ts.net\r\n";
+
+impl Run {
+    async fn start() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let app = Fake { rights: Mutex::new(Rights { answer: true, confirm: false }), ..Fake::default() };
+        let server = Arc::new(Server::new(app, Devices::default()));
+        tokio::spawn(server.clone().run(listener));
+        Self { server, port }
+    }
+
+    async fn raw(&self, text: String) -> (u16, String, String) {
+        let mut s = TcpStream::connect(("127.0.0.1", self.port)).await.unwrap();
+        s.write_all(text.as_bytes()).await.unwrap();
+        let mut out = String::new();
+        s.read_to_string(&mut out).await.unwrap();
+        let (head, body) = out.split_once("\r\n\r\n").unwrap_or(("", ""));
+        (head.split(' ').nth(1).and_then(|s| s.parse().ok()).unwrap_or(0), head.to_string(), body.to_string())
+    }
+
+    async fn get(&self, path: &str, more: &str) -> (u16, String, String) {
+        self.raw(format!("GET {path} HTTP/1.1\r\nHost: localhost:{}\r\n{more}\r\n", self.port)).await
+    }
+
+    async fn post(&self, path: &str, more: &str, body: Value) -> (u16, String, Value) {
+        let body = body.to_string();
+        let origin = if more.contains("X-Forwarded-Host") { "https://pc.tail1.ts.net".into() } else { format!("http://localhost:{}", self.port) };
+        let (status, head, said) = self
+            .raw(format!("POST {path} HTTP/1.1\r\nHost: localhost:{}\r\nOrigin: {origin}\r\n{more}Content-Length: {}\r\n\r\n{body}", self.port, body.len()))
+            .await;
+        (status, head, serde_json::from_str(&said).unwrap_or(Value::Null))
+    }
+
+    /// Connects a device; the Cookie header it comes back with.
+    async fn pair(&self, name: &str, more: &str) -> String {
+        let (number, _) = self.server.number(true);
+        let (status, head, _) = self.post("/api/pair", more, json!({ "code": number.unwrap().0, "name": name })).await;
+        assert_eq!(status, 200);
+        let cookie = head.lines().find_map(|l| l.strip_prefix("Set-Cookie: ")).unwrap();
+        assert!(cookie.contains("; HttpOnly; SameSite=Strict"));
+        assert_eq!(cookie.ends_with("; Secure"), !more.is_empty());
+        format!("Cookie: {}\r\n{more}", cookie.split(';').next().unwrap())
+    }
+
+    fn asked(&self) -> Vec<(String, Value)> {
+        std::mem::take(&mut *self.server.app.asked.lock().unwrap())
+    }
+}
+
+#[test]
+fn the_page_is_served_and_nothing_else_of_the_app() {
+    live(async {
+        let run = Run::start().await;
+        let (status, head, body) = run.get("/", "").await;
+        assert_eq!((status, body.as_str()), (200, "remote.html"));
+        assert!(head.contains("Content-Security-Policy: default-src 'none'") && head.contains("Cache-Control: no-cache"));
+        assert!(head.contains("Content-Type: text/html; charset=utf-8"));
+        assert_eq!(run.get("/sw.js", "").await.2, "remote/sw.js");
+        assert!(run.get("/assets/remote-1.js", "").await.1.contains("immutable"));
+        for other in ["/index.html/x", "/remote.html", "/settings.html", "/assets/../remote.html", "/assets/%2e%2e/remote.html", "/assets/", "/sounds/a.wav"] {
+            assert_eq!(run.get(other, "").await.0, 404, "{other}");
+        }
+        assert_eq!(run.raw(format!("DELETE / HTTP/1.1\r\nHost: localhost:{}\r\n\r\n", run.port)).await.0, 405);
+    });
+}
+
+#[test]
+fn nobody_gets_in_without_the_number() {
+    live(async {
+        let run = Run::start().await;
+        let hello: Value = serde_json::from_str(&run.get("/api/hello", "").await.2).unwrap();
+        assert_eq!(hello, json!({ "paired": false, "lang": "it", "secure": false }));
+        for path in ["/api/events", "/api/models"] {
+            assert_eq!(run.get(path, "").await.0, 401);
+            assert_eq!(run.get(path, "Cookie: lumo=0000000000000000000000000000000000000000000000000000000000000000\r\n").await.0, 401);
+        }
+        for path in ["send", "stop", "model", "decide", "push", "passkey", "leave"] {
+            assert_eq!(run.post(&format!("/api/{path}"), "", json!({ "text": "hi" })).await.0, 401, "{path}");
+        }
+        assert!(run.asked().is_empty());
+        // No number on the PC, a wrong one, five wrong ones.
+        assert_eq!(run.post("/api/pair", "", json!({ "code": "123456" })).await.2["error"], "none");
+        let number = run.server.number(true).0.unwrap().0;
+        let wrong = if number == "000000" { "111111" } else { "000000" };
+        assert_eq!(run.post("/api/pair", "", json!({ "code": wrong })).await.2, json!({ "error": "wrong", "left": 4 }));
+        for _ in 0..4 {
+            run.post("/api/pair", "", json!({ "code": wrong })).await;
+        }
+        assert_eq!(run.post("/api/pair", "", json!({ "code": number })).await.0, 429);
+        assert!(run.server.number(false).1);
+    });
+}
+
+#[test]
+fn a_connected_device_asks_until_it_is_disconnected() {
+    live(async {
+        let run = Run::start().await;
+        let iphone = run.pair("iPhone", "").await;
+        let hello: Value = serde_json::from_str(&run.get("/api/hello", &iphone).await.2).unwrap();
+        assert_eq!((&hello["paired"], &hello["device"], &hello["pc"], &hello["push"]), (&json!(true), &json!("iPhone"), &json!("PC-CASA"), &Value::Null));
+        assert_eq!(run.post("/api/send", &iphone, json!({ "text": "hi", "chat": "c1" })).await.2, json!({ "did": "send" }));
+        assert_eq!(run.asked(), [("send".to_string(), json!({ "text": "hi", "chat": "c1" }))]);
+        assert_eq!(run.post("/api/send", &iphone, json!({ "text": "  " })).await.0, 400);
+        assert_eq!(run.post("/api/send", &iphone, json!({ "text": "no" })).await.2, json!({ "error": "said", "text": "Not now" }));
+        assert_eq!(run.get("/api/models", &iphone).await.0, 503);
+        // Its token opens nothing over the other way in.
+        let token = iphone.trim().trim_start_matches("Cookie: lumo=").to_string();
+        assert_eq!(run.get("/api/events", &format!("Cookie: __Host-lumo={token}\r\n{SERVED}")).await.0, 401);
+        let id = run.server.devices(|d| d.list()[0].id.clone());
+        assert!(run.server.forget(&id));
+        assert_eq!(run.post("/api/send", &iphone, json!({ "text": "hi" })).await.0, 401);
+    });
+}
+
+#[test]
+fn another_site_changes_nothing() {
+    live(async {
+        let run = Run::start().await;
+        let iphone = run.pair("iPhone", "").await;
+        run.asked();
+        let body = r#"{"text":"hi"}"#;
+        for origin in ["", "Origin: https://evil.com\r\n", "Origin: null\r\n"] {
+            let text = format!("POST /api/send HTTP/1.1\r\nHost: localhost:{}\r\n{origin}{iphone}Content-Length: {}\r\n\r\n{body}", run.port, body.len());
+            assert_eq!(run.raw(text).await.0, 403);
+        }
+        // Its own name pointed at this PC.
+        assert_eq!(run.raw(format!("GET /api/hello HTTP/1.1\r\nHost: evil.com\r\n{iphone}\r\n")).await.0, 421);
+        // A tunnel from the internet to this PC: not a word.
+        assert_eq!(run.get("/", "X-Forwarded-For: 8.8.8.8\r\n").await.0, 0);
+        assert!(run.asked().is_empty());
+    });
+}
+
+#[test]
+fn an_open_page_gets_everything_then_each_change() {
+    live(async {
+        let run = Run::start().await;
+        let iphone = run.pair("iPhone", "").await;
+        let mut s = TcpStream::connect(("127.0.0.1", run.port)).await.unwrap();
+        s.write_all(format!("GET /api/events?chat=c1 HTTP/1.1\r\nHost: localhost:{}\r\n{iphone}\r\n", run.port).as_bytes()).await.unwrap();
+        let mut got = String::new();
+        let mut chunk = [0u8; 4096];
+        let mut until = async |s: &mut TcpStream, what: &str| {
+            while !got.contains(what) {
+                let n = tokio::time::timeout(Duration::from_secs(5), s.read(&mut chunk)).await.expect(what).unwrap();
+                assert!(n > 0, "closed before {what}");
+                got.push_str(std::str::from_utf8(&chunk[..n]).unwrap());
+            }
+            std::mem::take(&mut got)
+        };
+        let first = until(&mut s, "event: whole\ndata: {\"did\":\"snapshot\"}\n\n").await;
+        assert!(first.contains("text/event-stream"));
+        assert_eq!(*run.server.app.watched.lock().unwrap(), Watched { pages: 1, chats: vec!["c1".into()] });
+        run.server.publish("live", "{\"n\":1}", Some("c2"));
+        run.server.publish("live", "{\"n\":2}", Some("c1"));
+        run.server.publish("home", "{\"n\":3}", None);
+        let next = until(&mut s, "event: home\ndata: {\"n\":3}\n\n").await;
+        assert!(next.contains("{\"n\":2}") && !next.contains("{\"n\":1}"));
+        // The page closes: nobody looks any more.
+        drop(s);
+        for _ in 0..100 {
+            if run.server.app.watched.lock().unwrap().pages == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(*run.server.app.watched.lock().unwrap(), Watched::default());
+    });
+}
+
+#[test]
+fn a_disconnected_devices_page_closes() {
+    live(async {
+        let run = Run::start().await;
+        let iphone = run.pair("iPhone", "").await;
+        let server = run.server.clone();
+        let closing = tokio::spawn(async move {
+            while server.open_now().is_empty() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            server.forget(&server.open_now()[0]);
+        });
+        // Read to the end: it comes only because the server closed the stream.
+        let (status, _, _) = tokio::time::timeout(Duration::from_secs(5), run.get("/api/events", &iphone)).await.unwrap();
+        assert_eq!(status, 200);
+        closing.await.unwrap();
+    });
+}
+
+#[test]
+fn a_permission_is_answered_only_as_the_user_lets_it() {
+    live(async {
+        let run = Run::start().await;
+        let iphone = run.pair("iPhone", "").await;
+        let allow = json!({ "request": "r1", "decision": "allow" });
+        assert_eq!(run.post("/api/decide", &iphone, allow.clone()).await.0, 200);
+        let asked = run.asked();
+        assert_eq!(asked[0].0, "decide");
+        assert_eq!((&asked[0].1["request"], &asked[0].1["decision"], &asked[0].1["device"]), (&json!("r1"), &json!("allow"), &json!("iPhone")));
+        assert_eq!(run.post("/api/decide", &iphone, json!({ "request": "r1", "decision": "yes" })).await.0, 400);
+        assert_eq!(run.post("/api/decide", &iphone, json!({ "decision": "allow" })).await.0, 400);
+        // Confirm on: over plain HTTP there is no Face ID to ask, so only Deny goes.
+        run.server.app.rights.lock().unwrap().confirm = true;
+        assert_eq!(run.post("/api/decide", &iphone, allow.clone()).await.2["error"], "insecure");
+        assert_eq!(run.post("/api/decide", &iphone, json!({ "request": "r1", "decision": "deny" })).await.0, 200);
+        *run.server.app.rights.lock().unwrap() = Rights::default();
+        assert_eq!(run.post("/api/decide", &iphone, allow).await.2["error"], "answers");
+        assert_eq!(run.asked().len(), 1);
+    });
+}
+
+#[test]
+fn with_confirm_on_allow_needs_the_devices_own_yes() {
+    live(async {
+        let run = Run::start().await;
+        let iphone = run.pair("iPhone", SERVED).await;
+        run.server.app.rights.lock().unwrap().confirm = true;
+        let host = "pc.tail1.ts.net";
+        let allow = json!({ "request": "r1", "decision": "allow" });
+        assert_eq!(run.post("/api/decide", &iphone, allow.clone()).await.2["error"], "passkey");
+        let device = Authenticator::new();
+        let step = async |body: Value| run.post("/api/passkey", &iphone, body).await;
+        let challenge = |v: &Value| v["challenge"].as_str().unwrap().to_string();
+        let first = challenge(&step(json!({ "step": "new" })).await.2);
+        let mut made = device.made(&first, host);
+        made["step"] = json!("save");
+        assert_eq!(step(made.clone()).await.0, 200);
+        // Set up once: another can't take its place from the page.
+        assert_eq!(step(json!({ "step": "new" })).await.0, 400);
+        assert_eq!(step(made).await.0, 400);
+
+        assert_eq!(run.post("/api/decide", &iphone, allow.clone()).await.2["error"], "confirm");
+        let ask = json!({ "step": "confirm", "request": "r1", "decision": "allow" });
+        let with = |request: &str, decision: &str, proof: Value| json!({ "request": request, "decision": decision, "proof": proof });
+        // A yes to one request is not a yes to another, nor to more of the same.
+        let c = challenge(&step(ask.clone()).await.2);
+        assert_eq!(run.post("/api/decide", &iphone, with("r2", "allow", device.signed(&c, host, 5))).await.0, 428);
+        let c = challenge(&step(ask.clone()).await.2);
+        assert_eq!(run.post("/api/decide", &iphone, with("r1", "always", device.signed(&c, host, 5))).await.0, 428);
+        assert!(run.asked().is_empty());
+        let c = challenge(&step(ask).await.2);
+        let yes = with("r1", "allow", device.signed(&c, host, 5));
+        assert_eq!(run.post("/api/decide", &iphone, yes.clone()).await.0, 200);
+        // Nor twice.
+        assert_eq!(run.post("/api/decide", &iphone, yes).await.0, 428);
+        assert_eq!(run.asked().len(), 1);
+    });
+}
+
+#[test]
+fn notifications_are_only_over_https() {
+    live(async {
+        let run = Run::start().await;
+        let here = run.pair("iPhone", "").await;
+        let there = run.pair("iPhone", SERVED).await;
+        let key = "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4";
+        let on = json!({ "subscription": { "endpoint": "https://web.push.apple.com/Q", "keys": { "p256dh": key, "auth": "BTBZMqHH6r4Tts7J_aSIgg" } } });
+        assert_eq!(run.post("/api/push", &here, on.clone()).await.0, 400);
+        assert_eq!(run.post("/api/push", &there, json!({ "subscription": { "endpoint": "https://evil.com" } })).await.0, 400);
+        assert_eq!(run.post("/api/push", &there, on).await.2, json!({ "on": true }));
+        assert_eq!(run.server.devices(|d| d.list().iter().filter(|d| d.push.is_some()).count()), 1);
+        let hello: Value = serde_json::from_str(&run.get("/api/hello", &there).await.2).unwrap();
+        assert_eq!((&hello["push"], &hello["pushOn"], &hello["device"]), (&json!("KEY"), &json!(true), &json!("iPhone 2")));
+        assert_eq!(run.post("/api/push", &there, json!({ "subscription": null })).await.2, json!({ "on": false }));
+        assert_eq!(run.post("/api/leave", &there, json!({})).await.0, 200);
+        assert_eq!(run.server.devices(|d| d.list().len()), 1);
+    });
+}
