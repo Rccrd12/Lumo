@@ -233,7 +233,8 @@ pub fn refresh(app: &AppHandle) {
             }
             Err(err) => {
                 log::line(format!("remote: port {port}: {err}"));
-                *lock(&PROBLEM) = Some(t("Another program uses Lumo's port."));
+                let taken = t("Another program uses Lumo's port.");
+                *lock(&PROBLEM) = Some(taken);
             }
         }
     }

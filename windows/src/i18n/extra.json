@@ -27792,6 +27792,1534 @@
    "ru": "Mantissa перестал отвечать во время перезагрузки модели.",
    "id": "Mantissa berhenti menjawab saat memuat ulang model.",
    "it": "Mantissa ha smesso di rispondere mentre ricaricava il modello."
+  },
+  "Can I look at this?": {
+   "zh-Hans": "我可以看看这个吗？",
+   "hi": "क्या मैं इसे देख सकता हूँ?",
+   "es": "¿Puedo mirar esto?",
+   "ar": "هل يمكنني الاطلاع على هذا؟",
+   "fr": "Puis-je regarder ceci ?",
+   "bn": "আমি কি এটা দেখতে পারি?",
+   "pt-BR": "Posso ver isto?",
+   "ru": "Можно посмотреть?",
+   "id": "Boleh saya lihat ini?",
+   "it": "Posso guardare questo?"
+  },
+  "Can I run this?": {
+   "zh-Hans": "我可以运行这个吗？",
+   "hi": "क्या मैं इसे चला सकता हूँ?",
+   "es": "¿Puedo ejecutar esto?",
+   "ar": "هل يمكنني تشغيل هذا؟",
+   "fr": "Puis-je exécuter ceci ?",
+   "bn": "আমি কি এটা চালাতে পারি?",
+   "pt-BR": "Posso executar isto?",
+   "ru": "Можно это выполнить?",
+   "id": "Boleh saya jalankan ini?",
+   "it": "Posso eseguirlo?"
+  },
+  "Can I change this file?": {
+   "zh-Hans": "我可以修改这个文件吗？",
+   "hi": "क्या मैं यह फ़ाइल बदल सकता हूँ?",
+   "es": "¿Puedo cambiar este archivo?",
+   "ar": "هل يمكنني تعديل هذا الملف؟",
+   "fr": "Puis-je modifier ce fichier ?",
+   "bn": "আমি কি এই ফাইলটি বদলাতে পারি?",
+   "pt-BR": "Posso alterar este arquivo?",
+   "ru": "Можно изменить этот файл?",
+   "id": "Boleh saya ubah file ini?",
+   "it": "Posso modificare questo file?"
+  },
+  "Can I delete this file?": {
+   "zh-Hans": "我可以删除这个文件吗？",
+   "hi": "क्या मैं यह फ़ाइल हटा सकता हूँ?",
+   "es": "¿Puedo eliminar este archivo?",
+   "ar": "هل يمكنني حذف هذا الملف؟",
+   "fr": "Puis-je supprimer ce fichier ?",
+   "bn": "আমি কি এই ফাইলটি মুছতে পারি?",
+   "pt-BR": "Posso excluir este arquivo?",
+   "ru": "Можно удалить этот файл?",
+   "id": "Boleh saya hapus file ini?",
+   "it": "Posso eliminare questo file?"
+  },
+  "Can I move this file?": {
+   "zh-Hans": "我可以移动这个文件吗？",
+   "hi": "क्या मैं यह फ़ाइल दूसरी जगह ले जा सकता हूँ?",
+   "es": "¿Puedo mover este archivo?",
+   "ar": "هل يمكنني نقل هذا الملف؟",
+   "fr": "Puis-je déplacer ce fichier ?",
+   "bn": "আমি কি এই ফাইলটি সরাতে পারি?",
+   "pt-BR": "Posso mover este arquivo?",
+   "ru": "Можно переместить этот файл?",
+   "id": "Boleh saya pindahkan file ini?",
+   "it": "Posso spostare questo file?"
+  },
+  "Can I read this page?": {
+   "zh-Hans": "我可以读取这个网页吗？",
+   "hi": "क्या मैं यह पेज पढ़ सकता हूँ?",
+   "es": "¿Puedo leer esta página?",
+   "ar": "هل يمكنني قراءة هذه الصفحة؟",
+   "fr": "Puis-je lire cette page ?",
+   "bn": "আমি কি এই পাতাটি পড়তে পারি?",
+   "pt-BR": "Posso ler esta página?",
+   "ru": "Можно прочитать эту страницу?",
+   "id": "Boleh saya baca halaman ini?",
+   "it": "Posso leggere questa pagina?"
+  },
+  "Can I start this plan?": {
+   "zh-Hans": "我可以开始这个计划吗？",
+   "hi": "क्या मैं यह योजना शुरू कर सकता हूँ?",
+   "es": "¿Puedo empezar este plan?",
+   "ar": "هل يمكنني بدء هذه الخطة؟",
+   "fr": "Puis-je commencer ce plan ?",
+   "bn": "আমি কি এই পরিকল্পনা শুরু করতে পারি?",
+   "pt-BR": "Posso começar este plano?",
+   "ru": "Можно начать этот план?",
+   "id": "Boleh saya mulai rencana ini?",
+   "it": "Posso iniziare questo piano?"
+  },
+  "Can I send this email?": {
+   "zh-Hans": "我可以发送这封邮件吗？",
+   "hi": "क्या मैं यह ईमेल भेज सकता हूँ?",
+   "es": "¿Puedo enviar este correo?",
+   "ar": "هل يمكنني إرسال هذا البريد؟",
+   "fr": "Puis-je envoyer cet e-mail ?",
+   "bn": "আমি কি এই ইমেইলটি পাঠাতে পারি?",
+   "pt-BR": "Posso enviar este e-mail?",
+   "ru": "Можно отправить это письмо?",
+   "id": "Boleh saya kirim email ini?",
+   "it": "Posso inviare questa email?"
+  },
+  "Can I use the computer?": {
+   "zh-Hans": "我可以使用电脑吗？",
+   "hi": "क्या मैं कंप्यूटर इस्तेमाल कर सकता हूँ?",
+   "es": "¿Puedo usar el ordenador?",
+   "ar": "هل يمكنني استخدام الحاسوب؟",
+   "fr": "Puis-je utiliser l'ordinateur ?",
+   "bn": "আমি কি কম্পিউটার ব্যবহার করতে পারি?",
+   "pt-BR": "Posso usar o computador?",
+   "ru": "Можно воспользоваться компьютером?",
+   "id": "Boleh saya pakai komputernya?",
+   "it": "Posso usare il computer?"
+  },
+  "Can I go ahead?": {
+   "zh-Hans": "我可以继续吗？",
+   "hi": "क्या मैं आगे बढ़ूँ?",
+   "es": "¿Puedo seguir?",
+   "ar": "هل يمكنني المتابعة؟",
+   "fr": "Puis-je continuer ?",
+   "bn": "আমি কি এগোতে পারি?",
+   "pt-BR": "Posso continuar?",
+   "ru": "Можно продолжать?",
+   "id": "Boleh saya lanjutkan?",
+   "it": "Posso procedere?"
+  },
+  "Already answered.": {
+   "zh-Hans": "已经回答过了。",
+   "hi": "पहले ही जवाब दिया जा चुका है।",
+   "es": "Ya está respondido.",
+   "ar": "تمت الإجابة بالفعل.",
+   "fr": "Déjà répondu.",
+   "bn": "আগেই উত্তর দেওয়া হয়েছে।",
+   "pt-BR": "Já foi respondido.",
+   "ru": "Ответ уже дан.",
+   "id": "Sudah dijawab.",
+   "it": "Ha già avuto risposta."
+  },
+  "Answer this one on the PC.": {
+   "zh-Hans": "这一项请在电脑上回答。",
+   "hi": "इसका जवाब PC पर दें।",
+   "es": "Responde a esta en el PC.",
+   "ar": "أجب عن هذا الطلب من الحاسوب.",
+   "fr": "Répondez à celle-ci sur le PC.",
+   "bn": "এটির উত্তর PC-তে দিন।",
+   "pt-BR": "Responda a esta no PC.",
+   "ru": "На это ответьте на ПК.",
+   "id": "Jawab yang ini di PC.",
+   "it": "A questa rispondi dal PC."
+  },
+  "This chat is no longer there.": {
+   "zh-Hans": "这个聊天已不存在。",
+   "hi": "यह चैट अब नहीं है।",
+   "es": "Este chat ya no existe.",
+   "ar": "لم تعد هذه المحادثة موجودة.",
+   "fr": "Ce chat n'existe plus.",
+   "bn": "এই চ্যাটটি আর নেই।",
+   "pt-BR": "Este chat não existe mais.",
+   "ru": "Этого чата больше нет.",
+   "id": "Obrolan ini sudah tidak ada.",
+   "it": "Questa chat non c'è più."
+  },
+  "{name} needs a permission": {
+   "zh-Hans": "{name} 需要权限",
+   "hi": "{name} को अनुमति चाहिए",
+   "es": "{name} necesita un permiso",
+   "ar": "{name} يحتاج إلى إذن",
+   "fr": "{name} a besoin d'une permission",
+   "bn": "{name}-এর একটি অনুমতি দরকার",
+   "pt-BR": "{name} precisa de uma permissão",
+   "ru": "{name}: нужно разрешение",
+   "id": "{name} butuh izin",
+   "it": "{name} chiede un permesso"
+  },
+  "{name} has a question": {
+   "zh-Hans": "{name} 有一个问题",
+   "hi": "{name} का एक सवाल है",
+   "es": "{name} tiene una pregunta",
+   "ar": "لدى {name} سؤال",
+   "fr": "{name} a une question",
+   "bn": "{name}-এর একটি প্রশ্ন আছে",
+   "pt-BR": "{name} tem uma pergunta",
+   "ru": "{name}: есть вопрос",
+   "id": "{name} punya pertanyaan",
+   "it": "{name} ha una domanda"
+  },
+  "{name} wants to start a plan": {
+   "zh-Hans": "{name} 想开始一个计划",
+   "hi": "{name} एक योजना शुरू करना चाहता है",
+   "es": "{name} quiere empezar un plan",
+   "ar": "يريد {name} بدء خطة",
+   "fr": "{name} veut commencer un plan",
+   "bn": "{name} একটি পরিকল্পনা শুরু করতে চায়",
+   "pt-BR": "{name} quer começar um plano",
+   "ru": "{name}: план готов к запуску",
+   "id": "{name} ingin memulai rencana",
+   "it": "{name} vuole iniziare un piano"
+  },
+  "The answer is ready.": {
+   "zh-Hans": "回答已准备好。",
+   "hi": "जवाब तैयार है।",
+   "es": "La respuesta está lista.",
+   "ar": "الإجابة جاهزة.",
+   "fr": "La réponse est prête.",
+   "bn": "উত্তর তৈরি।",
+   "pt-BR": "A resposta está pronta.",
+   "ru": "Ответ готов.",
+   "id": "Jawabannya siap.",
+   "it": "La risposta è pronta."
+  },
+  "The answer didn't come.": {
+   "zh-Hans": "没有收到回答。",
+   "hi": "जवाब नहीं आया।",
+   "es": "La respuesta no llegó.",
+   "ar": "لم تصل الإجابة.",
+   "fr": "La réponse n'est pas arrivée.",
+   "bn": "উত্তর আসেনি।",
+   "pt-BR": "A resposta não veio.",
+   "ru": "Ответ не пришёл.",
+   "id": "Jawabannya tidak datang.",
+   "it": "La risposta non è arrivata."
+  },
+  "Answering": {
+   "zh-Hans": "正在回答",
+   "hi": "जवाब दे रहा है",
+   "es": "Respondiendo",
+   "ar": "يجيب الآن",
+   "fr": "Répond",
+   "bn": "উত্তর দিচ্ছে",
+   "pt-BR": "Respondendo",
+   "ru": "Отвечает",
+   "id": "Sedang menjawab",
+   "it": "Sta rispondendo"
+  },
+  "Goes when the PC is back": {
+   "zh-Hans": "电脑恢复后发送",
+   "hi": "PC लौटते ही जाएगा",
+   "es": "Sale cuando vuelva el PC",
+   "ar": "يُرسل عند عودة الحاسوب",
+   "fr": "Part quand le PC revient",
+   "bn": "PC ফিরলেই যাবে",
+   "pt-BR": "Sai quando o PC voltar",
+   "ru": "Уйдёт, когда ПК вернётся",
+   "id": "Terkirim saat PC kembali",
+   "it": "Parte quando il PC torna"
+  },
+  "To the end": {
+   "zh-Hans": "到末尾",
+   "hi": "अंत तक",
+   "es": "Al final",
+   "ar": "إلى النهاية",
+   "fr": "Aller à la fin",
+   "bn": "শেষে যান",
+   "pt-BR": "Ir ao fim",
+   "ru": "В конец",
+   "id": "Ke akhir",
+   "it": "Vai in fondo"
+  },
+  "Stopping…": {
+   "zh-Hans": "正在停止…",
+   "hi": "रोका जा रहा है…",
+   "es": "Deteniendo…",
+   "ar": "جارٍ الإيقاف…",
+   "fr": "Arrêt…",
+   "bn": "থামানো হচ্ছে…",
+   "pt-BR": "Parando…",
+   "ru": "Останавливаю…",
+   "id": "Menghentikan…",
+   "it": "Mi fermo…"
+  },
+  "Goes when this answer ends": {
+   "zh-Hans": "这个回答结束后发送",
+   "hi": "यह जवाब पूरा होते ही जाएगा",
+   "es": "Sale cuando acabe esta respuesta",
+   "ar": "يُرسل عند انتهاء هذه الإجابة",
+   "fr": "Part à la fin de cette réponse",
+   "bn": "এই উত্তর শেষ হলেই যাবে",
+   "pt-BR": "Sai quando esta resposta acabar",
+   "ru": "Уйдёт после этого ответа",
+   "id": "Terkirim setelah jawaban ini",
+   "it": "Parte quando finisce questa risposta"
+  },
+  "View": {
+   "zh-Hans": "查看",
+   "hi": "देखें",
+   "es": "Ver",
+   "ar": "عرض",
+   "fr": "Voir",
+   "bn": "দেখুন",
+   "pt-BR": "Ver",
+   "ru": "Открыть",
+   "id": "Lihat",
+   "it": "Vedi"
+  },
+  "Write for later…": {
+   "zh-Hans": "写下来稍后发送…",
+   "hi": "बाद के लिए लिखें…",
+   "es": "Escribe para después…",
+   "ar": "اكتب لوقت لاحق…",
+   "fr": "Écrire pour plus tard…",
+   "bn": "পরের জন্য লিখুন…",
+   "pt-BR": "Escreva para depois…",
+   "ru": "Написать на потом…",
+   "id": "Tulis untuk nanti…",
+   "it": "Scrivi per dopo…"
+  },
+  "Go on…": {
+   "zh-Hans": "继续…",
+   "hi": "आगे लिखें…",
+   "es": "Sigue…",
+   "ar": "تابع…",
+   "fr": "Continuer…",
+   "bn": "চালিয়ে যান…",
+   "pt-BR": "Continue…",
+   "ru": "Продолжайте…",
+   "id": "Lanjutkan…",
+   "it": "Continua…"
+  },
+  "Number on the PC": {
+   "zh-Hans": "电脑上的数字",
+   "hi": "PC पर दिख रहा नंबर",
+   "es": "Número del PC",
+   "ar": "الرقم الظاهر على الحاسوب",
+   "fr": "Numéro affiché sur le PC",
+   "bn": "PC-তে দেখানো নম্বর",
+   "pt-BR": "Número no PC",
+   "ru": "Число на ПК",
+   "id": "Nomor di PC",
+   "it": "Numero sul PC"
+  },
+  "It works once, for 2 minutes.": {
+   "zh-Hans": "仅可使用一次，2 分钟内有效。",
+   "hi": "एक बार चलता है, 2 मिनट तक।",
+   "es": "Sirve una vez, durante 2 minutos.",
+   "ar": "يعمل مرة واحدة، لمدة دقيقتين.",
+   "fr": "Valable une fois, pendant 2 minutes.",
+   "bn": "একবারই চলে, 2 মিনিট পর্যন্ত।",
+   "pt-BR": "Vale uma vez, por 2 minutos.",
+   "ru": "Действует один раз, 2 минуты.",
+   "id": "Berlaku sekali, selama 2 menit.",
+   "it": "Vale una volta sola, per 2 minuti."
+  },
+  "That isn't the number on the PC.": {
+   "zh-Hans": "这不是电脑上的数字。",
+   "hi": "यह PC वाला नंबर नहीं है।",
+   "es": "Ese no es el número del PC.",
+   "ar": "هذا ليس الرقم الظاهر على الحاسوب.",
+   "fr": "Ce n'est pas le numéro du PC.",
+   "bn": "এটা PC-র নম্বর নয়।",
+   "pt-BR": "Esse não é o número do PC.",
+   "ru": "Это не то число, что на ПК.",
+   "id": "Itu bukan nomor di PC.",
+   "it": "Non è il numero sul PC."
+  },
+  "Too many tries. Ask for a new number on the PC.": {
+   "zh-Hans": "尝试次数过多。请在电脑上获取新数字。",
+   "hi": "बहुत ज़्यादा कोशिशें हुईं। PC पर नया नंबर लें।",
+   "es": "Demasiados intentos. Pide otro número en el PC.",
+   "ar": "محاولات كثيرة جدًا. اطلب رقمًا جديدًا على الحاسوب.",
+   "fr": "Trop d'essais. Demandez un nouveau numéro sur le PC.",
+   "bn": "অনেকবার চেষ্টা হয়েছে। PC-তে নতুন নম্বর নিন।",
+   "pt-BR": "Tentativas demais. Peça outro número no PC.",
+   "ru": "Слишком много попыток. Получите новое число на ПК.",
+   "id": "Terlalu banyak percobaan. Minta nomor baru di PC.",
+   "it": "Troppi tentativi. Chiedi un numero nuovo sul PC."
+  },
+  "That number has expired: a new one is on the PC.": {
+   "zh-Hans": "这个数字已过期：电脑上有新的。",
+   "hi": "वह नंबर पुराना हो गया: PC पर नया है।",
+   "es": "Ese número ha caducado: hay otro en el PC.",
+   "ar": "انتهت صلاحية هذا الرقم: يوجد رقم جديد على الحاسوب.",
+   "fr": "Ce numéro a expiré : il y en a un nouveau sur le PC.",
+   "bn": "নম্বরটির মেয়াদ শেষ: PC-তে নতুনটি আছে।",
+   "pt-BR": "Esse número expirou: há outro no PC.",
+   "ru": "Это число устарело: на ПК уже новое.",
+   "id": "Nomor itu kedaluwarsa: yang baru ada di PC.",
+   "it": "Quel numero è scaduto: sul PC ce n'è uno nuovo."
+  },
+  "Connect this {device}": {
+   "zh-Hans": "连接这台 {device}",
+   "hi": "यह {device} कनेक्ट करें",
+   "es": "Conecta tu {device}",
+   "ar": "توصيل {device}",
+   "fr": "Connectez votre {device}",
+   "bn": "এই {device} সংযুক্ত করুন",
+   "pt-BR": "Conecte seu {device}",
+   "ru": "Подключение: {device}",
+   "id": "Hubungkan {device} ini",
+   "it": "Collega questo {device}"
+  },
+  "Type the number you see on the PC, in Settings, Other devices.": {
+   "zh-Hans": "输入电脑上“设置”里“其他设备”中显示的数字。",
+   "hi": "PC पर सेटिंग्स, अन्य डिवाइस में दिख रहा नंबर लिखें।",
+   "es": "Escribe el número que ves en el PC, en Ajustes, Otros dispositivos.",
+   "ar": "اكتب الرقم الذي تراه على الحاسوب، في الإعدادات، الأجهزة الأخرى.",
+   "fr": "Tapez le numéro affiché sur le PC, dans Réglages, Autres appareils.",
+   "bn": "PC-তে সেটিংস, অন্যান্য ডিভাইসে দেখানো নম্বরটি লিখুন।",
+   "pt-BR": "Digite o número que aparece no PC, em Ajustes, Outros dispositivos.",
+   "ru": "Введите число, которое видно на ПК: Настройки, Другие устройства.",
+   "id": "Ketik nomor yang terlihat di PC, di Pengaturan, Perangkat lain.",
+   "it": "Scrivi il numero che vedi sul PC, in Impostazioni, Altri dispositivi."
+  },
+  "To have Lumo as an app, tap Share, then Add to Home Screen, and connect from there.": {
+   "zh-Hans": "想把 Lumo 当作应用使用，请轻点“共享”，再选“添加到主屏幕”，然后从那里连接。",
+   "hi": "Lumo को ऐप की तरह रखने के लिए शेयर, फिर होम स्क्रीन में जोड़ें पर टैप करें और वहीं से कनेक्ट करें।",
+   "es": "Para tener Lumo como app, toca Compartir, luego Añadir a pantalla de inicio, y conéctate desde ahí.",
+   "ar": "ليصبح Lumo تطبيقًا، اضغط مشاركة ثم إضافة إلى الشاشة الرئيسية، واتصل من هناك.",
+   "fr": "Pour avoir Lumo comme une app, touchez Partager, puis Sur l'écran d'accueil, et connectez-vous depuis là.",
+   "bn": "Lumo-কে অ্যাপ হিসেবে পেতে শেয়ার, তারপর হোম স্ক্রিনে যোগ করুন চাপুন এবং সেখান থেকে সংযুক্ত হন।",
+   "pt-BR": "Para ter o Lumo como app, toque em Compartilhar, depois em Adicionar à Tela de Início, e conecte por lá.",
+   "ru": "Чтобы Lumo был как приложение, нажмите «Поделиться», затем «На экран \"Домой\"» и подключитесь оттуда.",
+   "id": "Agar Lumo jadi aplikasi, ketuk Bagikan, lalu Tambah ke Layar Utama, dan hubungkan dari sana.",
+   "it": "Per avere Lumo come app, tocca Condividi, poi Aggiungi alla schermata Home, e collegati da lì."
+  },
+  "Android phone": {
+   "zh-Hans": "Android 手机",
+   "hi": "Android फ़ोन",
+   "es": "móvil Android",
+   "ar": "هاتف Android",
+   "fr": "téléphone Android",
+   "bn": "Android ফোন",
+   "pt-BR": "celular Android",
+   "ru": "телефон Android",
+   "id": "ponsel Android",
+   "it": "telefono Android"
+  },
+  "Android tablet": {
+   "zh-Hans": "Android 平板电脑",
+   "hi": "Android टैबलेट",
+   "es": "tableta Android",
+   "ar": "جهاز Android لوحي",
+   "fr": "tablette Android",
+   "bn": "Android ট্যাবলেট",
+   "pt-BR": "tablet Android",
+   "ru": "планшет Android",
+   "id": "tablet Android",
+   "it": "tablet Android"
+  },
+  "Windows computer": {
+   "zh-Hans": "Windows 电脑",
+   "hi": "Windows कंप्यूटर",
+   "es": "ordenador con Windows",
+   "ar": "حاسوب Windows",
+   "fr": "ordinateur Windows",
+   "bn": "Windows কম্পিউটার",
+   "pt-BR": "computador com Windows",
+   "ru": "компьютер с Windows",
+   "id": "komputer Windows",
+   "it": "computer Windows"
+  },
+  "Linux computer": {
+   "zh-Hans": "Linux 电脑",
+   "hi": "Linux कंप्यूटर",
+   "es": "ordenador con Linux",
+   "ar": "حاسوب Linux",
+   "fr": "ordinateur Linux",
+   "bn": "Linux কম্পিউটার",
+   "pt-BR": "computador com Linux",
+   "ru": "компьютер с Linux",
+   "id": "komputer Linux",
+   "it": "computer Linux"
+  },
+  "Not confirmed: nothing was allowed.": {
+   "zh-Hans": "未确认：没有允许任何操作。",
+   "hi": "पुष्टि नहीं हुई: कोई अनुमति नहीं दी गई।",
+   "es": "Sin confirmar: no se ha permitido nada.",
+   "ar": "لم يتم التأكيد: لم يُسمح بشيء.",
+   "fr": "Non confirmé : rien n'a été autorisé.",
+   "bn": "নিশ্চিত হয়নি: কিছুই অনুমোদিত হয়নি।",
+   "pt-BR": "Não confirmado: nada foi permitido.",
+   "ru": "Не подтверждено: ничего не разрешено.",
+   "id": "Tidak dikonfirmasi: tidak ada yang diizinkan.",
+   "it": "Non confermato: non è stato consentito nulla."
+  },
+  "They need Lumo's Tailscale address, in Settings on the PC.": {
+   "zh-Hans": "需要 Lumo 的 Tailscale 地址，见电脑上的设置。",
+   "hi": "इन्हें Lumo का Tailscale पता चाहिए, जो PC की सेटिंग्स में है।",
+   "es": "Necesitan la dirección de Tailscale de Lumo, en los ajustes del PC.",
+   "ar": "تحتاج إلى عنوان Tailscale الخاص بـ Lumo، في الإعدادات على الحاسوب.",
+   "fr": "Il leur faut l'adresse Tailscale de Lumo, dans les réglages sur le PC.",
+   "bn": "এগুলোর জন্য Lumo-র Tailscale ঠিকানা দরকার, PC-র সেটিংসে আছে।",
+   "pt-BR": "Precisam do endereço Tailscale do Lumo, nos ajustes no PC.",
+   "ru": "Нужен адрес Lumo в Tailscale: он в настройках на ПК.",
+   "id": "Perlu alamat Tailscale Lumo, di Pengaturan pada PC.",
+   "it": "Serve l'indirizzo Tailscale di Lumo, nelle Impostazioni sul PC."
+  },
+  "Add Lumo to the Home screen first, then open it from there.": {
+   "zh-Hans": "请先把 Lumo 添加到主屏幕，再从那里打开。",
+   "hi": "पहले Lumo को होम स्क्रीन पर जोड़ें, फिर वहीं से खोलें।",
+   "es": "Primero añade Lumo a la pantalla de inicio y ábrelo desde ahí.",
+   "ar": "أضف Lumo إلى الشاشة الرئيسية أولًا، ثم افتحه من هناك.",
+   "fr": "Ajoutez d'abord Lumo à l'écran d'accueil, puis ouvrez-le depuis là.",
+   "bn": "আগে Lumo হোম স্ক্রিনে যোগ করুন, তারপর সেখান থেকে খুলুন।",
+   "pt-BR": "Primeiro adicione o Lumo à tela de início e abra por lá.",
+   "ru": "Сначала добавьте Lumo на экран «Домой» и откройте оттуда.",
+   "id": "Tambahkan Lumo ke layar utama dulu, lalu buka dari sana.",
+   "it": "Prima aggiungi Lumo alla schermata Home, poi aprilo da lì."
+  },
+  "This browser has none.": {
+   "zh-Hans": "此浏览器不支持。",
+   "hi": "इस ब्राउज़र में ये नहीं हैं।",
+   "es": "Este navegador no las tiene.",
+   "ar": "هذا المتصفح لا يدعمها.",
+   "fr": "Ce navigateur n'en a pas.",
+   "bn": "এই ব্রাউজারে এগুলো নেই।",
+   "pt-BR": "Este navegador não tem.",
+   "ru": "В этом браузере их нет.",
+   "id": "Peramban ini tidak punya.",
+   "it": "Questo browser non ne ha."
+  },
+  "This device blocks them: allow them in its settings.": {
+   "zh-Hans": "此设备已屏蔽通知：请在其设置中允许。",
+   "hi": "यह डिवाइस इन्हें रोकता है: इसकी सेटिंग्स में अनुमति दें।",
+   "es": "Este dispositivo las bloquea: permítelas en sus ajustes.",
+   "ar": "هذا الجهاز يحظرها: اسمح بها من إعداداته.",
+   "fr": "Cet appareil les bloque : autorisez-les dans ses réglages.",
+   "bn": "এই ডিভাইস এগুলো আটকে রাখে: এর সেটিংসে অনুমতি দিন।",
+   "pt-BR": "Este dispositivo as bloqueia: permita nos ajustes dele.",
+   "ru": "Устройство их блокирует: разрешите в его настройках.",
+   "id": "Perangkat ini memblokirnya: izinkan di pengaturannya.",
+   "it": "Questo dispositivo le blocca: consentile nelle sue impostazioni."
+  },
+  "Notifications weren't allowed.": {
+   "zh-Hans": "未允许通知。",
+   "hi": "सूचनाओं की अनुमति नहीं दी गई।",
+   "es": "No se han permitido las notificaciones.",
+   "ar": "لم يُسمح بالإشعارات.",
+   "fr": "Les notifications n'ont pas été autorisées.",
+   "bn": "বিজ্ঞপ্তির অনুমতি দেওয়া হয়নি।",
+   "pt-BR": "As notificações não foram permitidas.",
+   "ru": "Уведомления не разрешены.",
+   "id": "Notifikasi tidak diizinkan.",
+   "it": "Le notifiche non sono state consentite."
+  },
+  "The PC doesn't answer": {
+   "zh-Hans": "电脑没有响应",
+   "hi": "PC जवाब नहीं दे रहा",
+   "es": "El PC no responde",
+   "ar": "الحاسوب لا يستجيب",
+   "fr": "Le PC ne répond pas",
+   "bn": "PC সাড়া দিচ্ছে না",
+   "pt-BR": "O PC não responde",
+   "ru": "ПК не отвечает",
+   "id": "PC tidak menjawab",
+   "it": "Il PC non risponde"
+  },
+  "The PC doesn't answer.": {
+   "zh-Hans": "电脑没有响应。",
+   "hi": "PC जवाब नहीं दे रहा।",
+   "es": "El PC no responde.",
+   "ar": "الحاسوب لا يستجيب.",
+   "fr": "Le PC ne répond pas.",
+   "bn": "PC সাড়া দিচ্ছে না।",
+   "pt-BR": "O PC não responde.",
+   "ru": "ПК не отвечает.",
+   "id": "PC tidak menjawab.",
+   "it": "Il PC non risponde."
+  },
+  "Last heard at {time}": {
+   "zh-Hans": "上次联系：{time}",
+   "hi": "आखिरी संपर्क: {time}",
+   "es": "Último contacto: {time}",
+   "ar": "آخر اتصال: {time}",
+   "fr": "Dernier contact : {time}",
+   "bn": "শেষ যোগাযোগ: {time}",
+   "pt-BR": "Último contato: {time}",
+   "ru": "Последняя связь: {time}",
+   "id": "Kontak terakhir: {time}",
+   "it": "Ultimo contatto: {time}"
+  },
+  "It may be off or asleep.": {
+   "zh-Hans": "它可能已关机或处于睡眠状态。",
+   "hi": "शायद वह बंद है या स्लीप में है।",
+   "es": "Puede que esté apagado o suspendido.",
+   "ar": "قد يكون مغلقًا أو في وضع السكون.",
+   "fr": "Il est peut-être éteint ou en veille.",
+   "bn": "হয়তো বন্ধ আছে বা স্লিপে আছে।",
+   "pt-BR": "Pode estar desligado ou suspenso.",
+   "ru": "Возможно, он выключен или спит.",
+   "id": "Mungkin mati atau sedang tidur.",
+   "it": "Forse è spento o in sospensione."
+  },
+  "Hi {name}": {
+   "zh-Hans": "你好，{name}",
+   "hi": "नमस्ते {name}",
+   "es": "Hola, {name}",
+   "ar": "مرحبًا {name}",
+   "fr": "Bonjour {name}",
+   "bn": "হাই {name}",
+   "pt-BR": "Oi, {name}",
+   "ru": "Привет, {name}",
+   "id": "Hai {name}",
+   "it": "Ciao {name}"
+  },
+  "Hi": {
+   "zh-Hans": "你好",
+   "hi": "नमस्ते",
+   "es": "Hola",
+   "ar": "مرحبًا",
+   "fr": "Bonjour",
+   "bn": "হাই",
+   "pt-BR": "Oi",
+   "ru": "Привет",
+   "id": "Hai",
+   "it": "Ciao"
+  },
+  "Lumo is opening on the PC…": {
+   "zh-Hans": "Lumo 正在电脑上打开…",
+   "hi": "Lumo PC पर खुल रहा है…",
+   "es": "Lumo se está abriendo en el PC…",
+   "ar": "يجري فتح Lumo على الحاسوب…",
+   "fr": "Lumo s'ouvre sur le PC…",
+   "bn": "PC-তে Lumo খুলছে…",
+   "pt-BR": "O Lumo está abrindo no PC…",
+   "ru": "Lumo открывается на ПК…",
+   "id": "Lumo sedang dibuka di PC…",
+   "it": "Lumo si sta aprendo sul PC…"
+  },
+  "Nothing waits for you": {
+   "zh-Hans": "没有等你处理的事",
+   "hi": "आपके लिए कुछ बाकी नहीं",
+   "es": "Nada te espera",
+   "ar": "لا شيء بانتظارك",
+   "fr": "Rien ne vous attend",
+   "bn": "আপনার জন্য কিছু অপেক্ষায় নেই",
+   "pt-BR": "Nada espera por você",
+   "ru": "Вас ничего не ждёт",
+   "id": "Tidak ada yang menunggu Anda",
+   "it": "Niente ti aspetta"
+  },
+  "PC out of reach": {
+   "zh-Hans": "无法连接电脑",
+   "hi": "PC पहुँच से बाहर",
+   "es": "PC sin conexión",
+   "ar": "الحاسوب غير متاح",
+   "fr": "PC injoignable",
+   "bn": "PC নাগালের বাইরে",
+   "pt-BR": "PC fora de alcance",
+   "ru": "ПК недоступен",
+   "id": "PC tidak terjangkau",
+   "it": "PC non raggiungibile"
+  },
+  "Chats kept on this device": {
+   "zh-Hans": "保存在此设备上的聊天",
+   "hi": "इस डिवाइस पर रखी चैट",
+   "es": "Chats guardados en este dispositivo",
+   "ar": "محادثات محفوظة على هذا الجهاز",
+   "fr": "Chats gardés sur cet appareil",
+   "bn": "এই ডিভাইসে রাখা চ্যাট",
+   "pt-BR": "Chats guardados neste dispositivo",
+   "ru": "Чаты на этом устройстве",
+   "id": "Obrolan tersimpan di perangkat ini",
+   "it": "Chat salvate su questo dispositivo"
+  },
+  "The chats you open over Tailscale stay readable here.": {
+   "zh-Hans": "通过 Tailscale 打开过的聊天可在这里阅读。",
+   "hi": "Tailscale से खोली गई चैट यहाँ पढ़ी जा सकती हैं।",
+   "es": "Los chats que abres con Tailscale se pueden leer aquí.",
+   "ar": "المحادثات التي تفتحها عبر Tailscale تبقى قابلة للقراءة هنا.",
+   "fr": "Les chats ouverts avec Tailscale restent lisibles ici.",
+   "bn": "Tailscale দিয়ে খোলা চ্যাট এখানে পড়া যায়।",
+   "pt-BR": "Os chats abertos com o Tailscale continuam legíveis aqui.",
+   "ru": "Здесь можно читать чаты, открытые через Tailscale.",
+   "id": "Obrolan yang dibuka lewat Tailscale tetap bisa dibaca di sini.",
+   "it": "Le chat che apri con Tailscale restano leggibili qui."
+  },
+  "Your chats show here.": {
+   "zh-Hans": "你的聊天会显示在这里。",
+   "hi": "आपकी चैट यहाँ दिखेंगी।",
+   "es": "Tus chats aparecen aquí.",
+   "ar": "تظهر محادثاتك هنا.",
+   "fr": "Vos chats s'affichent ici.",
+   "bn": "আপনার চ্যাট এখানে দেখা যাবে।",
+   "pt-BR": "Seus chats aparecem aqui.",
+   "ru": "Здесь появятся ваши чаты.",
+   "id": "Obrolan Anda muncul di sini.",
+   "it": "Le tue chat compaiono qui."
+  },
+  "Lumo is opening on the PC. Try again in a moment.": {
+   "zh-Hans": "Lumo 正在电脑上打开。请稍后再试。",
+   "hi": "Lumo PC पर खुल रहा है। थोड़ी देर में फिर कोशिश करें।",
+   "es": "Lumo se está abriendo en el PC. Vuelve a probar en un momento.",
+   "ar": "يجري فتح Lumo على الحاسوب. حاول بعد لحظات.",
+   "fr": "Lumo s'ouvre sur le PC. Réessayez dans un instant.",
+   "bn": "PC-তে Lumo খুলছে। একটু পরে আবার চেষ্টা করুন।",
+   "pt-BR": "O Lumo está abrindo no PC. Tente de novo daqui a pouco.",
+   "ru": "Lumo открывается на ПК. Попробуйте чуть позже.",
+   "id": "Lumo sedang dibuka di PC. Coba lagi sebentar lagi.",
+   "it": "Lumo si sta aprendo sul PC. Riprova tra un attimo."
+  },
+  "The PC took too long. Try again.": {
+   "zh-Hans": "电脑响应太慢。请重试。",
+   "hi": "PC ने बहुत देर लगाई। फिर कोशिश करें।",
+   "es": "El PC ha tardado demasiado. Vuelve a probar.",
+   "ar": "استغرق الحاسوب وقتًا طويلًا. حاول مجددًا.",
+   "fr": "Le PC a mis trop de temps. Réessayez.",
+   "bn": "PC অনেক সময় নিয়েছে। আবার চেষ্টা করুন।",
+   "pt-BR": "O PC demorou demais. Tente de novo.",
+   "ru": "ПК отвечал слишком долго. Попробуйте ещё раз.",
+   "id": "PC terlalu lama. Coba lagi.",
+   "it": "Il PC ci ha messo troppo. Riprova."
+  },
+  "Allowing needs Lumo's Tailscale address.": {
+   "zh-Hans": "允许操作需要 Lumo 的 Tailscale 地址。",
+   "hi": "अनुमति देने के लिए Lumo का Tailscale पता चाहिए।",
+   "es": "Para permitir hace falta la dirección de Tailscale de Lumo.",
+   "ar": "السماح يتطلب عنوان Tailscale الخاص بـ Lumo.",
+   "fr": "Pour autoriser, il faut l'adresse Tailscale de Lumo.",
+   "bn": "অনুমতি দিতে Lumo-র Tailscale ঠিকানা দরকার।",
+   "pt-BR": "Para permitir é preciso o endereço Tailscale do Lumo.",
+   "ru": "Чтобы разрешать, нужен адрес Lumo в Tailscale.",
+   "id": "Untuk mengizinkan perlu alamat Tailscale Lumo.",
+   "it": "Per consentire serve l'indirizzo Tailscale di Lumo."
+  },
+  "The PC didn't take it.": {
+   "zh-Hans": "电脑没有接受。",
+   "hi": "PC ने इसे नहीं लिया।",
+   "es": "El PC no lo ha aceptado.",
+   "ar": "لم يقبله الحاسوب.",
+   "fr": "Le PC ne l'a pas pris.",
+   "bn": "PC এটি নেয়নি।",
+   "pt-BR": "O PC não aceitou.",
+   "ru": "ПК это не принял.",
+   "id": "PC tidak menerimanya.",
+   "it": "Il PC non l'ha accettato."
+  },
+  "When someone needs you or an answer is ready.": {
+   "zh-Hans": "当有人需要你或回答准备好时。",
+   "hi": "जब किसी को आपकी ज़रूरत हो या जवाब तैयार हो।",
+   "es": "Cuando alguien te necesita o hay una respuesta lista.",
+   "ar": "عندما يحتاج إليك أحد أو تكون الإجابة جاهزة.",
+   "fr": "Quand on a besoin de vous ou qu'une réponse est prête.",
+   "bn": "যখন কারও আপনাকে দরকার বা উত্তর তৈরি।",
+   "pt-BR": "Quando alguém precisa de você ou há uma resposta pronta.",
+   "ru": "Когда вы нужны или готов ответ.",
+   "id": "Saat ada yang butuh Anda atau jawaban siap.",
+   "it": "Quando qualcuno ha bisogno di te o una risposta è pronta."
+  },
+  "Add to the Home screen": {
+   "zh-Hans": "添加到主屏幕",
+   "hi": "होम स्क्रीन पर जोड़ें",
+   "es": "Añadir a la pantalla de inicio",
+   "ar": "إضافة إلى الشاشة الرئيسية",
+   "fr": "Ajouter à l'écran d'accueil",
+   "bn": "হোম স্ক্রিনে যোগ করুন",
+   "pt-BR": "Adicionar à tela de início",
+   "ru": "Добавить на экран «Домой»",
+   "id": "Tambahkan ke layar utama",
+   "it": "Aggiungi alla schermata Home"
+  },
+  "Tap Share in Safari, then Add to Home Screen.": {
+   "zh-Hans": "在 Safari 中轻点“共享”，然后选“添加到主屏幕”。",
+   "hi": "Safari में शेयर, फिर होम स्क्रीन में जोड़ें पर टैप करें।",
+   "es": "En Safari, toca Compartir y luego Añadir a pantalla de inicio.",
+   "ar": "في Safari اضغط مشاركة ثم إضافة إلى الشاشة الرئيسية.",
+   "fr": "Dans Safari, touchez Partager, puis Sur l'écran d'accueil.",
+   "bn": "Safari-তে শেয়ার, তারপর হোম স্ক্রিনে যোগ করুন চাপুন।",
+   "pt-BR": "No Safari, toque em Compartilhar e em Adicionar à Tela de Início.",
+   "ru": "В Safari нажмите «Поделиться», затем «На экран \"Домой\"».",
+   "id": "Di Safari ketuk Bagikan, lalu Tambah ke Layar Utama.",
+   "it": "In Safari tocca Condividi, poi Aggiungi alla schermata Home."
+  },
+  "Lumo opens in its own window.": {
+   "zh-Hans": "Lumo 会在自己的窗口中打开。",
+   "hi": "Lumo अपनी अलग विंडो में खुलता है।",
+   "es": "Lumo se abre en su propia ventana.",
+   "ar": "يفتح Lumo في نافذته الخاصة.",
+   "fr": "Lumo s'ouvre dans sa propre fenêtre.",
+   "bn": "Lumo নিজের উইন্ডোতে খোলে।",
+   "pt-BR": "O Lumo abre na própria janela.",
+   "ru": "Lumo откроется в своём окне.",
+   "id": "Lumo terbuka di jendelanya sendiri.",
+   "it": "Lumo si apre in una finestra sua."
+  },
+  "Disconnect this device": {
+   "zh-Hans": "断开此设备",
+   "hi": "यह डिवाइस डिस्कनेक्ट करें",
+   "es": "Desconectar este dispositivo",
+   "ar": "فصل هذا الجهاز",
+   "fr": "Déconnecter cet appareil",
+   "bn": "এই ডিভাইস বিচ্ছিন্ন করুন",
+   "pt-BR": "Desconectar este dispositivo",
+   "ru": "Отключить это устройство",
+   "id": "Putuskan perangkat ini",
+   "it": "Scollega questo dispositivo"
+  },
+  "Tap again to disconnect": {
+   "zh-Hans": "再次轻点即可断开",
+   "hi": "डिस्कनेक्ट करने के लिए फिर टैप करें",
+   "es": "Toca otra vez para desconectar",
+   "ar": "اضغط مرة أخرى للفصل",
+   "fr": "Touchez encore pour déconnecter",
+   "bn": "বিচ্ছিন্ন করতে আবার চাপুন",
+   "pt-BR": "Toque de novo para desconectar",
+   "ru": "Нажмите ещё раз, чтобы отключить",
+   "id": "Ketuk lagi untuk memutuskan",
+   "it": "Tocca di nuovo per scollegare"
+  },
+  "No models here.": {
+   "zh-Hans": "这里没有模型。",
+   "hi": "यहाँ कोई मॉडल नहीं।",
+   "es": "Aquí no hay modelos.",
+   "ar": "لا توجد نماذج هنا.",
+   "fr": "Aucun modèle ici.",
+   "bn": "এখানে কোনো মডেল নেই।",
+   "pt-BR": "Nenhum modelo aqui.",
+   "ru": "Здесь нет моделей.",
+   "id": "Tidak ada model di sini.",
+   "it": "Qui non ci sono modelli."
+  },
+  "More models": {
+   "zh-Hans": "更多模型",
+   "hi": "और मॉडल",
+   "es": "Más modelos",
+   "ar": "نماذج أخرى",
+   "fr": "Plus de modèles",
+   "bn": "আরও মডেল",
+   "pt-BR": "Mais modelos",
+   "ru": "Другие модели",
+   "id": "Model lainnya",
+   "it": "Altri modelli"
+  },
+  "Nothing left to answer here": {
+   "zh-Hans": "这里没有需要回答的了",
+   "hi": "यहाँ जवाब देने को कुछ नहीं बचा",
+   "es": "Aquí no queda nada que responder",
+   "ar": "لم يبق شيء للإجابة هنا",
+   "fr": "Plus rien à répondre ici",
+   "bn": "এখানে উত্তর দেওয়ার কিছু বাকি নেই",
+   "pt-BR": "Nada mais a responder aqui",
+   "ru": "Здесь больше не на что отвечать",
+   "id": "Tidak ada lagi yang perlu dijawab",
+   "it": "Qui non c'è più niente a cui rispondere"
+  },
+  "Before this": {
+   "zh-Hans": "在此之前",
+   "hi": "इससे पहले",
+   "es": "Antes de esto",
+   "ar": "قبل هذا",
+   "fr": "Avant ceci",
+   "bn": "এর আগে",
+   "pt-BR": "Antes disto",
+   "ru": "До этого",
+   "id": "Sebelum ini",
+   "it": "Prima di questo"
+  },
+  "New file": {
+   "zh-Hans": "新文件",
+   "hi": "नई फ़ाइल",
+   "es": "Archivo nuevo",
+   "ar": "ملف جديد",
+   "fr": "Nouveau fichier",
+   "bn": "নতুন ফাইল",
+   "pt-BR": "Arquivo novo",
+   "ru": "Новый файл",
+   "id": "File baru",
+   "it": "File nuovo"
+  },
+  "It didn't work. Try again.": {
+   "zh-Hans": "没有成功。请重试。",
+   "hi": "नहीं हुआ। फिर कोशिश करें।",
+   "es": "No ha funcionado. Vuelve a probar.",
+   "ar": "لم ينجح الأمر. حاول مجددًا.",
+   "fr": "Ça n'a pas marché. Réessayez.",
+   "bn": "কাজ হয়নি। আবার চেষ্টা করুন।",
+   "pt-BR": "Não funcionou. Tente de novo.",
+   "ru": "Не получилось. Попробуйте ещё раз.",
+   "id": "Tidak berhasil. Coba lagi.",
+   "it": "Non ha funzionato. Riprova."
+  },
+  "Other devices": {
+   "zh-Hans": "其他设备",
+   "hi": "अन्य डिवाइस",
+   "es": "Otros dispositivos",
+   "ar": "الأجهزة الأخرى",
+   "fr": "Autres appareils",
+   "bn": "অন্যান্য ডিভাইস",
+   "pt-BR": "Outros dispositivos",
+   "ru": "Другие устройства",
+   "id": "Perangkat lain",
+   "it": "Altri dispositivi"
+  },
+  "Chat with Lumo from your phone, your tablet or another computer.": {
+   "zh-Hans": "用手机、平板电脑或另一台电脑和 Lumo 聊天。",
+   "hi": "अपने फ़ोन, टैबलेट या दूसरे कंप्यूटर से Lumo से चैट करें।",
+   "es": "Chatea con Lumo desde el móvil, la tableta u otro ordenador.",
+   "ar": "تحدث مع Lumo من هاتفك أو جهازك اللوحي أو حاسوب آخر.",
+   "fr": "Discutez avec Lumo depuis votre téléphone, votre tablette ou un autre ordinateur.",
+   "bn": "আপনার ফোন, ট্যাবলেট বা অন্য কম্পিউটার থেকে Lumo-র সঙ্গে চ্যাট করুন।",
+   "pt-BR": "Converse com o Lumo pelo celular, pelo tablet ou por outro computador.",
+   "ru": "Общайтесь с Lumo с телефона, планшета или другого компьютера.",
+   "id": "Mengobrol dengan Lumo dari ponsel, tablet, atau komputer lain.",
+   "it": "Chatta con Lumo dal telefono, dal tablet o da un altro computer."
+  },
+  "Use Lumo from other devices": {
+   "zh-Hans": "在其他设备上使用 Lumo",
+   "hi": "Lumo को दूसरे डिवाइस से इस्तेमाल करें",
+   "es": "Usar Lumo desde otros dispositivos",
+   "ar": "استخدام Lumo من أجهزة أخرى",
+   "fr": "Utiliser Lumo depuis d'autres appareils",
+   "bn": "অন্যান্য ডিভাইস থেকে Lumo ব্যবহার করুন",
+   "pt-BR": "Usar o Lumo em outros dispositivos",
+   "ru": "Пользоваться Lumo с других устройств",
+   "id": "Pakai Lumo dari perangkat lain",
+   "it": "Usa Lumo da altri dispositivi"
+  },
+  "Only the ones you connect here get in.": {
+   "zh-Hans": "只有在这里连接的设备才能进入。",
+   "hi": "सिर्फ़ यहाँ कनेक्ट किए गए डिवाइस ही आ सकते हैं।",
+   "es": "Solo entran los que conectas aquí.",
+   "ar": "لا يدخل إلا ما توصله هنا.",
+   "fr": "Seuls ceux que vous connectez ici peuvent entrer.",
+   "bn": "শুধু এখানে সংযুক্ত ডিভাইসগুলোই ঢুকতে পারে।",
+   "pt-BR": "Só entram os que você conecta aqui.",
+   "ru": "Войти могут только те, что вы подключите здесь.",
+   "id": "Hanya yang Anda hubungkan di sini yang bisa masuk.",
+   "it": "Entrano solo quelli che colleghi qui."
+  },
+  "From where": {
+   "zh-Hans": "从哪里",
+   "hi": "कहाँ से",
+   "es": "Desde dónde",
+   "ar": "من أين",
+   "fr": "D'où",
+   "bn": "কোথা থেকে",
+   "pt-BR": "De onde",
+   "ru": "Откуда",
+   "id": "Dari mana",
+   "it": "Da dove"
+  },
+  "Home Wi-Fi": {
+   "zh-Hans": "家庭 Wi-Fi",
+   "hi": "घर का Wi-Fi",
+   "es": "Wi-Fi de casa",
+   "ar": "شبكة Wi-Fi المنزلية",
+   "fr": "Wi-Fi de la maison",
+   "bn": "বাড়ির Wi-Fi",
+   "pt-BR": "Wi-Fi de casa",
+   "ru": "Домашний Wi-Fi",
+   "id": "Wi-Fi rumah",
+   "it": "Wi-Fi di casa"
+  },
+  "Nothing else to install. If Windows asks, let Lumo through.": {
+   "zh-Hans": "无需安装其他软件。如果 Windows 询问，请允许 Lumo。",
+   "hi": "कुछ और इंस्टॉल नहीं करना। Windows पूछे तो Lumo को अनुमति दें।",
+   "es": "No hay que instalar nada más. Si Windows pregunta, deja pasar a Lumo.",
+   "ar": "لا حاجة لتثبيت شيء آخر. إذا سأل Windows، فاسمح لـ Lumo.",
+   "fr": "Rien d'autre à installer. Si Windows demande, laissez passer Lumo.",
+   "bn": "আর কিছু ইনস্টল করতে হবে না। Windows জিজ্ঞেস করলে Lumo-কে অনুমতি দিন।",
+   "pt-BR": "Nada mais para instalar. Se o Windows perguntar, libere o Lumo.",
+   "ru": "Больше ничего ставить не нужно. Если Windows спросит, разрешите Lumo доступ.",
+   "id": "Tidak perlu memasang apa pun lagi. Jika Windows bertanya, izinkan Lumo.",
+   "it": "Non serve installare altro. Se Windows lo chiede, lascia passare Lumo."
+  },
+  "Starting…": {
+   "zh-Hans": "正在启动…",
+   "hi": "शुरू हो रहा है…",
+   "es": "Iniciando…",
+   "ar": "جارٍ البدء…",
+   "fr": "Démarrage…",
+   "bn": "শুরু হচ্ছে…",
+   "pt-BR": "Iniciando…",
+   "ru": "Запускается…",
+   "id": "Memulai…",
+   "it": "Si avvia…"
+  },
+  "Away from home too, with Tailscale": {
+   "zh-Hans": "用 Tailscale，外出时也能用",
+   "hi": "Tailscale के साथ, घर से बाहर भी",
+   "es": "También fuera de casa, con Tailscale",
+   "ar": "خارج المنزل أيضًا، مع Tailscale",
+   "fr": "Aussi hors de la maison, avec Tailscale",
+   "bn": "Tailscale দিয়ে, বাড়ির বাইরেও",
+   "pt-BR": "Também fora de casa, com o Tailscale",
+   "ru": "И вне дома, через Tailscale",
+   "id": "Juga di luar rumah, dengan Tailscale",
+   "it": "Anche fuori casa, con Tailscale"
+  },
+  "Optional. Adds notifications and an encrypted connection.": {
+   "zh-Hans": "可选。增加通知和加密连接。",
+   "hi": "वैकल्पिक। सूचनाएँ और एन्क्रिप्टेड कनेक्शन जोड़ता है।",
+   "es": "Opcional. Añade notificaciones y conexión cifrada.",
+   "ar": "اختياري. يضيف الإشعارات واتصالًا مشفرًا.",
+   "fr": "Facultatif. Ajoute les notifications et une connexion chiffrée.",
+   "bn": "ঐচ্ছিক। বিজ্ঞপ্তি ও এনক্রিপ্টেড সংযোগ যোগ করে।",
+   "pt-BR": "Opcional. Adiciona notificações e conexão criptografada.",
+   "ru": "Необязательно. Добавляет уведомления и шифрование.",
+   "id": "Opsional. Menambah notifikasi dan koneksi terenkripsi.",
+   "it": "Facoltativo. Aggiunge notifiche e connessione cifrata."
+  },
+  "Install it on this PC and on your device, with the same account.": {
+   "zh-Hans": "在这台电脑和你的设备上安装，使用同一账户。",
+   "hi": "इसे इस PC और अपने डिवाइस पर एक ही खाते से इंस्टॉल करें।",
+   "es": "Instálalo en este PC y en tu dispositivo, con la misma cuenta.",
+   "ar": "ثبّته على هذا الحاسوب وعلى جهازك بالحساب نفسه.",
+   "fr": "Installez-le sur ce PC et sur votre appareil, avec le même compte.",
+   "bn": "এই PC ও আপনার ডিভাইসে একই অ্যাকাউন্ট দিয়ে ইনস্টল করুন।",
+   "pt-BR": "Instale neste PC e no seu dispositivo, com a mesma conta.",
+   "ru": "Установите его на этот ПК и на своё устройство, с одним аккаунтом.",
+   "id": "Pasang di PC ini dan di perangkat Anda, dengan akun yang sama.",
+   "it": "Installalo su questo PC e sul tuo dispositivo, con lo stesso account."
+  },
+  "Tailscale is closed on this PC. Open it and sign in.": {
+   "zh-Hans": "这台电脑上的 Tailscale 已关闭。请打开并登录。",
+   "hi": "इस PC पर Tailscale बंद है। इसे खोलें और साइन इन करें।",
+   "es": "Tailscale está cerrado en este PC. Ábrelo e inicia sesión.",
+   "ar": "تطبيق Tailscale مغلق على هذا الحاسوب. افتحه وسجّل الدخول.",
+   "fr": "Tailscale est fermé sur ce PC. Ouvrez-le et connectez-vous.",
+   "bn": "এই PC-তে Tailscale বন্ধ। খুলে সাইন ইন করুন।",
+   "pt-BR": "O Tailscale está fechado neste PC. Abra e entre na conta.",
+   "ru": "Tailscale на этом ПК закрыт. Откройте его и войдите.",
+   "id": "Tailscale tertutup di PC ini. Buka dan masuk.",
+   "it": "Tailscale è chiuso su questo PC. Aprilo e accedi."
+  },
+  "Tailscale wants your yes on its site, only once.": {
+   "zh-Hans": "Tailscale 需要你在其网站上确认一次。",
+   "hi": "Tailscale को अपनी साइट पर आपकी हाँ चाहिए, सिर्फ़ एक बार।",
+   "es": "Tailscale pide tu sí en su web, una sola vez.",
+   "ar": "يحتاج Tailscale موافقتك على موقعه، مرة واحدة فقط.",
+   "fr": "Tailscale demande votre accord sur son site, une seule fois.",
+   "bn": "Tailscale তার সাইটে আপনার সম্মতি চায়, মাত্র একবার।",
+   "pt-BR": "O Tailscale pede o seu sim no site dele, só uma vez.",
+   "ru": "Tailscale нужно ваше согласие на его сайте, один раз.",
+   "id": "Tailscale meminta persetujuan Anda di situsnya, sekali saja.",
+   "it": "Tailscale chiede il tuo sì sul suo sito, una volta sola."
+  },
+  "Set up…": {
+   "zh-Hans": "设置…",
+   "hi": "सेट अप करें…",
+   "es": "Configurar…",
+   "ar": "إعداد…",
+   "fr": "Configurer…",
+   "bn": "সেট আপ করুন…",
+   "pt-BR": "Configurar…",
+   "ru": "Настроить…",
+   "id": "Siapkan…",
+   "it": "Configura…"
+  },
+  "Get Tailscale": {
+   "zh-Hans": "获取 Tailscale",
+   "hi": "Tailscale पाएँ",
+   "es": "Obtener Tailscale",
+   "ar": "الحصول على Tailscale",
+   "fr": "Obtenir Tailscale",
+   "bn": "Tailscale নিন",
+   "pt-BR": "Obter o Tailscale",
+   "ru": "Скачать Tailscale",
+   "id": "Dapatkan Tailscale",
+   "it": "Scarica Tailscale"
+  },
+  "Open the page": {
+   "zh-Hans": "打开网页",
+   "hi": "पेज खोलें",
+   "es": "Abrir la página",
+   "ar": "فتح الصفحة",
+   "fr": "Ouvrir la page",
+   "bn": "পাতাটি খুলুন",
+   "pt-BR": "Abrir a página",
+   "ru": "Открыть страницу",
+   "id": "Buka halaman",
+   "it": "Apri la pagina"
+  },
+  "Connect a device": {
+   "zh-Hans": "连接设备",
+   "hi": "डिवाइस कनेक्ट करें",
+   "es": "Conectar un dispositivo",
+   "ar": "توصيل جهاز",
+   "fr": "Connecter un appareil",
+   "bn": "ডিভাইস সংযুক্ত করুন",
+   "pt-BR": "Conectar um dispositivo",
+   "ru": "Подключить устройство",
+   "id": "Hubungkan perangkat",
+   "it": "Collega un dispositivo"
+  },
+  "Scan the code or open the address": {
+   "zh-Hans": "扫描二维码或打开网址",
+   "hi": "कोड स्कैन करें या पता खोलें",
+   "es": "Escanea el código o abre la dirección",
+   "ar": "امسح الرمز أو افتح العنوان",
+   "fr": "Scannez le code ou ouvrez l'adresse",
+   "bn": "কোড স্ক্যান করুন বা ঠিকানা খুলুন",
+   "pt-BR": "Escaneie o código ou abra o endereço",
+   "ru": "Отсканируйте код или откройте адрес",
+   "id": "Pindai kode atau buka alamatnya",
+   "it": "Inquadra il codice o apri l'indirizzo"
+  },
+  "Add Lumo to your apps": {
+   "zh-Hans": "把 Lumo 添加到应用中",
+   "hi": "Lumo को अपने ऐप्स में जोड़ें",
+   "es": "Añade Lumo a tus apps",
+   "ar": "أضف Lumo إلى تطبيقاتك",
+   "fr": "Ajoutez Lumo à vos apps",
+   "bn": "Lumo আপনার অ্যাপে যোগ করুন",
+   "pt-BR": "Adicione o Lumo aos seus apps",
+   "ru": "Добавьте Lumo к приложениям",
+   "id": "Tambahkan Lumo ke aplikasi Anda",
+   "it": "Aggiungi Lumo alle app"
+  },
+  "In the browser's menu, Add to Home Screen or Install.": {
+   "zh-Hans": "在浏览器菜单中选择“添加到主屏幕”或“安装”。",
+   "hi": "ब्राउज़र के मेन्यू में होम स्क्रीन पर जोड़ें या इंस्टॉल करें।",
+   "es": "En el menú del navegador, Añadir a pantalla de inicio o Instalar.",
+   "ar": "من قائمة المتصفح: إضافة إلى الشاشة الرئيسية أو تثبيت.",
+   "fr": "Dans le menu du navigateur, Sur l'écran d'accueil ou Installer.",
+   "bn": "ব্রাউজারের মেনুতে হোম স্ক্রিনে যোগ করুন বা ইনস্টল করুন।",
+   "pt-BR": "No menu do navegador, Adicionar à Tela de Início ou Instalar.",
+   "ru": "В меню браузера: «На экран \"Домой\"» или «Установить».",
+   "id": "Di menu peramban, Tambah ke Layar Utama atau Pasang.",
+   "it": "Dal menu del browser, Aggiungi alla schermata Home o Installa."
+  },
+  "Open Lumo and type this number": {
+   "zh-Hans": "打开 Lumo 并输入这个数字",
+   "hi": "Lumo खोलें और यह नंबर लिखें",
+   "es": "Abre Lumo y escribe este número",
+   "ar": "افتح Lumo واكتب هذا الرقم",
+   "fr": "Ouvrez Lumo et tapez ce numéro",
+   "bn": "Lumo খুলে এই নম্বর লিখুন",
+   "pt-BR": "Abra o Lumo e digite este número",
+   "ru": "Откройте Lumo и введите это число",
+   "id": "Buka Lumo dan ketik nomor ini",
+   "it": "Apri Lumo e scrivi questo numero"
+  },
+  "It works once, for {time} more.": {
+   "zh-Hans": "仅可使用一次，还剩 {time}。",
+   "hi": "एक बार चलता है, अभी {time} और।",
+   "es": "Sirve una vez, durante {time} más.",
+   "ar": "يعمل مرة واحدة، يتبقى {time}.",
+   "fr": "Valable une fois, encore {time}.",
+   "bn": "একবারই চলে, আর {time}।",
+   "pt-BR": "Vale uma vez, por mais {time}.",
+   "ru": "Действует один раз, ещё {time}.",
+   "id": "Berlaku sekali, {time} lagi.",
+   "it": "Vale una volta sola, ancora per {time}."
+  },
+  "Too many wrong numbers were typed. Make a new one to go on.": {
+   "zh-Hans": "输错次数过多。请生成新数字以继续。",
+   "hi": "कई गलत नंबर लिखे गए। आगे बढ़ने के लिए नया बनाएँ।",
+   "es": "Se han escrito demasiados números erróneos. Crea otro para seguir.",
+   "ar": "كُتبت أرقام خاطئة كثيرة. أنشئ رقمًا جديدًا للمتابعة.",
+   "fr": "Trop de numéros faux ont été tapés. Créez-en un autre pour continuer.",
+   "bn": "অনেক ভুল নম্বর লেখা হয়েছে। এগোতে নতুন একটি বানান।",
+   "pt-BR": "Digitaram números errados demais. Crie outro para continuar.",
+   "ru": "Введено слишком много неверных чисел. Создайте новое.",
+   "id": "Terlalu banyak nomor salah. Buat yang baru untuk lanjut.",
+   "it": "Troppi numeri sbagliati. Creane uno nuovo per continuare."
+  },
+  "New number": {
+   "zh-Hans": "新数字",
+   "hi": "नया नंबर",
+   "es": "Número nuevo",
+   "ar": "رقم جديد",
+   "fr": "Nouveau numéro",
+   "bn": "নতুন নম্বর",
+   "pt-BR": "Número novo",
+   "ru": "Новое число",
+   "id": "Nomor baru",
+   "it": "Nuovo numero"
+  },
+  "Connected devices": {
+   "zh-Hans": "已连接的设备",
+   "hi": "कनेक्ट किए गए डिवाइस",
+   "es": "Dispositivos conectados",
+   "ar": "الأجهزة المتصلة",
+   "fr": "Appareils connectés",
+   "bn": "সংযুক্ত ডিভাইস",
+   "pt-BR": "Dispositivos conectados",
+   "ru": "Подключённые устройства",
+   "id": "Perangkat terhubung",
+   "it": "Dispositivi collegati"
+  },
+  "Connected now.": {
+   "zh-Hans": "现在已连接。",
+   "hi": "अभी कनेक्ट है।",
+   "es": "Conectado ahora.",
+   "ar": "متصل الآن.",
+   "fr": "Connecté en ce moment.",
+   "bn": "এখন সংযুক্ত।",
+   "pt-BR": "Conectado agora.",
+   "ru": "Сейчас на связи.",
+   "id": "Terhubung sekarang.",
+   "it": "Collegato adesso."
+  },
+  "Last used: {when}.": {
+   "zh-Hans": "上次使用：{when}。",
+   "hi": "आखिरी बार इस्तेमाल: {when}।",
+   "es": "Último uso: {when}.",
+   "ar": "آخر استخدام: {when}.",
+   "fr": "Dernière utilisation : {when}.",
+   "bn": "শেষ ব্যবহার: {when}।",
+   "pt-BR": "Último uso: {when}.",
+   "ru": "Последний раз: {when}.",
+   "id": "Terakhir dipakai: {when}.",
+   "it": "Ultimo uso: {when}."
+  },
+  "What they may do": {
+   "zh-Hans": "它们可以做什么",
+   "hi": "ये क्या कर सकते हैं",
+   "es": "Qué pueden hacer",
+   "ar": "ما يمكنها فعله",
+   "fr": "Ce qu'ils peuvent faire",
+   "bn": "এগুলো কী করতে পারে",
+   "pt-BR": "O que podem fazer",
+   "ru": "Что им можно",
+   "id": "Yang boleh dilakukan",
+   "it": "Cosa possono fare"
+  },
+  "Answer permissions": {
+   "zh-Hans": "回应权限请求",
+   "hi": "अनुमतियों का जवाब देना",
+   "es": "Responder a los permisos",
+   "ar": "الرد على الأذونات",
+   "fr": "Répondre aux permissions",
+   "bn": "অনুমতির উত্তর দেওয়া",
+   "pt-BR": "Responder às permissões",
+   "ru": "Отвечать на разрешения",
+   "id": "Menjawab izin",
+   "it": "Rispondere ai permessi"
+  },
+  "Each one waits for your tap, with the whole command in front of you.": {
+   "zh-Hans": "每项都等待你轻点，并显示完整命令。",
+   "hi": "हर अनुमति आपके टैप का इंतज़ार करती है, पूरा कमांड सामने होता है।",
+   "es": "Cada uno espera tu toque, con el comando entero delante.",
+   "ar": "كل إذن ينتظر ضغطتك، والأمر كاملًا أمامك.",
+   "fr": "Chacune attend votre appui, avec la commande entière sous les yeux.",
+   "bn": "প্রতিটি আপনার চাপের অপেক্ষায় থাকে, পুরো কমান্ড সামনে থাকে।",
+   "pt-BR": "Cada uma espera o seu toque, com o comando inteiro à vista.",
+   "ru": "Каждое ждёт вашего нажатия, команда видна целиком.",
+   "id": "Tiap izin menunggu ketukan Anda, dengan perintah lengkap terlihat.",
+   "it": "Ogni permesso aspetta il tuo tocco, con il comando intero davanti."
+  },
+  "Confirm before allowing": {
+   "zh-Hans": "允许前先确认",
+   "hi": "अनुमति देने से पहले पुष्टि",
+   "es": "Confirmar antes de permitir",
+   "ar": "التأكيد قبل السماح",
+   "fr": "Confirmer avant d'autoriser",
+   "bn": "অনুমতির আগে নিশ্চিত করা",
+   "pt-BR": "Confirmar antes de permitir",
+   "ru": "Подтверждать перед разрешением",
+   "id": "Konfirmasi sebelum mengizinkan",
+   "it": "Conferma prima di consentire"
+  },
+  "With Face ID, a fingerprint or Windows Hello. It needs Tailscale.": {
+   "zh-Hans": "使用 Face ID、指纹或 Windows Hello。需要 Tailscale。",
+   "hi": "Face ID, फ़िंगरप्रिंट या Windows Hello से। Tailscale चाहिए।",
+   "es": "Con Face ID, la huella o Windows Hello. Necesita Tailscale.",
+   "ar": "باستخدام Face ID أو البصمة أو Windows Hello. يتطلب Tailscale.",
+   "fr": "Avec Face ID, une empreinte ou Windows Hello. Nécessite Tailscale.",
+   "bn": "Face ID, আঙুলের ছাপ বা Windows Hello দিয়ে। Tailscale দরকার।",
+   "pt-BR": "Com Face ID, digital ou Windows Hello. Precisa do Tailscale.",
+   "ru": "Через Face ID, отпечаток или Windows Hello. Нужен Tailscale.",
+   "id": "Dengan Face ID, sidik jari, atau Windows Hello. Perlu Tailscale.",
+   "it": "Con Face ID, l'impronta o Windows Hello. Serve Tailscale."
+  },
+  "Start using the computer": {
+   "zh-Hans": "开始使用电脑",
+   "hi": "कंप्यूटर का इस्तेमाल शुरू करना",
+   "es": "Empezar a usar el ordenador",
+   "ar": "بدء استخدام الحاسوب",
+   "fr": "Commencer à utiliser l'ordinateur",
+   "bn": "কম্পিউটার ব্যবহার শুরু করা",
+   "pt-BR": "Começar a usar o computador",
+   "ru": "Запускать управление компьютером",
+   "id": "Mulai memakai komputer",
+   "it": "Avviare l'uso del computer"
+  },
+  "Mouse and keyboard would move with nobody in front of the PC.": {
+   "zh-Hans": "鼠标和键盘会在无人看管时动作。",
+   "hi": "माउस और कीबोर्ड चलेंगे जब PC के सामने कोई न हो।",
+   "es": "El ratón y el teclado se moverían sin nadie delante del PC.",
+   "ar": "ستتحرك الفأرة ولوحة المفاتيح دون أحد أمام الحاسوب.",
+   "fr": "La souris et le clavier bougeraient sans personne devant le PC.",
+   "bn": "PC-র সামনে কেউ না থাকলেও মাউস ও কীবোর্ড চলবে।",
+   "pt-BR": "O mouse e o teclado se moveriam sem ninguém na frente do PC.",
+   "ru": "Мышь и клавиатура будут двигаться, когда у ПК никого нет.",
+   "id": "Mouse dan keyboard akan bergerak tanpa ada orang di depan PC.",
+   "it": "Mouse e tastiera si muoverebbero senza nessuno davanti al PC."
+  },
+  "The PC": {
+   "zh-Hans": "电脑",
+   "hi": "PC",
+   "es": "El PC",
+   "ar": "الحاسوب",
+   "fr": "Le PC",
+   "bn": "PC",
+   "pt-BR": "O PC",
+   "ru": "ПК",
+   "id": "PC",
+   "it": "Il PC"
+  },
+  "Keep the PC awake": {
+   "zh-Hans": "保持电脑唤醒",
+   "hi": "PC को जगाए रखें",
+   "es": "Mantener el PC despierto",
+   "ar": "إبقاء الحاسوب مستيقظًا",
+   "fr": "Garder le PC éveillé",
+   "bn": "PC জাগিয়ে রাখুন",
+   "pt-BR": "Manter o PC acordado",
+   "ru": "Не давать ПК уснуть",
+   "id": "Jaga PC tetap aktif",
+   "it": "Tieni sveglio il PC"
+  },
+  "Plugged in, it doesn't go to sleep. The screen still turns off.": {
+   "zh-Hans": "接通电源时不会睡眠。屏幕仍会关闭。",
+   "hi": "प्लग लगा हो तो यह स्लीप में नहीं जाता। स्क्रीन फिर भी बंद होती है।",
+   "es": "Enchufado, no se suspende. La pantalla sí se apaga.",
+   "ar": "لا يدخل في السكون وهو موصول بالكهرباء. تنطفئ الشاشة كالمعتاد.",
+   "fr": "Branché, il ne se met pas en veille. L'écran s'éteint quand même.",
+   "bn": "প্লাগ থাকলে এটি স্লিপে যায় না। স্ক্রিন তবু বন্ধ হয়।",
+   "pt-BR": "Na tomada, não entra em suspensão. A tela ainda desliga.",
+   "ru": "От сети он не засыпает. Экран всё равно гаснет.",
+   "id": "Saat tercolok, PC tidak tidur. Layar tetap mati.",
+   "it": "Collegato alla corrente non va in sospensione. Lo schermo si spegne comunque."
+  },
+  "Turn on": {
+   "zh-Hans": "开启",
+   "hi": "चालू करें",
+   "es": "Activar",
+   "ar": "تشغيل",
+   "fr": "Activer",
+   "bn": "চালু করুন",
+   "pt-BR": "Ativar",
+   "ru": "Включить",
+   "id": "Aktifkan",
+   "it": "Attiva"
+  },
+  "Every address Tailscale can give is taken.": {
+   "zh-Hans": "Tailscale 可用的地址都已被占用。",
+   "hi": "Tailscale के सभी उपलब्ध पते इस्तेमाल में हैं।",
+   "es": "Todas las direcciones que da Tailscale están ocupadas.",
+   "ar": "كل العناوين التي يوفرها Tailscale مستخدمة.",
+   "fr": "Toutes les adresses que donne Tailscale sont prises.",
+   "bn": "Tailscale যেসব ঠিকানা দিতে পারে সবই ব্যবহৃত।",
+   "pt-BR": "Todos os endereços que o Tailscale dá estão ocupados.",
+   "ru": "Все адреса, которые даёт Tailscale, заняты.",
+   "id": "Semua alamat yang bisa diberikan Tailscale terpakai.",
+   "it": "Gli indirizzi che Tailscale può dare sono tutti occupati."
+  },
+  "Another program uses Lumo's port.": {
+   "zh-Hans": "另一个程序占用了 Lumo 的端口。",
+   "hi": "कोई दूसरा प्रोग्राम Lumo का पोर्ट इस्तेमाल कर रहा है।",
+   "es": "Otro programa usa el puerto de Lumo.",
+   "ar": "يستخدم برنامج آخر منفذ Lumo.",
+   "fr": "Un autre programme utilise le port de Lumo.",
+   "bn": "অন্য একটি প্রোগ্রাম Lumo-র পোর্ট ব্যবহার করছে।",
+   "pt-BR": "Outro programa usa a porta do Lumo.",
+   "ru": "Порт Lumo занят другой программой.",
+   "id": "Program lain memakai port Lumo.",
+   "it": "Un altro programma usa la porta di Lumo."
+  },
+  "{count} tries left.": {
+   "zh-Hans": {
+    "other": "还可以试 {count} 次。"
+   },
+   "hi": {
+    "one": "एक कोशिश बाकी है।",
+    "other": "{count} कोशिशें बाकी हैं।"
+   },
+   "es": {
+    "one": "Queda un intento.",
+    "other": "Quedan {count} intentos."
+   },
+   "ar": {
+    "zero": "لم تبق محاولات.",
+    "one": "بقيت محاولة واحدة.",
+    "two": "بقيت محاولتان.",
+    "few": "بقيت {count} محاولات.",
+    "many": "بقيت {count} محاولة.",
+    "other": "بقيت {count} محاولة."
+   },
+   "fr": {
+    "one": "Il reste un essai.",
+    "other": "Il reste {count} essais."
+   },
+   "bn": {
+    "one": "আর একবার চেষ্টা করা যাবে।",
+    "other": "আর {count} বার চেষ্টা করা যাবে।"
+   },
+   "pt-BR": {
+    "one": "Resta uma tentativa.",
+    "other": "Restam {count} tentativas."
+   },
+   "ru": {
+    "one": "Осталась {count} попытка.",
+    "few": "Осталось {count} попытки.",
+    "many": "Осталось {count} попыток.",
+    "other": "Осталось {count} попытки."
+   },
+   "id": {
+    "other": "Sisa {count} percobaan."
+   },
+   "it": {
+    "one": "Resta un tentativo.",
+    "other": "Restano {count} tentativi."
+   }
+  },
+  "{count} requests wait for you": {
+   "zh-Hans": {
+    "other": "{count} 个请求在等你"
+   },
+   "hi": {
+    "one": "एक अनुरोध आपका इंतज़ार कर रहा है",
+    "other": "{count} अनुरोध आपका इंतज़ार कर रहे हैं"
+   },
+   "es": {
+    "one": "Una solicitud te espera",
+    "other": "{count} solicitudes te esperan"
+   },
+   "ar": {
+    "zero": "لا طلبات بانتظارك",
+    "one": "طلب واحد بانتظارك",
+    "two": "طلبان بانتظارك",
+    "few": "{count} طلبات بانتظارك",
+    "many": "{count} طلبًا بانتظارك",
+    "other": "{count} طلب بانتظارك"
+   },
+   "fr": {
+    "one": "Une demande vous attend",
+    "other": "{count} demandes vous attendent"
+   },
+   "bn": {
+    "one": "একটি অনুরোধ আপনার অপেক্ষায়",
+    "other": "{count}টি অনুরোধ আপনার অপেক্ষায়"
+   },
+   "pt-BR": {
+    "one": "Um pedido espera por você",
+    "other": "{count} pedidos esperam por você"
+   },
+   "ru": {
+    "one": "Вас ждёт {count} запрос",
+    "few": "Вас ждут {count} запроса",
+    "many": "Вас ждут {count} запросов",
+    "other": "Вас ждут {count} запроса"
+   },
+   "id": {
+    "other": "{count} permintaan menunggu Anda"
+   },
+   "it": {
+    "one": "Una richiesta ti aspetta",
+    "other": "{count} richieste ti aspettano"
+   }
+  },
+  "{count} are at work": {
+   "zh-Hans": {
+    "other": "{count} 个正在工作"
+   },
+   "hi": {
+    "one": "एक काम पर है",
+    "other": "{count} काम पर हैं"
+   },
+   "es": {
+    "one": "Uno está trabajando",
+    "other": "{count} están trabajando"
+   },
+   "ar": {
+    "zero": "لا أحد يعمل",
+    "one": "واحد يعمل الآن",
+    "two": "اثنان يعملان الآن",
+    "few": "{count} يعملون الآن",
+    "many": "{count} يعملون الآن",
+    "other": "{count} يعملون الآن"
+   },
+   "fr": {
+    "one": "Un agent travaille",
+    "other": "{count} agents travaillent"
+   },
+   "bn": {
+    "one": "একটি কাজ করছে",
+    "other": "{count}টি কাজ করছে"
+   },
+   "pt-BR": {
+    "one": "Um está trabalhando",
+    "other": "{count} estão trabalhando"
+   },
+   "ru": {
+    "one": "{count} работает",
+    "few": "{count} работают",
+    "many": "{count} работают",
+    "other": "{count} работают"
+   },
+   "id": {
+    "other": "{count} sedang bekerja"
+   },
+   "it": {
+    "one": "Uno sta lavorando",
+    "other": "{count} stanno lavorando"
+   }
+  },
+  "{count} messages to send": {
+   "zh-Hans": {
+    "other": "{count} 条消息待发送"
+   },
+   "hi": {
+    "one": "एक संदेश भेजना बाकी है",
+    "other": "{count} संदेश भेजने बाकी हैं"
+   },
+   "es": {
+    "one": "Un mensaje por enviar",
+    "other": "{count} mensajes por enviar"
+   },
+   "ar": {
+    "zero": "لا رسائل للإرسال",
+    "one": "رسالة واحدة للإرسال",
+    "two": "رسالتان للإرسال",
+    "few": "{count} رسائل للإرسال",
+    "many": "{count} رسالة للإرسال",
+    "other": "{count} رسالة للإرسال"
+   },
+   "fr": {
+    "one": "Un message à envoyer",
+    "other": "{count} messages à envoyer"
+   },
+   "bn": {
+    "one": "একটি বার্তা পাঠানো বাকি",
+    "other": "{count}টি বার্তা পাঠানো বাকি"
+   },
+   "pt-BR": {
+    "one": "Uma mensagem para enviar",
+    "other": "{count} mensagens para enviar"
+   },
+   "ru": {
+    "one": "{count} сообщение к отправке",
+    "few": "{count} сообщения к отправке",
+    "many": "{count} сообщений к отправке",
+    "other": "{count} сообщения к отправке"
+   },
+   "id": {
+    "other": "{count} pesan untuk dikirim"
+   },
+   "it": {
+    "one": "Un messaggio da inviare",
+    "other": "{count} messaggi da inviare"
+   }
   }
  }
 }

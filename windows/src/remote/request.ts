@@ -121,14 +121,14 @@ export function buildRequest(id: string, back: () => void, menu: () => void): Vi
     const locked = hello?.confirms === true && !hello.secure;
     const note = !hello?.answers || r.onlyHere ? t("Answer this one on the PC.") : locked ? t("Allowing needs Lumo's Tailscale address.") : "";
     const face = hello?.confirms ? icon.face() : undefined;
-    const yes = !note && r.allow && !r.questions.length ? button(r.plan.length ? t("Start") : t("Allow"), "rm-bt yes", "allow", face) : null;
+    const yes = !note && r.allow && !r.questions.length ? button(r.plan.length ? t("Approve") : t("Allow"), "rm-bt yes", "allow", face) : null;
     if (send) send.hidden = note !== "";
     const deny = hello?.answers ? button(t("Deny"), "rm-bt", "deny") : null;
     answers.replaceChildren(
       ...(note ? [h("p", { class: "rm-note", text: note })] : []),
       h("div", { class: "rm-btns" }, deny, yes, send),
       ...(!note && r.always ? [button(r.always, "rm-more", "always")] : []),
-      ...(!note && r.edits ? [button(t("Start and edit files without asking"), "rm-more", "edits")] : []));
+      ...(!note && r.edits ? [button(t("Approve and let it edit files without asking"), "rm-more", "edits")] : []));
     ready();
   }
 
