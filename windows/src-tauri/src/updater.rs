@@ -24,6 +24,7 @@
 // to the release before it is the one install of an older version allowed.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -123,6 +124,57 @@ fn installed_kind() -> Kind {
 
 /// No installer is anywhere near this; a bigger answer is not one.
 const MAX_INSTALLER: u64 = 400 * 1024 * 1024;
+
+/// How long a request lost on the way to GitHub waits before it is sent again,
+/// each time: a connection reset or garbled for a few seconds no longer ends
+/// an update. A check has someone looking at "Checking…", so it gives up sooner.
+const CHECK_WAITS: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(3)];
+const DOWNLOAD_WAITS: [Duration; 4] =
+    [Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(4), Duration::from_secs(8)];
+
+/// Why one try of a request to GitHub failed.
+#[derive(Debug)]
+enum Failed {
+    /// No answer came, or it broke off halfway: sent again (`persist`). The cause, for the log.
+    Lost(String),
+    /// Another try would end the same way. What the user is told.
+    Final(String),
+}
+
+impl From<String> for Failed {
+    fn from(said: String) -> Self {
+        Failed::Final(said)
+    }
+}
+
+/// A lost connection, with reqwest's causes ("error sending request" alone says
+/// nothing) and without the address (the CDN's carries a signed query).
+fn lost(err: reqwest::Error) -> Failed {
+    Failed::Lost(net::with_causes(&err.without_url()))
+}
+
+/// Runs `attempt` until it gets through, again after each of `waits` while the
+/// connection is lost. `what` names it in the log.
+async fn persist<T, F>(what: &str, waits: &[Duration], mut attempt: impl FnMut() -> F) -> Result<T, String>
+where
+    F: Future<Output = Result<T, Failed>>,
+{
+    let mut tries = 0;
+    loop {
+        let cause = match attempt().await {
+            Ok(done) => return Ok(done),
+            Err(Failed::Final(said)) => return Err(said),
+            Err(Failed::Lost(cause)) => cause,
+        };
+        let Some(wait) = waits.get(tries) else {
+            log::line(format!("update: {what}: {cause} (given up after {} tries)", tries + 1));
+            return Err(t("Could not reach GitHub after several tries. Check your connection and try again."));
+        };
+        tries += 1;
+        log::line(format!("update: {what}: {cause} (tried again in {} s, {tries}/{})", wait.as_secs(), waits.len()));
+        tokio::time::sleep(*wait).await;
+    }
+}
 
 /// What Settings shows after a check.
 #[derive(Serialize, Debug, Clone, PartialEq)]
@@ -509,14 +561,17 @@ async fn fetch_releases(app: &AppHandle) -> Result<Vec<Release>, String> {
     let url = Url::parse(&format!("https://api.github.com/repos/{UPDATE_REPO}/releases?per_page=30"))
         .map_err(|e| e.to_string())?;
     let client = net::client(&url, Duration::from_secs(20))?;
-    let response = client
-        .get(url)
-        .header("User-Agent", user_agent(app))
-        .header("Accept", "application/vnd.github+json")
-        .header("X-GitHub-Api-Version", "2022-11-28")
-        .send()
-        .await
-        .map_err(|e| tf("Could not reach GitHub: {error}", &[("error", &e.to_string())]))?;
+    let ask = || async {
+        client
+            .get(url.clone())
+            .header("User-Agent", user_agent(app))
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .send()
+            .await
+            .map_err(lost)
+    };
+    let response = persist("check", &CHECK_WAITS, ask).await?;
     let status = response.status();
     if status.as_u16() == 403 || status.as_u16() == 429 {
         return Err(t("GitHub is limiting requests right now. Try again in a few minutes."));
@@ -639,48 +694,12 @@ async fn download_and_run(app: &AppHandle, url: Url) -> Result<(), String> {
     });
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(15))
+        // A silence this long, before the answer or halfway through it, is a lost connection.
+        .read_timeout(Duration::from_secs(60))
         .redirect(policy)
         .build()
         .map_err(|e| e.to_string())?;
-    let mut response = client
-        .get(url.clone())
-        .header("User-Agent", user_agent(app))
-        .header("Accept", "application/octet-stream")
-        .send()
-        .await
-        .map_err(|e| tf("The download failed: {error}", &[("error", &e.to_string())]))?;
-    if !is_download_host(response.url()) {
-        return Err(t("Only installers from Lumo's GitHub releases can be installed."));
-    }
-    if !response.status().is_success() {
-        return Err(tf("The download failed: {error}", &[("error", response.status().as_str())]));
-    }
-    let total = response.content_length().unwrap_or(0);
-    if total > MAX_INSTALLER {
-        return Err(t("The server's answer is too large."));
-    }
-
-    let mut bytes: Vec<u8> = Vec::with_capacity(total as usize);
-    let mut last = Instant::now();
-    let _ = app.emit("update-progress", Progress { received: 0, total });
-    loop {
-        let chunk = tokio::time::timeout(Duration::from_secs(60), response.chunk())
-            .await
-            .map_err(|_| tf("The download failed: {error}", &[("error", "timeout")]))?
-            .map_err(|e| tf("The download failed: {error}", &[("error", &e.to_string())]))?;
-        let Some(chunk) = chunk else { break };
-        if bytes.len() as u64 + chunk.len() as u64 > MAX_INSTALLER {
-            return Err(t("The server's answer is too large."));
-        }
-        bytes.extend_from_slice(&chunk);
-        if last.elapsed() >= Duration::from_millis(150) {
-            last = Instant::now();
-            let _ = app.emit("update-progress", Progress { received: bytes.len() as u64, total });
-        }
-    }
-    if total > 0 && bytes.len() as u64 != total {
-        return Err(tf("The download failed: {error}", &[("error", "incomplete")]));
-    }
+    let bytes = persist("installer", &DOWNLOAD_WAITS, || fetch_installer(app, &client, &url)).await?;
     // An NSIS installer is a Windows program, which starts with "MZ"; an .msi
     // is a compound file, which starts with its own signature.
     let signature: &[u8] = match kind {
@@ -708,13 +727,13 @@ async fn download_and_run(app: &AppHandle, url: Url) -> Result<(), String> {
     }
     // Signed with Lumo's own key: a file swapped on the release, with its
     // SHA-256, still has no signature that holds.
-    let signature = fetch_signature(app, &client, &url, ".sig").await?;
+    let signature = persist("signature", &DOWNLOAD_WAITS, || fetch_signature(app, &client, &url, ".sig")).await?;
     if !signature_holds(&bytes, &signature, UPDATE_PUBLIC_KEY) {
         log::line(format!("update: {file_name} is not signed with Lumo's key, not installed"));
         return Err(t("The installer is not signed with Lumo's key, so Lumo did not install it."));
     }
     // And signed under this very name: this version, this channel.
-    let named = fetch_signature(app, &client, &url, ".name.sig").await?;
+    let named = persist("name's signature", &DOWNLOAD_WAITS, || fetch_signature(app, &client, &url, ".name.sig")).await?;
     if !signature_holds(signed_name(&file_name, &expected).as_bytes(), &named, UPDATE_PUBLIC_KEY) {
         log::line(format!("update: {file_name} is not signed under its name, not installed"));
         return Err(t("The installer is not signed with Lumo's key, so Lumo did not install it."));
@@ -756,6 +775,47 @@ async fn download_and_run(app: &AppHandle, url: Url) -> Result<(), String> {
     Ok(())
 }
 
+/// One try at the installer at `url`, read whole, its progress shown in
+/// Settings (from the start again at each try).
+async fn fetch_installer(app: &AppHandle, client: &reqwest::Client, url: &Url) -> Result<Vec<u8>, Failed> {
+    let _ = app.emit("update-progress", Progress { received: 0, total: 0 });
+    let mut response = client
+        .get(url.clone())
+        .header("User-Agent", user_agent(app))
+        .header("Accept", "application/octet-stream")
+        .send()
+        .await
+        .map_err(lost)?;
+    if !is_download_host(response.url()) {
+        return Err(t("Only installers from Lumo's GitHub releases can be installed.").into());
+    }
+    if !response.status().is_success() {
+        return Err(tf("The download failed: {error}", &[("error", response.status().as_str())]).into());
+    }
+    let total = response.content_length().unwrap_or(0);
+    if total > MAX_INSTALLER {
+        return Err(t("The server's answer is too large.").into());
+    }
+
+    let mut bytes: Vec<u8> = Vec::with_capacity(total as usize);
+    let mut last = Instant::now();
+    let _ = app.emit("update-progress", Progress { received: 0, total });
+    while let Some(chunk) = response.chunk().await.map_err(lost)? {
+        if bytes.len() as u64 + chunk.len() as u64 > MAX_INSTALLER {
+            return Err(t("The server's answer is too large.").into());
+        }
+        bytes.extend_from_slice(&chunk);
+        if last.elapsed() >= Duration::from_millis(150) {
+            last = Instant::now();
+            let _ = app.emit("update-progress", Progress { received: bytes.len() as u64, total });
+        }
+    }
+    if total > 0 && bytes.len() as u64 != total {
+        return Err(Failed::Lost("incomplete".into()));
+    }
+    Ok(bytes)
+}
+
 /// The installer being run, held open so nobody else can change it.
 static HELD: Mutex<Option<std::fs::File>> = Mutex::new(None);
 
@@ -795,9 +855,9 @@ fn signed_name(file_name: &str, sha256: &str) -> String {
 
 /// A signature published beside the installer at `url` (`<installer>.sig`,
 /// `<installer>.name.sig`), from GitHub as the installer is.
-/// `ending`: `.sig` for the installer's bytes, `.name.sig` for its name.
-async fn fetch_signature(app: &AppHandle, client: &reqwest::Client, url: &Url, ending: &str) -> Result<String, String> {
-    let missing = || t("This installer has no signature from Lumo, so Lumo did not install it.");
+/// `ending`: `.sig` for the installer's bytes, `.name.sig` for its name. One try.
+async fn fetch_signature(app: &AppHandle, client: &reqwest::Client, url: &Url, ending: &str) -> Result<String, Failed> {
+    let missing = || Failed::Final(t("This installer has no signature from Lumo, so Lumo did not install it."));
     let sig_url = Url::parse(&format!("{url}{ending}")).map_err(|_| missing())?;
     let response = client
         .get(sig_url)
@@ -805,14 +865,14 @@ async fn fetch_signature(app: &AppHandle, client: &reqwest::Client, url: &Url, e
         .header("Accept", "application/octet-stream")
         .send()
         .await
-        .map_err(|e| tf("The download failed: {error}", &[("error", &e.to_string())]))?;
+        .map_err(lost)?;
     if !is_download_host(response.url()) || !response.status().is_success() {
         return Err(missing());
     }
     if response.content_length().is_some_and(|n| n > MAX_SIGNATURE) {
         return Err(missing());
     }
-    let body = response.bytes().await.map_err(|e| tf("The download failed: {error}", &[("error", &e.to_string())]))?;
+    let body = response.bytes().await.map_err(lost)?;
     if body.len() as u64 > MAX_SIGNATURE {
         return Err(missing());
     }
@@ -861,6 +921,68 @@ mod tests {
     #[test]
     fn lumo_carries_a_real_update_key() {
         assert_eq!(hex_bytes(UPDATE_PUBLIC_KEY).map(|k| k.len()), Some(32), "UPDATE_PUBLIC_KEY: run scripts/update-key.mjs");
+    }
+
+    /// A server on this computer that drops its first `dropped` connections
+    /// without an answer, then answers "ok"; with how many it was asked for.
+    fn flaky_server(dropped: usize) -> (Url, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+        let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = asked.clone();
+        std::thread::spawn(move || {
+            for conn in listener.incoming() {
+                let mut conn = conn.unwrap();
+                let _ = conn.set_read_timeout(Some(Duration::from_secs(10)));
+                net::tests::read_request(&mut conn);
+                if count.fetch_add(1, Ordering::SeqCst) >= dropped {
+                    let _ = conn.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+                }
+            }
+        });
+        (url, asked)
+    }
+
+    fn block_on<T>(f: impl Future<Output = T>) -> T {
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(f)
+    }
+
+    const NO_WAITS: [Duration; 4] = [Duration::ZERO; 4];
+
+    async fn read(url: &Url) -> Result<String, Failed> {
+        let client = net::client(url, Duration::from_secs(5))?;
+        client.get(url.clone()).send().await.map_err(lost)?.text().await.map_err(lost)
+    }
+
+    #[test]
+    fn a_connection_dropped_on_the_way_is_tried_again() {
+        let (url, asked) = flaky_server(3);
+        assert_eq!(block_on(persist("test", &NO_WAITS, || read(&url))).as_deref(), Ok("ok"));
+        assert_eq!(asked.load(Ordering::SeqCst), 4);
+    }
+
+    #[test]
+    fn a_connection_always_dropped_ends_in_plain_words() {
+        let (url, asked) = flaky_server(usize::MAX);
+        let said = block_on(persist("test", &NO_WAITS, || read(&url))).unwrap_err();
+        assert_eq!(said, t("Could not reach GitHub after several tries. Check your connection and try again."));
+        assert_eq!(asked.load(Ordering::SeqCst), 5, "the first try and one after each wait");
+        // The log's side: why, and never the address.
+        let Err(Failed::Lost(cause)) = block_on(read(&url)) else { panic!("a lost connection") };
+        assert!(cause.contains(": "), "with its causes: {cause}");
+        assert!(!cause.contains("127.0.0.1"), "{cause}");
+    }
+
+    #[test]
+    fn an_answer_that_would_not_change_is_not_asked_again() {
+        let tries = std::cell::Cell::new(0);
+        let result: Result<(), String> = block_on(persist("test", &NO_WAITS, || {
+            tries.set(tries.get() + 1);
+            async { Err(Failed::Final("404".into())) }
+        }));
+        assert_eq!(result, Err("404".to_string()));
+        assert_eq!(tries.get(), 1);
     }
 
     fn release(tag: &str, assets: &[&str]) -> Release {

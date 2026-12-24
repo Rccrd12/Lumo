@@ -1267,19 +1267,9 @@ impl std::fmt::Display for Failed {
     }
 }
 
-/// A failed connection, said with reqwest's causes ("error sending request"
-/// alone doesn't say whether the connection was refused, reset or cut).
+/// A failed connection, said with its causes.
 fn network_error(e: &reqwest::Error) -> String {
-    let mut detail = e.to_string();
-    let mut source = std::error::Error::source(e);
-    while let Some(cause) = source {
-        let said = cause.to_string();
-        if !detail.ends_with(&said) {
-            detail = format!("{detail}: {said}");
-        }
-        source = cause.source();
-    }
-    tf("Network error: {error}", &[("error", &detail)])
+    tf("Network error: {error}", &[("error", &net::with_causes(e))])
 }
 
 /// The silence of `SILENCE`, said.

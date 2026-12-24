@@ -4469,17 +4469,17 @@
    "id": "Belum ada rilis Windows yang diterbitkan.",
    "it": "Nessuna versione per Windows è stata ancora pubblicata."
   },
-  "Could not reach GitHub: {error}": {
-   "zh-Hans": "无法连接 GitHub：{error}",
-   "hi": "GitHub तक नहीं पहुँच सके: {error}",
-   "es": "No se pudo conectar con GitHub: {error}",
-   "ar": "تعذّر الوصول إلى GitHub: {error}",
-   "fr": "Impossible de joindre GitHub : {error}",
-   "bn": "GitHub-এ পৌঁছানো যায়নি: {error}",
-   "pt-BR": "Não foi possível acessar o GitHub: {error}",
-   "ru": "Не удалось связаться с GitHub: {error}",
-   "id": "Tidak dapat menjangkau GitHub: {error}",
-   "it": "Impossibile raggiungere GitHub: {error}"
+  "Could not reach GitHub after several tries. Check your connection and try again.": {
+   "zh-Hans": "多次尝试后仍无法连接 GitHub。请检查网络连接，然后重试。",
+   "hi": "कई कोशिशों के बाद भी GitHub तक नहीं पहुँच सके। अपना कनेक्शन जाँचें और फिर से कोशिश करें।",
+   "es": "No se pudo conectar con GitHub después de varios intentos. Comprueba tu conexión y vuelve a intentarlo.",
+   "ar": "تعذّر الوصول إلى GitHub بعد عدة محاولات. تحقق من اتصالك ثم حاول مرة أخرى.",
+   "fr": "Impossible de joindre GitHub après plusieurs essais. Vérifie ta connexion et réessaie.",
+   "bn": "কয়েকবার চেষ্টা করেও GitHub-এ পৌঁছানো যায়নি। আপনার সংযোগ দেখে আবার চেষ্টা করুন।",
+   "pt-BR": "Não foi possível acessar o GitHub após várias tentativas. Verifique sua conexão e tente novamente.",
+   "ru": "Не удалось связаться с GitHub после нескольких попыток. Проверьте подключение и попробуйте снова.",
+   "id": "Tidak dapat menjangkau GitHub setelah beberapa kali mencoba. Periksa koneksi Anda, lalu coba lagi.",
+   "it": "Impossibile raggiungere GitHub dopo più tentativi. Controlla la connessione e riprova."
   },
   "GitHub is limiting requests right now. Try again in a few minutes.": {
    "zh-Hans": "GitHub 目前正在限制请求。请过几分钟再试。",
