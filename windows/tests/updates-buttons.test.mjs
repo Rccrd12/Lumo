@@ -84,3 +84,38 @@ test("on a beta, Update the beta and Back to the release are buttons alone on th
     "the two lines #276 took out are gone",
   );
 });
+
+test("a download that failed keeps the button that started it", async () => {
+  answer = onBeta();
+  const error = "Could not reach GitHub after several tries. Check your connection and try again.";
+  const asked = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "update_check") return answer;
+    if (cmd === "update_install") {
+      asked.push(args.url);
+      throw error;
+    }
+    return plainInvoke(cmd, args);
+  };
+  const section = updatesSection("0.22.2-438", document.createElement("div"), document.createElement("div"), () => true);
+  for (const [name, url] of [
+    [/^Update the beta$/, answer.beta.assetUrl],
+    [/^Back to the release 0\.22\.1$/, answer.assetUrl],
+  ]) {
+    buttons(section)[0].fire("click");
+    await flush();
+    await flush();
+    asked.length = 0;
+    byText(section, name).fire("click");
+    await flush();
+    await flush();
+    assert.ok(elements(section).some((e) => e.classList.contains("err") && e.textContent === error), "the error is said");
+    const again = byText(section, name);
+    assert.ok(again, `${name} is still there: ${buttons(section).map((b) => b.textContent).join(" | ")}`);
+    assert.equal(buttons(section).length, 2, "Check for updates and that one");
+    again.fire("click");
+    await flush();
+    await flush();
+    assert.deepEqual(asked, [url, url], "the same installer, asked again");
+  }
+});

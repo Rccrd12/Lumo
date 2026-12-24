@@ -55,7 +55,8 @@ type Phase =
   | { kind: "idle" }
   | { kind: "checking" }
   | { kind: "checked"; info: UpdateInfo }
-  | { kind: "failed"; error: string; info: UpdateInfo | null }
+  /** `tried`: the installer whose download failed, offered again; none when the check failed. */
+  | { kind: "failed"; error: string; info: UpdateInfo | null; tried?: string }
   | { kind: "downloading"; info: UpdateInfo; received: number; total: number }
   | { kind: "launching"; info: UpdateInfo };
 
@@ -103,7 +104,7 @@ async function install(info: UpdateInfo, url = info.assetUrl) {
     await Bridge.updateInstall(url);
     set({ kind: "launching", info });
   } catch (err) {
-    set({ kind: "failed", error: errorText(err), info });
+    set({ kind: "failed", error: errorText(err), info, tried: url });
   }
 }
 
@@ -207,12 +208,7 @@ export function updatesSection(
         break;
       case "failed":
         body.append(h("div", { class: "notice err", text: phase.error }));
-        if (phase.info?.newer && phase.info.assetUrl) {
-          const target = phase.info;
-          body.append(h("div", { class: "row" },
-            h("button", { class: "primary", text: TEXT.updateNow, onclick: () => void install(target) }),
-          ));
-        }
+        if (phase.info && phase.tried) tryAgain(phase.info, phase.tried, onBeta);
         break;
       default:
         break;
@@ -248,6 +244,19 @@ export function updatesSection(
         h("button", { class: "primary", text: onBeta ? TEXT.updateBeta : TEXT.installBeta, onclick: () => void install(info, url) }),
       ));
     }
+  }
+
+  /** After a download that failed: the button that started it, again. */
+  function tryAgain(info: UpdateInfo, url: string, onBeta: boolean) {
+    if (url === info.assetUrl && !info.newer) {
+      backToRelease(info);
+      return;
+    }
+    const beta = url === info.beta?.assetUrl;
+    const text = !beta ? TEXT.updateNow : onBeta ? TEXT.updateBeta : TEXT.installBeta;
+    body.append(h("div", { class: "row" },
+      h("button", { class: "primary", text, onclick: () => void install(info, url) }),
+    ));
   }
 
   /** On a beta: back to the latest release, unless a newer one is offered above. */

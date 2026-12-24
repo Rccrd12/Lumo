@@ -131,6 +131,21 @@ pub fn streaming_client(url: &Url, idle: Duration) -> Result<reqwest::Client, St
     builder.build().map_err(|e| e.to_string())
 }
 
+/// A failed request with reqwest's causes: "error sending request" alone
+/// doesn't say whether the connection was refused, reset or cut.
+pub fn with_causes(err: &reqwest::Error) -> String {
+    let mut detail = err.to_string();
+    let mut source = std::error::Error::source(err);
+    while let Some(cause) = source {
+        let said = cause.to_string();
+        if !detail.ends_with(&said) {
+            detail = format!("{detail}: {said}");
+        }
+        source = cause.source();
+    }
+    detail
+}
+
 /// The body of `response`, refused past `limit` bytes.
 pub async fn read_capped(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>, String> {
     if response.content_length().is_some_and(|n| n > limit as u64) {
