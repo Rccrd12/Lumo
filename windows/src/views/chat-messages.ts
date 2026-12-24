@@ -179,7 +179,9 @@ export function bubble(message: ChatMessage, opts: BubbleOptions = {}): HTMLElem
       // What went is the message: its list, always open, where the bubble would be.
       const list = sentList(message, message.sent, opts.onOpenSent);
       list.classList.add("sent-alone");
-      return h("div", { class: `chat-row user${state}` }, list, bar);
+      const alone = h("div", { class: `chat-row user${state}` }, list, bar);
+      alone.style.setProperty("--row-h", `${ROW_EXTRA + message.sent.length * SENT_PX}px`);
+      return alone;
     }
     const sent = sentBubble(message.content);
     // Asked of an agent: that agent on top of the question, as WhatsApp's quoted Reply.
@@ -272,6 +274,8 @@ const LINE_CHARS = 70;
 const LINE_PX = 18;
 /** The bubble's own room and the bar under it. */
 const ROW_EXTRA = 34;
+/** A line of what went with a question. */
+const SENT_PX = 50;
 
 export const SPEED_TEXT = {
   rate: N_("{rate} tok/sec"),

@@ -90,9 +90,14 @@ test("the log's children: what stays is not moved, what is new goes in its place
   assert.deepEqual(moved, [d]);
 });
 
-test("a row out of sight is not laid out, but the one under the mouse is never cut", () => {
+test("a row out of sight is not laid out, and the mouse over a row never changes how it is", () => {
   const css = readFileSync(new URL("../src/styles/05-chat.css", import.meta.url), "utf8");
-  const rule = css.slice(css.indexOf(".chat-log > .chat-row:not(:hover, :focus-within) {"));
+  const rule = css.slice(css.indexOf(".chat-log > .chat-row {"));
+  // Switched off under the mouse and on again as it left, a row took a guessed
+  // height for a frame: near the end the log jumped from one row to the other for good.
+  for (const [, selector, body] of css.replace(/\/\*[^]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    if (/:hover|:focus/.test(selector)) assert.doesNotMatch(body, /content-visibility|contain/, selector.trim());
+  }
   assert.match(rule, /^[^}]*content-visibility: auto;/);
   // Without it the log's column squeezes the rows out of sight to nothing.
   assert.match(rule, /^[^}]*flex-shrink: 0;/);
