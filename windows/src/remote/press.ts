@@ -64,7 +64,7 @@ export function lift(el: HTMLElement, choices: Choice[]) {
   copy.classList.remove("pressed");
   const place = h("div", { class: "rm-lifted", "aria-hidden": "true" }, copy);
   copy.setAttribute("tabindex", "-1");
-  const menu = h("div", { class: "rm-choices", role: "menu" });
+  const menu = h("div", { class: "rm-choices", role: "menu", tabindex: "-1" });
   const layer = h("div", { class: "rm-over rm-lift" }, place, menu);
   const close = over(layer);
   for (const c of choices) {
@@ -95,5 +95,5 @@ export function lift(el: HTMLElement, choices: Choice[]) {
   menu.style.top = `${(under ? y + row.height + GAP_PX : y - GAP_PX - menu.offsetHeight) - page.top}px`;
   menu.style.insetInlineStart = `${document.documentElement.dir === "rtl" ? page.right - row.right : row.left - page.left}px`;
   menu.classList.toggle("above", !under);
-  (menu.firstElementChild as HTMLElement | null)?.focus({ preventScroll: true });
+  menu.focus({ preventScroll: true });
 }
