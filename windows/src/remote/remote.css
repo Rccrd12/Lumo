@@ -170,8 +170,8 @@ body {
 .rm-scroll {
   margin-top: -16px;
   padding-top: 16px;
-  -webkit-mask-image: linear-gradient(transparent, #000 22px, #000 calc(100% - 22px), transparent);
-  mask-image: linear-gradient(transparent, #000 22px, #000 calc(100% - 22px), transparent);
+  -webkit-mask-image: linear-gradient(transparent 10px, #000 28px, #000 calc(100% - 22px), transparent);
+  mask-image: linear-gradient(transparent 10px, #000 28px, #000 calc(100% - 22px), transparent);
 }
 .rm-connect .rm-scroll { margin-top: 0; padding-top: 0; -webkit-mask-image: none; mask-image: none; }
 .rm-bar { position: relative; z-index: 1; pointer-events: none; }

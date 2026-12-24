@@ -59,7 +59,8 @@ export function buildChat(back: () => void, menu: () => void, go: (to: string) =
   const at = h("div", { class: "rm-doing" }, eyes("small"), doing);
   const live = h("div", { class: "rm-said live" }, writing, at);
   const waits = h("button", { class: "rm-row hot", type: "button" });
-  const talk = h("div", { class: "rm-talk" }, greeting.el, pieces, live, waits);
+  const gone = h("p", { class: "rm-empty" });
+  const talk = h("div", { class: "rm-talk" }, greeting.el, gone, pieces, live, waits);
   const scroll = h("div", { class: "rm-scroll" }, talk);
   const toEnd = round(svg(ICONS.arrowDown, 18), t("To the end"), () => scroll.scrollTo({ top: scroll.scrollHeight, behavior: "smooth" }), "rm-to-end");
 
@@ -139,10 +140,13 @@ export function buildChat(back: () => void, menu: () => void, go: (to: string) =
     const isNew = !id && !list.length;
     greeting.el.hidden = !isNew;
     if (isNew) greeting.sync();
+    gone.hidden = !Now.gone;
+    if (Now.gone) gone.textContent = t("This chat is no longer there.");
     const title = chat?.title || (id ? t("Chat") : t("New chat"));
     if (name.textContent !== title) name.textContent = title;
     const on = nowModel();
     const shows = on ? `${on.color} ${on.name}` : "";
+    model.hidden = !on;
     if (model.dataset.shows !== shows) {
       model.dataset.shows = shows;
       model.replaceChildren(...(on ? [dot(on.color), h("span", { text: on.name }), icon.down()] : []));
@@ -166,6 +170,7 @@ export function buildChat(back: () => void, menu: () => void, go: (to: string) =
       asks = request.id;
       waits.replaceChildren(dot("#f5a524"), rowText(request.title, "", [request.tool, request.command].filter(Boolean).join(" · "), true), h("span", { class: "rm-go", text: t("View") }));
     }
+    input.el.hidden = Now.gone;
     input.sync(Now.phase === "away" ? t("Write for later…") : isNew ? t("Ask me anything…") : t("Go on…"), chat?.live && Now.phase === "open" ? (chat.live.stopping ? "stopping" : "stop") : "");
     if (follows) scroll.scrollTop = scroll.scrollHeight;
     toEnd.hidden = follows;

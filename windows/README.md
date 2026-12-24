@@ -1963,6 +1963,61 @@ The microphone is only asked for when a call starts. On Windows, the
 microphone must be allowed for desktop apps in **Settings → Privacy &
 security → Microphone**.
 
+## Lumo on your other devices
+
+<img src="screenshots/other-devices.png" width="900" alt="Lumo on a phone: the home with what waits for you, a chat with a chart, a permission request">
+
+**Settings → Other devices** opens Lumo to your phone, your tablet or another
+computer: a full-screen page this PC serves, which a browser opens and adds to
+the Home screen or installs as an app. The chats, the models, the files and the
+agents stay on the PC; the page shows them and asks for them. It is off until
+you turn it on.
+
+1. Turn on **Use Lumo from other devices**. The first time Windows Firewall
+   asks: allow private networks. If the page doesn't open, check that Windows
+   has your Wi-Fi as a **Private network** (Settings → Network & internet).
+2. On the device, on the same Wi-Fi, scan the QR code or type the address
+   (`http://192.168.1.20:4870`).
+3. Add it to the Home screen (on an iPhone or an iPad: Share → Add to Home
+   Screen), open Lumo from there and type the six digits Settings shows.
+
+From there you can:
+
+- open the PC's chats or a new one, follow an answer as it is written, stop
+  it, and change the model. What you ask from a device goes on in the same chat
+  on the PC. Files, the microphone and the slash commands are only on the PC
+  for now;
+- see the agents' requests, with the whole command, its folder and the files
+  changed so far, and answer them: **Allow**, **Deny**, **Allow for this
+  session**, a plan, a question. An email waiting to be sent and the start of
+  computer use can only be denied from a device; Settings can allow the second;
+- write with the PC off: the message waits on the device and goes when the PC
+  is back.
+
+**Tailscale** is optional. At home the Wi-Fi is enough, but it is a plain http
+page, and browsers keep notifications, Face ID and pages that open offline for
+https. With [Tailscale](https://tailscale.com) on the PC and on the device,
+under the same account, **Turn on** has Tailscale give Lumo an https address
+only your own devices can open (`tailscale serve`; Lumo never uses Funnel,
+which would put it on the internet). Then Lumo also works away from home,
+sends notifications (a request that still waits after 20 seconds with somebody
+at the PC, or at once with nobody there; the answer to what you asked from a
+device), and keeps the last chats you opened to read with the PC off. On an
+iPhone notifications need iOS 16.4 and the icon on the Home screen.
+
+**Who gets in.** Only addresses of your home network and of Tailscale are
+answered. A device gets in with a number that works once, for two minutes;
+after five wrong ones Lumo takes no more until you make a new one. Each
+connected device is listed in Settings, where **Disconnect** cuts it off at
+once. **What they may do** says whether they may answer permissions at all, and
+whether each Allow is confirmed with Face ID, a fingerprint or Windows Hello
+(off by default; it needs Tailscale). At home the connection is as private as
+your Wi-Fi; with Tailscale it is encrypted end to end.
+
+**The PC has to be on.** **Keep the PC awake** (on by default, only while the
+switch above is on) stops it from going to sleep while it is plugged in; the
+screen still turns off.
+
 ## Your tools
 
 The wrench tab, between the agents and the "+", holds **your own tools**:
@@ -2156,6 +2211,10 @@ otherwise needs a real drag from Explorer to see — and `dev/recap-preview.html
 the weekly recap card and its shared image on a sample week. None of these pages
 ships in the app.
 
+The page of the other devices runs on its own too, with the real server over a
+made-up island: `npx vite build`, then `cargo run -p lumo-remote --example page`
+prints its address and the number to type.
+
 `npm run pack` leaves the files in `windows/release/`, the same names the release
 workflow publishes:
 
@@ -2192,10 +2251,13 @@ windows/
     island/            state machine, hooks, integrations
     views/             every island view
     settings/          the settings window
+    remote/            the page of your other devices (remote.html)
   src-tauri/           Rust backend: window, named pipe, Claude API, pollers
   hook/                lumo-hook.exe, the Claude Code relay
   local/               the chat with a model on this machine: stream, tool rounds,
                        checks, tested against a fake server (cargo test -p lumo-local)
+  remote/              the web server your other devices connect to, tested on any
+                       system (cargo test -p lumo-remote)
   e2e/                 end-to-end tests of the real app on every pull request
                        (see e2e/README.md)
   scripts/             icon generator
@@ -2271,6 +2333,7 @@ own window.
 - The only network requests Lumo makes are to the services you configure yourself, and to the sites of the images in chat answers: such an image is downloaded by Lumo at once (https and public addresses only, image files only, 8 MB at most), and the site sees your IP address and the image's full address, which the AI writes and could fill with words from your chat. The pictures an email links to (and its backgrounds), in the island's Email view, are downloaded the same way (an http one on https) only after a click on Load images (or at once, if you turn on Settings → Security → Email images always), and the sender's site then learns that you opened the email; the tracking pixels Lumo recognises are never downloaded. Settings → Security → Images from the web turns both off.
 - Screenshots are taken only when you ask, and shown to you before anything is sent. The names of the windows and documents you have open go with a chat question unless you turn it off in Settings → Security, where you also choose whether the AI may read your email and calendar.
 - Email and the calendar are only read unless you allow more in Settings → Security; then every email sent, moved or deleted waits for your click on its card. GitHub reaches the chat only once you turn it on there.
+- **Settings → Other devices** is off by default. On, this PC serves Lumo's page to the devices you connect, on your home network or through your own Tailscale: nothing goes through a server of Lumo's, there is none. A notification, if you turn them on, goes from your PC to the push service of the device's browser (Apple's, Google's, Mozilla's or Microsoft's), encrypted so that only your device reads it.
 - The log and the weekly recap history stay on your machine.
 
 ## Limits and notes

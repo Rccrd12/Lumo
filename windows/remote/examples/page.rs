@@ -195,7 +195,7 @@ impl lumo_remote::App for Island {
         self.rights
     }
     fn about(&self) -> Value {
-        json!({ "pc": "PC-CASA", "user": "Riccardo", "lang": self.lang, "version": env!("CARGO_PKG_VERSION") })
+        json!({ "pc": "HOME-PC", "user": "Ada", "lang": self.lang, "version": env!("CARGO_PKG_VERSION") })
     }
     fn push_key(&self) -> Option<String> {
         None

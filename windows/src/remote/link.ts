@@ -39,6 +39,8 @@ export const Now = {
   /** The chat on screen, and what the PC said of it: null while it hasn't, or once it is deleted. */
   chatId: null as string | null,
   chat: null as RemoteChat | null,
+  /** The PC says that chat isn't there. */
+  gone: false,
   outbox: Keep.outbox(),
   /** The new chat being written, "" until its first message (keep.ts Outgoing.draft). */
   draft: "",
@@ -209,6 +211,7 @@ function takeHome(home: RemoteHome) {
 
 function takeChat(chat: RemoteChat | null) {
   Now.chat = chat;
+  Now.gone = !chat;
   if (!chat) {
     if (Now.chatId) Keep.dropChat(Now.chatId);
     return;
@@ -259,6 +262,7 @@ function speak(lang: string | undefined) {
 export function look(id: string | null) {
   if (id === Now.chatId) return;
   Now.chatId = id;
+  Now.gone = false;
   // As it was last seen, until the PC says.
   Now.chat = id ? Keep.chats().find((c) => c.id === id) ?? null : null;
   if (Now.hello?.paired && !document.hidden) open();
@@ -334,17 +338,19 @@ async function flush() {
 let opened: ((m: Outgoing, chat: string) => void) | null = null;
 export const onOpened = (fn: NonNullable<typeof opened>) => void (opened = fn);
 
+/** A name nothing else has. */
+const ownName = () => [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join("");
+
 /** `draft`: the new chat it is written in, with the model picked there (`on`). */
 export function send(chat: string | null, text: string, draft?: string, on?: { provider: string; model: string }) {
-  const key = [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join("");
-  const m: Outgoing = { key, chat, text, at: Date.now(), ...(chat == null ? { draft } : {}), ...(chat == null && on?.model ? { provider: on.provider, model: on.model } : {}) };
+  const m: Outgoing = { key: ownName(), chat, text, at: Date.now(), ...(chat == null ? { draft } : {}), ...(chat == null && on?.model ? { provider: on.provider, model: on.model } : {}) };
   Now.outbox = [...Now.outbox, m];
   keepOutbox();
   told();
   if (Now.phase === "open") void flush();
 }
 
-export const newDraft = () => (Now.draft ||= String(Date.now()));
+export const newDraft = () => (Now.draft ||= ownName());
 
 /** A message still here is taken back. */
 export function takeBack(key: string) {
