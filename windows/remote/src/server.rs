@@ -373,7 +373,10 @@ impl<A: App> Server<A> {
                 let chat = call.request.query("chat").filter(|c| !c.is_empty() && c.len() <= 100);
                 Reply::Events { device: device.id, chat }
             }
-            "models" => self.asked("models", json!({})).await.into(),
+            "models" => {
+                let provider = call.request.query("provider").filter(|p| !p.is_empty() && p.len() <= 60);
+                self.asked("models", json!({ "provider": provider })).await.into()
+            }
             _ => failed(404, "missing").into(),
         }
     }
@@ -559,7 +562,7 @@ impl<A: App> Server<A> {
         loop {
             let piece = match next(changes, &mut from).await {
                 Next::Change(piece) => piece,
-                Next::Quiet => ": still here\n\n".to_string(),
+                Next::Quiet => http::event("still", "{}"),
                 Next::Over => return Ok(()),
             };
             http::push(&mut to, &piece).await?;

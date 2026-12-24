@@ -233,7 +233,12 @@ export const Bridge = {
   /** Displays the island can be pinned to: `key` is what `settings.screen` stores. */
   listMonitors: () => call<{ key: string; label: string }[]>("list_monitors"),
 
-  openUrl: (url: string) => call<void>("open_url", { url }),
+  /** In a plain browser (the page of another device, src/remote/): a tab of its own. */
+  openUrl: (url: string) => {
+    if (IS_TAURI) return call<void>("open_url", { url });
+    window.open(url, "_blank", "noopener");
+    return Promise.resolve(null);
+  },
 
   /**
    * An image of a chat answer, downloaded by Rust unless Settings → Security

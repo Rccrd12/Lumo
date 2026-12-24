@@ -1,0 +1,184 @@
+// The pieces the page's views share: Lumo's eyes, the bar on top, the rows,
+// the field, the panel that comes up from below and the word that passes.
+
+import { h, svg } from "../views/dom";
+import { ICONS } from "../views/icons";
+import { N_, t } from "../i18n/i18n";
+import { Refused, Unreached } from "./link";
+
+/** Lumo's eyes: open, small beside an answer, or closed when the PC is away. */
+export function eyes(kind: "" | "small" | "shut" = ""): HTMLElement {
+  return h("div", { class: `rm-eyes ${kind}`, "aria-hidden": "true" }, h("i"), h("i"));
+}
+
+export function dot(color: string): HTMLElement {
+  return h("i", { class: "rm-dot", style: `background:${color}` });
+}
+
+export function round(icon: SVGElement, name: string, run: () => void, cls = "rm-round"): HTMLButtonElement {
+  return h("button", { class: cls, type: "button", "aria-label": name, title: name, onclick: run }, icon) as HTMLButtonElement;
+}
+
+export const icon = {
+  back: () => svg(ICONS.chevronLeft, 22, { stroke: 2.2 }),
+  plus: () => svg(ICONS.plus, 20),
+  more: () => svg(ICONS.ellipsis, 22),
+  down: () => svg(ICONS.chevronDown, 11, { stroke: 2.6 }),
+  check: () => svg(ICONS.check, 18, { stroke: 2.2 }),
+  clock: () => svg(ICONS.clock, 15, { stroke: 1.8 }),
+  copy: () => svg(ICONS.copy, 17),
+  face: () => svg("M3.5 8V5.5a2 2 0 0 1 2-2H8M16 3.5h2.5a2 2 0 0 1 2 2V8M20.5 16v2.5a2 2 0 0 1-2 2H16M8 20.5H5.5a2 2 0 0 1-2-2V16M8.5 9v1.5M15.5 9v1.5M12 9v4h-1M8.8 15.5a4.5 4.5 0 0 0 6.4 0", 21, { stroke: 2 }),
+};
+
+/** The bar on top: a button, what this is, a button. */
+export function bar(left: Node | null, middle: Node, right: Node | null): HTMLElement {
+  return h("header", { class: "rm-bar" }, left ?? h("span"), h("div", { class: "rm-bar-mid" }, middle), right ?? h("span"));
+}
+
+/** A row's text: its name, whose it is, and a line under it. */
+export function rowText(name: string, aside: string, line: string, mono = false): HTMLElement {
+  return h("div", { class: "rm-t" },
+    h("div", { class: "rm-n" }, h("span", { text: name }), aside ? h("em", { text: ` · ${aside}` }) : null),
+    line ? h("div", { class: mono ? "rm-s mono" : "rm-s", text: line }) : null);
+}
+
+export function label(text: string, count = 0): HTMLElement {
+  return h("h3", { class: "rm-label" }, h("span", { text }), count ? h("s", { text: String(count) }) : null);
+}
+
+/** What each list shows now, by key: an item drawn again only when it changes. */
+const drawn = new WeakMap<HTMLElement, Map<string, { el: HTMLElement; was: string }>>();
+
+/**
+ * `into` shows `items`, in order. An item that is still there keeps its
+ * element, drawn again inside when it changed, so a tap on it is never lost.
+ */
+export function keyed<T>(into: HTMLElement, items: readonly T[], key: (item: T) => string, make: (item: T) => HTMLElement, fill: (el: HTMLElement, item: T) => void) {
+  const before = drawn.get(into) ?? new Map<string, { el: HTMLElement; was: string }>();
+  const now = new Map<string, { el: HTMLElement; was: string }>();
+  items.forEach((item, i) => {
+    const id = key(item);
+    const was = JSON.stringify(item);
+    const kept = before.get(id) ?? { el: make(item), was: "" };
+    if (kept.was !== was) {
+      fill(kept.el, item);
+      kept.was = was;
+    }
+    now.set(id, kept);
+    if (into.children[i] !== kept.el) into.insertBefore(kept.el, into.children[i] ?? null);
+  });
+  for (const [id, { el }] of before) if (!now.has(id)) el.remove();
+  drawn.set(into, now);
+}
+
+// ── The field ─────────────────────────────────────────────────────────────────
+
+export interface Field {
+  el: HTMLElement;
+  /** `stop`: an answer is being written, and with nothing typed the button stops it. */
+  sync(words: string, stop: "" | "stop" | "stopping"): void;
+  put(text: string): void;
+  focus(): void;
+}
+
+/** A phone or a tablet: Enter makes a new line there, and sends elsewhere. */
+const TOUCH = matchMedia("(hover: none) and (pointer: coarse)").matches;
+
+export function field(actions: { send: (text: string) => void; stop?: () => void }): Field {
+  const area = h("textarea", { rows: 1, enterkeyhint: TOUCH ? "enter" : "send", autocomplete: "off" }) as HTMLTextAreaElement;
+  const btn = h("button", { type: "button", class: "rm-send" }) as HTMLButtonElement;
+  const box = h("div", { class: "rm-field" }, area, btn);
+  let stops = "";
+  let shown = "";
+  const grow = () => {
+    area.style.height = "auto";
+    area.style.height = `${Math.min(area.scrollHeight, 160)}px`;
+  };
+  const draw = () => {
+    const text = area.value.trim();
+    const shows = stops && !text ? "stop" : "send";
+    if (shows !== shown) {
+      shown = shows;
+      btn.replaceChildren(svg(shows === "stop" ? ICONS.stop : ICONS.arrowUp, 20));
+      btn.setAttribute("aria-label", t(shows === "stop" ? "Stop" : "Send"));
+    }
+    btn.disabled = shows === "stop" ? stops === "stopping" : !text;
+    box.classList.toggle("on", stops !== "");
+  };
+  const go = () => {
+    const text = area.value.trim();
+    if (text) {
+      area.value = "";
+      grow();
+      actions.send(text);
+    } else if (stops === "stop") actions.stop?.();
+    draw();
+  };
+  // The keyboard stays up: the button never takes the focus.
+  btn.addEventListener("pointerdown", (e) => e.preventDefault());
+  btn.addEventListener("click", go);
+  area.addEventListener("input", () => (grow(), draw()));
+  area.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || e.shiftKey || e.isComposing || TOUCH) return;
+    e.preventDefault();
+    go();
+  });
+  draw();
+  return {
+    el: h("div", { class: "rm-comp" }, box),
+    sync(words, stop) {
+      if (area.placeholder !== words) {
+        area.placeholder = words;
+        area.setAttribute("aria-label", words);
+      }
+      stops = stop;
+      draw();
+    },
+    put(text) {
+      area.value = text;
+      grow();
+      draw();
+    },
+    focus: () => area.focus(),
+  };
+}
+
+// ── Over the page ─────────────────────────────────────────────────────────────
+
+/** A panel from below; a tap outside or Escape closes it. */
+export function sheet(title: string, body: HTMLElement): { close: () => void } {
+  const close = () => {
+    window.removeEventListener("keydown", key);
+    over.classList.add("going");
+    setTimeout(() => over.remove(), 200);
+  };
+  const key = (e: KeyboardEvent) => {
+    if (e.key === "Escape") close();
+  };
+  const panel = h("div", { class: "rm-sheet", role: "dialog", "aria-label": title }, h("div", { class: "rm-sheet-grip" }), h("h2", { text: title }), body);
+  const over = h("div", { class: "rm-over" }, panel);
+  over.addEventListener("click", (e) => {
+    if (e.target === over) close();
+  });
+  window.addEventListener("keydown", key);
+  document.getElementById("lumo")!.append(over);
+  return { close };
+}
+
+let toastTimer: ReturnType<typeof setTimeout> | undefined;
+/** A word that passes, over the field. */
+export function toast(text: string) {
+  document.querySelector(".rm-toast")?.remove();
+  clearTimeout(toastTimer);
+  const el = h("div", { class: "rm-toast", role: "status", text });
+  document.getElementById("lumo")!.append(el);
+  toastTimer = setTimeout(() => el.remove(), 4000);
+}
+
+/** What went wrong, for the user. */
+export function whyOf(err: unknown): string {
+  if (err instanceof Refused) return err.message;
+  if (err instanceof Unreached) return t(UNREACHED);
+  return t(N_("It didn't work. Try again."));
+}
+const UNREACHED = N_("The PC doesn't answer.");

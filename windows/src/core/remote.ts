@@ -62,6 +62,14 @@ export interface RemoteRequest {
   name: string;
   aside: string;
   color: string;
+  /** The chat it comes from, when one of Lumo's own asks; else "". */
+  chat: string;
+  /** What it asks, in Lumo's words: "Can I run this?". */
+  title: string;
+  /** Where its session works. */
+  folder: string;
+  /** The files that session changed so far, the newest first. */
+  changes: { name: string; added: number; removed: number; created?: boolean }[];
   /** The tool ("Bash"), "" when `command` says it all. */
   tool: string;
   /** The whole of what is asked: a command, a file, an address. */

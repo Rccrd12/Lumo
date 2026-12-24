@@ -1,0 +1,180 @@
+// A chat on the page: its messages, its answer as it is written on the PC,
+// and the field. A new one has Lumo's greeting in the messages' place.
+
+import { h, svg } from "../views/dom";
+import { ICONS } from "../views/icons";
+import { renderAnswer } from "../views/context-card";
+import { copyButton, renderMarkdown } from "../views/markdown";
+import type { RemoteLive, RemoteModel, RemoteTurn } from "../core/remote";
+import { N_, t } from "../i18n/i18n";
+import { ask, newDraft, Now, send, takeBack } from "./link";
+import { hero, type View } from "./home";
+import { pickModel } from "./models";
+import { bar, dot, eyes, field, icon, keyed, round, rowText, toast, whyOf } from "./ui";
+
+const WAITS = N_("Goes when the PC is back");
+/** This near its end, the chat follows what is written. */
+const NEAR_PX = 90;
+
+/** What the messages' place shows, each piece with its key. */
+type Piece =
+  | { kind: "turn"; key: string; turn: RemoteTurn }
+  | { kind: "queued"; key: string; text: string }
+  | { kind: "out"; key: string; text: string; why: string; waits: boolean };
+
+function drawTurn(el: HTMLElement, turn: RemoteTurn) {
+  if (turn.role === "user") {
+    el.className = "rm-asked";
+    const said = h("div", { class: "rm-bub" });
+    renderMarkdown(said, turn.text);
+    el.replaceChildren(
+      ...(turn.files?.length ? [h("div", { class: "rm-files" }, ...turn.files.map((f) => h("span", {}, svg(ICONS.paperclip, 13, { stroke: 1.8 }), h("span", { text: f }))))] : []),
+      ...(turn.text.trim() ? [said] : []));
+    return;
+  }
+  if (turn.failed) {
+    el.className = "rm-failed";
+    el.replaceChildren(svg(ICONS.warning, 17, { stroke: 1.8 }), h("span", { text: turn.text }));
+    return;
+  }
+  el.className = "rm-said";
+  const answer = h("div", { class: "reply rm-answer" });
+  renderAnswer(answer, turn.text);
+  el.replaceChildren(answer,
+    ...(turn.warning ? [h("div", { class: "rm-warning", text: turn.warning })] : []),
+    ...(turn.stopped ? [h("div", { class: "rm-note", text: t("Stopped") })] : []),
+    ...(turn.text.trim() ? [h("div", { class: "rm-under" }, copyButton(turn.text, "rm-copy", 17))] : []));
+}
+
+export function buildChat(back: () => void, menu: () => void, go: (to: string) => void): View {
+  // The bar: the chat's name and who answers it, which a tap changes.
+  const name = h("b");
+  const model = h("button", { class: "rm-model", type: "button" });
+  const backBtn = round(icon.back(), t("Back"), back, "rm-round rm-back");
+  const greeting = hero();
+  const pieces = h("div", { class: "rm-pieces" });
+  // The answer being written: its text, and the eyes with what it is doing.
+  const writing = h("div", { class: "reply rm-answer" });
+  const doing = h("span");
+  const at = h("div", { class: "rm-doing" }, eyes("small"), doing);
+  const live = h("div", { class: "rm-said live" }, writing, at);
+  const waits = h("button", { class: "rm-row hot", type: "button" });
+  const talk = h("div", { class: "rm-talk" }, greeting.el, pieces, live, waits);
+  const scroll = h("div", { class: "rm-scroll" }, talk);
+  const toEnd = round(svg(ICONS.arrowDown, 18), t("To the end"), () => scroll.scrollTo({ top: scroll.scrollHeight, behavior: "smooth" }), "rm-to-end");
+
+  /** The model picked for a new chat. */
+  let picked: RemoteModel | null = null;
+  let shown: string | null = null;
+  let wrote = "";
+  let follows = true;
+  let asks = "";
+
+  const nowModel = () => (Now.chatId ? Now.chat?.model : picked ?? Now.home?.model) ?? null;
+  const input = field({
+    send(text) {
+      follows = true;
+      if (Now.chatId) send(Now.chatId, text);
+      else send(null, text, newDraft(), picked ?? undefined);
+    },
+    stop() {
+      if (Now.chatId) void ask("stop", { chat: Now.chatId }).catch((err) => toast(whyOf(err)));
+    },
+  });
+  model.addEventListener("click", () => {
+    if (Now.phase !== "open") return;
+    pickModel(nowModel(), (next) => {
+      if (Now.chatId) void ask("model", { chat: Now.chatId, provider: next.provider, model: next.model }).catch((err) => toast(whyOf(err)));
+      else {
+        picked = next;
+        sync();
+      }
+    });
+  });
+  waits.addEventListener("click", () => go(`#/request/${encodeURIComponent(asks)}`));
+  scroll.addEventListener("scroll", () => {
+    follows = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < NEAR_PX;
+    toEnd.hidden = follows;
+  }, { passive: true });
+  // A picture or a card that takes its height later, the keyboard coming up: the end stays in sight.
+  new ResizeObserver(() => {
+    if (follows) scroll.scrollTop = scroll.scrollHeight;
+  }).observe(talk);
+  new ResizeObserver(() => {
+    if (follows) scroll.scrollTop = scroll.scrollHeight;
+  }).observe(scroll);
+
+  function drawLive(now: RemoteLive | null) {
+    live.hidden = !now;
+    if (!now) {
+      if (wrote) writing.replaceChildren();
+      wrote = "";
+      return;
+    }
+    if (now.text !== wrote) {
+      wrote = now.text;
+      renderAnswer(writing, now.text, { streaming: true });
+    }
+    writing.hidden = !now.text;
+    const words = now.stopping ? t("Stopping…") : now.label;
+    if (doing.textContent !== words) doing.textContent = words;
+  }
+
+  function sync() {
+    const id = Now.chatId;
+    if (id !== shown) {
+      // Another chat, or a new one: from its end.
+      follows = true;
+      picked = null;
+      shown = id;
+      wrote = "";
+    }
+    const chat = Now.chat;
+    const list: Piece[] = [
+      ...(chat?.turns ?? []).map((turn, i): Piece => ({ kind: "turn", key: `${id} ${i} ${turn.role}`, turn })),
+      ...(chat?.queued ?? []).map((text, i): Piece => ({ kind: "queued", key: `queued ${i}`, text })),
+      ...Now.outbox.filter((m) => (id ? m.chat === id : m.chat == null && m.draft === Now.draft))
+        .map((m): Piece => ({ kind: "out", key: m.key, text: m.text, why: m.why ?? "", waits: Now.phase === "away" })),
+    ];
+    const isNew = !id && !list.length;
+    greeting.el.hidden = !isNew;
+    if (isNew) greeting.sync();
+    const title = chat?.title || (id ? t("Chat") : t("New chat"));
+    if (name.textContent !== title) name.textContent = title;
+    const on = nowModel();
+    const shows = on ? `${on.color} ${on.name}` : "";
+    if (model.dataset.shows !== shows) {
+      model.dataset.shows = shows;
+      model.replaceChildren(...(on ? [dot(on.color), h("span", { text: on.name }), icon.down()] : []));
+    }
+    keyed<Piece>(pieces, list, (p) => p.key, () => h("div"), (el, p) => {
+      if (p.kind === "turn") return drawTurn(el, p.turn);
+      el.className = "rm-asked later";
+      const said = h("div", { class: "rm-bub", text: p.text });
+      if (p.kind === "queued") return el.replaceChildren(said, h("div", { class: "rm-wait" }, icon.clock(), h("span", { text: t("Goes when this answer ends") })));
+      if (p.why) {
+        const drop = h("button", { type: "button", class: "rm-link", text: t("Remove"), onclick: () => takeBack(p.key) });
+        return el.replaceChildren(said, h("div", { class: "rm-wait bad" }, h("span", { text: p.why }), drop));
+      }
+      el.replaceChildren(said, ...(p.waits ? [h("div", { class: "rm-wait" }, icon.clock(), h("span", { text: t(WAITS) }))] : []));
+    });
+    drawLive(Now.phase === "away" ? null : chat?.live ?? null);
+    // Its own request: answered from here, one tap away.
+    const request = id && Now.phase === "open" ? Now.home?.requests.find((r) => r.chat === id) : undefined;
+    waits.hidden = !request;
+    if (request && asks !== request.id) {
+      asks = request.id;
+      waits.replaceChildren(dot("#f5a524"), rowText(request.title, "", [request.tool, request.command].filter(Boolean).join(" · "), true), h("span", { class: "rm-go", text: t("View") }));
+    }
+    input.sync(Now.phase === "away" ? t("Write for later…") : isNew ? t("Ask me anything…") : t("Go on…"), chat?.live && Now.phase === "open" ? (chat.live.stopping ? "stopping" : "stop") : "");
+    if (follows) scroll.scrollTop = scroll.scrollHeight;
+    toEnd.hidden = follows;
+  }
+
+  return {
+    el: h("section", { class: "rm-chat" },
+      bar(backBtn, h("div", { class: "rm-title" }, name, model), round(icon.more(), t("More"), menu)),
+      scroll, h("div", { class: "rm-end" }, toEnd), input.el),
+    sync,
+  };
+}

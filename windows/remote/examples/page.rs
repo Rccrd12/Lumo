@@ -1,0 +1,230 @@
+//! The page of the other devices, with nothing of Windows: the real server and
+//! the built page (`npx vite build` first), over an island made up here. For
+//! looking at the page and for tests of it; the app never runs this.
+//!
+//! `cargo run -p lumo-remote --example page -- [port] [language]` prints the
+//! address and the number to type, a new one each time the last is used.
+
+use lumo_remote::devices::Devices;
+use lumo_remote::server::{Asked, Watched};
+use lumo_remote::{Refusal, Rights, Server};
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+use tokio::net::TcpListener;
+
+const MODELS: [(&str, &str, &str, &str); 3] =
+    [("claude", "claude-opus-5-6", "Claude Opus 5.6", "#d97757"), ("claude", "claude-sonnet-5-6", "Claude Sonnet 5.6", "#d97757"), ("mantissa", "qwen4-35b", "Qwen4 35B A3B", "#a78bfa")];
+
+const ANSWER: &str = "So far **€636** over five bills. The highest is July and August, **€171**, a third above the average.\n\n\
+```lumo-chart bar Electricity, €\nJan-Feb: 142\nMar-Apr: 118\nMay-Jun: 96\nJul-Aug: 171\nSep-Oct: 109\n```\n\n\
+| Months | Cost |\n|---|---|\n| January and February | €142 |\n| March and April | €118 |\n\n\
+1. The air conditioning explains most of it.\n2. A cheaper plan saves about **€60** a year.\n\nShall I compare it with last year?";
+
+fn model(at: usize) -> Value {
+    let (provider, model, name, color) = MODELS[at];
+    json!({ "provider": provider, "model": model, "name": name, "color": color })
+}
+
+struct Island {
+    lang: String,
+    rights: Rights,
+    state: Mutex<Value>,
+    server: OnceLock<std::sync::Weak<Server<Island>>>,
+}
+
+impl Island {
+    fn new(lang: String) -> Self {
+        let now = lumo_remote::now_ms();
+        let hour = 3_600_000;
+        let on = |name: &str| std::env::var(name).is_ok_and(|v| v == "1");
+        let state = json!({
+            "requests": [
+                { "id": "run", "name": "lumo", "aside": "Claude Code", "color": "#f5f6f8", "chat": "", "title": "Can I run this?", "folder": "C:\\dev\\lumo",
+                  "changes": [{ "name": "general.ts", "added": 12, "removed": 3 }, { "name": "store.ts", "added": 4, "removed": 1, "created": true }],
+                  "tool": "Bash", "command": "npm test", "tail": "", "about": "Run the whole test suite", "warning": "", "edit": null, "plan": [], "questions": [],
+                  "allow": true, "always": "Allow for this session", "edits": false, "onlyHere": false },
+                { "id": "pick", "name": "Portfolio site", "aside": "Codex", "color": "#2dd4bf", "chat": "", "title": "Which look for the home page?", "folder": "C:\\dev\\site",
+                  "changes": [], "tool": "", "command": "", "tail": "", "about": "", "warning": "", "edit": null, "plan": [],
+                  "questions": [{ "question": "Which look for the home page?", "options": [{ "label": "One big photo", "description": "The last project, full width." }, { "label": "A grid", "description": "Six projects at once." }] },
+                                { "question": "Which pages go in the menu?", "multiSelect": true, "options": [{ "label": "Projects" }, { "label": "About" }, { "label": "Contact" }] }],
+                  "allow": false, "always": "", "edits": false, "onlyHere": false },
+                { "id": "plan", "name": "api-server", "aside": "Claude Code", "color": "#f5f6f8", "chat": "", "title": "Can I start this plan?", "folder": "C:\\dev\\api-server", "changes": [],
+                  "tool": "", "command": "", "tail": "", "about": "", "warning": "", "edit": null, "plan": ["Move the routes into their own file", "Write a test for each one", "Update the README"], "questions": [],
+                  "allow": true, "always": "", "edits": true, "onlyHere": false }],
+            "working": [{ "id": "w1", "name": "api-server", "aside": "Claude Code", "color": "#f5f6f8", "line": "Edits · routes.ts", "count": "4/5" }],
+            "chats": [
+                { "id": "c1", "title": "Electricity bills", "at": now - 60_000, "color": "#d97757", "line": "Claude Opus 5.6", "dot": null },
+                { "id": "c2", "title": "Lisbon in four days", "at": now - 3 * hour, "color": "#d97757", "line": "New answer", "dot": "unread" },
+                { "id": "c3", "title": "Calculus review", "at": now - 26 * hour, "color": "#a78bfa", "line": "Qwen4 35B A3B", "dot": null },
+                { "id": "c4", "title": "A present for Marta", "at": now - 80 * hour, "color": "#4285f4", "line": "Gemini", "dot": null }],
+            "model": model(0),
+            "open": {
+                "c1": { "id": "c1", "title": "Electricity bills", "model": model(0), "live": null, "queued": [], "turns": [
+                    { "role": "user", "text": "How much did we spend on electricity this year? The sheet is in Documents", "files": ["bills.xlsx"] },
+                    { "role": "assistant", "text": ANSWER }] },
+                "c2": { "id": "c2", "title": "Lisbon in four days", "model": model(0), "live": null, "queued": [], "turns": [
+                    { "role": "user", "text": "Plan four days in Lisbon" },
+                    { "role": "assistant", "text": "## Day 1\nAlfama on foot, then the **Miradouro da Graça** at sunset.\n\n## Day 2\n- Belém and its tower\n- Pastéis, still warm\n\n> Book the tower early.\n\n`tram 28` crosses all of it.", "warning": "One search didn't answer." }] },
+                "c3": { "id": "c3", "title": "Calculus review", "model": model(2), "live": null, "queued": [], "turns": [
+                    { "role": "user", "text": "What is the integral of a Gaussian?" },
+                    { "role": "assistant", "text": "It has no elementary primitive, but over the whole line:\n\n$$\\int_{-\\infty}^{\\infty} e^{-x^2}\\,dx = \\sqrt{\\pi}$$\n\n```python\nimport math\nprint(math.sqrt(math.pi))\n```", "stopped": true },
+                    { "role": "user", "text": "And in two dimensions?" },
+                    { "role": "assistant", "text": "The model is not running.", "failed": true }] },
+                "c4": { "id": "c4", "title": "A present for Marta", "model": model(0), "live": null, "queued": [], "turns": [] }
+            }
+        });
+        Self { lang, rights: Rights { answer: !on("LUMO_NO_ANSWERS"), confirm: on("LUMO_CONFIRM") }, state: Mutex::new(state), server: OnceLock::new() }
+    }
+
+    fn home(&self) -> Value {
+        let s = self.state.lock().unwrap();
+        json!({ "requests": s["requests"], "working": s["working"], "chats": s["chats"], "model": s["model"] })
+    }
+
+    fn chat(&self, id: &str) -> Value {
+        self.state.lock().unwrap()["open"][id].clone()
+    }
+
+    fn tell(&self, name: &str, data: &Value, chat: Option<&str>) {
+        if let Some(server) = self.server.get().and_then(|s| s.upgrade()) {
+            server.publish(name, &data.to_string(), chat);
+        }
+    }
+
+    fn change(&self, id: &str, change: impl FnOnce(&mut Value)) {
+        change(&mut self.state.lock().unwrap()["open"][id]);
+        self.tell("chat", &self.chat(id), Some(id));
+    }
+
+    fn row(&self, id: &str, color: &str, line: &str, dot: Value) {
+        if let Some(row) = self.state.lock().unwrap()["chats"].as_array_mut().and_then(|c| c.iter_mut().find(|c| c["id"] == id)) {
+            row["color"] = json!(color);
+            row["line"] = json!(line);
+            row["dot"] = dot;
+            row["at"] = json!(lumo_remote::now_ms());
+        }
+        self.tell("home", &self.home(), None);
+    }
+
+    /// An answer written a few words at a time, until it ends or is stopped.
+    async fn write(&self, id: String) {
+        self.row(&id, "#3b9eff", "Answering", json!("working"));
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        let mut at = 0;
+        let mut text = String::new();
+        for piece in ANSWER.split_inclusive(' ') {
+            if self.chat(&id)["live"].is_null() {
+                break;
+            }
+            text.push_str(piece);
+            let label = "Writing…";
+            self.state.lock().unwrap()["open"][&id]["live"] = json!({ "text": text, "label": label, "stopping": false });
+            self.tell("live", &json!({ "chat": id, "at": at, "add": piece, "label": label, "stopping": false }), Some(&id));
+            at = text.encode_utf16().count();
+            tokio::time::sleep(Duration::from_millis(45)).await;
+        }
+        self.change(&id, |c| {
+            let stopped = c["live"].is_null();
+            c["live"] = Value::Null;
+            c["turns"].as_array_mut().unwrap().push(json!({ "role": "assistant", "text": text, "stopped": stopped }));
+        });
+        self.row(&id, "#d97757", "Claude Opus 5.6", Value::Null);
+    }
+}
+
+impl lumo_remote::App for Island {
+    fn asset(&self, path: &str) -> Option<Vec<u8>> {
+        std::fs::read(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../dist").join(path)).ok()
+    }
+
+    fn ask<'a>(&'a self, what: &'static str, body: Value) -> Asked<'a> {
+        Box::pin(async move {
+            let id = body["chat"].as_str().unwrap_or_default().to_string();
+            match what {
+                "snapshot" => Ok(json!({ "home": self.home(), "chat": if id.is_empty() { Value::Null } else { self.chat(&id) } })),
+                "send" => {
+                    let id = if id.is_empty() { format!("n{}", lumo_remote::now_ms()) } else { id };
+                    let text = body["text"].as_str().unwrap_or_default().to_string();
+                    if self.chat(&id).is_null() {
+                        let title: String = text.chars().take(40).collect();
+                        let mut s = self.state.lock().unwrap();
+                        s["open"][&id] = json!({ "id": id, "title": title, "model": model(0), "live": null, "queued": [], "turns": [] });
+                        s["chats"].as_array_mut().unwrap().insert(0, json!({ "id": id, "title": title, "at": lumo_remote::now_ms(), "color": "#d97757", "line": "", "dot": null }));
+                    }
+                    self.change(&id, |c| {
+                        c["turns"].as_array_mut().unwrap().push(json!({ "role": "user", "text": text }));
+                        c["live"] = json!({ "text": "", "label": "Thinking…", "stopping": false });
+                    });
+                    if let Some(server) = self.server.get().and_then(|s| s.upgrade()) {
+                        let to = id.clone();
+                        tokio::spawn(async move { server.app.write(to).await });
+                    }
+                    Ok(json!({ "chat": id }))
+                }
+                "stop" => {
+                    self.state.lock().unwrap()["open"][&id]["live"] = Value::Null;
+                    Ok(json!({}))
+                }
+                "models" => Ok(match body["provider"].as_str() {
+                    Some(p) => json!({ "models": MODELS.iter().filter(|m| m.0 == p).map(|m| json!({ "id": m.1, "name": m.2 })).collect::<Vec<_>>() }),
+                    None => json!({ "providers": [{ "id": "claude", "name": "Claude", "color": "#d97757" }, { "id": "mantissa", "name": "Mantissa", "color": "#a78bfa" }] }),
+                }),
+                "model" => {
+                    let at = MODELS.iter().position(|m| body["model"] == m.1).unwrap_or(0);
+                    self.change(&id, |c| c["model"] = model(at));
+                    Ok(json!({}))
+                }
+                "decide" => {
+                    let mut s = self.state.lock().unwrap();
+                    let all = s["requests"].as_array_mut().unwrap();
+                    let Some(at) = all.iter().position(|r| r["id"] == body["request"]) else { return Err(Refusal::Said("Already answered.".into())) };
+                    all.remove(at);
+                    drop(s);
+                    println!("decided {}", json!({ "request": body["request"], "decision": body["decision"], "answers": body["answers"] }));
+                    self.tell("home", &self.home(), None);
+                    Ok(json!({}))
+                }
+                _ => Err(Refusal::Said("Not here.".into())),
+            }
+        })
+    }
+
+    fn rights(&self) -> Rights {
+        self.rights
+    }
+    fn about(&self) -> Value {
+        json!({ "pc": "PC-CASA", "user": "Riccardo", "lang": self.lang, "version": env!("CARGO_PKG_VERSION") })
+    }
+    fn push_key(&self) -> Option<String> {
+        None
+    }
+    fn watched(&self, _: Watched) {}
+    fn devices_changed(&self) {}
+}
+
+fn main() {
+    let mut args = std::env::args().skip(1);
+    let port: u16 = args.next().and_then(|p| p.parse().ok()).unwrap_or(4870);
+    let lang = args.next().unwrap_or_else(|| "en".into());
+    tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async move {
+        let listener = TcpListener::bind(("0.0.0.0", port)).await.expect("the port is taken");
+        let server = Arc::new(Server::new(Island::new(lang), Devices::default()));
+        let _ = server.app.server.set(Arc::downgrade(&server));
+        tokio::spawn(server.clone().run(listener));
+        println!("http://localhost:{port}");
+        let mut last = String::new();
+        loop {
+            if let (Some((digits, _)), _) = server.number(false) {
+                if digits != last {
+                    println!("number {digits}");
+                    last = digits;
+                }
+            } else {
+                server.number(true);
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    });
+}

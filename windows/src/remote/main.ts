@@ -1,0 +1,135 @@
+// Lumo on another device: a full-screen page the PC serves (remote/src/server.rs),
+// which a phone, a tablet or another computer opens in its browser or from its
+// Home screen. The chats, the models and the agents stay on the PC: this page
+// shows them and asks for them (link.ts).
+//
+// One view at a time on a narrow screen; on a wide one the home stays beside
+// the chat. The address says which: #/, #/new, #/chat/ID, #/request/ID.
+
+import "../styles/01-base.css";
+import "../styles/05-chat.css";
+import "../styles/06-markdown.css";
+import "../styles/16-context-card.css";
+import "./remote.css";
+
+import { h } from "../views/dom";
+import { language, t } from "../i18n/i18n";
+import { buildChat } from "./chat";
+import { buildConnect } from "./connect";
+import { refreshNotifications, register } from "./device";
+import { buildHome, type View } from "./home";
+import { look, newDraft, Now, onNow, onOpened, send, start } from "./link";
+import { openMenu } from "./menu";
+import { buildRequest } from "./request";
+import { back, become, go, here, onMoved } from "./route";
+import { eyes, field } from "./ui";
+
+/** The light on top: what counts most now (the island's colours). */
+const LIGHT = { asks: "#f5a524", works: "#3b9eff", rest: "#ffd68c", away: "#6d6350" };
+
+const app = document.getElementById("lumo")!;
+const glow = h("div", { class: "rm-glow" });
+const side = h("div", { class: "rm-side" });
+const main = h("div", { class: "rm-main" });
+app.append(glow, side, main);
+
+let home: View | null = null;
+let homeField: ReturnType<typeof field> | null = null;
+let chat: View | null = null;
+let connect: View | null = null;
+let request: { id: string; view: View } | null = null;
+let words = "";
+
+/** Every view is written in the PC's language: another one, and they are made again. */
+function build() {
+  if (words === language() && home) return;
+  words = language();
+  document.documentElement.lang = words;
+  document.documentElement.dir = words === "ar" ? "rtl" : "ltr";
+  home = buildHome(go, openMenu);
+  // On a narrow screen the field is on the home too: what is sent there opens a new chat.
+  homeField = field({
+    send(text) {
+      go("#/new");
+      send(null, text, newDraft());
+    },
+  });
+  home.el.append(homeField.el);
+  chat = buildChat(back, openMenu, go);
+  connect = null;
+  request = null;
+  side.replaceChildren(home.el);
+}
+
+function draw() {
+  build();
+  const route = here();
+  app.dataset.at = Now.phase === "connect" ? "connect" : route.name;
+  document.body.classList.toggle("away", Now.phase === "away");
+  const own = Now.home?.requests.length ?? 0;
+  const works = Now.chat?.live != null || Now.home?.chats.some((c) => c.dot === "working") || (Now.home?.working.length ?? 0) > 0;
+  app.style.setProperty("--light", Now.phase === "away" ? LIGHT.away : route.name === "chat" ? (Now.chat?.live ? LIGHT.works : LIGHT.rest) : own ? LIGHT.asks : works ? LIGHT.works : LIGHT.rest);
+
+  if (Now.phase === "connect") {
+    connect ??= buildConnect();
+    if (main.firstElementChild !== connect.el) main.replaceChildren(connect.el);
+    return;
+  }
+  connect = null;
+  if (Now.phase === "opening" && !Now.home) {
+    if (!main.querySelector(".rm-opening")) main.replaceChildren(h("div", { class: "rm-opening" }, eyes()));
+    return;
+  }
+  home!.sync();
+  homeField!.sync(Now.phase === "away" ? t("Write for later…") : t("Ask me anything…"), "");
+  let view: View;
+  if (route.name === "request") {
+    if (request?.id !== route.id) request = { id: route.id, view: buildRequest(route.id, back, openMenu) };
+    view = request.view;
+  } else {
+    request = null;
+    view = chat!;
+  }
+  if (main.firstElementChild !== view.el) main.replaceChildren(view.el);
+  view.sync();
+}
+
+function moved() {
+  const route = here();
+  Now.draft = "";
+  look(route.name === "chat" ? route.id : null);
+  draw();
+}
+
+// One drawing a frame, whatever was said meanwhile.
+let asked = false;
+onNow(() => {
+  if (asked) return;
+  asked = true;
+  // Not requestAnimationFrame: it waits for as long as the page is behind another.
+  setTimeout(() => {
+    asked = false;
+    draw();
+  }, 16);
+});
+
+// The first message of a new chat went: the page moves to that chat, if it is still on it.
+onOpened((m, id) => {
+  if (Now.chatId == null && m.draft === Now.draft) become(`#/chat/${encodeURIComponent(id)}`);
+});
+
+onMoved(moved);
+register(go);
+
+// iOS lays the page out under its keyboard: the page is as tall as what is in sight.
+const sight = window.visualViewport;
+const fit = () => {
+  if (sight) app.style.height = `${sight.height}px`;
+  document.documentElement.classList.toggle("typing", !!sight && window.innerHeight - sight.height > 120);
+  window.scrollTo(0, 0);
+};
+sight?.addEventListener("resize", fit);
+sight?.addEventListener("scroll", fit);
+
+moved();
+void start().then(refreshNotifications);

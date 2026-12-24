@@ -8,7 +8,7 @@
 
 import { Bridge, onEvent, type Decision } from "../core/bridge";
 import { State, isSessionTask, type AgentTask, type ApprovalInfo, type ChatMessage, type Settings } from "../core/state";
-import { CUT_TEXT, approvalOffer, cutEnds } from "../core/approvals";
+import { ASK_TITLES, CUT_TEXT, approvalOffer, askTitle, cutEnds } from "../core/approvals";
 import { oneLine, DOT_COLORS, type ChatDot } from "../core/chat-marks";
 import { isComputerTool } from "../core/computer";
 import { loadChats, newChatId, onChatsStored, setChatModel, type SavedChat, type SavedTurn } from "../core/chats";
@@ -31,6 +31,8 @@ import type { Island } from "./island";
 const EVERY_MS = 120;
 /** A chat's messages sent to a page, at most: the newest. */
 const MAX_TURNS = 80;
+/** The changed files shown under a request, at most. */
+const MAX_CHANGES = 6;
 
 const TEXT = {
   gone: N_("Already answered."),
@@ -79,6 +81,11 @@ export function remoteRequest(req: ApprovalInfo, title: (chatId: string) => stri
     name: chat || own,
     aside: chat ? own : !req.fromChat && task ? asideOf(task, own) : "",
     color: terminal?.color ?? task?.color ?? "#f5f6f8",
+    chat: req.fromChat && req.chat ? req.chat : "",
+    title: req.email ? t(ASK_TITLES.email) : req.plan?.length ? t(ASK_TITLES.plan) : computer ? t(ASK_TITLES.computer)
+      : terminal ? t(ASK_TITLES.command) : req.questions?.[0]?.question ?? t(askTitle(req.tool)),
+    folder: !req.fromChat ? task?.sessionCwd ?? "" : "",
+    changes: req.fromChat ? [] : changesOf(req.pillId),
     tool: terminal && tool ? t(TERMINAL_TEXT.tool) : tool,
     command: req.questions || req.plan?.length ? "" : req.email ? req.email.subject || req.email.to.join(", ") : ends?.head ?? whole,
     tail: ends?.tail ?? "",
@@ -97,6 +104,22 @@ export function remoteRequest(req: ApprovalInfo, title: (chatId: string) => stri
     // An email is read whole before it goes, a click on the screen is seen where it lands: both on the PC.
     onlyHere: req.email != null || (computer && !State.settings.remoteComputer),
   };
+}
+
+/** The files a session changed, each once, the newest first. */
+function changesOf(pillId: string): RemoteRequest["changes"] {
+  const files = new Map<string, RemoteRequest["changes"][number]>();
+  for (const d of State.sessionDiffs.get(pillId) ?? []) {
+    const was = files.get(d.path);
+    files.delete(d.path);
+    files.set(d.path, {
+      name: d.path.split(/[\\/]/).pop() || d.path,
+      added: (was?.added ?? 0) + d.added,
+      removed: (was?.removed ?? 0) + d.removed,
+      ...(was?.created || d.isNewFile ? { created: true } : {}),
+    });
+  }
+  return [...files.values()].reverse().slice(0, MAX_CHANGES);
 }
 
 /** What to say next to a session's name. */
@@ -219,6 +242,9 @@ function decide(island: Pick<Island, "answered">, body: Body): unknown {
   return {};
 }
 
+/** The messages the devices sent, by the key each gave its own, and the chat they went to. */
+const went = new Map<string, string>();
+
 async function models(body: Body): Promise<unknown> {
   const listed = await Bridge.chatProviders();
   const ready = Array.isArray(listed) ? new Set(listed) : null;
@@ -245,6 +271,12 @@ async function answerTo(island: Pick<Island, "answered">, what: string, body: Bo
       if (isWorkshopChat(to) || (id && !asked.has(id) && !chatDoor.look(id, chats))) throw t(TEXT.noChat);
       // A new chat starts on the model picked there.
       if (!id && word(body, "provider") && word(body, "model")) setChatModel(to, word(body, "provider"), word(body, "model"));
+      // Sent again because its answer got lost on the way: it went already.
+      const key = word(body, "key");
+      const before = key ? went.get(key) : undefined;
+      if (before) return { chat: before };
+      if (key) went.set(key, to);
+      if (went.size > 200) went.delete(went.keys().next().value!);
       asked.add(to);
       chatDoor.send(to, word(body, "text").trim());
       return { chat: to };
