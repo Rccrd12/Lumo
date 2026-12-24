@@ -52,7 +52,7 @@ export const PLAN_ASK_GUARD_MS = 600;
 export const TABS_WAIT_MS = 1200;
 
 /** How a message is drawn: `onEdit` puts a question back in the text field. */
-interface BubbleOptions {
+export interface BubbleOptions {
   onEdit?: (message: ChatMessage) => void;
   /** Retry, on the last question and its answer while nothing is answered: the question goes again. */
   onRetry?: () => void;
@@ -252,8 +252,26 @@ export function bubble(message: ChatMessage, opts: BubbleOptions = {}): HTMLElem
   }
   // Hovered after a while: its time says how long ago it is now.
   if (times.length) row.addEventListener("mouseenter", () => refreshTimes(times));
+  row.style.setProperty("--row-h", `${rowHeight(message)}px`);
   return row;
 }
+
+/**
+ * About how tall a message is, in px, for the log to give it that room before
+ * it is first laid out (styles/05-chat.css): the scrollbar is right from the
+ * start and hardly moves as the chat is scrolled up.
+ */
+function rowHeight(message: ChatMessage): number {
+  let lines = 0;
+  for (const line of message.content.split("\n")) lines += line.trim() ? Math.ceil(line.length / LINE_CHARS) : 0.4;
+  // A long question is folded (foldLong).
+  if (message.role === "user") lines = Math.min(lines, FOLD_OVER / LINE_PX);
+  return Math.round(ROW_EXTRA + lines * LINE_PX);
+}
+const LINE_CHARS = 70;
+const LINE_PX = 18;
+/** The bubble's own room and the bar under it. */
+const ROW_EXTRA = 34;
 
 export const SPEED_TEXT = {
   rate: N_("{rate} tok/sec"),
@@ -1227,7 +1245,8 @@ const forgeLines = new WeakMap<HTMLElement, HTMLElement>();
 
 /** The checklists read from each answer's text, so a redraw doesn't read them again. */
 const answerLists = new Map<string, Checklist[]>();
-const ANSWER_LISTS_LIMIT = 200;
+/** More than the answers of a long chat: with fewer, each word written would read them all again. */
+const ANSWER_LISTS_LIMIT = 2000;
 
 function listsOfAnswer(text: string): Checklist[] {
   let lists = answerLists.get(text);

@@ -109,3 +109,16 @@
   gap: 6px;
   min-width: 0;
 }
+
+/* A message out of sight is neither laid out nor painted: in a long chat every
+   word of an answer laid out all of them. Not the one under the mouse or with
+   the focus: the details over its bar go past its row and over the others
+   (26-token-speed.css), and the margin keeps them whole while they fade. Until
+   first seen it is as tall as its text makes it (--row-h, chat-messages.ts),
+   and never squeezed: out of sight nothing in it holds its height. */
+.chat-log > .chat-row:not(:hover, :focus-within) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto var(--row-h, 160px);
+  flex-shrink: 0;
+  overflow-clip-margin: 240px;
+}
