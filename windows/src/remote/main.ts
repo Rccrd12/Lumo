@@ -49,9 +49,9 @@ function build() {
   home = buildHome(go, openMenu);
   // On a narrow screen the field is on the home too: what is sent there opens a new chat.
   homeField = field({
-    send(text) {
+    send(text, files) {
       go("#/new");
-      send(null, text, newDraft());
+      send(null, text, newDraft(), undefined, files);
     },
   });
   home.el.append(homeField.el);

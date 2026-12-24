@@ -11,8 +11,9 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 const MAX_HEAD: usize = 16 * 1024;
 /// The longest body read: a message typed or pasted on the device.
 pub const MAX_BODY: usize = 512 * 1024;
-/// How long a caller has to say what it wants, and to take the answer.
-const PATIENCE: Duration = Duration::from_secs(15);
+/// How long a caller has to say what it wants, and to take the answer; and
+/// for a body that may take longer, how long it may say nothing.
+pub const PATIENCE: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Default)]
 pub struct Request {
@@ -82,15 +83,23 @@ pub enum Unread {
     Bad(u16),
 }
 
-/// Reads one request.
-pub async fn read<S: AsyncRead + Unpin>(stream: &mut S) -> Result<Request, Unread> {
-    tokio::time::timeout(PATIENCE, read_whole(stream)).await.unwrap_or(Err(Unread::Gone))
+/// A request's body, still on its way: who asks is known before it is read.
+#[derive(Debug)]
+pub struct Body {
+    /// What came of it with the head.
+    held: Vec<u8>,
+    length: usize,
 }
 
-async fn read_whole<S: AsyncRead + Unpin>(stream: &mut S) -> Result<Request, Unread> {
+/// Reads a request up to its body.
+pub async fn read<S: AsyncRead + Unpin>(stream: &mut S) -> Result<(Request, Body), Unread> {
+    tokio::time::timeout(PATIENCE, read_head(stream)).await.unwrap_or(Err(Unread::Gone))
+}
+
+async fn read_head<S: AsyncRead + Unpin>(stream: &mut S) -> Result<(Request, Body), Unread> {
     let mut held = Vec::with_capacity(2048);
     let mut chunk = [0u8; 4096];
-    let (mut request, head, length) = loop {
+    let (request, head, length) = loop {
         match stream.read(&mut chunk).await {
             Ok(0) | Err(_) => return Err(Unread::Gone),
             Ok(n) => held.extend_from_slice(&chunk[..n]),
@@ -102,19 +111,31 @@ async fn read_whole<S: AsyncRead + Unpin>(stream: &mut S) -> Result<Request, Unr
             return Err(Unread::Bad(431));
         }
     };
-    if length > MAX_BODY {
-        return Err(Unread::Bad(413));
-    }
-    let mut body = held.split_off(head);
-    while body.len() < length {
-        match stream.read(&mut chunk).await {
-            Ok(0) | Err(_) => return Err(Unread::Gone),
-            Ok(n) => body.extend_from_slice(&chunk[..n]),
+    let held = held.split_off(head);
+    Ok((request, Body { held, length }))
+}
+
+impl Body {
+    /// The body whole, at most `most` bytes of it, in at most `limit`.
+    pub async fn read<S: AsyncRead + Unpin>(self, stream: &mut S, most: usize, limit: Duration) -> Result<Vec<u8>, Unread> {
+        if self.length > most {
+            return Err(Unread::Bad(413));
         }
+        let (mut body, length) = (self.held, self.length);
+        let rest = async {
+            // Room for what has come, not for what it says will.
+            let mut chunk = vec![0u8; (length - body.len().min(length)).min(64 * 1024)];
+            while body.len() < length {
+                match tokio::time::timeout(PATIENCE, stream.read(&mut chunk)).await {
+                    Ok(Ok(n)) if n > 0 => body.extend_from_slice(&chunk[..n]),
+                    _ => return Err(Unread::Gone),
+                }
+            }
+            body.truncate(length);
+            Ok(body)
+        };
+        tokio::time::timeout(limit, rest).await.unwrap_or(Err(Unread::Gone))
     }
-    body.truncate(length);
-    request.body = body;
-    Ok(request)
 }
 
 /// The request's head in `held`, how long it is and how long its body will
@@ -252,7 +273,12 @@ mod tests {
 
     fn read_all(text: &str) -> Result<Request, Unread> {
         let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
-        rt.block_on(async { read(&mut text.as_bytes()).await })
+        rt.block_on(async {
+            let mut from = text.as_bytes();
+            let (mut request, body) = read(&mut from).await?;
+            request.body = body.read(&mut from, MAX_BODY, PATIENCE).await?;
+            Ok(request)
+        })
     }
 
     #[test]

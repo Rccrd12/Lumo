@@ -31,6 +31,8 @@ struct Island {
     lang: String,
     rights: Rights,
     state: Mutex<Value>,
+    /// The files that came, by name: what is in them is not kept.
+    files: Mutex<Vec<String>>,
     server: OnceLock<std::sync::Weak<Server<Island>>>,
 }
 
@@ -52,7 +54,13 @@ impl Island {
                   "allow": false, "always": "", "edits": false, "onlyHere": false },
                 { "id": "plan", "name": "api-server", "aside": "Claude Code", "color": "#f5f6f8", "chat": "", "title": "Can I start this plan?", "folder": "C:\\dev\\api-server", "changes": [],
                   "tool": "", "command": "", "tail": "", "about": "", "warning": "", "edit": null, "plan": ["Move the routes into their own file", "Write a test for each one", "Update the README"], "questions": [],
-                  "allow": true, "always": "", "edits": true, "onlyHere": false }],
+                  "allow": true, "always": "", "edits": true, "onlyHere": false },
+                { "id": "mail", "name": "A present for Marta", "aside": "Lumo", "color": "#f4505e", "chat": "c4", "title": "Can I send this email?", "folder": "", "changes": [],
+                  "tool": "", "command": "Saturday's dinner", "tail": "", "about": "", "warning": "", "edit": null, "plan": [], "questions": [],
+                  "email": { "from": "ada@example.com", "to": ["marta@example.com", "luca@example.com"], "cc": ["nina@example.com"], "subject": "Saturday's dinner",
+                             "body": "Hi both,\n\nthe table is booked for Saturday at 20:30, at the place by the river. Here is the menu, so you can tell me what to order ahead.\n\nSee you there,\nAda",
+                             "files": [{ "name": "menu.pdf", "size": "182 KB" }] },
+                  "allow": true, "always": "", "edits": false, "onlyHere": false }],
             "working": [{ "id": "w1", "name": "api-server", "aside": "Claude Code", "color": "#f5f6f8", "line": "Edits · routes.ts", "count": "4/5" }],
             "chats": [
                 { "id": "c1", "title": "Electricity bills", "at": now - 60_000, "color": "#d97757", "line": "Claude Opus 5.6", "dot": null },
@@ -62,7 +70,7 @@ impl Island {
             "model": model(0),
             "open": {
                 "c1": { "id": "c1", "title": "Electricity bills", "model": model(0), "live": null, "queued": [], "turns": [
-                    { "role": "user", "text": "How much did we spend on electricity this year? The sheet is in Documents", "files": ["bills.xlsx"] },
+                    { "role": "user", "text": "How much did we spend on electricity this year? The sheet is in Documents", "files": [{ "name": "bills.xlsx" }] },
                     { "role": "assistant", "text": ANSWER }] },
                 "c2": { "id": "c2", "title": "Lisbon in four days", "model": model(0), "live": null, "queued": [], "turns": [
                     { "role": "user", "text": "Plan four days in Lisbon" },
@@ -75,7 +83,7 @@ impl Island {
                 "c4": { "id": "c4", "title": "A present for Marta", "model": model(0), "live": null, "queued": [], "turns": [] }
             }
         });
-        Self { lang, rights: Rights { answer: !on("LUMO_NO_ANSWERS"), confirm: on("LUMO_CONFIRM") }, state: Mutex::new(state), server: OnceLock::new() }
+        Self { lang, rights: Rights { answer: !on("LUMO_NO_ANSWERS"), confirm: on("LUMO_CONFIRM") }, state: Mutex::new(state), files: Mutex::default(), server: OnceLock::new() }
     }
 
     fn home(&self) -> Value {
@@ -147,6 +155,9 @@ impl lumo_remote::App for Island {
                 "send" => {
                     let id = if id.is_empty() { format!("n{}", lumo_remote::now_ms()) } else { id };
                     let text = body["text"].as_str().unwrap_or_default().to_string();
+                    let names = self.files.lock().unwrap().clone();
+                    let files: Vec<Value> = body["files"].as_array().into_iter().flatten()
+                        .filter_map(|f| names.get(f.as_str()?.parse::<usize>().ok()?)).map(|name| json!({ "name": name })).collect();
                     if self.chat(&id).is_null() {
                         let title: String = text.chars().take(40).collect();
                         let mut s = self.state.lock().unwrap();
@@ -154,7 +165,7 @@ impl lumo_remote::App for Island {
                         s["chats"].as_array_mut().unwrap().insert(0, json!({ "id": id, "title": title, "at": lumo_remote::now_ms(), "color": "#d97757", "line": "", "dot": null }));
                     }
                     self.change(&id, |c| {
-                        c["turns"].as_array_mut().unwrap().push(json!({ "role": "user", "text": text }));
+                        c["turns"].as_array_mut().unwrap().push(json!({ "role": "user", "text": text, "files": files }));
                         c["live"] = json!({ "text": "", "label": "Thinking…", "stopping": false });
                     });
                     if let Some(server) = self.server.get().and_then(|s| s.upgrade()) {
@@ -163,6 +174,7 @@ impl lumo_remote::App for Island {
                     }
                     Ok(json!({ "chat": id }))
                 }
+                "discard" => Ok(json!({})),
                 "stop" => {
                     self.state.lock().unwrap()["open"][&id]["live"] = Value::Null;
                     Ok(json!({}))
@@ -191,6 +203,14 @@ impl lumo_remote::App for Island {
         })
     }
 
+    fn file<'a>(&'a self, name: String, bytes: Vec<u8>) -> Asked<'a> {
+        Box::pin(async move {
+            println!("file {name} {}", bytes.len());
+            let mut files = self.files.lock().unwrap();
+            files.push(name.clone());
+            Ok(json!({ "file": (files.len() - 1).to_string(), "name": name }))
+        })
+    }
     fn rights(&self) -> Rights {
         self.rights
     }

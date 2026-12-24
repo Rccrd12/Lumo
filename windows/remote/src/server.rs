@@ -19,11 +19,11 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use tokio::io::{AsyncRead, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, Semaphore};
 
 use crate::access::{self, Place};
 use crate::devices::{Device, Devices};
-use crate::http::{self, Request, Response, Unread};
+use crate::http::{self, Body, Request, Response, Unread};
 use crate::pairing::{Pairing, Tried};
 use crate::passkey::Passkey;
 use crate::push::Subscription;
@@ -41,6 +41,15 @@ const PING: Duration = Duration::from_secs(20);
 const CONFIRM_FOR: Duration = Duration::from_secs(120);
 /// How long a device keeps its cookie, renewed each time its page opens.
 const COOKIE_SECONDS: u64 = 180 * 24 * 60 * 60;
+
+/// The biggest file a device sends for a message.
+pub const MAX_FILE: usize = 32 * 1024 * 1024;
+/// The most files that go with one message.
+const MAX_FILES: usize = 10;
+/// The files taken at once: the others wait, on the device.
+const FILES_AT_ONCE: usize = 3;
+/// How long one may take to come.
+const FILE_WITHIN: Duration = Duration::from_secs(600);
 
 /// Why the app did not do what a device asked.
 #[derive(Debug, PartialEq, Eq)]
@@ -70,6 +79,9 @@ pub trait App: Send + Sync + 'static {
     fn asset(&self, path: &str) -> Option<Vec<u8>>;
     /// Asks the island for something: a snapshot, a message to send, a decision.
     fn ask<'a>(&'a self, what: &'static str, body: Value) -> Asked<'a>;
+    /// Keeps a file a device sends for its next message; the answer names it
+    /// for that message, and never says where it is.
+    fn file<'a>(&'a self, name: String, bytes: Vec<u8>) -> Asked<'a>;
     fn rights(&self) -> Rights;
     /// This PC's name, Lumo's language and version.
     fn about(&self) -> Value;
@@ -111,6 +123,7 @@ pub struct Server<A: App> {
     streams: Mutex<(u64, Vec<Stream>)>,
     challenges: Mutex<HashMap<String, Challenge>>,
     callers: AtomicUsize,
+    files: Semaphore,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -128,6 +141,8 @@ struct Call {
 
 /// What a request gets: an answer, or the stream of events.
 enum Reply {
+    /// The caller left before it had said all.
+    Nobody,
     Whole(Response),
     Events { device: String, chat: Option<String> },
 }
@@ -140,6 +155,16 @@ impl From<Response> for Reply {
 
 fn failed(status: u16, why: &str) -> Response {
     Response::json(status, &json!({ "error": why }))
+}
+
+/// What the app said, as the page gets it.
+fn answered(said: Result<Value, Refusal>) -> Response {
+    match said {
+        Ok(answer) => Response::json(200, &answer),
+        Err(Refusal::Away) => failed(503, "away"),
+        Err(Refusal::Late) => failed(504, "late"),
+        Err(Refusal::Said(why)) => Response::json(409, &json!({ "error": "said", "text": why })),
+    }
 }
 
 fn text(body: &Value, name: &str) -> Option<String> {
@@ -194,6 +219,7 @@ impl<A: App> Server<A> {
             streams: Mutex::default(),
             challenges: Mutex::default(),
             callers: AtomicUsize::new(0),
+            files: Semaphore::new(FILES_AT_ONCE),
         }
     }
 
@@ -300,7 +326,7 @@ impl<A: App> Server<A> {
 
     async fn answer(&self, mut stream: TcpStream, peer: SocketAddr) {
         let _ = stream.set_nodelay(true);
-        let request = match http::read(&mut stream).await {
+        let (request, body) = match http::read(&mut stream).await {
             Ok(r) => r,
             Err(Unread::Gone) => return,
             Err(Unread::Bad(status)) => {
@@ -311,15 +337,42 @@ impl<A: App> Server<A> {
         let only_head = request.method == "HEAD";
         let Some(call) = placed(request, peer.ip()) else { return };
         let reply = match call {
-            Ok(call) => self.reply(&call).await,
-            Err(refused) => refused.into(),
+            Ok(call) => self.hear(&mut stream, call, body).await,
+            Err(refused) => Ok(refused.into()),
         };
-        match reply {
+        match reply.unwrap_or_else(|why| match why {
+            Unread::Gone => Reply::Nobody,
+            Unread::Bad(status) => failed(status, "request").into(),
+        }) {
+            Reply::Nobody => {}
             Reply::Whole(response) => {
                 let _ = http::write(&mut stream, &response, only_head).await;
             }
             Reply::Events { device, chat } => self.events(stream, device, chat).await,
         }
+    }
+
+    /// The rest of the request, as much of it as its caller may send.
+    async fn hear(&self, stream: &mut TcpStream, mut call: Call, body: Body) -> Result<Reply, Unread> {
+        if call.request.method == "POST" && call.request.path == "/api/file" {
+            return self.file_from(stream, &call, body).await.map(Reply::Whole);
+        }
+        call.request.body = body.read(stream, http::MAX_BODY, http::PATIENCE).await?;
+        Ok(self.reply(&call).await)
+    }
+
+    /// A file for a message: not a byte of it is read before its device is known.
+    async fn file_from(&self, stream: &mut TcpStream, call: &Call, body: Body) -> Result<Response, Unread> {
+        if !access::is_own_origin(call.request.header("origin"), &call.host) {
+            return Ok(failed(403, "origin"));
+        }
+        if self.device(call).is_none() {
+            return Ok(failed(401, "device"));
+        }
+        let name = call.request.query("name").unwrap_or_default();
+        let Ok(_turn) = self.files.acquire().await else { return Err(Unread::Gone) };
+        let bytes = body.read(stream, MAX_FILE, FILE_WITHIN).await?;
+        Ok(answered(self.app.file(name, bytes).await))
     }
 
     async fn reply(&self, call: &Call) -> Reply {
@@ -405,12 +458,7 @@ impl<A: App> Server<A> {
     }
 
     async fn asked(&self, what: &'static str, body: Value) -> Response {
-        match self.app.ask(what, body).await {
-            Ok(answer) => Response::json(200, &answer),
-            Err(Refusal::Away) => failed(503, "away"),
-            Err(Refusal::Late) => failed(504, "late"),
-            Err(Refusal::Said(why)) => Response::json(409, &json!({ "error": "said", "text": why })),
-        }
+        answered(self.app.ask(what, body).await)
     }
 
     async fn change(&self, call: &Call, what: &str, body: Value) -> Response {
@@ -419,10 +467,17 @@ impl<A: App> Server<A> {
         }
         let Some(device) = self.device(call) else { return failed(401, "device") };
         match what {
-            "send" | "stop" | "model" => {
+            "send" => {
+                let files = body.get("files").and_then(Value::as_array).map_or(0, Vec::len);
+                if files > MAX_FILES || (files == 0 && text(&body, "text").is_none_or(|v| v.trim().is_empty())) {
+                    return failed(400, "request");
+                }
+                self.asked("send", body).await
+            }
+            "stop" | "model" | "discard" => {
                 let (what, needed): (&'static str, &[&str]) = match what {
-                    "send" => ("send", &["text"]),
                     "stop" => ("stop", &["chat"]),
+                    "discard" => ("discard", &["file"]),
                     _ => ("model", &["chat", "provider", "model"]),
                 };
                 if needed.iter().any(|name| text(&body, name).is_none_or(|v| v.trim().is_empty())) {

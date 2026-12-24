@@ -6,7 +6,7 @@
 
 import { resolveLanguage, setLanguage, systemLanguages, t, N_ } from "../i18n/i18n";
 import { afterStep, type RemoteChat, type RemoteHome, type RemoteStep, type RemoteWhole } from "../core/remote";
-import { Keep, type Outgoing } from "./keep";
+import { Keep, type Outgoing, type SentFile } from "./keep";
 
 export interface Hello {
   paired: boolean;
@@ -90,10 +90,20 @@ export async function ask<T>(path: string, body?: unknown, limit = 20_000): Prom
   } finally {
     clearTimeout(timer);
   }
+  return answered<T>(answer.status, await answer.text().catch(() => ""));
+}
+
+/** What the PC said, or why it refused. */
+export function answered<T>(status: number, body: string): T {
   // What `tailscale serve` says when Lumo is closed.
-  if (answer.status === 502) throw new Unreached();
-  const said = (await answer.json().catch(() => ({}))) as T & { error?: string; text?: string; left?: number };
-  if (answer.ok) return said;
+  if (status === 502) throw new Unreached();
+  let said = {} as T & { error?: string; text?: string; left?: number };
+  try {
+    said = JSON.parse(body);
+  } catch {
+    // Not Lumo's words: its status says enough.
+  }
+  if (status >= 200 && status < 300) return said;
   const code = said.error ?? "";
   if (code === "device") disconnected();
   throw new Refused(code, said.text || t(REFUSED[code] ?? N_("The PC didn't take it.")), said.left ?? 0);
@@ -295,7 +305,7 @@ function keepOutbox() {
 /** What `chat` shows by now no longer shows as on its way. */
 function settle(chat: RemoteChat) {
   const asked = [...chat.turns].reverse().find((x) => x.role === "user")?.text;
-  const left = Now.outbox.filter((m) => !(m.sent && m.chat === chat.id && (m.text === asked || chat.queued.includes(m.text) || Date.now() - m.at > ARRIVES_MS)));
+  const left = Now.outbox.filter((m) => !(m.sent && m.chat === chat.id && (m.text === asked || chat.queued.some((q) => q.text === m.text) || Date.now() - m.at > ARRIVES_MS)));
   if (left.length !== Now.outbox.length) Now.outbox = left;
 }
 
@@ -310,7 +320,7 @@ async function flush() {
       const next = Now.outbox.find((m) => !m.sent && !m.why);
       if (!next) return;
       try {
-        const { chat } = await ask<{ chat: string }>("send", { key: next.key, chat: next.chat ?? undefined, text: next.text, provider: next.provider, model: next.model });
+        const { chat } = await ask<{ chat: string }>("send", { key: next.key, chat: next.chat ?? undefined, text: next.text, files: next.files?.map((f) => f.file), provider: next.provider, model: next.model });
         next.sent = true;
         next.at = Date.now();
         if (next.chat == null) {
@@ -341,9 +351,9 @@ export const onOpened = (fn: NonNullable<typeof opened>) => void (opened = fn);
 /** A name nothing else has. */
 const ownName = () => [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join("");
 
-/** `draft`: the new chat it is written in, with the model picked there (`on`). */
-export function send(chat: string | null, text: string, draft?: string, on?: { provider: string; model: string }) {
-  const m: Outgoing = { key: ownName(), chat, text, at: Date.now(), ...(chat == null ? { draft } : {}), ...(chat == null && on?.model ? { provider: on.provider, model: on.model } : {}) };
+/** `draft`: the new chat it is written in, with the model picked there (`on`). `files`: what the PC already has of it. */
+export function send(chat: string | null, text: string, draft?: string, on?: { provider: string; model: string }, files: SentFile[] = []) {
+  const m: Outgoing = { key: ownName(), chat, text, at: Date.now(), ...(files.length ? { files } : {}), ...(chat == null ? { draft } : {}), ...(chat == null && on?.model ? { provider: on.provider, model: on.model } : {}) };
   Now.outbox = [...Now.outbox, m];
   keepOutbox();
   told();
@@ -352,8 +362,14 @@ export function send(chat: string | null, text: string, draft?: string, on?: { p
 
 export const newDraft = () => (Now.draft ||= ownName());
 
-/** A message still here is taken back. */
+/** Files that won't go with a message after all: the PC lets go of them. */
+export function forget(files: readonly SentFile[] = []) {
+  for (const f of files) void ask("discard", { file: f.file }).catch(() => {});
+}
+
+/** A message still here is taken back, with its files. */
 export function takeBack(key: string) {
+  forget(Now.outbox.find((m) => m.key === key)?.files);
   Now.outbox = Now.outbox.filter((m) => m.key !== key);
   keepOutbox();
   told();

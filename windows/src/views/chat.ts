@@ -2966,6 +2966,17 @@ export function buildPrompt(
     screen = { ...draft.screen, autoFolders: screen.autoFolders ?? [], autoTabs: screen.autoTabs ?? [] };
   }
 
+  /** Files of a message to `chatId` that could not go wait in that chat's attachments, for its next question. */
+  function leaveFiles(chatId: string, files: { name: string; path: string }[]) {
+    if (!files.length) return;
+    if (chatId === State.chatId) {
+      State.moreFiles = [...State.moreFiles, ...files];
+      return;
+    }
+    const draft = drafts.get(chatId) ?? { text: "", droppedFile: null, moreFiles: [], promptContext: null, screen: emptyScreen() };
+    drafts.set(chatId, { ...draft, moreFiles: [...draft.moreFiles, ...files] });
+  }
+
   /** A deleted chat's draft goes with it, its screenshots' files too. */
   function dropDraft(id: string) {
     const draft = drafts.get(id);
@@ -4480,7 +4491,9 @@ export function buildPrompt(
    * waits above that chat's field and goes once it is back. A question that
    * waited already gives way to one queued since.
    */
-  function waitAgain(chatId: string, text: string, wasQueued: boolean, quote?: AskQuote) {
+  function waitAgain(chatId: string, text: string, wasQueued: boolean, quote?: AskQuote, files: { name: string; path: string }[] = []) {
+    leaveFiles(chatId, files);
+    if (!text) return;
     const before = queued.get(chatId) ?? [];
     if (before.length > 0 && wasQueued) return;
     const item: QueuedItem = { id: `q-${nextQueueId++}`, text, quote: before.length > 0 ? undefined : quote, midTurn: false };
@@ -4529,8 +4542,10 @@ export function buildPrompt(
   /**
    * `away`: Lumo's own message goes to that chat, not the one on screen
    * (submitAway): its conversation, already loaded in Rust.
+   * `given`: the files that go with `auto`, waiting in the inbox (another
+   * device's, Settings → Other devices); what waits here stays here.
    */
-  async function submit(auto?: string, queuedText?: string, away?: { chatId: string; history: ChatMessage[]; session: string | null }, queuedQuote?: AskQuote) {
+  async function submit(auto?: string, queuedText?: string, away?: { chatId: string; history: ChatMessage[]; session: string | null }, queuedQuote?: AskQuote, given: { name: string; path: string }[] = []) {
     // A project on screen: what is typed goes to the member it shows.
     if (orchestra.inProject() && auto == null && queuedText == null && away == null) {
       const typed = input.value.trim();
@@ -4601,12 +4616,14 @@ export function buildPrompt(
     }
     const query = auto ?? queuedText ?? input.value.trim();
     const typed = auto == null && queuedText == null;
+    /** Not from this field: what is written, edited and attached here is left alone. */
+    const byItself = auto != null;
     // Typed at this PC: somebody is in front of it again.
     if (typed) fromDevice.delete(State.chatId);
     // Nothing written: what is attached goes by itself (a photo, a file).
-    if ((!query && (auto != null || away != null || !attachmentsWaiting())) || preparing) return;
+    if ((!query && !given.length && (byItself || away != null || !attachmentsWaiting())) || preparing) return;
     // "/timer 10m pasta": a timer on the closed island, nothing sent to the AI.
-    const timer = auto ? null : /^\/timer\s+(\S+)\s*(.*)$/i.exec(query);
+    const timer = byItself ? null : /^\/timer\s+(\S+)\s*(.*)$/i.exec(query);
     const timerMs = timer ? parseDuration(timer[1]) : null;
     if (timer && timerMs != null) {
       if (typed) setInput("");
@@ -4616,10 +4633,10 @@ export function buildPrompt(
     }
     // "/pdfcraft merge them": the AI is asked to use that tool for what follows;
     // the chat shows what was typed.
-    const called = auto ? null : toolCommand(query, State.settings.chatProvider, State.tools);
+    const called = byItself ? null : toolCommand(query, State.settings.chatProvider, State.tools);
     // Asked of one agent (Ask, the quote over the field): the CLI passes it on.
     // Not a command the CLI runs ("/compact"), which the quote leaves waiting.
-    const quote = auto || away || editing != null ? undefined : queuedText != null ? queuedQuote : askFor.get(State.chatId);
+    const quote = byItself || away || editing != null ? undefined : queuedText != null ? queuedQuote : askFor.get(State.chatId);
     const command = !called && query.trim().startsWith("/");
     const quoted = quote && !command ? quote : undefined;
     const asked = quoted ? agentAsk(quoted, called ? toolAsk(called.tool, called.rest) : query, State.settings.chatProvider) : called ? toolAsk(called.tool, called.rest) : query;
@@ -4629,7 +4646,7 @@ export function buildPrompt(
       return;
     }
     // "/new", "/model"…: Lumo's own, run here like a pick in the menu.
-    const own = auto || editing != null ? null : lumoCommand(query, State.settings.chatProvider);
+    const own = byItself || editing != null ? null : lumoCommand(query, State.settings.chatProvider);
     if (own) {
       closeSlash();
       if (typed) setInput("");
@@ -4638,7 +4655,7 @@ export function buildPrompt(
     }
     // An edited question starts the chat's CLI again, and its agents still at
     // work stop with it: not without the user (concepts/sotto-agenti-completo 4).
-    if (!auto && !away && editing != null) {
+    if (!byItself && !away && editing != null) {
       const inTheWay = agentsAnEditStops(State.chatId);
       if (inTheWay && !editAnyway.delete(State.chatId)) {
         holdEdit(State.chatId, editing, typed ? "" : query, inTheWay.count, inTheWay.name);
@@ -4653,8 +4670,8 @@ export function buildPrompt(
     // field and goes once it is done, but an edited one stops it and replaces it.
     const current = away ? runs.get(away.chatId) : answering();
     if (current) {
-      if (!auto && editing == null && query) enqueue(current, query, typed);
-      if (auto || editing == null) return;
+      if (!byItself && editing == null && query) enqueue(current, query, typed);
+      if (byItself || editing == null) return;
       const here = State.chatId;
       preparing = true;
       stop();
@@ -4678,7 +4695,7 @@ export function buildPrompt(
       if (State.chatId !== askedIn) {
         // A question that waited, or a message Lumo wrote itself (a watch
         // that fired), waits above that chat's field; what is typed stays there.
-        if (!typed) waitAgain(askedIn, query, queuedText != null, quoted);
+        if (!typed) waitAgain(askedIn, query, queuedText != null, quoted, given);
         return;
       }
     }
@@ -4704,9 +4721,9 @@ export function buildPrompt(
     try {
       // An edited question replaces the one it came from, and what followed it.
       // Edit just clicked: what went with the question is back in the attachments first.
-      if (!auto && editing != null && bringing) await bringing;
-      const edited = auto ? null : editing;
-      if (!auto) {
+      if (!byItself && editing != null && bringing) await bringing;
+      const edited = byItself ? null : editing;
+      if (!byItself) {
         editing = null;
         // What the edit put back goes with it now.
         editBack = null;
@@ -4718,8 +4735,8 @@ export function buildPrompt(
 
       // What the screen button added goes once, then the chip goes.
       const waiting = screen;
-      const shared = auto ? waiting : await withAuto(waiting);
-      if (!auto && (shared.folders?.length ?? 0) > 0) await attachNamed(shared.folders ?? [], query);
+      const shared = byItself ? emptyScreen() : await withAuto(waiting);
+      if (!byItself && (shared.folders?.length ?? 0) > 0) await attachNamed(shared.folders ?? [], query);
       // A chat's model that may be retired is checked first: just opened, or not on screen.
       if (away || modelChecks.has(askedIn)) await modelChecked(askedIn);
       // What it takes leaves the inbox for the chat's own folder, under the
@@ -4727,7 +4744,8 @@ export function buildPrompt(
       // AI, and for an edit that sends it again. Only while its chat is on
       // screen, the attachments being its own; one that comes on screen
       // meanwhile finds them in its draft, moved already.
-      if (!auto && State.chatId === askedIn) {
+      if (byItself) await toChatFolder(askedIn, given, []);
+      else if (State.chatId === askedIn) {
         const waitingFile = State.droppedFile && !State.droppedFile.sent ? [State.droppedFile] : [];
         await toChatFolder(askedIn, [...waitingFile, ...State.moreFiles], shared.shots);
       }
@@ -4737,15 +4755,15 @@ export function buildPrompt(
         if (typed && !input.value.trim()) setInput(query);
         // A question that waited above the field, or Lumo's own message,
         // waits there again.
-        else if (!typed) waitAgain(askedIn, query, queuedText != null, quoted);
+        else if (!typed) waitAgain(askedIn, query, queuedText != null, quoted, given);
         return;
       }
 
       // The file goes with the first question asked after it was added, once.
-      const file = auto ? null : State.droppedFile;
-      const more = auto ? [] : State.moreFiles;
+      const file: typeof State.droppedFile = byItself ? given[0] ?? null : State.droppedFile;
+      const more = byItself ? given.slice(1) : State.moreFiles;
       context = file && !file.sent ? { kind: "file", name: file.name, path: file.path } : null;
-      screenContext = auto ? null : screenPayload(shared, more);
+      screenContext = screenPayload(shared, more);
       sent = [...(file && context ? [file] : []), ...more];
 
       // The chat it is asked in, whichever is on screen when its answer comes.
@@ -4793,19 +4811,19 @@ export function buildPrompt(
       }
       if (more.length > 0) State.moreFiles = State.moreFiles.filter((f) => !more.includes(f));
       // What went no longer waits, even if something changed the attachments meanwhile.
-      const cleared = auto ? null : screen === waiting ? nextScreen(screen) : null;
+      const cleared = byItself ? null : screen === waiting ? nextScreen(screen) : null;
       if (cleared) screen = cleared;
-      else if (!auto && screenContext) screen = afterSent(screen, shared);
+      else if (!byItself && screenContext) screen = afterSent(screen, shared);
       giveBack = () => {
         // A file goes with the next question, unless the user moved on.
         if (file && context && State.droppedFile === file) file.sent = false;
         if (State.chatId !== chatId) return;
-        const back = more.filter((f) => !State.moreFiles.some((m) => m.path === f.path));
+        const back = byItself ? [] : more.filter((f) => !State.moreFiles.some((m) => m.path === f.path));
         if (back.length > 0) State.moreFiles = [...back, ...State.moreFiles];
         // What it took from the computer too, first, as its files: the
         // screenshots are the chat's, kept on disk. What was added meanwhile stays after it.
         if (cleared && screen === cleared) screen = waiting;
-        else if (!auto && screenContext) {
+        else if (!byItself && screenContext) {
           const joined = joinScreen(waiting, screen);
           screen = { ...screen, shots: joined.shots, windows: joined.windows, tabs: joined.tabs, folders: joined.folders, selection: joined.selection, selections: joined.selections };
         }
@@ -4866,7 +4884,7 @@ export function buildPrompt(
       // unseen. Not with a command the CLI runs (Claude Code's "/compact",
       // agy's "/usage"), which would take it as its own words: it goes with
       // the next question.
-      const ticked = auto || command ? null : checklistsToTell(run.chatId, run.history);
+      const ticked = byItself || command ? null : checklistsToTell(run.chatId, run.history);
       const reply = await Bridge.chatSend(run.chatId, ticked?.text ? `${asked}\n\n${ticked.text}` : asked, context, screenContext, { provider: run.provider, model: run.model, effort: run.effort }, run.permissions, fromDevice.has(run.chatId));
       // Drop any queued items Rust confirmed as delivered mid-turn (guards against event ordering).
       if (reply.deliveredMidTurn?.length) {
@@ -4969,6 +4987,7 @@ export function buildPrompt(
         const at = run.history.indexOf(question);
         if (at >= 0) run.history.splice(at, 1);
         remember(run);
+        leaveFiles(run.chatId, given);
         holdForAgents(run.chatId, query, quoted, inTheWay, typed && !away, runSpeaker(run).who);
         return;
       }
@@ -5004,7 +5023,7 @@ export function buildPrompt(
       if (State.chatId === run.chatId) {
         live = null;
         renderedCount = -1; // the finished answer replaces the streamed one
-        if (!auto) input.focus();
+        if (!byItself) input.focus();
       }
       drawIslandActivity();
       drawModelButton();
@@ -5141,9 +5160,9 @@ export function buildPrompt(
   /**
    * Events with something for Claude to do, each with its chat and its line
    * (core/heard.ts, `queued` there until it goes), waiting for that chat to be free;
-   * and the questions typed on another device (`device`, no line).
+   * and the questions typed on another device (`device`, no line), with their files.
    */
-  const heard: { text: string; chatId: string; lineId: string; device?: boolean }[] = [];
+  const heard: { text: string; chatId: string; lineId: string; device?: boolean; files?: { name: string; path: string }[] }[] = [];
   /** Chats whose conversation Rust is loading for such a message (submitAway). */
   const loadingAway = new Set<string>();
   /**
@@ -5157,7 +5176,7 @@ export function buildPrompt(
 
   /** A chat was deleted: what still waited to go to it goes too. */
   function forgetHeard(chatId: string) {
-    for (let i = heard.length - 1; i >= 0; i--) if (heard[i].chatId === chatId) heard.splice(i, 1);
+    for (let i = heard.length - 1; i >= 0; i--) if (heard[i].chatId === chatId) discardWaiting(heard.splice(i, 1)[0].files?.map((f) => f.path) ?? []);
   }
 
   /** A message of `heard` goes to its chat now: its line no longer waits. */
@@ -5186,7 +5205,7 @@ export function buildPrompt(
       held.add(next.chatId);
       if (next.chatId === State.chatId) {
         handOver(next);
-        void submit(next.text);
+        void submit(next.text, undefined, undefined, undefined, next.files);
       } else void submitAway(next);
     }
   }
@@ -5221,8 +5240,8 @@ export function buildPrompt(
       return;
     }
     handOver(next);
-    if (State.chatId === chatId) void submit(text);
-    else void submit(text, undefined, { chatId, history, session });
+    if (State.chatId === chatId) void submit(text, undefined, undefined, undefined, next.files);
+    else void submit(text, undefined, { chatId, history, session }, undefined, next.files);
   }
 
   // ── Other devices ─────────────────────────────────────────────────────────
@@ -5250,9 +5269,9 @@ export function buildPrompt(
         messages,
         run: run && !run.forgotten ? { text: shownSoFar(run.text), label: run.text === "" || run.dots ? runLabel(run) : "", stopping: run.stopping } : null,
         queued: [
-          ...(hold?.waiting && hold.edit == null ? [hold.text] : []),
-          ...(queued.get(chatId) ?? []).map((q) => q.text),
-          ...heard.filter((x) => x.device && x.chatId === chatId).map((x) => x.text),
+          ...(hold?.waiting && hold.edit == null ? [{ text: hold.text }] : []),
+          ...(queued.get(chatId) ?? []).map((q) => ({ text: q.text })),
+          ...heard.filter((x) => x.device && x.chatId === chatId).map((x) => ({ text: x.text, ...(x.files?.length ? { files: x.files.map((f) => ({ name: f.name })) } : {}) })),
         ],
         // Failed while another chat was on screen: its message is no longer there, its mark is.
         problem: !run && marks[chatId]?.kind === "error" && !messages.some((m) => "failed" in m && m.failed) ? marks[chatId].text : "",
@@ -5264,9 +5283,9 @@ export function buildPrompt(
     seen(chatId) {
       if (marks[chatId]?.kind === "unread") unmark(chatId);
     },
-    send(chatId, text) {
+    send(chatId, text, files) {
       fromDevice.add(chatId);
-      heard.push({ text, chatId, lineId: "", device: true });
+      heard.push({ text, chatId, lineId: "", device: true, files });
       // The tool workshop was left on the closed island: the chat it put aside comes back first.
       if (chatId === State.parkedChatId() && State.mode !== "expanded") {
         State.useSlot("chat");

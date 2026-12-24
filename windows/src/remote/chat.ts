@@ -5,7 +5,7 @@ import { h, svg } from "../views/dom";
 import { ICONS } from "../views/icons";
 import { renderAnswer } from "../views/context-card";
 import { copyButton, renderMarkdown } from "../views/markdown";
-import type { RemoteLive, RemoteModel, RemoteTurn } from "../core/remote";
+import type { RemoteFile, RemoteLive, RemoteModel, RemoteTurn } from "../core/remote";
 import { N_, t } from "../i18n/i18n";
 import { ask, newDraft, Now, send, takeBack } from "./link";
 import { hero, type View } from "./home";
@@ -19,8 +19,15 @@ const NEAR_PX = 90;
 /** What the messages' place shows, each piece with its key. */
 type Piece =
   | { kind: "turn"; key: string; turn: RemoteTurn }
-  | { kind: "queued"; key: string; text: string }
-  | { kind: "out"; key: string; text: string; why: string; waits: boolean };
+  | { kind: "queued"; key: string; text: string; files: RemoteFile[] }
+  | { kind: "out"; key: string; text: string; files: RemoteFile[]; why: string; waits: boolean };
+
+/** What went with a question: a picture small, any other file by its name. */
+const filesRow = (files: readonly RemoteFile[] = []) => (files.length
+  ? [h("div", { class: "rm-files" }, ...files.map((f) => (f.thumb
+    ? h("img", { class: "rm-pic", src: f.thumb, alt: f.name, title: f.name })
+    : h("span", {}, svg(ICONS.paperclip, 13, { stroke: 1.8 }), h("span", { text: f.name })))))]
+  : []);
 
 function drawTurn(el: HTMLElement, turn: RemoteTurn) {
   if (turn.role === "user") {
@@ -28,7 +35,7 @@ function drawTurn(el: HTMLElement, turn: RemoteTurn) {
     const said = h("div", { class: "rm-bub" });
     renderMarkdown(said, turn.text);
     el.replaceChildren(
-      ...(turn.files?.length ? [h("div", { class: "rm-files" }, ...turn.files.map((f) => h("span", {}, svg(ICONS.paperclip, 13, { stroke: 1.8 }), h("span", { text: f }))))] : []),
+      ...filesRow(turn.files),
       ...(turn.text.trim() ? [said] : []));
     return;
   }
@@ -73,10 +80,10 @@ export function buildChat(back: () => void, menu: () => void, go: (to: string) =
 
   const nowModel = () => (Now.chatId ? Now.chat?.model : picked ?? Now.home?.model) ?? null;
   const input = field({
-    send(text) {
+    send(text, files) {
       follows = true;
-      if (Now.chatId) send(Now.chatId, text);
-      else send(null, text, newDraft(), picked ?? undefined);
+      if (Now.chatId) send(Now.chatId, text, undefined, undefined, files);
+      else send(null, text, newDraft(), picked ?? undefined, files);
     },
     stop() {
       if (Now.chatId) void ask("stop", { chat: Now.chatId }).catch((err) => toast(whyOf(err)));
@@ -133,9 +140,9 @@ export function buildChat(back: () => void, menu: () => void, go: (to: string) =
     const chat = Now.chat;
     const list: Piece[] = [
       ...(chat?.turns ?? []).map((turn, i): Piece => ({ kind: "turn", key: `${id} ${i} ${turn.role}`, turn })),
-      ...(chat?.queued ?? []).map((text, i): Piece => ({ kind: "queued", key: `queued ${i}`, text })),
+      ...(chat?.queued ?? []).map((q, i): Piece => ({ kind: "queued", key: `queued ${i}`, text: q.text, files: q.files ?? [] })),
       ...Now.outbox.filter((m) => (id ? m.chat === id : m.chat == null && m.draft === Now.draft))
-        .map((m): Piece => ({ kind: "out", key: m.key, text: m.text, why: m.why ?? "", waits: Now.phase === "away" })),
+        .map((m): Piece => ({ kind: "out", key: m.key, text: m.text, files: (m.files ?? []).map((f) => ({ name: f.name })), why: m.why ?? "", waits: Now.phase === "away" })),
     ];
     const isNew = !id && !list.length;
     greeting.el.hidden = !isNew;
@@ -154,13 +161,13 @@ export function buildChat(back: () => void, menu: () => void, go: (to: string) =
     keyed<Piece>(pieces, list, (p) => p.key, () => h("div"), (el, p) => {
       if (p.kind === "turn") return drawTurn(el, p.turn);
       el.className = "rm-asked later";
-      const said = h("div", { class: "rm-bub", text: p.text });
-      if (p.kind === "queued") return el.replaceChildren(said, h("div", { class: "rm-wait" }, icon.clock(), h("span", { text: t("Goes when this answer ends") })));
+      const said = [...filesRow(p.files), ...(p.text ? [h("div", { class: "rm-bub", text: p.text })] : [])];
+      if (p.kind === "queued") return el.replaceChildren(...said, h("div", { class: "rm-wait" }, icon.clock(), h("span", { text: t("Goes when this answer ends") })));
       if (p.why) {
         const drop = h("button", { type: "button", class: "rm-link", text: t("Remove"), onclick: () => takeBack(p.key) });
-        return el.replaceChildren(said, h("div", { class: "rm-wait bad" }, h("span", { text: p.why }), drop));
+        return el.replaceChildren(...said, h("div", { class: "rm-wait bad" }, h("span", { text: p.why }), drop));
       }
-      el.replaceChildren(said, ...(p.waits ? [h("div", { class: "rm-wait" }, icon.clock(), h("span", { text: t(WAITS) }))] : []));
+      el.replaceChildren(...said, ...(p.waits ? [h("div", { class: "rm-wait" }, icon.clock(), h("span", { text: t(WAITS) }))] : []));
     });
     drawLive(Now.phase === "away" ? null : chat?.live ?? null);
     // Its own request: answered from here, one tap away.
@@ -168,7 +175,7 @@ export function buildChat(back: () => void, menu: () => void, go: (to: string) =
     waits.hidden = !request;
     if (request && asks !== request.id) {
       asks = request.id;
-      waits.replaceChildren(dot("#f5a524"), rowText(request.title, "", [request.tool, request.command].filter(Boolean).join(" · "), true), h("span", { class: "rm-go", text: t("View") }));
+      waits.replaceChildren(dot("#f5a524"), rowText(request.title, "", [request.tool, request.command].filter(Boolean).join(" · "), !request.email), h("span", { class: "rm-go", text: t("View") }));
     }
     input.el.hidden = Now.gone;
     input.sync(Now.phase === "away" ? t("Write for later…") : isNew ? t("Ask me anything…") : t("Go on…"), chat?.live && Now.phase === "open" ? (chat.live.stopping ? "stopping" : "stop") : "");
@@ -176,10 +183,17 @@ export function buildChat(back: () => void, menu: () => void, go: (to: string) =
     toEnd.hidden = follows;
   }
 
-  return {
-    el: h("section", { class: "rm-chat" },
-      bar(backBtn, h("div", { class: "rm-title" }, name, model), round(icon.more(), t("More"), menu)),
-      scroll, h("div", { class: "rm-end" }, toEnd), input.el),
-    sync,
-  };
+  const el = h("section", { class: "rm-chat" },
+    bar(backBtn, h("div", { class: "rm-title" }, name, model), round(icon.more(), t("More"), menu)),
+    scroll, h("div", { class: "rm-end" }, toEnd), input.el);
+  // On a computer a file is dropped anywhere on the chat.
+  el.addEventListener("dragover", (e) => {
+    if (e.dataTransfer?.types.includes("Files")) e.preventDefault();
+  });
+  el.addEventListener("drop", (e) => {
+    if (!e.dataTransfer?.files.length) return;
+    e.preventDefault();
+    if (!Now.gone) input.take(e.dataTransfer.files);
+  });
+  return { el, sync };
 }

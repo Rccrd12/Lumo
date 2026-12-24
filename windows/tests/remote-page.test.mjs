@@ -28,7 +28,7 @@ globalThis.fetch = async (path, init = {}) => {
   const says = pc[name.split("?")[0]];
   if (!says) throw new TypeError("Failed to fetch");
   const [status, value] = typeof says === "function" ? says(body) : says;
-  return { ok: status < 400, status, json: async () => value };
+  return { status, text: async () => JSON.stringify(value) };
 };
 const streams = [];
 globalThis.EventSource = class {
@@ -133,6 +133,19 @@ test("a message the PC refuses says why, and can be taken back", async () => {
   assert.equal(Now.outbox[0].why, "This chat is no longer there.");
   takeBack(Now.outbox[0].key);
   assert.deepEqual([Now.outbox, Keep.outbox()], [[], []]);
+});
+
+test("a message takes its files along, and gives them up when it is taken back", async () => {
+  const photo = { file: "f1", name: "cat.jpg" };
+  pc.send = [409, { error: "said", text: "The PC no longer has this file. Attach it again." }];
+  pc.discard = [200, {}];
+  send("c1", "", undefined, undefined, [photo]);
+  await flush();
+  assert.deepEqual(messages().map((m) => [m.text, m.files]), [["", ["f1"]]]);
+  assert.deepEqual(Keep.outbox()[0].files, [photo]);
+  takeBack(Now.outbox[0].key);
+  await flush();
+  assert.deepEqual(asked.filter(([name]) => name === "discard").map(([, body]) => body), [{ file: "f1" }]);
 });
 
 test("a sent message shows until its chat has it", async () => {

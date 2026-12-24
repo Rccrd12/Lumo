@@ -112,7 +112,7 @@ export function buildHome(go: (to: string) => void, menu: () => void): View {
       const working = Now.phase === "away" ? [] : Now.home?.working ?? [];
       needsLabel.replaceChildren(...(requests.length ? [label(t("Needs you"), requests.length)] : []));
       keyed(needs, requests, (r) => r.id, request, (el, r) => {
-        el.replaceChildren(dot(r.color), rowText(r.name, r.aside, r.questions[0]?.question ?? (r.plan[0] || [r.tool, r.command].filter(Boolean).join(" · ")), !r.questions.length && !r.plan.length), h("span", { class: "rm-go", text: t("View") }));
+        el.replaceChildren(dot(r.color), rowText(r.name, r.aside, r.questions[0]?.question ?? (r.plan[0] || [r.tool, r.command].filter(Boolean).join(" · ")), !r.questions.length && !r.plan.length && !r.email), h("span", { class: "rm-go", text: t("View") }));
       });
       worksLabel.replaceChildren(...(working.length ? [label(t("In progress"), working.length)] : []));
       keyed<RemoteWork>(works, working, (w) => w.id, () => h("div", { class: "rm-row" }), (el, w) => {
@@ -131,7 +131,7 @@ export function buildHome(go: (to: string) => void, menu: () => void): View {
         if ("out" in r) {
           const back = h("span", { class: "rm-link", role: "button", text: t("Remove") });
           back.addEventListener("click", () => takeBack(r.out.key));
-          el.replaceChildren(dot("#c9a565"), rowText(r.out.text, "", r.out.why ?? t(WAITS)), back);
+          el.replaceChildren(dot("#c9a565"), rowText(r.out.text || (r.out.files ?? []).map((f) => f.name).join(", "), "", r.out.why ?? t(WAITS)), back);
           el.classList.add("waits");
           return;
         }

@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 
 use lumo_remote::devices::Devices;
 use lumo_remote::push::{self, Sender};
-use lumo_remote::server::{Asked, Watched};
+use lumo_remote::server::{Asked, Watched, MAX_FILE};
 use lumo_remote::{b64, now_ms, random, tailscale, App, Refusal, Rights, Server};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -34,7 +34,7 @@ use tokio::sync::oneshot;
 
 use crate::i18n::t;
 use crate::island::WINDOW_LABEL;
-use crate::{log, platform, secrets};
+use crate::{files, log, platform, secrets};
 
 /// The key the list of devices is sealed with, and the one notifications are signed with.
 pub const LIST_KEY: &str = "remote-devices-key";
@@ -123,6 +123,9 @@ fn save_devices(server: &Server<Lumo>) -> std::io::Result<()> {
     std::fs::rename(&temp, &path)
 }
 
+// What the server takes, the inbox does too.
+const _: () = assert!(MAX_FILE == files::MAX_PASTE);
+
 /// Lumo, as the server sees it.
 struct Lumo {
     handle: AppHandle,
@@ -156,6 +159,19 @@ impl App for Lumo {
                 Ok(_) => Err(Refusal::Away),
                 Err(_) => Err(Refusal::Late),
             }
+        })
+    }
+
+    fn file<'a>(&'a self, name: String, bytes: Vec<u8>) -> Asked<'a> {
+        Box::pin(async move {
+            // In the inbox, like a file dropped on the island: the message that takes it moves it to its chat's folder.
+            let kept = tauri::async_runtime::spawn_blocking(move || files::write_in(&name, &bytes)).await;
+            let file = kept.map_err(|_| Refusal::Late)?.map_err(Refusal::Said)?;
+            let named = self.ask("file", json!({ "name": file.name, "path": file.path })).await;
+            if named.is_err() {
+                let _ = std::fs::remove_file(&file.path);
+            }
+            named
         })
     }
 

@@ -7,7 +7,7 @@
 // notifications, and those only while the switch is on.
 
 import { Bridge, onEvent, type Decision } from "../core/bridge";
-import { State, isSessionTask, type AgentTask, type ApprovalInfo, type ChatMessage, type Settings } from "../core/state";
+import { State, isSessionTask, type AgentTask, type ApprovalInfo, type ChatMessage, type OutgoingEmail, type Settings } from "../core/state";
 import { ASK_TITLES, CUT_TEXT, approvalOffer, askTitle, cutEnds } from "../core/approvals";
 import { oneLine, DOT_COLORS, type ChatDot } from "../core/chat-marks";
 import { isComputerTool } from "../core/computer";
@@ -16,7 +16,7 @@ import { lastTextStep } from "../core/diff";
 import { sessionAside } from "../core/pills";
 import { planFinished, planProgress } from "../core/agent-plan";
 import { activeModel, providerDef, visibleProviders, PROVIDERS } from "../core/providers";
-import { stepOf, type RemoteChat, type RemoteHome, type RemoteModel, type RemoteRequest, type RemoteTurn, type RemoteWhole, type RemoteWork } from "../core/remote";
+import { stepOf, type RemoteChat, type RemoteEmail, type RemoteHome, type RemoteModel, type RemoteRequest, type RemoteTurn, type RemoteWhole, type RemoteWork } from "../core/remote";
 import { formatSize } from "../core/screen";
 import { TERMINAL_TEXT } from "../core/terminal";
 import { isWorkshopChat } from "../core/tools";
@@ -33,11 +33,14 @@ const EVERY_MS = 120;
 const MAX_TURNS = 80;
 /** The changed files shown under a request, at most. */
 const MAX_CHANGES = 6;
+/** The files that came from the devices and wait for their message, at most: past it the oldest goes. */
+const MAX_WAITING_FILES = 40;
 
 const TEXT = {
   gone: N_("Already answered."),
   onPc: N_("Answer this one on the PC."),
   noChat: N_("This chat is no longer there."),
+  noFile: N_("The PC no longer has this file. Attach it again."),
   asksPermission: N_("{name} needs a permission"),
   asksQuestion: N_("{name} has a question"),
   asksPlan: N_("{name} wants to start a plan"),
@@ -98,13 +101,20 @@ export function remoteRequest(req: ApprovalInfo, title: (chatId: string) => stri
       options: q.options.map((o) => ({ label: o.label, ...(o.description ? { description: o.description } : {}) })),
       ...(q.multiSelect ? { multiSelect: true } : {}),
     })),
+    ...(req.email ? { email: emailOf(req.email) } : {}),
     allow: offer.allow,
-    always: offer.sessionAllow ? (terminal ? t(TERMINAL_TEXT.chatAllow) : t("Allow for this session")) : "",
+    always: offer.sessionAllow && !req.email ? (terminal ? t(TERMINAL_TEXT.chatAllow) : t("Allow for this session")) : "",
     edits: offer.planEdits,
-    // An email is read whole before it goes, a click on the screen is seen where it lands: both on the PC.
-    onlyHere: req.email != null || (computer && !State.settings.remoteComputer),
+    // A click on the screen is seen where it lands: on the PC.
+    onlyHere: computer && !State.settings.remoteComputer,
   };
 }
+
+/** An email whole, as its card has it before any change made there. */
+const emailOf = (m: OutgoingEmail): RemoteEmail => ({
+  from: m.from, to: m.to, cc: m.cc, subject: m.subject, body: m.body,
+  files: m.attachments.map((f) => ({ name: f.name, size: formatSize(f.size) })),
+});
 
 /** The files a session changed, each once, the newest first. */
 function changesOf(pillId: string): RemoteRequest["changes"] {
@@ -177,7 +187,7 @@ function turnOf(m: ChatMessage | SavedTurn): RemoteTurn {
   return {
     role: m.role,
     text: now.failed ? failedParts(m.content)[0] : m.content,
-    ...(m.sent?.length ? { files: m.sent.map((f) => f.label) } : {}),
+    ...(m.sent?.length ? { files: m.sent.map((f) => ({ name: f.label, ...(f.thumb ? { thumb: f.thumb } : {}) })) } : {}),
     ...(now.stopped ? { stopped: true } : {}),
     ...(now.failed ? { failed: true } : {}),
     ...(m.warning ? { warning: warningWords(m.warning).line } : {}),
@@ -242,6 +252,24 @@ function decide(island: Pick<Island, "answered">, body: Body): unknown {
   return {};
 }
 
+/**
+ * The files the devices sent for a message not sent yet, by the name each was
+ * given here: a device never says a path, nor hears one (remote.rs file).
+ */
+const files = new Map<string, { name: string; path: string }>();
+
+function keepFile(name: string, path: string): string {
+  const id = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  files.set(id, { name, path });
+  if (files.size > MAX_WAITING_FILES) dropFile(files.keys().next().value!);
+  return id;
+}
+
+function dropFile(id: string) {
+  const file = files.get(id);
+  if (file && files.delete(id)) void Bridge.inboxRelease([file.path], []);
+}
+
 /** The messages the devices sent, by the key each gave its own, and the chat they went to. */
 const went = new Map<string, string>();
 
@@ -275,12 +303,22 @@ async function answerTo(island: Pick<Island, "answered">, what: string, body: Bo
       const key = word(body, "key");
       const before = key ? went.get(key) : undefined;
       if (before) return { chat: before };
+      const ids = Array.isArray(body.files) ? body.files.map(String) : [];
+      const taken = ids.flatMap((x) => files.get(x) ?? []);
+      if (taken.length !== ids.length) throw t(TEXT.noFile);
+      for (const x of ids) files.delete(x);
       if (key) went.set(key, to);
       if (went.size > 200) went.delete(went.keys().next().value!);
       asked.add(to);
-      chatDoor.send(to, word(body, "text").trim());
+      chatDoor.send(to, word(body, "text").trim(), taken);
       return { chat: to };
     }
+    // Only remote.rs says this one, once the file is in the inbox.
+    case "file":
+      return { file: keepFile(word(body, "name"), word(body, "path")), name: word(body, "name") };
+    case "discard":
+      dropFile(word(body, "file"));
+      return {};
     case "stop":
       chatDoor.stop(id);
       return {};

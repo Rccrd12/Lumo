@@ -4,7 +4,9 @@
 import { h, svg } from "../views/dom";
 import { ICONS } from "../views/icons";
 import { N_, t } from "../i18n/i18n";
-import { Refused, Unreached } from "./link";
+import { MAX_FILES, upload, type Coming } from "./files";
+import type { SentFile } from "./keep";
+import { forget, Now, Refused, Unreached } from "./link";
 
 /** Lumo's eyes: open, small beside an answer, or closed when the PC is away. */
 export function eyes(kind: "" | "small" | "shut" = ""): HTMLElement {
@@ -78,16 +80,34 @@ export interface Field {
   /** `stop`: an answer is being written, and with nothing typed the button stops it. */
   sync(words: string, stop: "" | "stop" | "stopping"): void;
   put(text: string): void;
+  /** Files dropped on the page go with the next message. */
+  take(files: Iterable<File>): void;
   focus(): void;
 }
 
 /** A phone or a tablet: Enter makes a new line there, and sends elsewhere. */
 const TOUCH = matchMedia("(hover: none) and (pointer: coarse)").matches;
 
-export function field(actions: { send: (text: string) => void; stop?: () => void }): Field {
+/** What waits in the field to go with the message. */
+interface Waiting {
+  el: HTMLElement;
+  coming: Coming;
+  /** The PC has it. */
+  sent?: SentFile;
+}
+
+const NEEDS_PC = N_("Files go only while the PC answers.");
+const NOT_THERE = N_("{name} didn't arrive. Try again.");
+
+export function field(actions: { send: (text: string, files: SentFile[]) => void; stop?: () => void }): Field {
   const area = h("textarea", { rows: 1, enterkeyhint: TOUCH ? "enter" : "send", autocomplete: "off" }) as HTMLTextAreaElement;
   const btn = h("button", { type: "button", class: "rm-send" }) as HTMLButtonElement;
-  const box = h("div", { class: "rm-field" }, area, btn);
+  const pick = h("input", { type: "file", multiple: true, hidden: true, tabindex: "-1" }) as HTMLInputElement;
+  const clip = h("button", { type: "button", class: "rm-clip", "aria-label": t("Attach files"), title: t("Attach files") }, svg(ICONS.paperclip, 21, { stroke: 1.8 })) as HTMLButtonElement;
+  const row = h("div", { class: "rm-atts" });
+  row.hidden = true;
+  const box = h("div", { class: "rm-field" }, row, h("div", { class: "rm-write" }, clip, pick, area, btn));
+  const waiting: Waiting[] = [];
   let stops = "";
   let shown = "";
   const grow = () => {
@@ -96,24 +116,84 @@ export function field(actions: { send: (text: string) => void; stop?: () => void
   };
   const draw = () => {
     const text = area.value.trim();
-    const shows = stops && !text ? "stop" : "send";
+    const shows = stops && !text && !waiting.length ? "stop" : "send";
     if (shows !== shown) {
       shown = shows;
       btn.replaceChildren(svg(shows === "stop" ? ICONS.stop : ICONS.arrowUp, 20));
       btn.setAttribute("aria-label", t(shows === "stop" ? "Stop" : "Send"));
     }
-    btn.disabled = shows === "stop" ? stops === "stopping" : !text;
+    // A file still on its way: the message leaves with all of it.
+    btn.disabled = shows === "stop" ? stops === "stopping" : (!text && !waiting.length) || waiting.some((w) => !w.sent);
+    row.hidden = !waiting.length;
     box.classList.toggle("on", stops !== "");
   };
   const go = () => {
+    if (btn.disabled) return;
     const text = area.value.trim();
-    if (text) {
+    if (text || waiting.length) {
       area.value = "";
       grow();
-      actions.send(text);
+      const files = waiting.splice(0).flatMap((w) => w.sent ?? []);
+      row.replaceChildren();
+      actions.send(text, files);
     } else if (stops === "stop") actions.stop?.();
     draw();
   };
+  const off = (w: Waiting) => {
+    const at = waiting.indexOf(w);
+    if (at < 0) return;
+    waiting.splice(at, 1);
+    w.el.remove();
+    draw();
+  };
+  const take = (files: Iterable<File>) => {
+    const all = [...files];
+    if (!all.length) return;
+    if (Now.phase !== "open") return toast(t(NEEDS_PC));
+    if (waiting.length + all.length > MAX_FILES) toast(t("At most {count} files", { count: MAX_FILES }));
+    for (const file of all.slice(0, MAX_FILES - waiting.length)) {
+      const picture = file.type.startsWith("image/") ? URL.createObjectURL(file) : "";
+      const bar = h("i", { class: "rm-att-bar" });
+      const drop = h("button", { type: "button", class: "rm-att-x", "aria-label": `${t("Remove")} ${file.name}` }, svg(ICONS.xmark, 11));
+      const img = picture ? h("img", { src: picture, alt: "" }) as HTMLImageElement : null;
+      const el = h("div", { class: `rm-att ${img ? "pic" : ""}`, title: file.name }, img, h("span", { text: file.name }), bar, drop);
+      if (img) {
+        // One the browser can't draw is shown by its name.
+        img.onerror = () => (img.remove(), el.classList.remove("pic"));
+        img.onload = () => URL.revokeObjectURL(picture);
+      }
+      const w: Waiting = { el, coming: upload(file, (part) => (bar.style.width = `${Math.round(part * 100)}%`)) };
+      drop.addEventListener("click", () => {
+        if (w.sent) forget([w.sent]);
+        else w.coming.stop();
+        off(w);
+      });
+      w.coming.whole.then((sent) => {
+        w.sent = sent;
+        el.classList.add("there");
+        draw();
+      }, (err) => {
+        // Taken off by hand: nothing to say.
+        if (!waiting.includes(w)) return;
+        off(w);
+        toast(err instanceof Unreached ? t(NOT_THERE, { name: file.name }) : err instanceof Error ? err.message : t(NOT_THERE, { name: file.name }));
+      });
+      waiting.push(w);
+      row.append(el);
+    }
+    draw();
+  };
+  clip.addEventListener("click", () => (Now.phase === "open" ? pick.click() : toast(t(NEEDS_PC))));
+  pick.addEventListener("change", () => {
+    take(pick.files ?? []);
+    pick.value = "";
+  });
+  area.addEventListener("paste", (e) => {
+    const files = e.clipboardData?.files;
+    if (!files?.length) return;
+    e.preventDefault();
+    take(files);
+  });
   // The keyboard stays up: the button never takes the focus.
   btn.addEventListener("pointerdown", (e) => e.preventDefault());
   btn.addEventListener("click", go);
@@ -139,6 +219,7 @@ export function field(actions: { send: (text: string) => void; stop?: () => void
       grow();
       draw();
     },
+    take,
     focus: () => area.focus(),
   };
 }

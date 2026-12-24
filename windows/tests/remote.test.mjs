@@ -111,13 +111,27 @@ test("a request shows the whole command, its folder and what may be answered", (
   assert.equal(r.onlyHere, false);
 });
 
-test("an email and a click on the screen are answered on the PC", async () => {
-  const email = request({ tool: "Email", command: "", email: { to: ["a@b.c"], subject: "Hi", body: "" } });
-  assert.equal(remoteRequest(email).onlyHere, true);
-  State.pendingApproval = email;
-  const said = await ask("decide", { request: "r1", decision: "allow" });
-  assert.equal(said.error, "Answer this one on the PC.");
+test("an email is shown whole, and goes with a tap on Send as it is", async () => {
+  State.pendingApproval = request({
+    tool: "Email", command: "", sessionAllow: true,
+    email: { from: "me@b.c", to: ["a@b.c"], cc: ["d@b.c"], subject: "Hi", body: "Every\n\nword", attachments: [{ name: "a.pdf", size: 2048, path: "C:\\private\\a.pdf" }] },
+  });
+  const { value } = await ask("snapshot");
+  const [shown] = value.home.requests;
+  assert.deepEqual(shown.email, { from: "me@b.c", to: ["a@b.c"], cc: ["d@b.c"], subject: "Hi", body: "Every\n\nword", files: [{ name: "a.pdf", size: "2.0 KB" }] });
+  assert.deepEqual([shown.allow, shown.always, shown.onlyHere], [true, "", false]);
+  assert.ok((await ask("decide", { request: "r1", decision: "always" })).error);
   assert.equal(sent("approval_decision").length, 0);
+  assert.equal((await ask("decide", { request: "r1", decision: "allow" })).error, null);
+  assert.deepEqual(sent("approval_decision").map((d) => [d.requestId, d.decision]), [["r1", "allow"]]);
+});
+
+test("a click on the screen is answered on the PC, unless Settings lets the devices", async () => {
+  State.pendingApproval = request({ tool: "mcp__lumo__left_click", command: "click" });
+  assert.equal((await ask("decide", { request: "r1", decision: "allow" })).error, "Answer this one on the PC.");
+  assert.equal(sent("approval_decision").length, 0);
+  State.settings.remoteComputer = true;
+  assert.equal((await ask("decide", { request: "r1", decision: "allow" })).error, null);
 });
 
 test("a tap answers that one request, whichever comes first on the PC", async () => {
@@ -185,6 +199,41 @@ test("a message from a device is asked in its chat, and the page follows the ans
   assert.equal(last.turns.at(-1).text, "€636 so far.");
   // Its page was closed meanwhile or not: the devices are told once.
   assert.deepEqual(sent("remote_notify").map((n) => [n.notice.body, n.notice.hereFirst]), [["€636 so far.", false]]);
+});
+
+test("a device's files go with its message, and what waits in the PC's field stays there", async () => {
+  answers.chat_files_adopt = ({ items }) => items.map((x) => x.path.replace("inbox", `inbox\\chats\\${x.chat}`));
+  answers.chat_send = async () => ({ text: "A cat." });
+  State.droppedFile = { name: "mine.pdf", path: "C:\\inbox\\mine.pdf" };
+  const photo = (await ask("file", { name: "cat.jpg", path: "C:\\inbox\\cat.jpg" })).value;
+  const notes = (await ask("file", { name: "notes.txt", path: "C:\\inbox\\notes.txt" })).value;
+  // The device never hears where they are.
+  assert.deepEqual(Object.keys(photo), ["file", "name"]);
+  assert.ok(!photo.file.includes("inbox"));
+
+  const { value, error } = await ask("send", { text: "", files: [photo.file, notes.file] });
+  assert.equal(error, null);
+  for (let i = 0; i < 10; i++) await flush();
+  const [went] = sent("chat_send");
+  const at = (name) => `C:\\inbox\\chats\\${value.chat}\\${name}`;
+  assert.deepEqual([went.query, went.context, went.screen.files], ["", { kind: "file", name: "cat.jpg", path: at("cat.jpg") }, [{ name: "notes.txt", path: at("notes.txt") }]]);
+  assert.deepEqual([State.droppedFile.name, State.droppedFile.sent], ["mine.pdf", undefined]);
+  State.droppedFile = null;
+
+  const { chat } = (await ask("snapshot", { chat: value.chat })).value;
+  assert.deepEqual(chat.turns[0].files, [{ name: "cat.jpg" }, { name: "notes.txt" }]);
+  // Each goes once.
+  assert.equal((await ask("send", { text: "Again", files: [photo.file] })).error, "The PC no longer has this file. Attach it again.");
+});
+
+test("a file taken off the message leaves the PC, and a made-up name brings nothing", async () => {
+  const { file } = (await ask("file", { name: "cat.jpg", path: "C:\\inbox\\cat.jpg" })).value;
+  assert.ok((await ask("send", { text: "Hi", files: ["C:\\Users\\me\\secret.txt"] })).error);
+  await ask("discard", { file });
+  await ask("discard", { file: "C:\\inbox\\other.jpg" });
+  assert.deepEqual(sent("inbox_release").map((r) => r.paths), [["C:\\inbox\\cat.jpg"]]);
+  assert.ok((await ask("send", { text: "Hi", files: [file] })).error);
+  assert.equal(sent("chat_send").length, 0);
 });
 
 test("a chat that isn't there takes no message", async () => {

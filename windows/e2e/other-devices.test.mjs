@@ -4,6 +4,8 @@
 // once disconnected.
 
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { after, before } from "node:test";
 
 import { Lumo } from "./lib/app.mjs";
@@ -125,6 +127,23 @@ flow(G, "Allow tapped on a device reaches Claude Code", app, async () => {
     req.kill();
     open.close();
   }
+});
+
+flow(G, "A photo from a device lands in Lumo's own folder, and goes when it is taken off", app, async () => {
+  const bytes = Buffer.alloc(700_000, "photo");
+  const upload = (as) => fetch(`${PAGE}/api/file?name=${encodeURIComponent("..\\my photo.jpg")}`, { method: "POST", headers: { Origin: PAGE, Cookie: as }, body: bytes });
+  assert.equal((await upload("lumo=nobody")).status, 401);
+  const answer = await upload(cookie);
+  assert.equal(answer.status, 200);
+  const { file, name } = await answer.json();
+  assert.equal(name, "my photo.jpg");
+  const kept = () => readdirSync(join(app.profile, "local"), { recursive: true }).map(String).filter((p) => p.endsWith("my photo.jpg"));
+  step(`on the PC: ${kept().join(", ")}`);
+  assert.equal(kept().length, 1);
+  assert.ok(readFileSync(join(app.profile, "local", kept()[0])).equals(bytes));
+  assert.equal((await post("discard", { file })).status, 200);
+  for (let i = 0; kept().length && i < 25; i++) await sleep(200);
+  assert.deepEqual(kept(), []);
 });
 
 flow(G, "Disconnect in Settings closes the device's page and lets it in no more", app, async () => {

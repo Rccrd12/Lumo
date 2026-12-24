@@ -55,6 +55,17 @@ export interface RemoteQuestion {
   multiSelect?: boolean;
 }
 
+/** An email an AI wants to send, whole: a device sends it only as it reads it there. */
+export interface RemoteEmail {
+  from: string;
+  to: string[];
+  cc: string[];
+  subject: string;
+  body: string;
+  /** What is attached: its name and "182 KB". */
+  files: { name: string; size: string }[];
+}
+
 /** A request of an agent, as its card on the island says it. */
 export interface RemoteRequest {
   id: string;
@@ -85,14 +96,22 @@ export interface RemoteRequest {
   /** The steps of a plan that asks to start. */
   plan: string[];
   questions: RemoteQuestion[];
+  email?: RemoteEmail;
   /** What can be answered here besides Deny. */
   allow: boolean;
   /** "Allow for this session" (or this chat), in words; "" when it isn't offered. */
   always: string;
   /** A plan's "let it edit files without asking". */
   edits: boolean;
-  /** Only on the PC: an email to read whole, a click on the screen. */
+  /** Only on the PC: a click on its screen. */
   onlyHere: boolean;
+}
+
+/** A file that went with a question. */
+export interface RemoteFile {
+  name: string;
+  /** A small picture of it (a data URL), when it is one. */
+  thumb?: string;
 }
 
 /** One message of a chat. */
@@ -100,8 +119,8 @@ export interface RemoteTurn {
   role: "user" | "assistant";
   /** Its text, in Markdown. */
   text: string;
-  /** The files that went with a question, by name. */
-  files?: string[];
+  /** The files that went with a question. */
+  files?: RemoteFile[];
   /** Cut short by Stop. */
   stopped?: boolean;
   /** No answer: `text` says what went wrong. */
@@ -119,7 +138,12 @@ export interface RemoteChat {
   /** The answer being written; null when none is. */
   live: RemoteLive | null;
   /** The questions that wait for the answer being written to end. */
-  queued: string[];
+  queued: RemoteQueued[];
+}
+
+export interface RemoteQueued {
+  text: string;
+  files?: RemoteFile[];
 }
 
 export interface RemoteLive {

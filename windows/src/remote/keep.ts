@@ -11,6 +11,12 @@ const MAX_CHATS = 12;
 /** All they may take, in characters. */
 const MAX_CHARS = 1_500_000;
 
+/** A file the PC has, waiting for its message: what the PC calls it, and its name. */
+export interface SentFile {
+  file: string;
+  name: string;
+}
+
 /** A message on its way to the PC. */
 export interface Outgoing {
   /** Its own name: sent twice because the first answer got lost, it goes once. */
@@ -20,6 +26,7 @@ export interface Outgoing {
   /** The new chat it was written in, before the PC gave it an id: its messages stay together. */
   draft?: string;
   text: string;
+  files?: SentFile[];
   at: number;
   /** The model picked for a new chat. */
   provider?: string;

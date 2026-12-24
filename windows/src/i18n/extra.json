@@ -29320,6 +29320,66 @@
     "one": "Un messaggio da inviare",
     "other": "{count} messaggi da inviare"
    }
+  },
+  "Attach files": {
+   "zh-Hans": "添加文件",
+   "hi": "फ़ाइलें जोड़ें",
+   "es": "Adjuntar archivos",
+   "ar": "إرفاق ملفات",
+   "fr": "Joindre des fichiers",
+   "bn": "ফাইল যোগ করুন",
+   "pt-BR": "Anexar arquivos",
+   "ru": "Прикрепить файлы",
+   "id": "Lampirkan file",
+   "it": "Allega file"
+  },
+  "{name} is too big: {mb} MB at most.": {
+   "zh-Hans": "{name} 太大：最多 {mb} MB。",
+   "hi": "{name} बहुत बड़ी है: ज़्यादा से ज़्यादा {mb} MB।",
+   "es": "{name} es demasiado grande: {mb} MB como máximo.",
+   "ar": "{name} كبير جدًا: {mb} ميغابايت كحد أقصى.",
+   "fr": "{name} est trop volumineux : {mb} Mo au maximum.",
+   "bn": "{name} খুব বড়: সর্বোচ্চ {mb} MB।",
+   "pt-BR": "{name} é grande demais: {mb} MB no máximo.",
+   "ru": "{name} слишком большой: не больше {mb} МБ.",
+   "id": "{name} terlalu besar: maksimal {mb} MB.",
+   "it": "{name} è troppo grande: al massimo {mb} MB."
+  },
+  "Files go only while the PC answers.": {
+   "zh-Hans": "只有电脑在线时才能发送文件。",
+   "hi": "फ़ाइलें तभी जाती हैं जब पीसी जवाब दे रहा हो।",
+   "es": "Los archivos solo se envían mientras el PC responde.",
+   "ar": "لا تُرسل الملفات إلا عندما يستجيب الكمبيوتر.",
+   "fr": "Les fichiers ne partent que lorsque le PC répond.",
+   "bn": "পিসি সাড়া দিলে তবেই ফাইল যায়।",
+   "pt-BR": "Os arquivos só vão enquanto o PC responde.",
+   "ru": "Файлы отправляются, только пока компьютер отвечает.",
+   "id": "File hanya terkirim saat PC merespons.",
+   "it": "I file partono solo quando il PC risponde."
+  },
+  "{name} didn't arrive. Try again.": {
+   "zh-Hans": "{name} 没有送达。请重试。",
+   "hi": "{name} नहीं पहुँची। फिर कोशिश करें।",
+   "es": "{name} no llegó. Inténtalo de nuevo.",
+   "ar": "لم يصل {name}. حاول مرة أخرى.",
+   "fr": "{name} n'est pas arrivé. Réessayez.",
+   "bn": "{name} পৌঁছায়নি। আবার চেষ্টা করুন।",
+   "pt-BR": "{name} não chegou. Tente de novo.",
+   "ru": "{name} не дошёл. Попробуйте ещё раз.",
+   "id": "{name} tidak sampai. Coba lagi.",
+   "it": "{name} non è arrivato. Riprova."
+  },
+  "The PC no longer has this file. Attach it again.": {
+   "zh-Hans": "电脑上已没有这个文件。请重新添加。",
+   "hi": "यह फ़ाइल अब पीसी पर नहीं है। इसे फिर से जोड़ें।",
+   "es": "El PC ya no tiene este archivo. Adjúntalo de nuevo.",
+   "ar": "لم يعد هذا الملف على الكمبيوتر. أرفقه مرة أخرى.",
+   "fr": "Le PC n'a plus ce fichier. Joignez-le à nouveau.",
+   "bn": "পিসিতে এই ফাইলটি আর নেই। আবার যোগ করুন।",
+   "pt-BR": "O PC não tem mais este arquivo. Anexe-o de novo.",
+   "ru": "Этого файла больше нет на компьютере. Прикрепите его снова.",
+   "id": "PC tidak lagi punya file ini. Lampirkan lagi.",
+   "it": "Il PC non ha più questo file. Allegalo di nuovo."
   }
  }
 }

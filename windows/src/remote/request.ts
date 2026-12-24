@@ -3,7 +3,7 @@
 
 import { h, svg } from "../views/dom";
 import { ICONS } from "../views/icons";
-import type { RemoteRequest } from "../core/remote";
+import type { RemoteEmail, RemoteRequest } from "../core/remote";
 import { N_, t } from "../i18n/i18n";
 import { confirmed } from "./device";
 import { ask, Now, Refused } from "./link";
@@ -11,6 +11,15 @@ import type { View } from "./home";
 import { bar, eyes, icon, label, round, rowText, toast, whyOf } from "./ui";
 
 type Decision = "allow" | "deny" | "always" | "edits" | "answer";
+
+/** The email as it goes, every word of it. */
+function mail(m: RemoteEmail): HTMLElement {
+  const row = (name: string, value: string) => (value ? h("div", { class: "rm-mail-row" }, h("span", { text: name }), h("b", { text: value })) : null);
+  return h("div", { class: "rm-mail" },
+    row(t("From"), m.from), row(t("To"), m.to.join(", ")), row(t("Cc"), m.cc.join(", ")), row(t("Subject"), m.subject || t("(no subject)")),
+    h("div", { class: "rm-mail-body", text: m.body }),
+    m.files.length ? h("div", { class: "rm-files" }, ...m.files.map((f) => h("span", {}, svg(ICONS.paperclip, 13, { stroke: 1.8 }), h("span", { text: `${f.name} (${f.size})` })))) : null);
+}
 
 const ELSEWHERE = N_("Nothing left to answer here");
 
@@ -101,10 +110,11 @@ export function buildRequest(id: string, back: () => void, menu: () => void): Vi
     const ready = () => {
       if (send) send.disabled = !r.questions.every((q) => picks.get(q.question)?.size);
     };
-    const code = r.command ? h("div", { class: "rm-code" },
+    const code = r.command && !r.email ? h("div", { class: "rm-code" },
       r.tool ? h("b", { text: `${r.tool} ` }) : null, h("span", { text: r.command }),
       r.tail ? h("i", { text: "…" }) : null, r.tail ? h("span", { text: r.tail }) : null) : null;
     body.replaceChildren(
+      ...(r.email ? [mail(r.email)] : []),
       ...(r.plan.length ? [h("ol", { class: "rm-plan" }, ...r.plan.map((step) => h("li", { text: step })))] : []),
       ...(code ? [code] : []),
       ...(r.edit ? [h("div", { class: "rm-edit" }, h("ins", { text: `+${r.edit.added}` }), h("del", { text: `−${r.edit.removed}` }))] : []),
@@ -121,9 +131,9 @@ export function buildRequest(id: string, back: () => void, menu: () => void): Vi
     const locked = hello?.confirms === true && !hello.secure;
     const note = !hello?.answers || r.onlyHere ? t("Answer this one on the PC.") : locked ? t("Allowing needs Lumo's Tailscale address.") : "";
     const face = hello?.confirms ? icon.face() : undefined;
-    const yes = !note && r.allow && !r.questions.length ? button(r.plan.length ? t("Approve") : t("Allow"), "rm-bt yes", "allow", face) : null;
+    const yes = !note && r.allow && !r.questions.length ? button(r.email ? t("Send") : r.plan.length ? t("Approve") : t("Allow"), "rm-bt yes", "allow", face) : null;
     if (send) send.hidden = note !== "";
-    const deny = hello?.answers ? button(t("Deny"), "rm-bt", "deny") : null;
+    const deny = hello?.answers ? button(r.email ? t("Discard") : t("Deny"), "rm-bt", "deny") : null;
     answers.replaceChildren(
       ...(note ? [h("p", { class: "rm-note", text: note })] : []),
       h("div", { class: "rm-btns" }, deny, yes, send),

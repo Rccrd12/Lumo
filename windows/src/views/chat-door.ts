@@ -4,7 +4,7 @@
 
 import type { ChatDot } from "../core/chat-marks";
 import type { SavedChat, SavedTurn } from "../core/chats";
-import type { RemoteLive } from "../core/remote";
+import type { RemoteLive, RemoteQueued } from "../core/remote";
 import type { ChatMessage, Settings } from "../core/state";
 
 /** A chat as it is now. */
@@ -14,7 +14,7 @@ export interface ChatLook {
   /** Its answer while it is written. */
   run: RemoteLive | null;
   /** The questions that wait for that answer to end. */
-  queued: string[];
+  queued: RemoteQueued[];
   /** What went wrong with its last answer, when no message says it. */
   problem: string;
 }
@@ -29,7 +29,8 @@ export interface ChatDoor {
   modelName(provider: string, model: string): string;
   /** A device shows this chat: its new answer is read. */
   seen(chatId: string): void;
-  send(chatId: string, text: string): void;
+  /** `files`: Lumo's copies of what goes with it, waiting in the inbox (files.rs); with them the text may be empty. */
+  send(chatId: string, text: string, files: { name: string; path: string }[]): void;
   stop(chatId: string): void;
   setModel(chatId: string, provider: string, model: string): void;
 }

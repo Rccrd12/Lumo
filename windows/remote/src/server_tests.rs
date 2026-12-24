@@ -34,6 +34,9 @@ impl App for Fake {
             }
         })
     }
+    fn file<'a>(&'a self, name: String, bytes: Vec<u8>) -> Asked<'a> {
+        Box::pin(async move { Ok(json!({ "file": "f1", "name": name, "size": bytes.len() })) })
+    }
     fn rights(&self) -> Rights {
         *self.rights.lock().unwrap()
     }
@@ -110,6 +113,37 @@ impl Run {
     fn asked(&self) -> Vec<(String, Value)> {
         std::mem::take(&mut *self.server.app.asked.lock().unwrap())
     }
+}
+
+#[test]
+fn a_file_is_taken_only_from_a_connected_device() {
+    live(async {
+        let run = Run::start().await;
+        let send = |more: String, length: usize, body: String| {
+            let port = run.port;
+            run.raw(format!("POST /api/file?name=my%20photo.jpg HTTP/1.1\r\nHost: localhost:{port}\r\n{more}Content-Length: {length}\r\n\r\n{body}"))
+        };
+        let own = format!("Origin: http://localhost:{}\r\n", run.port);
+        // Refused by its head alone: nothing of the file has come.
+        assert_eq!(send(own.clone(), 1000, String::new()).await.0, 401);
+        let me = run.pair("Phone", "").await;
+        assert_eq!(send(me.clone(), 1000, String::new()).await.0, 403);
+        assert_eq!(send(format!("{own}{me}"), crate::server::MAX_FILE + 1, String::new()).await.0, 413);
+        // Longer than any other request may be.
+        let big = "x".repeat(crate::http::MAX_BODY + 10);
+        let (status, _, said) = send(format!("{own}{me}"), big.len(), big.clone()).await;
+        assert_eq!(status, 200);
+        assert_eq!(serde_json::from_str::<Value>(&said).unwrap(), json!({ "file": "f1", "name": "my photo.jpg", "size": big.len() }));
+        assert_eq!(run.post("/api/pair", &me, json!({ "code": big })).await.0, 413);
+        // It goes with a message, with or without words; and can be taken back.
+        assert_eq!(run.post("/api/send", &me, json!({ "text": " ", "files": [] })).await.0, 400);
+        assert_eq!(run.post("/api/send", &me, json!({ "text": "", "files": vec!["f"; 11] })).await.0, 400);
+        assert_eq!(run.post("/api/send", &me, json!({ "text": "", "files": ["f1"] })).await.0, 200);
+        assert_eq!(run.post("/api/discard", &me, json!({ "file": "f1" })).await.0, 200);
+        // The island's own word for a file that came is not one a device can say.
+        assert_eq!(run.get("/api/file", &me).await.0, 404);
+        assert_eq!(run.asked().iter().map(|(what, _)| what.clone()).collect::<Vec<_>>(), ["send", "discard"]);
+    });
 }
 
 #[test]

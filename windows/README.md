@@ -1985,12 +1985,15 @@ From there you can:
 
 - open the PC's chats or a new one, follow an answer as it is written, stop
   it, and change the model. What you ask from a device goes on in the same chat
-  on the PC. Files, the microphone and the slash commands are only on the PC
-  for now;
+  on the PC. The microphone and the slash commands are only on the PC for now;
+- send photos and files with a message, ten at a time and up to 32 MB each,
+  while the PC is on. They go in the chat's own folder on the PC; an iPhone's
+  HEIC photo becomes a JPEG first, so any model can see it;
 - see the agents' requests, with the whole command, its folder and the files
   changed so far, and answer them: **Allow**, **Deny**, **Allow for this
-  session**, a plan, a question. An email waiting to be sent and the start of
-  computer use can only be denied from a device; Settings can allow the second;
+  session**, a plan, a question. An email waiting to be sent shows whole, with
+  **Send** and **Discard**; to change it, use its card on the PC. The start of
+  computer use can only be denied from a device, unless Settings allows it;
 - write with the PC off: the message waits on the device and goes when the PC
   is back.
 
