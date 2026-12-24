@@ -25,7 +25,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use reqwest::Url;
@@ -346,13 +346,25 @@ fn missing(path: &str) -> String {
     tf("Nothing is at {path}.", &[("path", path)])
 }
 
-/// A network path: `\\server\share`, `//server/share`, `\\?\UNC\…`, `\\.\…`
-/// (and `\\?\C:\…`, which the voice never needs). Opening one, or only
-/// asking whether it is there, sends the server the user's Windows login
-/// (SMB) or a request with the path in it (WebDAV, DNS): a way out for what
-/// the voice has read, with no click.
+/// A network path: `\\server\share`, `//server/share`, `\\?\UNC\…`, `\\.\…`,
+/// `\??\…` (and `\\?\C:\…`, which the voice never needs: `on_this_pc` takes
+/// it). Opening one, or only asking whether it is there, sends the server the
+/// user's Windows login (SMB) or a request with the path in it (WebDAV, DNS):
+/// a way out for what the voice has read, with no click.
 pub fn is_network(raw: &str) -> bool {
-    raw.trim().trim_matches('"').chars().take(2).filter(|c| matches!(c, '\\' | '/')).count() == 2
+    let start: String = raw.trim().trim_matches('"').chars().take(4).map(|c| if c == '/' { '\\' } else { c }).collect();
+    start.starts_with(r"\\") || start == r"\??\"
+}
+
+/// `raw` as a path on this computer: without its quotes and the `\\?\` Windows
+/// writes in front of a drive (`\\?\C:\x` is `C:\x`). None: a network path, or
+/// a device's (`is_network`), which is not even looked at. The one check for
+/// every path a model gives, before anything opens it.
+pub fn on_this_pc(raw: &str) -> Option<&str> {
+    let raw = raw.trim().trim_matches('"');
+    let drive = |p: &&str| matches!(p.as_bytes(), [letter, b':', b'\\' | b'/', ..] if letter.is_ascii_alphabetic());
+    let path = raw.strip_prefix(r"\\?\").filter(drive).unwrap_or(raw);
+    (!is_network(path)).then_some(path)
 }
 
 fn file_name_of(path: &Path) -> String {
@@ -960,6 +972,29 @@ pub fn is_sensitive(path: &Path) -> bool {
         || PLACES.iter().any(|p| whole.contains(p))
         || in_claude_dir(&whole, &crate::hooks::claude_dir())
         || in_lumos_data(&whole, &crate::platform::config_dir(), &crate::platform::local_dir())
+        // The same folders where Windows really has them (a user folder moved
+        // to another drive by a link).
+        || in_claude_dir(&whole, &REAL_DIRS.0)
+        || in_lumos_data(&whole, &REAL_DIRS.1, &REAL_DIRS.2)
+}
+
+/// Claude Code's folder and Lumo's two, as Windows resolves them.
+static REAL_DIRS: LazyLock<(PathBuf, PathBuf, PathBuf)> = LazyLock::new(|| {
+    let real = |dir: PathBuf| crate::file_moves::real_path(&dir);
+    (real(crate::hooks::claude_dir()), real(crate::platform::config_dir()), real(crate::platform::local_dir()))
+});
+
+/// `is_sensitive` for `path` as written and as Windows resolves it: a short
+/// 8.3 name, a link or a junction leads to the same file under another name.
+pub fn leads_to_sensitive(path: &Path) -> bool {
+    is_sensitive(path) || is_sensitive(&crate::file_moves::real_path(path))
+}
+
+/// Whether what is in folder `dir` is sensitive whatever its name (`.ssh`,
+/// Claude's folder), as written and as Windows resolves it. Not a project
+/// that only has such a name (`password-manager`).
+pub fn is_sensitive_folder(dir: &Path) -> bool {
+    leads_to_sensitive(&dir.join("x"))
 }
 
 /// Inside Lumo's own data: its settings, chats, history and its window's
@@ -1384,11 +1419,19 @@ mod tests {
         assert_eq!(full_path("~/Documents/a.pdf"), Some(platform::home_dir().join("Documents/a.pdf")));
         assert_eq!(full_path("C:\\Users\\me\\a.pdf"), Some(PathBuf::from("C:\\Users\\me\\a.pdf")));
         // A network path is never looked at: Windows would reach the server.
-        for p in [r"\\attacker.example\share", r"\\data.attacker.example@SSL\DavWWWRoot\x", "//attacker.example/x", r"\\?\UNC\host\x", r"\\.\pipe\x", r"/\host\x", r#""\\host\x""#] {
+        for p in [
+            r"\\attacker.example\share", r"\\data.attacker.example@SSL\DavWWWRoot\x", "//attacker.example/x", r"\\?\UNC\host\x", r"\\.\pipe\x", r"/\host\x",
+            r#""\\host\x""#, r"\\?\GLOBALROOT\Device\Mup\host\x", "//?/GLOBALROOT/Device/Mup/host/x", r"\??\UNC\host\x",
+        ] {
             assert!(is_network(p) && full_path(p).is_none(), "{p}");
+            assert!(on_this_pc(p).is_none(), "{p}");
             assert!(missing(p).contains("network"), "{p}");
         }
         assert!(!is_network(r"C:\x") && !is_network("/home/me") && !is_network("~/x"));
+        // What Windows writes in front of a drive's path is no network path.
+        assert_eq!(on_this_pc(r#" "\\?\C:\x\a.txt" "#), Some(r"C:\x\a.txt"));
+        assert_eq!(on_this_pc(r"C:\x"), Some(r"C:\x"));
+        assert_eq!(on_this_pc("notes/a.txt"), Some("notes/a.txt"));
         // Nor one joined to the home folder, which gives way to it.
         for p in ["~///attacker.example/share/x", r"~\\\attacker.example\share"] {
             assert!(full_path(p).is_none(), "{p}");

@@ -427,6 +427,10 @@ fn file_target(folder: &std::path::Path, raw: &str) -> Option<Result<Url, String
             folder.display()
         )
     };
+    // Another computer's file is not even looked at: `file://server/…` too.
+    if crate::live::on_this_pc(&given.to_string_lossy()).is_none() {
+        return Some(Err(outside()));
+    }
     let full = if full_path { given } else { folder.join(&given) };
     let (Ok(full), Ok(root)) = (std::fs::canonicalize(&full), std::fs::canonicalize(folder)) else {
         // A name that is no file of the folder: a site, as before.
@@ -2558,6 +2562,9 @@ mod tests {
         // Nothing outside the folder, by any way round.
         assert!(open(&root.join("altro.html").to_string_lossy()).unwrap().unwrap_err().contains("not in this chat's folder"));
         assert!(open("../altro.html").is_none_or(|r| r.is_err()), "never served");
+        for network in [r"\\server\share\a.html", "//server/share/a.html", "file://server/share/a.html", r"\\?\UNC\server\share\a.html", r"\\?\GLOBALROOT\Device\Mup\server\share\a.html"] {
+            assert!(open(network).unwrap().unwrap_err().contains("not in this chat's folder"), "{network}");
+        }
         assert!(open(&folder.join("sito").to_string_lossy()).unwrap().unwrap_err().contains("folder"));
         assert!(open(&folder.join("manca.html").to_string_lossy()).unwrap().unwrap_err().contains("no file"));
         // A site stays a site.
