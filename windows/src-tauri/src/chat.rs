@@ -264,9 +264,30 @@ fn native_history(c: &Conversation) -> Vec<Value> {
         if let Some(rounds) = c.rounds.get(&i) {
             out.extend(rounds.iter().cloned());
         }
-        out.push(turn.clone());
+        out.push(never_blank(turn));
     }
     out
+}
+
+/// What the model is told in place of a question sent as a screenshot, a file
+/// or a selection alone, once only its text is left (`Chat::restore`).
+const NO_TEXT: &str = "(The user sent an attachment here, with no text.)";
+
+/// `turn` as a provider takes it: Claude's API refuses the whole request for
+/// one message without content, so a chat that had one was never answered
+/// again. Told on the way out only: the conversation keeps the turn as the
+/// island saved it, or `Chat::holds` would not recognise it.
+fn never_blank(turn: &Value) -> Value {
+    let mut turn = turn.clone();
+    let blank = match &turn["content"] {
+        Value::String(text) => text.trim().is_empty(),
+        Value::Array(blocks) => blocks.is_empty(),
+        _ => false,
+    };
+    if blank && turn.get("tool_calls").is_none() {
+        turn["content"] = json!(if turn["role"] == "user" { NO_TEXT } else { NO_ANSWER });
+    }
+    turn
 }
 
 /// The history the model is sent: the summary, then the turns after it.
@@ -2217,6 +2238,36 @@ mod tests {
             .iter()
             .map(|m| (m["role"].as_str().unwrap().to_string(), m["content"].clone()))
             .collect()
+    }
+
+    /// The chat of the report: question 34 of 53 was a screenshot alone, saved
+    /// without text. Opened again, every message was refused with a 400
+    /// ("messages.66: user messages must have non-empty content").
+    #[test]
+    fn a_restored_chat_never_sends_a_message_without_content() {
+        let turns: Vec<(String, String)> = [("user", "Ciao"), ("assistant", "Dimmi."), ("user", ""), ("assistant", " \n"), ("user", "E ora?"), ("assistant", "Ecco.")]
+            .map(|(role, text)| (role.to_string(), text.to_string()))
+            .to_vec();
+        let chat = Chat::default();
+        chat.restore(turns.clone(), None, None, None);
+        let history = chat.begin(ANTHROPIC).history;
+        assert_eq!(history.len(), 6);
+        assert_eq!(history[2], json!({ "role": "user", "content": NO_TEXT }));
+        assert_eq!(history[3], json!({ "role": "assistant", "content": NO_ANSWER }));
+        assert_eq!(history[4], json!({ "role": "user", "content": "E ora?" }));
+        // The conversation is still the one the island saved.
+        assert!(chat.holds(&turns, &None));
+    }
+
+    #[test]
+    fn only_a_message_without_content_is_filled_in() {
+        assert_eq!(never_blank(&json!({ "role": "user", "content": [] }))["content"], NO_TEXT);
+        for turn in [
+            json!({ "role": "user", "content": [{ "type": "text", "text": "Hi" }] }),
+            json!({ "role": "assistant", "content": "", "tool_calls": [{ "id": "1" }] }),
+        ] {
+            assert_eq!(never_blank(&turn), turn);
+        }
     }
 
     #[test]
