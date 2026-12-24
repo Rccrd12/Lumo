@@ -14,6 +14,8 @@ pub const MAX_BODY: usize = 512 * 1024;
 /// How long a caller has to say what it wants, and to take the answer; and
 /// for a body that may take longer, how long it may say nothing.
 pub const PATIENCE: Duration = Duration::from_secs(15);
+/// How long a caller already refused may say nothing before it is left.
+const QUIET: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Default)]
 pub struct Request {
@@ -244,6 +246,21 @@ pub async fn write<S: AsyncWrite + Unpin>(stream: &mut S, response: &Response, o
         stream.shutdown().await
     };
     tokio::time::timeout(PATIENCE * 4, send).await.unwrap_or_else(|_| Err(std::io::ErrorKind::TimedOut.into()))
+}
+
+/// Waits for a caller refused before its request was all read to have its
+/// answer: closed on what it is still sending, the connection breaks and the
+/// answer goes with it. What comes is dropped, and not for long.
+pub async fn see_off<S: AsyncRead + Unpin>(stream: &mut S) {
+    let rest = async {
+        let mut chunk = vec![0u8; 64 * 1024];
+        while let Ok(Ok(n)) = tokio::time::timeout(QUIET, stream.read(&mut chunk)).await {
+            if n == 0 {
+                break;
+            }
+        }
+    };
+    let _ = tokio::time::timeout(PATIENCE, rest).await;
 }
 
 /// Starts an answer that goes on: events, as they come (`event`).

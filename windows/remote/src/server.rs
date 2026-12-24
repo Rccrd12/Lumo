@@ -330,7 +330,9 @@ impl<A: App> Server<A> {
             Ok(r) => r,
             Err(Unread::Gone) => return,
             Err(Unread::Bad(status)) => {
-                let _ = http::write(&mut stream, &failed(status, "request"), false).await;
+                if http::write(&mut stream, &failed(status, "request"), false).await.is_ok() {
+                    http::see_off(&mut stream).await;
+                }
                 return;
             }
         };
@@ -346,7 +348,11 @@ impl<A: App> Server<A> {
         }) {
             Reply::Nobody => {}
             Reply::Whole(response) => {
-                let _ = http::write(&mut stream, &response, only_head).await;
+                let sent = http::write(&mut stream, &response, only_head).await;
+                // A refusal may come before the request is all read.
+                if sent.is_ok() && response.status >= 400 {
+                    http::see_off(&mut stream).await;
+                }
             }
             Reply::Events { device, chat } => self.events(stream, device, chat).await,
         }

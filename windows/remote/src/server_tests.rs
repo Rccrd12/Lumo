@@ -126,6 +126,9 @@ fn a_file_is_taken_only_from_a_connected_device() {
         let own = format!("Origin: http://localhost:{}\r\n", run.port);
         // Refused by its head alone: nothing of the file has come.
         assert_eq!(send(own.clone(), 1000, String::new()).await.0, 401);
+        // Even while the whole of it is on its way, the refusal reaches who sends it.
+        let whole = "x".repeat(crate::server::MAX_FILE);
+        assert_eq!(send(own.clone(), whole.len(), whole).await.0, 401);
         let me = run.pair("Phone", "").await;
         assert_eq!(send(me.clone(), 1000, String::new()).await.0, 403);
         assert_eq!(send(format!("{own}{me}"), crate::server::MAX_FILE + 1, String::new()).await.0, 413);
