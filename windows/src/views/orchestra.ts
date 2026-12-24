@@ -53,7 +53,7 @@ import { dropChatFiles } from "../core/chat-files";
 import { takeTimers } from "../core/compact";
 import { takeListens } from "../core/listen";
 import { putPlace, readPlace, type ReadPlace } from "./read-place";
-import { watchEnd } from "./end-follow";
+import { holdEnd, holdWidth, pauseAnchoring, whenUserScrolls } from "./log-place";
 import { ownMenu } from "./own-menu";
 import { fileMenu } from "./file-links";
 
@@ -63,12 +63,6 @@ const LAST_KEY = "lumo.orchestra.last";
 const NARROW_PX = 600;
 /** Within this of its end, the conversation follows what is written there. */
 const STUCK_PX = 4;
-/** Further up from the end than this share of the conversation's height, the arrow down shows (as a chat's). */
-const TO_END_ARROW_SCREENS = 1;
-/** The island opening: the log gets its width back once the island has held its size this long (as a chat's). */
-const PLACE_SETTLE_MS = 160;
-/** And no later than this, however long the island takes to open. */
-const PLACE_MAX_MS = 2000;
 
 export interface OrchestraView {
   /** The rail of members, and the reader that takes its place: both laid over the chat's left side. */
@@ -410,18 +404,12 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
   const inProject = () => on() && page === "project" && snap != null;
 
   // ── Where the conversation is read, while the island closes and opens ─────
-  // As a chat's (views/chat.ts): closing narrows the island, where every line
-  // wraps again, and opening widens it back, so the log keeps the width it had
-  // while it is away (the island clips it), and the place read, or being at
-  // its end, is put back at each step of the opening and once the island holds
-  // its size. Drawn again meanwhile (a member's news), it keeps that place too.
+  // As a chat's (views/chat-place.ts): the log keeps the width it had while it
+  // is away (views/log-place.ts holdWidth), and the place read, or being at its
+  // end, is put back at each step of the opening and once the island holds its
+  // size. Drawn again meanwhile (a member's news), it keeps that place too.
 
   let readAt: { member: string; stuck: boolean; place: ReadPlace | null } | null = null;
-  /** Stuck to the end of the conversation: it follows what is written there (below). */
-  let following = true;
-  let heldWidth = 0;
-  let settleTimer: ReturnType<typeof setTimeout> | undefined;
-  let openedAt = 0;
   const logOnScreen = () => State.mode === "expanded" && State.view === "prompt" && inProject();
   let logWasOnScreen = logOnScreen();
   function putReadAt() {
@@ -429,53 +417,27 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
     if (readAt.stuck) log.scrollTop = log.scrollHeight;
     else if (readAt.place) putPlace(log, readAt.place);
   }
-  const settleWatch = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
-    if (!logWasOnScreen) return;
-    putReadAt();
-    settleLater();
+  const width = holdWidth(log, {
+    onScreen: () => logWasOnScreen,
+    step: putReadAt,
+    settled: () => {
+      putReadAt();
+      readAt = null;
+    },
   });
-  function settleLater() {
-    if (settleTimer !== undefined) clearTimeout(settleTimer);
-    settleTimer = performance.now() - openedAt >= PLACE_MAX_MS ? undefined : setTimeout(settled, PLACE_SETTLE_MS);
-    if (settleTimer === undefined) settled();
-  }
-  function settled() {
-    if (settleTimer !== undefined) clearTimeout(settleTimer);
-    settleTimer = undefined;
-    settleWatch?.disconnect();
-    if (!logWasOnScreen) return;
-    if (heldWidth) {
-      heldWidth = 0;
-      log.style.width = "";
-    }
-    putReadAt();
-    readAt = null;
-  }
   function keepReadAt() {
-    if (settleTimer !== undefined) clearTimeout(settleTimer);
-    settleTimer = undefined;
-    settleWatch?.disconnect();
+    width.stop();
     // Closed again while it was still opening: the place kept stands.
     if (!readAt && log.clientHeight > 0) {
-      readAt = { member: selected, stuck: following, place: following ? null : readPlace(log) };
+      readAt = { member: selected, stuck: end.stuck, place: end.stuck ? null : readPlace(log) };
     }
-    if (!heldWidth && log.clientWidth > 0) {
-      heldWidth = log.getBoundingClientRect().width;
-      log.style.width = `${heldWidth}px`;
-    }
+    width.hold();
   }
   function putBackReadAt() {
     // Another member came on screen meanwhile: it opens where drawLog put it.
     if (readAt && readAt.member !== selected) readAt = null;
-    openedAt = performance.now();
-    if (!settleWatch || !log.parentElement) {
-      settled();
-      return;
-    }
-    settleWatch.observe(log);
-    settleWatch.observe(log.parentElement);
     putReadAt();
-    settleLater();
+    width.start();
   }
   /** A panel of the chat's (the usage menu, the models…) hides the log: where it was read, kept until it goes. */
   let coveredFor = false;
@@ -484,10 +446,7 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
     coveredFor = true;
     keepReadAt();
     // The log keeps its width: only its height goes.
-    if (heldWidth) {
-      heldWidth = 0;
-      log.style.width = "";
-    }
+    width.release();
   }
   /** The panels gone: the place back, frame by frame until the log holds its size, as when the island opens. */
   function uncoverLog() {
@@ -503,71 +462,26 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
     else keepReadAt();
   });
   // The user scrolling, or about to, takes over from it.
-  for (const type of ["wheel", "pointerdown", "keydown", "touchstart"]) {
-    log.addEventListener(type, () => {
-      if (readAt && logWasOnScreen) readAt = null;
-      userMoved = true;
-    }, { passive: true, capture: true });
-  }
+  whenUserScrolls(log, () => {
+    if (readAt && logWasOnScreen) readAt = null;
+    userMoved = true;
+  });
 
   // ── Stuck to its end, and the arrow back to it ────────────────────────────
-  // As a chat's (views/chat.ts): scrolled all the way down, the conversation is
-  // stuck to its end and follows what is written there (the streamed answer,
-  // its ink, a card fitting itself, a picture loading), with no animation; the
-  // slightest scroll up by the user lets go of it, never the conversation
-  // growing (views/end-follow.ts). Away from the end, the chat's arrow
-  // over the bottom of the conversation brings it back down.
-  const fromEnd = () => log.scrollHeight - log.clientHeight - log.scrollTop;
-  /** The arrow shows about a screenful up from the end, at the bottom of the conversation. */
-  function drawToEnd() {
-    const away = log.clientHeight > 0 && fromEnd() > log.clientHeight * TO_END_ARROW_SCREENS;
-    if (away) {
-      endArrow.style.top = `${log.offsetTop + log.clientHeight - 32}px`;
-      endArrow.style.left = `${log.offsetLeft + log.clientWidth / 2 - 13}px`;
-    }
-    if (endArrow.hidden === away) endArrow.hidden = !away;
-  }
-  /** Stuck: down to the end of what is there now. */
-  function follow() {
-    if (following && log.clientHeight > 0) {
-      log.scrollTop = log.scrollHeight;
-      ends.put();
-    }
-    drawToEnd();
-  }
-  const ends = watchEnd(log, follow);
-  log.addEventListener("scroll", () => {
-    if (log.clientHeight === 0) return; // hidden behind a panel
-    // The island closing or opening, or a panel leaving the conversation,
-    // moves it, not the user: whether it follows its end stays as it was
-    // (the place itself is put back by putBackReadAt).
-    if (!readAt) {
-      if (stuck()) following = true;
-      // Following, and the end moved away while the log stayed where it was put (it grew): back down to it.
-      else if (following && !ends.wentUp()) return follow();
-      else following = false;
-    }
-    drawToEnd();
-  }, { passive: true });
-  // Show more opens a message downwards, from where it is read: it lets go of its end.
-  log.addEventListener("click", (e) => {
-    if ((e.target as Element | null)?.closest?.(".msg-fold")) following = false;
-  }, true);
-  // A turn of the wheel upwards lets go at once, before the scroll it starts,
-  // when it scrolls the conversation (as the chat's).
-  log.addEventListener("wheel", (e) => {
-    if (ends.wheelsUp(e)) following = false;
-  }, { passive: true });
-  // Whatever grows the conversation keeps it at its end while it is stuck there.
-  if (typeof MutationObserver !== "undefined") {
-    new MutationObserver(follow).observe(log, { childList: true, subtree: true, characterData: true });
-  }
-  if (typeof ResizeObserver !== "undefined") new ResizeObserver(follow).observe(log);
-  log.addEventListener("load", follow, true);
+  // As a chat's (views/log-place.ts). While the island closes or opens, or a
+  // panel leaves the conversation, the place itself is put back by putBackReadAt.
+  const end = holdEnd(log, endArrow, {
+    within: STUCK_PX,
+    placing: () => {
+      if (!readAt) return false;
+      end.drawArrow();
+      return true;
+    },
+  });
   endArrow.addEventListener("click", () => {
     readAt = null;
-    following = true;
-    follow();
+    end.stuck = true;
+    end.follow();
   });
 
   // ── Where it is read, while its conversation is drawn again ───────────────
@@ -575,27 +489,16 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
   // again. Its cards are new and fit themselves once laid out (rich/resize.ts),
   // so for a frame one can be taller than it was: the browser's scroll
   // anchoring held on to that and left the conversation higher up than where
-  // it was read. As a chat's (views/chat.ts holdPlace): anchoring is off for
-  // two frames and the place read is put back at each, unless the user moves.
+  // it was read. As a chat's (views/log-place.ts pauseAnchoring): anchoring is
+  // off for two frames and the place read is put back at each, unless the user moves.
   let drawnMember = "";
-  let holdFrame = 0;
   let userMoved = false;
+  const anchoringOff = pauseAnchoring(log);
   function holdPlace(place: ReadPlace) {
     userMoved = false;
     putPlace(log, place);
-    if (typeof requestAnimationFrame === "undefined") return;
-    log.style.overflowAnchor = "none";
-    cancelAnimationFrame(holdFrame);
-    const again = () => {
+    anchoringOff(() => {
       if (!userMoved) putPlace(log, place);
-    };
-    holdFrame = requestAnimationFrame(() => {
-      again();
-      holdFrame = requestAnimationFrame(() => {
-        again();
-        holdFrame = 0;
-        log.style.overflowAnchor = "";
-      });
     });
   }
 
@@ -1005,7 +908,6 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
     return menu;
   }
 
-  const stuck = () => log.scrollHeight - log.clientHeight - log.scrollTop <= STUCK_PX;
   const scope = (m: OrchestraMember, id: string) => `orc:${snap?.id ?? ""}:${m.id}:${id}`;
 
   /**
@@ -1074,8 +976,8 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
       }
       if (toEnd) {
         readAt = null;
-        following = true;
-        follow();
+        end.stuck = true;
+        end.follow();
       }
       return;
     }
@@ -1083,9 +985,9 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
     // Away or opening (readAt): where it was read, not where the narrowed log happens to be.
     if (toEnd) {
       readAt = null;
-      following = true;
+      end.stuck = true;
     }
-    const atEnd = toEnd || (readAt ? readAt.stuck : following);
+    const atEnd = toEnd || (readAt ? readAt.stuck : end.stuck);
     const kept = log.scrollTop;
     // The same member's conversation drawn again: where it is read, found again in the new one.
     const place = !atEnd && !readAt && drawnMember === selected && log.clientHeight > 0 ? readPlace(log) : null;
@@ -1097,7 +999,7 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
     nowEl = null;
     if (!snap || !m) {
       log.append(h("div", { class: "orc-empty", text: t(S.pickerNote) }));
-      drawToEnd();
+      end.drawArrow();
       return;
     }
     drawLocks();
@@ -1153,10 +1055,10 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
     }
     if (error) log.append(h("div", { class: "orc-error", text: error }));
     log.scrollTop = atEnd ? log.scrollHeight : kept;
-    if (atEnd) ends.put();
+    if (atEnd) end.put();
     if (readAt?.place && !readAt.stuck && readAt.member === m.id) putPlace(log, readAt.place);
     else if (place) holdPlace(place);
-    drawToEnd();
+    end.drawArrow();
   }
 
   /**
@@ -2077,7 +1979,7 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
       }
       writeLive(m, liveEl, text, fresh);
       drawLiveSpeed(m);
-      follow();
+      end.follow();
       return true;
     },
     contextSeen(chat, used, total, estimate) {
