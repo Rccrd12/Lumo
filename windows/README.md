@@ -1984,7 +1984,8 @@ you turn it on.
 From there you can:
 
 - open the PC's chats or a new one, follow an answer as it is written, stop
-  it, and change the model. What you ask from a device goes on in the same chat
+  it, and change the model and its effort. Hold a chat (or right-click it) to
+  rename or delete it, on the PC too. What you ask from a device goes on in the same chat
   on the PC. The microphone and the slash commands are only on the PC for now;
 - send photos and files with a message, ten at a time and up to 32 MB each,
   while the PC is on. They go in the chat's own folder on the PC; an iPhone's

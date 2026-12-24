@@ -973,6 +973,11 @@ class AppState {
     return this.parkedChats[this.chatSlot === "chat" ? "forge" : "chat"] ?? null;
   }
 
+  /** That chat was deleted: its slot starts a new one when it is back. */
+  dropParked(chatId: string) {
+    if (this.parkedChatId() === chatId) delete this.parkedChats[this.chatSlot === "chat" ? "forge" : "chat"];
+  }
+
   /** The workshop's chat, on screen or put aside; null before it was ever opened. */
   workshopChat(): { chatId: string; chatHistory: ChatMessage[] } | null {
     if (this.chatSlot === "forge") return { chatId: this.chatId, chatHistory: this.chatHistory };

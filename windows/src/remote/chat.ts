@@ -92,7 +92,7 @@ export function buildChat(back: () => void, menu: () => void, go: (to: string) =
   model.addEventListener("click", () => {
     if (Now.phase !== "open") return;
     pickModel(nowModel(), (next) => {
-      if (Now.chatId) void ask("model", { chat: Now.chatId, provider: next.provider, model: next.model }).catch((err) => toast(whyOf(err)));
+      if (Now.chatId) void ask("model", { chat: Now.chatId, provider: next.provider, model: next.model, effort: next.effort }).catch((err) => toast(whyOf(err)));
       else {
         picked = next;
         sync();
@@ -149,14 +149,15 @@ export function buildChat(back: () => void, menu: () => void, go: (to: string) =
     if (isNew) greeting.sync();
     gone.hidden = !Now.gone;
     if (Now.gone) gone.textContent = t("This chat is no longer there.");
-    const title = chat?.title || (id ? t("Chat") : t("New chat"));
+    const title = chat?.title || (id ? Now.home?.chats.find((c) => c.id === id)?.title || t("Chat") : t("New chat"));
     if (name.textContent !== title) name.textContent = title;
     const on = nowModel();
-    const shows = on ? `${on.color} ${on.name}` : "";
+    const says = on ? [on.name, on.effortName].filter(Boolean).join(" · ") : "";
+    const shows = on ? `${on.color} ${says}` : "";
     model.hidden = !on;
     if (model.dataset.shows !== shows) {
       model.dataset.shows = shows;
-      model.replaceChildren(...(on ? [dot(on.color), h("span", { text: on.name }), icon.down()] : []));
+      model.replaceChildren(...(on ? [dot(on.color), h("span", { text: says }), icon.down()] : []));
     }
     keyed<Piece>(pieces, list, (p) => p.key, () => h("div"), (el, p) => {
       if (p.kind === "turn") return drawTurn(el, p.turn);

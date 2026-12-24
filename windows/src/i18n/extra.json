@@ -28573,6 +28573,42 @@
    "id": "Putuskan perangkat ini",
    "it": "Scollega questo dispositivo"
   },
+  "chat|Delete": {
+   "zh-Hans": "删除",
+   "hi": "हटाएँ",
+   "es": "Eliminar",
+   "ar": "حذف",
+   "fr": "Supprimer",
+   "bn": "মুছুন",
+   "pt-BR": "Excluir",
+   "ru": "Удалить",
+   "id": "Hapus",
+   "it": "Elimina"
+  },
+  "Tap again to delete": {
+   "zh-Hans": "再次轻点即可删除",
+   "hi": "हटाने के लिए फिर टैप करें",
+   "es": "Toca otra vez para eliminar",
+   "ar": "اضغط مرة أخرى للحذف",
+   "fr": "Touchez encore pour supprimer",
+   "bn": "মুছতে আবার চাপুন",
+   "pt-BR": "Toque de novo para excluir",
+   "ru": "Нажмите ещё раз, чтобы удалить",
+   "id": "Ketuk lagi untuk menghapus",
+   "it": "Tocca di nuovo per eliminare"
+  },
+  "Write a name first.": {
+   "zh-Hans": "请先输入名称。",
+   "hi": "पहले एक नाम लिखें।",
+   "es": "Escribe antes un nombre.",
+   "ar": "اكتب اسمًا أولًا.",
+   "fr": "Écrivez d'abord un nom.",
+   "bn": "আগে একটি নাম লিখুন।",
+   "pt-BR": "Escreva um nome primeiro.",
+   "ru": "Сначала введите название.",
+   "id": "Tulis nama dulu.",
+   "it": "Scrivi prima un nome."
+  },
   "Tap again to disconnect": {
    "zh-Hans": "再次轻点即可断开",
    "hi": "डिस्कनेक्ट करने के लिए फिर टैप करें",

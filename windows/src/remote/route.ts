@@ -16,30 +16,49 @@ export function routeOf(hash: string): Route {
 
 export const here = () => routeOf(location.hash);
 
-let moved: () => void = () => {};
+/** How the page moved: further in, back, or nowhere the eye should follow. */
+export type Way = "in" | "out" | "still";
+
+/** A swipe from the side of the screen is iOS's own Back, which it draws by itself. */
+const EDGE_PX = 32;
+const SWIPE_MS = 1200;
+
+let moved: (way: Way) => void = () => {};
 /** Hears each move, the browser's own Back included. */
-export function onMoved(fn: () => void) {
+export function onMoved(fn: (way: Way) => void) {
   moved = fn;
-  window.addEventListener("popstate", fn);
+  let swiped = -Infinity;
+  window.addEventListener("touchstart", (e) => {
+    const x = e.touches[0]?.clientX ?? 0;
+    if (x < EDGE_PX || x > window.innerWidth - EDGE_PX) swiped = e.timeStamp;
+  }, { passive: true });
+  window.addEventListener("popstate", (e) => {
+    const was = depth;
+    depth = deep();
+    const drawn = (e as PopStateEvent & { hasUAVisualTransition?: boolean }).hasUAVisualTransition || e.timeStamp - swiped < SWIPE_MS;
+    fn(drawn ? "still" : depth < was ? "out" : "in");
+  });
 }
 
 /** How many views deep this one is: Back in the page is the browser's while there is one. */
 const deep = () => (history.state as { deep?: number } | null)?.deep ?? 0;
+let depth = 0;
 
 export function go(to: string) {
   if (location.hash === to) return;
-  history.pushState({ deep: deep() + 1 }, "", to);
-  moved();
+  depth = deep() + 1;
+  history.pushState({ deep: depth }, "", to);
+  moved("in");
 }
 
 export function back() {
   if (deep() > 0) return history.back();
   history.replaceState(null, "", "#/");
-  moved();
+  moved("out");
 }
 
 /** The same place under another address: a new chat that got its own. */
 export function become(to: string) {
   history.replaceState(history.state, "", to);
-  moved();
+  moved("still");
 }

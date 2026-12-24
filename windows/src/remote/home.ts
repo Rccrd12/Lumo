@@ -2,12 +2,15 @@
 // chats as on the PC. On a wide screen it stays beside the chat.
 
 import { h } from "../views/dom";
+import { ICONS } from "../views/icons";
 import { chatWhen } from "../core/chat-dates";
+import { NAME_CHARS } from "../core/chats";
 import type { RemoteChatRow, RemoteRequest, RemoteWork } from "../core/remote";
 import { N_, language, t, tn } from "../i18n/i18n";
 import { Keep, type Outgoing } from "./keep";
-import { Now, takeBack } from "./link";
-import { bar, dot, eyes, icon, keyed, label, round, rowText } from "./ui";
+import { ask, Now, removeChat, takeBack } from "./link";
+import { lift, press } from "./press";
+import { bar, dot, eyes, icon, keyed, label, round, rowText, sheet, toast, whyOf } from "./ui";
 
 export interface View {
   el: HTMLElement;
@@ -80,6 +83,51 @@ function pcLine(): View {
 
 const WAITS = N_("Goes when the PC is back");
 
+/** A chat's name in a field, with the old one ready to be written over. */
+function rename(id: string) {
+  const name = h("input", { type: "text", class: "rm-name-in", maxlength: String(NAME_CHARS), enterkeyhint: "done", autocomplete: "off", "aria-label": t("Name") }) as HTMLInputElement;
+  name.value = Now.home?.chats.find((c) => c.id === id)?.title ?? "";
+  const yes = h("button", { type: "submit", class: "rm-bt yes", text: t("Rename") }) as HTMLButtonElement;
+  const form = h("form", { class: "rm-name" }, name, yes);
+  const { close } = sheet(t("Rename this chat"), form);
+  name.addEventListener("input", () => (yes.disabled = !name.value.trim()));
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (yes.disabled) return;
+    yes.disabled = true;
+    try {
+      await ask("rename", { chat: id, title: name.value.trim() });
+      close();
+    } catch (err) {
+      yes.disabled = false;
+      toast(whyOf(err));
+    }
+  });
+  // Within the tap: iOS brings the keyboard up only then.
+  name.focus();
+  name.select();
+}
+
+/** What holding a chat offers, the same as its row in Past chats on the PC. */
+function choices(el: HTMLElement, id: string, go: (to: string) => void) {
+  if (Now.phase !== "open") return toast(t("The PC doesn't answer."));
+  lift(el, [
+    { icon: ICONS.pencil, text: t("Rename"), run: () => rename(id) },
+    {
+      icon: ICONS.trash, text: t("chat|Delete"), sure: t("Tap again to delete"), bad: true,
+      run: async () => {
+        const here = Now.chatId === id;
+        try {
+          await removeChat(id);
+          if (here) go("#/new");
+        } catch (err) {
+          toast(whyOf(err));
+        }
+      },
+    },
+  ]);
+}
+
 export function buildHome(go: (to: string) => void, menu: () => void): View {
   const pc = pcLine();
   const top = hero();
@@ -125,7 +173,7 @@ export function buildHome(go: (to: string) => void, menu: () => void): View {
       ];
       keyed<Row>(list, rows, (r) => r.id, (r) => {
         const el = h("button", { class: "rm-line", type: "button" });
-        el.addEventListener("click", () => ("out" in r ? undefined : go(`#/chat/${encodeURIComponent(r.id)}`)));
+        if (!("out" in r)) press(el, () => go(`#/chat/${encodeURIComponent(r.id)}`), () => choices(el, r.id, go));
         return el;
       }, (el, r) => {
         if ("out" in r) {

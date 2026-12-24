@@ -226,23 +226,46 @@ export function field(actions: { send: (text: string, files: SentFile[]) => void
 
 // ── Over the page ─────────────────────────────────────────────────────────────
 
-/** A panel from below; a tap outside or Escape closes it. */
-export function sheet(title: string, body: HTMLElement): { close: () => void } {
+/** What is over the page now, by how each closes. */
+const open = new Set<() => void>();
+
+/** The page moves on: what was over it goes. */
+export function closeAll() {
+  for (const close of open) close();
+}
+
+/** `layer` over the whole page, until a tap beside what it holds, Escape or the `close` it gives. */
+export function over(layer: HTMLElement): () => void {
   const close = () => {
+    if (!open.delete(close)) return;
     window.removeEventListener("keydown", key);
-    over.classList.add("going");
-    setTimeout(() => over.remove(), 200);
+    layer.classList.add("going");
+    setTimeout(() => layer.remove(), 200);
   };
   const key = (e: KeyboardEvent) => {
     if (e.key === "Escape") close();
   };
-  const panel = h("div", { class: "rm-sheet", role: "dialog", "aria-label": title }, h("div", { class: "rm-sheet-grip" }), h("h2", { text: title }), body);
-  const over = h("div", { class: "rm-over" }, panel);
-  over.addEventListener("click", (e) => {
-    if (e.target === over) close();
+  // The finger that opened it may still be down: letting go is no tap on what came under it.
+  let own = false;
+  layer.addEventListener("pointerdown", () => (own = true), true);
+  layer.addEventListener("click", (e) => {
+    if (!own && e.detail > 0) e.stopImmediatePropagation();
+  }, true);
+  layer.addEventListener("click", (e) => {
+    if (e.target === layer) close();
   });
   window.addEventListener("keydown", key);
-  document.getElementById("lumo")!.append(over);
+  open.add(close);
+  document.getElementById("lumo")!.append(layer);
+  return close;
+}
+
+/** A panel from below; `done`: the word of its button to close it, where a choice doesn't. */
+export function sheet(title: string, body: HTMLElement, done = ""): { close: () => void } {
+  const finish = done ? h("button", { type: "button", class: "rm-done", text: done }) : null;
+  const panel = h("div", { class: "rm-sheet", role: "dialog", "aria-label": title }, h("div", { class: "rm-sheet-grip" }), h("div", { class: "rm-sheet-top" }, h("h2", { text: title }), finish), body);
+  const close = over(h("div", { class: "rm-over" }, panel));
+  finish?.addEventListener("click", close);
   return { close };
 }
 

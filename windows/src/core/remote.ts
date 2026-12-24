@@ -47,6 +47,17 @@ export interface RemoteModel {
   /** As it is shown: "Opus 5.6", "Qwen4-35B-A3B". */
   name: string;
   color: string;
+  /** How hard it thinks: "high", "" for its own; and in words, "High", where it can be picked. */
+  effort?: string;
+  effortName?: string;
+}
+
+/** One of a model's efforts: "" is its own. */
+export interface RemoteLevel {
+  id: string;
+  name: string;
+  /** Antigravity CLI has a model for each. */
+  model?: string;
 }
 
 export interface RemoteQuestion {
@@ -175,7 +186,11 @@ export interface RemoteProviders {
   providers: { id: string; name: string; color: string }[];
 }
 export interface RemoteModels {
-  models: { id: string; name: string; older?: boolean; missing?: string }[];
+  models: { id: string; name: string; older?: boolean; missing?: string; levels?: RemoteLevel[] }[];
+}
+/** The efforts of one model, for a local server's, which is asked about each. */
+export interface RemoteLevels {
+  levels: RemoteLevel[];
 }
 
 /** From `before` to `now`, as the shortest step: what they share at the start isn't sent again. */

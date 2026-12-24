@@ -22,9 +22,30 @@ const ANSWER: &str = "So far **€636** over five bills. The highest is July and
 | Months | Cost |\n|---|---|\n| January and February | €142 |\n| March and April | €118 |\n\n\
 1. The air conditioning explains most of it.\n2. A cheaper plan saves about **€60** a year.\n\nShall I compare it with last year?";
 
+/// The cards an answer can hold, one after the other: long enough to scroll through.
+const CARDS: &str = "The capacitance of two plates depends only on how they are made.\n\n\
+```lumo-steps Two plates\n## Find the field between the plates\n$$E = \\frac{\\sigma}{2\\varepsilon_0} + \\frac{\\sigma}{2\\varepsilon_0} = \\frac{\\sigma}{\\varepsilon_0}$$\n## Then the voltage\n$$V = E\\,d = \\frac{q\\,d}{\\varepsilon_0 S}$$\n## And the capacitance\n$$C = \\frac{q}{V} = \\frac{\\varepsilon_0 S}{d}$$\n```\n\n\
+- **$S$ larger:** the same charge is more spread out, so the field and the voltage are smaller.\n- **$d$ smaller:** the field is the same but over a shorter stretch, so $C$ is larger.\n\n\
+```lumo-quiz Chapter 4\n? Where is the excess charge of a conductor in equilibrium?\n- Spread through the whole volume\n+ Only on the surface\n- Gathered in the centre\n> Inside $E = 0$, so by Gauss the charge within is zero.\n= Charge of a conductor\n\n? What happens to $C$ when $d$ doubles?\n- It doubles\n+ It halves\n> $C = \\varepsilon_0 S / d$.\n= $C$ and $d$\n```\n\n\
+> [!TIP]\n> The charge cancels out: the capacitance does not depend on it.\n\n\
+- [x] Gauss's law\n- [x] Conductors in equilibrium\n- [ ] Capacitors in series\n\n\
+```lumo-timeline Electrostatics\n1785: Coulomb measures the force\n1813: Gauss's law\n1837: Faraday and dielectrics\n```";
+
+/// The efforts of Claude's models here; Mantissa's are said model by model.
+const LEVELS: [(&str, &str); 6] = [("", "Auto"), ("low", "Low"), ("medium", "Medium"), ("high", "High"), ("xhigh", "Extra high"), ("max", "Max")];
+
+fn levels() -> Value {
+    LEVELS.iter().map(|(id, name)| json!({ "id": id, "name": name })).collect()
+}
+
 fn model(at: usize) -> Value {
+    with_effort(at, if MODELS[at].0 == "claude" { "high" } else { "" })
+}
+
+fn with_effort(at: usize, effort: &str) -> Value {
     let (provider, model, name, color) = MODELS[at];
-    json!({ "provider": provider, "model": model, "name": name, "color": color })
+    let words = LEVELS.iter().find(|l| l.0 == effort && !effort.is_empty()).map(|l| l.1);
+    json!({ "provider": provider, "model": model, "name": name, "color": color, "effort": effort, "effortName": words })
 }
 
 struct Island {
@@ -66,6 +87,7 @@ impl Island {
                 { "id": "c1", "title": "Electricity bills", "at": now - 60_000, "color": "#d97757", "line": "Claude Opus 5.6", "dot": null },
                 { "id": "c2", "title": "Lisbon in four days", "at": now - 3 * hour, "color": "#d97757", "line": "New answer", "dot": "unread" },
                 { "id": "c3", "title": "Calculus review", "at": now - 26 * hour, "color": "#a78bfa", "line": "Qwen4 35B A3B", "dot": null },
+                { "id": "c5", "title": "Electrostatics review", "at": now - 30 * hour, "color": "#d97757", "line": "Claude Opus 5.6", "dot": null },
                 { "id": "c4", "title": "A present for Marta", "at": now - 80 * hour, "color": "#4285f4", "line": "Gemini", "dot": null }],
             "model": model(0),
             "open": {
@@ -80,6 +102,9 @@ impl Island {
                     { "role": "assistant", "text": "It has no elementary primitive, but over the whole line:\n\n$$\\int_{-\\infty}^{\\infty} e^{-x^2}\\,dx = \\sqrt{\\pi}$$\n\n```python\nimport math\nprint(math.sqrt(math.pi))\n```", "stopped": true },
                     { "role": "user", "text": "And in two dimensions?" },
                     { "role": "assistant", "text": "The model is not running.", "failed": true }] },
+                "c5": { "id": "c5", "title": "Electrostatics review", "model": model(0), "live": null, "queued": [], "turns": [
+                    { "role": "user", "text": "Go over capacitors with me" }, { "role": "assistant", "text": CARDS },
+                    { "role": "user", "text": "Once more" }, { "role": "assistant", "text": CARDS }] },
                 "c4": { "id": "c4", "title": "A present for Marta", "model": model(0), "live": null, "queued": [], "turns": [] }
             }
         });
@@ -180,12 +205,35 @@ impl lumo_remote::App for Island {
                     Ok(json!({}))
                 }
                 "models" => Ok(match body["provider"].as_str() {
-                    Some(p) => json!({ "models": MODELS.iter().filter(|m| m.0 == p).map(|m| json!({ "id": m.1, "name": m.2 })).collect::<Vec<_>>() }),
+                    Some(_) if body["model"].is_string() => json!({ "levels": [{ "id": "", "name": "Auto" }, { "id": "off", "name": "Off" }, { "id": "on", "name": "On" }] }),
+                    Some(p) => json!({ "models": MODELS.iter().filter(|m| m.0 == p).map(|m| match p {
+                        "claude" => json!({ "id": m.1, "name": m.2, "levels": levels() }),
+                        _ => json!({ "id": m.1, "name": m.2 }),
+                    }).collect::<Vec<_>>() }),
                     None => json!({ "providers": [{ "id": "claude", "name": "Claude", "color": "#d97757" }, { "id": "mantissa", "name": "Mantissa", "color": "#a78bfa" }] }),
                 }),
                 "model" => {
                     let at = MODELS.iter().position(|m| body["model"] == m.1).unwrap_or(0);
-                    self.change(&id, |c| c["model"] = model(at));
+                    let effort = body["effort"].as_str().unwrap_or_default().to_string();
+                    println!("model {} {effort}", MODELS[at].1);
+                    self.change(&id, |c| c["model"] = with_effort(at, &effort));
+                    Ok(json!({}))
+                }
+                "rename" | "delete" => {
+                    let mut s = self.state.lock().unwrap();
+                    let chats = s["chats"].as_array_mut().unwrap();
+                    let Some(at) = chats.iter().position(|c| c["id"] == id.as_str()) else { return Err(Refusal::Said("This chat is no longer there.".into())) };
+                    if what == "delete" {
+                        chats.remove(at);
+                        s["open"].as_object_mut().unwrap().remove(&id);
+                    } else {
+                        chats[at]["title"] = body["title"].clone();
+                        s["open"][&id]["title"] = body["title"].clone();
+                    }
+                    drop(s);
+                    println!("{what} {id} {}", body["title"]);
+                    self.tell("home", &self.home(), None);
+                    self.tell("chat", &self.chat(&id), Some(&id));
                     Ok(json!({}))
                 }
                 "decide" => {

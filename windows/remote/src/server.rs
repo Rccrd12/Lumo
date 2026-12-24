@@ -434,7 +434,8 @@ impl<A: App> Server<A> {
             }
             "models" => {
                 let provider = call.request.query("provider").filter(|p| !p.is_empty() && p.len() <= 60);
-                self.asked("models", json!({ "provider": provider })).await.into()
+                let model = call.request.query("model").filter(|m| !m.is_empty() && m.len() <= 300);
+                self.asked("models", json!({ "provider": provider, "model": model })).await.into()
             }
             _ => failed(404, "missing").into(),
         }
@@ -480,10 +481,12 @@ impl<A: App> Server<A> {
                 }
                 self.asked("send", body).await
             }
-            "stop" | "model" | "discard" => {
+            "stop" | "model" | "discard" | "rename" | "delete" => {
                 let (what, needed): (&'static str, &[&str]) = match what {
                     "stop" => ("stop", &["chat"]),
                     "discard" => ("discard", &["file"]),
+                    "rename" => ("rename", &["chat", "title"]),
+                    "delete" => ("delete", &["chat"]),
                     _ => ("model", &["chat", "provider", "model"]),
                 };
                 if needed.iter().any(|name| text(&body, name).is_none_or(|v| v.trim().is_empty())) {

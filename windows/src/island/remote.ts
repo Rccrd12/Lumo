@@ -15,14 +15,18 @@ import { loadChats, newChatId, onChatsStored, setChatModel, type SavedChat, type
 import { lastTextStep } from "../core/diff";
 import { sessionAside } from "../core/pills";
 import { planFinished, planProgress } from "../core/agent-plan";
-import { activeModel, providerDef, visibleProviders, PROVIDERS } from "../core/providers";
-import { stepOf, type RemoteChat, type RemoteEmail, type RemoteHome, type RemoteModel, type RemoteRequest, type RemoteTurn, type RemoteWhole, type RemoteWork } from "../core/remote";
+import { activeModel, apiCaps, effortFor, effortsFor, isApiProvider, providerDef, visibleProviders, PROVIDERS, type ProviderDef } from "../core/providers";
+import { groupByEffort, variantFor } from "../core/effort-groups";
+import { defaultOrchestrator, isOrchestratorRow, offersOrchestrator, orchestratorModel, orchestratorName } from "../core/orchestrator";
+import { stepOf, type RemoteChat, type RemoteEmail, type RemoteHome, type RemoteLevel, type RemoteLevels, type RemoteModel, type RemoteModels, type RemoteRequest, type RemoteTurn, type RemoteWhole, type RemoteWork } from "../core/remote";
 import { formatSize } from "../core/screen";
 import { TERMINAL_TEXT } from "../core/terminal";
 import { isWorkshopChat } from "../core/tools";
 import { atWork } from "../views/home";
+import { AGY } from "../views/chat-attach";
 import { chatDoor } from "../views/chat-door";
 import { failedParts, warningWords } from "../views/chat-messages";
+import { effortLabel } from "../views/chat-strings";
 import { N_, t } from "../i18n/i18n";
 import { answerQueued } from "./hooks";
 import type { Island } from "./island";
@@ -40,6 +44,7 @@ const TEXT = {
   gone: N_("Already answered."),
   onPc: N_("Answer this one on the PC."),
   noChat: N_("This chat is no longer there."),
+  noName: N_("Write a name first."),
   noFile: N_("The PC no longer has this file. Attach it again."),
   asksPermission: N_("{name} needs a permission"),
   asksQuestion: N_("{name} has a question"),
@@ -56,10 +61,27 @@ const TEXT = {
 let kept: SavedChat[] | null = null;
 const chats = () => (kept ??= loadChats());
 
+/** What the providers' lists said of their models, once a device asked for them: each one's name and efforts. */
+const learnt = new Map<string, { name: string; levels: RemoteLevel[] }>();
+
+/** A model's name for people: an API's model has one only in its provider's list. */
+function nameOf(provider: string, model: string): string {
+  const name = chatDoor?.modelName(provider, model) || model;
+  return name === model ? learnt.get(`${provider} ${model}`)?.name ?? name : name;
+}
+
 function modelOf(settings: Settings): RemoteModel {
   const p = providerDef(settings.chatProvider);
   const model = activeModel(settings);
-  return { provider: p.id, model, name: model ? chatDoor?.modelName(p.id, model) ?? model : t(p.name), color: p.accent };
+  const on = { provider: p.id, model, name: model ? nameOf(p.id, model) : t(p.name), color: p.accent };
+  const known = learnt.get(`${p.id} ${model}`);
+  // Antigravity CLI: a model for each effort, all with one name.
+  const variant = p.id === AGY ? known?.levels.find((l) => l.model === model) : undefined;
+  if (variant) return { ...on, name: known!.name, effort: variant.id, effortName: variant.name };
+  if (p.id === AGY) return on;
+  const effort = settings.chatEffort ?? "";
+  const taken = known ? known.levels.some((l) => l.id === effort) : effortFor(p.id, effort) === effort;
+  return effort && taken ? { ...on, effort, effortName: effortLabel(effort) } : { ...on, effort: "" };
 }
 
 const waiting = (): ApprovalInfo[] => [State.pendingApproval, ...State.approvalQueue].filter((r): r is ApprovalInfo => r != null && r.requestId !== "");
@@ -168,7 +190,7 @@ function home(): RemoteHome {
     chats: chats().filter((c) => !isWorkshopChat(c.id)).map((c) => {
       const dot = chatDoor?.dot(c.id, chats) ?? null;
       const p = PROVIDERS.find((x) => x.id === c.provider);
-      const model = p && c.model ? chatDoor?.modelName(p.id, c.model) ?? c.model : p ? t(p.name) : "";
+      const model = p && c.model ? nameOf(p.id, c.model) : p ? t(p.name) : "";
       return {
         id: c.id,
         title: c.title,
@@ -278,9 +300,63 @@ async function models(body: Body): Promise<unknown> {
   const ready = Array.isArray(listed) ? new Set(listed) : null;
   const id = word(body, "provider");
   if (!id) return { providers: visibleProviders(State.settings, ready).map((p) => ({ id: p.id, name: t(p.name), color: p.accent })) };
-  const list = await Bridge.chatModels(id);
-  return { models: list.map((m) => ({ id: m.id, name: chatDoor?.modelName(id, m.id) || m.label, ...(m.older ? { older: true } : {}), ...(m.missing ? { missing: m.missing } : {}) })) };
+  const p = providerDef(id);
+  const model = word(body, "model");
+  if (model) {
+    const said: RemoteLevels = { levels: await levelsOf(p, model) };
+    return said;
+  }
+  const list = await modelsOf(p);
+  for (const m of list) for (const of of m.levels?.some((l) => l.model) ? m.levels.map((l) => l.model!) : [m.id]) learnt.set(`${p.id} ${of}`, { name: m.name, levels: m.levels ?? [] });
+  const said: RemoteModels = { models: list };
+  changed();
+  return said;
 }
+
+const levelsIn = (efforts: readonly string[]): RemoteLevel[] => (efforts.length ? [...new Set(["", ...efforts])].map((e) => ({ id: e, name: effortLabel(e) })) : []);
+
+/** The efforts of one model of a local server, which says them model by model. */
+async function levelsOf(p: ProviderDef, model: string): Promise<RemoteLevel[]> {
+  if (!p.urlField) return learnt.get(`${p.id} ${model}`)?.levels ?? [];
+  const levels = levelsIn((await Bridge.localCaps(p.id, model)).reasoning);
+  learnt.set(`${p.id} ${model}`, { name: nameOf(p.id, model), levels });
+  changed();
+  return levels;
+}
+
+/** A provider's models with their efforts, as the picker lists them (views/chat-models.ts). */
+async function modelsOf(p: ProviderDef): Promise<RemoteModels["models"]> {
+  // A busy network now and then: once more before saying no.
+  const listed = await Bridge.chatModels(p.id).catch((err) => (isApiProvider(p.id) ? Bridge.chatModels(p.id) : Promise.reject(err)));
+  const name = (id: string, label: string) => {
+    const said = chatDoor?.modelName(p.id, id) || id;
+    return said === id && label ? label : said;
+  };
+  if (p.id !== AGY) {
+    return listed.map((m) => {
+      const levels = isApiProvider(p.id) ? levelsIn(apiCaps(m)?.reasoning ?? []) : p.urlField ? [] : levelsIn(effortsFor(p.id));
+      return { id: m.id, name: name(m.id, m.label), ...(m.older ? { older: true } : {}), ...(m.missing ? { missing: m.missing } : {}), ...(levels.length ? { levels } : {}) };
+    });
+  }
+  const ids = listed.map((m) => m.id);
+  const groups = groupByEffort(ids);
+  const both = offersOrchestrator(ids, groups) ? defaultOrchestrator(groups) : null;
+  let once = false;
+  return groups.flatMap((g): RemoteModels["models"] => {
+    const id = variantFor(g, "");
+    if (!isOrchestratorRow(id)) {
+      const levels = g.levels.map((l) => ({ id: l, name: effortLabel(l), model: g.ids.get(l)! }));
+      return [{ id, name: name(g.name, listed.find((m) => m.id === id && !levels.length)?.label ?? ""), ...(levels.length ? { levels } : {}) }];
+    }
+    // Its rows, one per planner, are one: a planner and an executor are picked on the PC.
+    if (!both || once) return [];
+    once = true;
+    return [{ id: orchestratorModel(both), name: orchestratorName(both) }];
+  });
+}
+
+/** An effort a device may ask for: one of the words the providers use. */
+const effortIn = (body: Body) => (typeof body.effort === "string" && /^[a-z]{0,12}$/.test(body.effort) ? body.effort : undefined);
 
 async function answerTo(island: Pick<Island, "answered">, what: string, body: Body): Promise<unknown> {
   if (!chatDoor) throw t(TEXT.noChat);
@@ -298,7 +374,7 @@ async function answerTo(island: Pick<Island, "answered">, what: string, body: Bo
       const to = id || newChatId();
       if (isWorkshopChat(to) || (id && !asked.has(id) && !chatDoor.look(id, chats))) throw t(TEXT.noChat);
       // A new chat starts on the model picked there.
-      if (!id && word(body, "provider") && word(body, "model")) setChatModel(to, word(body, "provider"), word(body, "model"));
+      if (!id && word(body, "provider") && word(body, "model")) setChatModel(to, word(body, "provider"), word(body, "model"), word(body, "provider") === AGY ? undefined : effortIn(body));
       // Sent again because its answer got lost on the way: it went already.
       const key = word(body, "key");
       const before = key ? went.get(key) : undefined;
@@ -323,9 +399,23 @@ async function answerTo(island: Pick<Island, "answered">, what: string, body: Bo
       chatDoor.stop(id);
       return {};
     case "model":
-      chatDoor.setModel(id, word(body, "provider"), word(body, "model"));
+      chatDoor.setModel(id, word(body, "provider"), word(body, "model"), effortIn(body));
       changed();
       return {};
+    case "rename":
+    case "delete": {
+      if (isWorkshopChat(id) || !chatDoor.look(id, chats)) throw t(TEXT.noChat);
+      void Bridge.log(`${what} chat ${id} (another device)`);
+      if (what === "rename") {
+        if (!chatDoor.rename(id, word(body, "title"))) throw t(TEXT.noName);
+      } else {
+        asked.delete(id);
+        answering.delete(id);
+        chatDoor.remove(id);
+      }
+      changed();
+      return {};
+    }
     case "models":
       return models(body);
     case "decide":

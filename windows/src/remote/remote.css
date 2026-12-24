@@ -14,11 +14,16 @@ body {
   overscroll-behavior: none;
   -webkit-text-size-adjust: 100%;
   -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  /* One finger scrolls, two don't zoom. */
+  touch-action: pan-x pan-y;
 }
 
+/* As tall as main.ts says: in an iPhone's app the window it is told ends
+   above the screen's end, and only what the page itself holds goes there. */
 #lumo {
   --light: #ffd68c;
-  position: fixed;
+  position: absolute;
   inset: 0 0 auto;
   height: 100%;
   overflow: hidden;
@@ -26,17 +31,18 @@ body {
 }
 #lumo [hidden] { display: none !important; }
 
-#lumo button {
+/* No heavier than a class: the answers' cards (views/rich) have buttons of their own. */
+:where(#lumo) button {
   font: inherit;
   color: inherit;
   background: none;
   border: 0;
   text-align: inherit;
   cursor: pointer;
-  touch-action: manipulation;
+  touch-action: pan-x pan-y;
 }
-#lumo button:focus { outline: none; }
-#lumo button:focus-visible { outline: 2px solid var(--light); outline-offset: 2px; }
+:where(#lumo) button:focus { outline: none; }
+:where(#lumo) button:focus-visible { outline: 2px solid var(--light); outline-offset: 2px; }
 
 .rm-glow {
   position: absolute;
@@ -65,6 +71,9 @@ body {
 @media (max-width: 899px) {
   #lumo[data-at="home"] .rm-main,
   #lumo:not([data-at="home"]) .rm-side { display: none; }
+  /* From one to the other: both, side by side (main.ts follow). */
+  #lumo.moving .rm-side,
+  #lumo.moving .rm-main { display: flex; position: absolute; inset: 0; will-change: transform; }
 }
 #lumo[data-at="connect"] .rm-side { display: none; }
 
@@ -198,6 +207,8 @@ body {
 }
 .rm-row,
 #lumo .rm-row { background: rgba(255, 255, 255, 0.065); }
+button.rm-row { transition: transform 0.2s; }
+button.rm-row:active { transform: scale(0.975); }
 .rm-row.hot { box-shadow: inset 0 0 0 1.5px rgba(245, 165, 36, 0.5); }
 .rm-t { flex: 1; min-width: 0; }
 .rm-n {
@@ -227,33 +238,29 @@ body {
   color: #1a1206;
   font: 650 16px/44px var(--rm-font);
 }
-.rm-list { background: rgba(255, 255, 255, 0.065); border-radius: 18px; overflow: hidden; }
+/* Each chat is a button: it gives under the finger, and held it lifts (press.ts). */
+.rm-list { display: flex; flex-direction: column; gap: 8px; }
 .rm-line {
-  position: relative;
   width: 100%;
   display: flex;
   align-items: center;
   gap: 12px;
-  min-height: 62px;
+  min-height: 64px;
   padding: 11px 16px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.065);
+  transition: transform 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.2), background 0.22s;
 }
+.rm-line.pressed { transform: scale(0.965); background: rgba(255, 255, 255, 0.13); transition-duration: 0.12s; }
 .rm-line .rm-n { font-weight: 500; color: var(--ink-2); }
-.rm-line + .rm-line::before {
-  content: "";
-  position: absolute;
-  inset-inline: 37px 0;
-  top: 0;
-  height: 1px;
-  background: rgba(255, 255, 255, 0.055);
-}
 .rm-line.unread .rm-n { font-weight: 650; color: #fff; }
 .rm-line.waits .rm-s { color: #c9a565; }
-#lumo button.rm-line:active { background: rgba(255, 255, 255, 0.06); }
 .rm-empty { font: 400 15.5px/1.45 var(--rm-font); color: #8e939c; text-align: center; padding: 14px 20px; text-wrap: balance; }
 
 /* ── The field ───────────────────────────────────────────────────────────── */
 
-.rm-comp { flex: none; padding: 10px 14px calc(var(--rm-bottom) + 10px); }
+/* As low as the line iOS draws at the end of the screen lets it. */
+.rm-comp { flex: none; padding: 10px 14px max(14px, calc(var(--rm-bottom) - 8px)); }
 .typing .rm-comp { padding-bottom: 10px; }
 .rm-field {
   padding: 7px;
@@ -377,6 +384,9 @@ body {
 .rm-answer .md-p,
 .rm-answer .md-item,
 .rm-answer .md-bullet { line-height: 1.5; }
+/* A card out of sight has its true height, never a guess: iOS doesn't keep its
+   place, and what is read would jump as a card above is drawn. */
+.rm-answer :is(.rc-card, .rc-callout) { content-visibility: visible; }
 .rm-said.live { margin-top: 18px; }
 .rm-doing { display: flex; align-items: center; gap: 12px; margin: 16px 4px 0; font: 400 15px/1.35 var(--rm-font); color: #8e939c; }
 .rm-under { display: flex; margin: 4px 0 0 -10px; }
@@ -485,6 +495,7 @@ body {
 #lumo .rm-option:disabled b { color: #8e939c; }
 #lumo .rm-option.more { justify-content: center; font: 500 15.5px var(--rm-font); color: #a7acb5; }
 #lumo .rm-option.bad b { color: var(--red-text); }
+#lumo .rm-option:not(:disabled):active { background: rgba(255, 255, 255, 0.12); }
 .rm-option > svg { flex: none; color: var(--light); }
 .rm-tick { flex: none; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; box-shadow: inset 0 0 0 1.5px #3a3d44; color: transparent; }
 .rm-option[role="checkbox"] .rm-tick { border-radius: 8px; }
@@ -511,7 +522,75 @@ body {
   animation: rm-up 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 .rm-sheet-grip { width: 38px; height: 5px; margin: 0 auto 12px; border-radius: 3px; background: #3a3d44; }
-.rm-sheet h2 { font: 650 20px/1.3 var(--rm-font); color: var(--ink); margin: 0 4px 14px; }
+.rm-sheet-top { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 4px 14px; }
+.rm-sheet h2 { font: 650 20px/1.3 var(--rm-font); color: var(--ink); }
+#lumo .rm-done { flex: none; height: 44px; margin: -9px -4px -9px 0; padding: 0 12px; border-radius: 13px; font: 600 16.5px var(--rm-font); color: var(--light); }
+#lumo .rm-done:active { background: rgba(255, 255, 255, 0.1); }
+/* The models scroll between their providers and the effort, which stay. */
+.rm-sheet:has(.rm-models) { display: flex; flex-direction: column; overflow: hidden; }
+.rm-models { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.rm-models .rm-chips { flex: none; }
+.rm-models .rm-options { flex: 0 1 auto; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none; border-radius: 16px; }
+.rm-models .rm-option { flex: none; }
+.rm-efforts { flex: none; }
+.rm-efforts .rm-label { margin: 18px 4px 9px; }
+.rm-levels { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding: 4px; border-radius: 17px; background: rgba(255, 255, 255, 0.065); }
+.rm-levels[data-n="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.rm-levels[data-n="4"] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+#lumo .rm-level { height: 44px; padding: 0 6px; border-radius: 13px; text-align: center; font: 500 15.5px var(--rm-font); color: #c6cad1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#lumo .rm-level:active { background: rgba(255, 255, 255, 0.1); }
+#lumo .rm-level.on { background: #f5f6f8; color: #0b0c0e; }
+/* A name, and the button that gives it. */
+.rm-name { display: flex; flex-direction: column; gap: 12px; }
+.rm-name-in {
+  width: 100%;
+  height: 56px;
+  padding: 0 16px;
+  border: 0;
+  outline: none;
+  border-radius: 16px;
+  background: #222327;
+  color: var(--ink);
+  font: 400 17px var(--rm-font);
+  user-select: text;
+  -webkit-user-select: text;
+}
+.rm-name-in:focus { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--light) 75%, transparent); }
+#lumo .rm-name .rm-bt { flex: none; }
+.typing .rm-sheet { padding-bottom: 16px; }
+
+/* ── A chat held: lifted off the page, with what can be done to it ───────── */
+
+.rm-lift {
+  display: block;
+  padding: calc(var(--rm-top) + 8px) 16px calc(var(--rm-bottom) + 12px);
+  background: rgba(0, 0, 0, 0.5);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+}
+.rm-lifted { position: absolute; pointer-events: none; animation: rm-lift 0.3s cubic-bezier(0.2, 0.9, 0.3, 1.25) both; }
+.rm-lifted > .rm-line { background: #232428; box-shadow: 0 14px 44px rgba(0, 0, 0, 0.6); }
+.rm-choices {
+  position: absolute;
+  width: 250px;
+  overflow: hidden;
+  border-radius: 18px;
+  background: #232428;
+  box-shadow: 0 14px 44px rgba(0, 0, 0, 0.6);
+  transform-origin: 24px 0;
+  animation: rm-choices 0.24s cubic-bezier(0.2, 0.9, 0.3, 1.15);
+}
+.rm-choices.above { transform-origin: 24px 100%; }
+[dir="rtl"] .rm-choices { transform-origin: calc(100% - 24px) 0; }
+[dir="rtl"] .rm-choices.above { transform-origin: calc(100% - 24px) 100%; }
+.rm-choices button { width: 100%; min-height: 52px; padding: 8px 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; font: 500 17px/1.25 var(--rm-font); color: var(--ink); }
+.rm-choices button + button { border-top: 1px solid rgba(255, 255, 255, 0.07); }
+.rm-choices button:active { background: rgba(255, 255, 255, 0.09); }
+.rm-choices button:focus-visible { outline-offset: -3px; border-radius: 16px; }
+.rm-choices .bad { color: var(--red-text); }
+.rm-choices .sure { background: rgba(244, 80, 94, 0.16); }
+@keyframes rm-lift { from { transform: scale(0.965); } to { transform: scale(1.02); } }
+@keyframes rm-choices { from { opacity: 0; transform: scale(0.6); } }
 .rm-chips { display: flex; gap: 8px; overflow: auto hidden; margin: 0 -16px 14px; padding: 0 16px; scrollbar-width: none; }
 .rm-chips::-webkit-scrollbar { display: none; }
 #lumo .rm-chip { flex: none; display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 16px; border-radius: 22px; background: rgba(255, 255, 255, 0.065); font: 500 15.5px var(--rm-font); color: #c6cad1; }
@@ -575,7 +654,10 @@ body {
   .rm-side .rm-go { height: 38px; line-height: 38px; padding: 0 14px; font-size: 15px; }
   .rm-side .rm-n { font-size: 15.5px; }
   .rm-side .rm-s { font-size: 13.5px; }
-  .rm-line.here { background: rgba(255, 255, 255, 0.075); }
+  .rm-side .rm-list { gap: 4px; }
+  .rm-side .rm-line { min-height: 58px; padding: 9px 14px; border-radius: 15px; background: none; }
+  .rm-side .rm-line.pressed,
+  .rm-side .rm-line.here { background: rgba(255, 255, 255, 0.075); }
   #lumo .rm-back { visibility: hidden; }
   .rm-glow { inset-inline-start: 340px; }
   #lumo[data-at="connect"] .rm-glow { inset-inline-start: 0; }
@@ -597,10 +679,25 @@ body {
   .rm-over,
   .rm-sheet,
   .rm-toast,
+  .rm-choices,
+  .rm-lifted,
   .rm-digits.no { animation: none; }
+  .rm-line,
+  button.rm-row { transition: none; }
+}
+
+/* No keys to press: a quiz's answers are tapped. */
+@media (hover: none) {
+  .rm-answer .rc-quiz-hint { display: none; }
 }
 
 /* A chart's name has the room of its kind, which the bars say already. */
 @media (max-width: 899px) {
   .rm-answer .rc-head:has(.rc-title) .rc-kind { display: none; }
+  /* A quiz's answers one under the other, and the button that goes on under why. */
+  .rm-answer .rc-quiz-opts { grid-template-columns: minmax(0, 1fr); }
+  .rm-answer .rc-opt { padding: 9px 10px; }
+  .rm-answer .rc-quiz-why { flex-wrap: wrap; justify-content: flex-end; row-gap: 6px; }
+  .rm-answer .rc-quiz-why-text { flex-basis: 100%; }
+  .rm-answer .rc-quiz-btn { padding: 7px 13px; font-size: 12px; }
 }

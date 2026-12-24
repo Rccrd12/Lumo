@@ -16,16 +16,21 @@ import { h } from "../views/dom";
 import { language, t } from "../i18n/i18n";
 import { buildChat } from "./chat";
 import { buildConnect } from "./connect";
-import { refreshNotifications, register } from "./device";
+import { AS_APP, IOS, refreshNotifications, register } from "./device";
+import { heights } from "./fit";
 import { buildHome, type View } from "./home";
 import { look, newDraft, Now, onNow, onOpened, send, start } from "./link";
 import { openMenu } from "./menu";
 import { buildRequest } from "./request";
-import { back, become, go, here, onMoved } from "./route";
-import { eyes, field } from "./ui";
+import { back, become, go, here, onMoved, type Way } from "./route";
+import { closeAll, eyes, field } from "./ui";
 
 /** The light on top: what counts most now (the island's colours). */
 const LIGHT = { asks: "#f5a524", works: "#3b9eff", rest: "#ffd68c", away: "#6d6350" };
+
+/** One view at a time (remote.css). */
+const NARROW = matchMedia("(max-width: 899px)");
+const CALM = matchMedia("(prefers-reduced-motion: reduce)");
 
 const app = document.getElementById("lumo")!;
 const glow = h("div", { class: "rm-glow" });
@@ -39,6 +44,7 @@ let chat: View | null = null;
 let connect: View | null = null;
 let request: { id: string; view: View } | null = null;
 let words = "";
+let light = "";
 
 /** Every view is written in the PC's language: another one, and they are made again. */
 function build() {
@@ -68,7 +74,9 @@ function draw() {
   document.body.classList.toggle("away", Now.phase === "away");
   const own = Now.home?.requests.length ?? 0;
   const works = Now.chat?.live != null || Now.home?.chats.some((c) => c.dot === "working") || (Now.home?.working.length ?? 0) > 0;
-  app.style.setProperty("--light", Now.phase === "away" ? LIGHT.away : route.name === "chat" ? (Now.chat?.live ? LIGHT.works : LIGHT.rest) : own ? LIGHT.asks : works ? LIGHT.works : LIGHT.rest);
+  const shines = Now.phase === "away" ? LIGHT.away : route.name === "chat" ? (Now.chat?.live ? LIGHT.works : LIGHT.rest) : own ? LIGHT.asks : works ? LIGHT.works : LIGHT.rest;
+  // Only when it changes: the whole page is styled again with it.
+  if (light !== shines) app.style.setProperty("--light", (light = shines));
 
   if (Now.phase === "connect") {
     connect ??= buildConnect();
@@ -82,23 +90,51 @@ function draw() {
   }
   home!.sync();
   homeField!.sync(Now.phase === "away" ? t("Write for later…") : t("Ask me anything…"), "");
+  if (route.name !== "request") request = null;
+  // On a narrow screen the view one comes back from stays as it was: it is seen leaving.
+  if (route.name === "home" && NARROW.matches && main.firstElementChild) return;
   let view: View;
   if (route.name === "request") {
     if (request?.id !== route.id) request = { id: route.id, view: buildRequest(route.id, back, openMenu) };
     view = request.view;
-  } else {
-    request = null;
-    view = chat!;
-  }
+  } else view = chat!;
   if (main.firstElementChild !== view.el) main.replaceChildren(view.el);
   view.sync();
 }
 
-function moved() {
+function moved(way: Way) {
   const route = here();
+  const was = app.dataset.at;
   Now.draft = "";
   look(route.name === "chat" ? route.id : null);
+  if (way !== "still") closeAll();
   draw();
+  if (was) follow(was, way);
+}
+
+const EASE = { duration: 360, easing: "cubic-bezier(0.22, 0.8, 0.24, 1)" };
+let moving: Animation[] = [];
+
+/** One view at a time: the next one comes in from its side as the one before leaves by the other. */
+function follow(was: string, way: Way) {
+  for (const a of moving) a.cancel();
+  moving = [];
+  app.classList.remove("moving");
+  if (way === "still" || !NARROW.matches || CALM.matches) return;
+  const to = (way === "in" ? 1 : -1) * (document.documentElement.dir === "rtl" ? -1 : 1);
+  const comes = [{ transform: `translateX(${to * 100}%)` }, { transform: "none" }];
+  const leaves = [{ transform: "none" }, { transform: `translateX(${to * -100}%)` }];
+  const home = (at: string) => at === "home";
+  if (home(was) === home(app.dataset.at!)) {
+    moving = [main.animate([{ transform: `translateX(${to * 44}px)`, opacity: 0 }, { transform: "none", opacity: 1 }], { ...EASE, duration: 260 })];
+    return;
+  }
+  app.classList.add("moving");
+  moving = [side.animate(home(was) ? leaves : comes, EASE), main.animate(home(was) ? comes : leaves, EASE)];
+  const [mine] = moving;
+  mine.onfinish = () => {
+    if (moving[0] === mine) app.classList.remove("moving");
+  };
 }
 
 // One drawing a frame, whatever was said meanwhile.
@@ -119,17 +155,50 @@ onOpened((m, id) => {
 });
 
 onMoved(moved);
+NARROW.addEventListener("change", draw);
 register(go);
 
-// iOS lays the page out under its keyboard: the page is as tall as what is in sight.
-const sight = window.visualViewport;
-const fit = () => {
-  if (sight) app.style.height = `${sight.height}px`;
-  document.documentElement.classList.toggle("typing", !!sight && window.innerHeight - sight.height > 120);
-  window.scrollTo(0, 0);
-};
-sight?.addEventListener("resize", fit);
-sight?.addEventListener("scroll", fit);
+// ── Its height ────────────────────────────────────────────────────────────────
 
-moved();
+const sight = window.visualViewport;
+const root = document.documentElement;
+const writes = () => document.activeElement?.matches("#lumo :is(textarea, input:not([type=file]))") === true;
+
+function fit() {
+  const { whole, page, keyboard } = heights({
+    iosApp: IOS && AS_APP,
+    window: { width: window.innerWidth, height: window.innerHeight },
+    screen: { width: screen.width, height: screen.height },
+    sight: sight?.height ?? 0,
+    writing: writes(),
+  });
+  root.style.height = `${whole}px`;
+  app.style.height = `${page}px`;
+  root.classList.toggle("typing", keyboard);
+  window.scrollTo(0, 0);
+}
+
+/** Now, and once more when iOS has settled: it says the new size late. */
+let settled: ReturnType<typeof setTimeout> | undefined;
+function refit() {
+  fit();
+  clearTimeout(settled);
+  settled = setTimeout(fit, 350);
+}
+for (const name of ["resize", "scroll"]) sight?.addEventListener(name, fit);
+for (const name of ["resize", "orientationchange", "pageshow", "focus"]) window.addEventListener(name, refit);
+for (const name of ["focusin", "focusout"]) document.addEventListener(name, refit);
+document.addEventListener("visibilitychange", () => {
+  // Another app's keyboard would be taken for the page's own.
+  if (document.hidden && writes()) (document.activeElement as HTMLElement).blur();
+  refit();
+});
+
+// An app is not zoomed: iOS asks it here too, not only in remote.html.
+document.addEventListener("gesturestart", (e) => e.preventDefault());
+// With a listener on it iOS shows what is pressed (:active).
+document.addEventListener("touchstart", () => {}, { passive: true });
+
+fit();
+moved("still");
 void start().then(refreshNotifications);

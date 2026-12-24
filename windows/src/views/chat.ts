@@ -2641,6 +2641,50 @@ export function buildPrompt(
   /** The chat being renamed in Past chats (its pencil), and what is typed so far. */
   let renaming: { id: string; draft: string } | null = null;
 
+  /** Chat `id` goes, with all that is its own; on screen, a new one takes its place (`quiet`: with nobody at the PC). */
+  function removeChat(id: string, quiet = false) {
+    deleteChat(id);
+    forgetChat(agentStore, id);
+    askFor.delete(id);
+    queued.delete(id);
+    // What it heard goes with it, and no longer waits to be seen; a task
+    // still waiting to go to it goes too, or it would bring the chat back.
+    dropHeard(id);
+    forgetHeard(id);
+    seen(id);
+    unmark(id);
+    // The plan it made goes with it, finished or not.
+    chatDeleted(id);
+    // Its copies in the inbox too, but for those another chat or the field still has.
+    const copies = chatCopies(id);
+    dropChatFiles(id);
+    // So does its folder of copies (workspace.rs).
+    void Bridge.workspaceDelete(id);
+    if (copies.length > 0) void Bridge.inboxRelease(copies, [...keptCopies(), ...fieldCopies()]);
+    // Being answered in the background (or just finished): that entry ends with it.
+    clearFinishedChat(id);
+    const run = runs.get(id);
+    if (run) {
+      run.forgotten = true;
+      if (!run.stopping) void Bridge.chatStop(id);
+      run.stopping = true;
+    }
+    // Its CLI, waiting for a message, ends, and the agents it still runs
+    // with it (a run being stopped closes it as it ends).
+    void Bridge.chatClose(id);
+    drawIslandActivity();
+    // The chat on screen is gone: so is it from the screen, and what was
+    // written in it and not sent with it.
+    if (id === State.chatId) newChat(quiet);
+    else State.dropParked(id);
+    dropDraft(id);
+  }
+
+  /** Past chats again, if they are open and none is being renamed. */
+  function drawPastChats() {
+    if (body.classList.contains("browsing") && renaming == null) drawHistory();
+  }
+
   function drawHistory() {
     clear(historyList);
     const chats = slotChats();
@@ -2668,44 +2712,9 @@ export function buildPrompt(
       const remove = h("button", { class: "history-delete", title: tl(STRINGS.deleteChat) }, svg(ICONS.trash, 12, { stroke: 1.6 }));
       remove.addEventListener("click", (e) => {
         e.stopPropagation();
-        deleteChat(c.id);
-        forgetChat(agentStore, c.id);
-        askFor.delete(c.id);
-        queued.delete(c.id);
-        // What it heard goes with it, and no longer waits to be seen; a task
-        // still waiting to go to it goes too, or it would bring the chat back.
-        dropHeard(c.id);
-        forgetHeard(c.id);
-        seen(c.id);
-        unmark(c.id);
-        // The plan it made goes with it, finished or not.
-        chatDeleted(c.id);
-        // Its copies in the inbox too, but for those another chat or the field still has.
-        const copies = chatCopies(c.id);
-        dropChatFiles(c.id);
-        // So does its folder of copies (workspace.rs).
-        void Bridge.workspaceDelete(c.id);
-        if (copies.length > 0) void Bridge.inboxRelease(copies, [...keptCopies(), ...fieldCopies()]);
-        // Being answered in the background (or just finished): that entry ends with it.
-        clearFinishedChat(c.id);
-        const run = runs.get(c.id);
-        if (run) {
-          run.forgotten = true;
-          if (!run.stopping) void Bridge.chatStop(c.id);
-          run.stopping = true;
-        }
-        // Its CLI, waiting for a message, ends, and the agents it still runs
-        // with it (a run being stopped closes it as it ends).
-        void Bridge.chatClose(c.id);
-        drawIslandActivity();
-        // The chat on screen is gone: so is it from the screen, and what was
-        // written in it and not sent with it.
-        if (c.id === State.chatId) {
-          newChat();
-          dropDraft(c.id);
-          return;
-        }
-        dropDraft(c.id);
+        const shown = c.id === State.chatId;
+        removeChat(c.id);
+        if (shown) return;
         Sound.play("pop");
         drawHistory();
       });
@@ -3040,7 +3049,7 @@ export function buildPrompt(
    * the background. It starts empty, with the default permissions; what was
    * written and attached in the one before waits for it.
    */
-  function newChat() {
+  function newChat(quiet = false) {
     const wasEditing = editing != null;
     takeBackAgain();
     editing = null;
@@ -3052,11 +3061,11 @@ export function buildPrompt(
     void Bridge.chatReset(State.chatId);
     if (picker.isOpen) picker.close();
     closeHistory();
-    Sound.play("blip");
+    if (!quiet) Sound.play("blip");
     renderedCount = -1;
     State.notify();
     onHeightChange();
-    input.focus();
+    if (!quiet) input.focus();
   }
 
   /** The empty chat: a question, three ways to start, and the projects. */
@@ -5296,12 +5305,24 @@ export function buildPrompt(
       if (preparing) window.setTimeout(() => runHeard(), 2000);
     },
     stop: stopAnswer,
-    setModel(chatId, provider, model) {
-      const effort = chatEffortOf({ ...State.settings, chatProvider: provider as ProviderId, chatEffort: chatModelOf(chatId)?.effort ?? State.settings.chatEffort });
+    setModel(chatId, provider, model, picked) {
+      const effort = chatEffortOf({ ...State.settings, chatProvider: provider as ProviderId, chatEffort: picked ?? chatModelOf(chatId)?.effort ?? State.settings.chatEffort });
       setChatModel(chatId, provider, model, effort);
       if (chatId !== State.chatId) return;
       useChatModel({ provider, model, effort });
       drawModelButton();
+      State.notify();
+    },
+    rename(chatId, title) {
+      if (!nameChat(chatId, title, "user")) return false;
+      drawIslandActivity();
+      drawPastChats();
+      State.notify();
+      return true;
+    },
+    remove(chatId) {
+      removeChat(chatId, true);
+      drawPastChats();
       State.notify();
     },
   });

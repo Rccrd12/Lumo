@@ -32,7 +32,12 @@ export interface ChatDoor {
   /** `files`: Lumo's copies of what goes with it, waiting in the inbox (files.rs); with them the text may be empty. */
   send(chatId: string, text: string, files: { name: string; path: string }[]): void;
   stop(chatId: string): void;
-  setModel(chatId: string, provider: string, model: string): void;
+  /** `effort` left out: the one the chat has. */
+  setModel(chatId: string, provider: string, model: string, effort?: string): void;
+  /** False when the name says nothing. */
+  rename(chatId: string, title: string): boolean;
+  /** As its bin in Past chats: the chat goes with all that is its own. */
+  remove(chatId: string): void;
 }
 
 /** The chat view's, once it is built. */

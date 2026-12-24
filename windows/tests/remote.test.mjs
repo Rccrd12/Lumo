@@ -248,6 +248,72 @@ test("a new chat starts on the model picked on the device", async () => {
   assert.deepEqual([chat.model.provider, chat.model.model], ["anthropic", "claude-opus-5-6"]);
 });
 
+test("a chat's effort is picked on a device, and said beside its model", async () => {
+  answers.chat_send = async () => ({ text: "Hello." });
+  const { value } = await ask("send", { text: "Hi", provider: "claude-code", model: "claude-opus-5-6", effort: "max" });
+  const model = async () => (await ask("snapshot", { chat: value.chat })).value.chat.model;
+  assert.deepEqual([(await model()).name, (await model()).effort, (await model()).effortName], ["Opus 5.6", "max", "Max"]);
+  await ask("model", { chat: value.chat, provider: "claude-code", model: "claude-opus-5-6", effort: "low" });
+  assert.equal((await model()).effortName, "Low");
+  // Its own, and nothing made up.
+  await ask("model", { chat: value.chat, provider: "claude-code", model: "claude-opus-5-6", effort: "" });
+  assert.deepEqual([(await model()).effort, (await model()).effortName], ["", undefined]);
+  await ask("model", { chat: value.chat, provider: "claude-code", model: "claude-opus-5-6", effort: "--danger" });
+  assert.equal((await model()).effort, "");
+});
+
+test("each provider's models come with the efforts they take", async () => {
+  const listed = async (provider) => (await ask("models", { provider })).value.models;
+  answers.chat_models = [{ id: "claude-opus-5-6", label: "Opus 5.6" }];
+  assert.deepEqual((await listed("claude-code"))[0].levels.map((l) => l.name), ["Auto", "Low", "Medium", "High", "Extra high", "Max"]);
+
+  // An API's model has its name and its efforts in the list alone; a request lost on the way is made once more.
+  let tries = 0;
+  answers.chat_models = () => {
+    if (!tries++) throw new Error("error sending request");
+    return [{ id: "claude-opus-5-6", label: "Claude Opus 5.6", reasoning: ["low", "high"] }, { id: "old", label: "Old" }];
+  };
+  const [opus, old] = await listed("anthropic");
+  assert.deepEqual([opus.name, opus.levels.map((l) => l.id), old.levels], ["Claude Opus 5.6", ["", "low", "high"], undefined]);
+
+  // Antigravity CLI: a model for each effort, on one row, and its Orchestrators on one.
+  answers.chat_models = ["gemini-4-argon-low", "gemini-4-argon-high", "gemini-4-hydrogen"].map((id) => ({ id, label: id }));
+  assert.deepEqual((await listed("antigravity-cli")).map((m) => [m.name, m.levels?.map((l) => l.model)]), [["Gemini 4 Argon", ["gemini-4-argon-low", "gemini-4-argon-high"]], ["Gemini 4 Hydrogen", undefined]]);
+
+  // A local server says them model by model.
+  answers.chat_models = [{ id: "qwen4", label: "Qwen4" }];
+  answers.local_caps = { vision: null, tools: null, reasoning: ["off", "on"], maxContext: 0, loadedContext: 0 };
+  assert.equal((await listed("mantissa"))[0].levels, undefined);
+  assert.deepEqual((await ask("models", { provider: "mantissa", model: "qwen4" })).value.levels.map((l) => l.id), ["", "off", "on"]);
+});
+
+test("a chat is renamed and deleted from a device as from Past chats", async () => {
+  answers.chat_send = async () => ({ text: "Hello." });
+  const { value: first } = await ask("send", { text: "One" });
+  const { value: second } = await ask("send", { text: "Two" });
+  for (let i = 0; i < 10; i++) await flush();
+  assert.equal((await ask("rename", { chat: first.chat, title: "  Bills \n 2026 " })).error, null);
+  assert.deepEqual([loadChats().find((c) => c.id === first.chat).title, loadChats().find((c) => c.id === first.chat).named], ["Bills 2026", "user"]);
+  assert.equal((await ask("rename", { chat: first.chat, title: "\n" })).error, "Write a name first.");
+
+  assert.equal((await ask("delete", { chat: first.chat })).error, null);
+  assert.deepEqual(loadChats().map((c) => c.id), [second.chat]);
+  assert.deepEqual([sent("chat_close").some((c) => c.chatId === first.chat), (await ask("snapshot", { chat: first.chat })).value.chat], [true, null]);
+  for (const what of ["rename", "delete"]) {
+    assert.equal((await ask(what, { chat: first.chat, title: "Back" })).error, "This chat is no longer there.");
+    assert.ok((await ask(what, { chat: "forge-1", title: "Tool" })).error);
+  }
+});
+
+test("the chat on the PC's screen, deleted from a device, gives way to a new one", async () => {
+  State.chatHistory = [{ role: "user", content: "Hi" }, { role: "assistant", content: "Hello." }];
+  view.sync();
+  const was = State.chatId;
+  assert.equal((await ask("delete", { chat: was })).error, null);
+  assert.notEqual(State.chatId, was);
+  assert.deepEqual([State.chatHistory, loadChats()], [[], []]);
+});
+
 // ── What goes out ─────────────────────────────────────────────────────────────
 
 test("a request is notified once, and taken back when it is answered", () => {

@@ -320,7 +320,7 @@ async function flush() {
       const next = Now.outbox.find((m) => !m.sent && !m.why);
       if (!next) return;
       try {
-        const { chat } = await ask<{ chat: string }>("send", { key: next.key, chat: next.chat ?? undefined, text: next.text, files: next.files?.map((f) => f.file), provider: next.provider, model: next.model });
+        const { chat } = await ask<{ chat: string }>("send", { key: next.key, chat: next.chat ?? undefined, text: next.text, files: next.files?.map((f) => f.file), provider: next.provider, model: next.model, effort: next.effort });
         next.sent = true;
         next.at = Date.now();
         if (next.chat == null) {
@@ -352,8 +352,8 @@ export const onOpened = (fn: NonNullable<typeof opened>) => void (opened = fn);
 const ownName = () => [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join("");
 
 /** `draft`: the new chat it is written in, with the model picked there (`on`). `files`: what the PC already has of it. */
-export function send(chat: string | null, text: string, draft?: string, on?: { provider: string; model: string }, files: SentFile[] = []) {
-  const m: Outgoing = { key: ownName(), chat, text, at: Date.now(), ...(files.length ? { files } : {}), ...(chat == null ? { draft } : {}), ...(chat == null && on?.model ? { provider: on.provider, model: on.model } : {}) };
+export function send(chat: string | null, text: string, draft?: string, on?: { provider: string; model: string; effort?: string }, files: SentFile[] = []) {
+  const m: Outgoing = { key: ownName(), chat, text, at: Date.now(), ...(files.length ? { files } : {}), ...(chat == null ? { draft } : {}), ...(chat == null && on?.model ? { provider: on.provider, model: on.model, effort: on.effort } : {}) };
   Now.outbox = [...Now.outbox, m];
   keepOutbox();
   told();
@@ -365,6 +365,17 @@ export const newDraft = () => (Now.draft ||= ownName());
 /** Files that won't go with a message after all: the PC lets go of them. */
 export function forget(files: readonly SentFile[] = []) {
   for (const f of files) void ask("discard", { file: f.file }).catch(() => {});
+}
+
+/** A chat goes from the PC, and from here with what was still to send in it. */
+export async function removeChat(id: string) {
+  await ask("delete", { chat: id });
+  for (const m of Now.outbox) if (m.chat === id) forget(m.files);
+  Now.outbox = Now.outbox.filter((m) => m.chat !== id);
+  if (Now.home) Now.home = { ...Now.home, chats: Now.home.chats.filter((c) => c.id !== id) };
+  Keep.dropChat(id);
+  keepOutbox();
+  told();
 }
 
 /** A message still here is taken back, with its files. */

@@ -14,6 +14,7 @@ globalThis.localStorage = new Proxy({
   removeItem: (k) => mem.delete(k),
 }, { ownKeys: () => [...mem.keys()], getOwnPropertyDescriptor: () => ({ enumerable: true, configurable: true }) });
 globalThis.window ??= globalThis;
+globalThis.matchMedia ??= () => ({ matches: false, addEventListener() {} });
 window.addEventListener ??= () => {};
 document.addEventListener ??= () => {};
 Object.defineProperty(document, "hidden", { value: false, configurable: true });
@@ -49,7 +50,9 @@ globalThis.EventSource = class {
 };
 
 const { Keep } = await import("../src/remote/keep.ts");
-const { look, newDraft, Now, onOpened, send, start, takeBack } = await import("../src/remote/link.ts");
+const { look, newDraft, Now, onOpened, removeChat, send, start, takeBack } = await import("../src/remote/link.ts");
+const { heights } = await import("../src/remote/fit.ts");
+const { isRow, modelAt } = await import("../src/remote/models.ts");
 const { routeOf } = await import("../src/remote/route.ts");
 const { qrModules } = await import("../src/core/qr.ts");
 
@@ -173,6 +176,57 @@ test("a chat opened over HTTPS is kept to read with the PC off, over the home Wi
   look("c1");
   open().say("whole", { home: home(), chat: chat() });
   assert.deepEqual([Keep.chats(), Keep.home()], [[], null]);
+});
+
+test("a chat deleted from here goes with what is kept of it and what was still to send in it", async () => {
+  const row = (id) => ({ id, title: id, at: 1, color: "#fff", line: "", dot: null });
+  look("c1");
+  open().say("whole", { home: home({ chats: [row("c1"), row("c2")] }), chat: chat() });
+  pc = {};
+  send("c1", "Later", undefined, undefined, [{ file: "f1", name: "a.png" }]);
+  send("c2", "Later too");
+  await flush();
+  // The PC says no, or nothing: it stays.
+  await assert.rejects(removeChat("c1"));
+  assert.equal(Now.home.chats.length, 2);
+  pc.delete = pc.discard = [200, {}];
+  await removeChat("c1");
+  assert.deepEqual([Now.home.chats.map((c) => c.id), Now.outbox.map((m) => m.chat), Keep.chats()], [["c2"], ["c2"], []]);
+  assert.deepEqual(asked.filter(([name]) => name === "discard").map(([, body]) => body), [{ file: "f1" }]);
+});
+
+test("a new chat goes with the effort picked for it", async () => {
+  pc.send = [200, { chat: "c9" }];
+  send(null, "Hi", newDraft(), { provider: "claude", model: "opus", effort: "max" });
+  await flush();
+  assert.deepEqual(messages().map((m) => [m.provider, m.model, m.effort]), [["claude", "opus", "max"]]);
+});
+
+test("another model keeps the effort where it has it, and Antigravity's efforts are models", () => {
+  const p = { id: "p", name: "P", color: "#fff" };
+  const level = (id, model) => ({ id, name: id || "Auto", ...(model ? { model } : {}) });
+  const opus = { id: "opus", name: "Opus", levels: [level(""), level("high")] };
+  assert.deepEqual(modelAt(p, opus, "high"), { provider: "p", model: "opus", name: "Opus", color: "#fff", effort: "high", effortName: "high" });
+  assert.equal(modelAt(p, opus, "max").effort, "");
+  const argon = { id: "argon-medium", name: "Argon", levels: [level("low", "argon-low"), level("medium", "argon-medium")] };
+  assert.equal(modelAt(p, argon, "low").model, "argon-low");
+  assert.deepEqual([modelAt(p, argon, "").model, modelAt(p, argon, "").effort], ["argon-medium", "medium"]);
+  assert.ok(isRow(argon, "argon-low") && !isRow(argon, "argon"));
+});
+
+test("the page is as tall as the screen in an iPhone's app, and leaves room to the keyboard only while one writes", () => {
+  const phone = { iosApp: true, window: { width: 402, height: 812 }, screen: { width: 402, height: 874 }, sight: 812, writing: false };
+  assert.deepEqual(heights(phone), { whole: 874, page: 874, keyboard: false });
+  // Back from another app, whose keyboard iOS still counts.
+  assert.equal(heights({ ...phone, sight: 546 }).page, 874);
+  assert.deepEqual(heights({ ...phone, sight: 478, writing: true }), { whole: 874, page: 478, keyboard: true });
+  // The cursor in the field, the keyboard not up yet.
+  assert.equal(heights({ ...phone, writing: true }).page, 874);
+  // Lying down iOS says the same screen; beside another app only its window counts.
+  assert.equal(heights({ ...phone, window: { width: 874, height: 402 }, sight: 402 }).page, 402);
+  assert.equal(heights({ ...phone, window: { width: 320, height: 700 }, sight: 700 }).page, 700);
+  // In a browser, its window.
+  assert.equal(heights({ ...phone, iosApp: false, window: { width: 402, height: 700 }, sight: 700 }).page, 700);
 });
 
 test("a device disconnected on the PC keeps nothing", async () => {

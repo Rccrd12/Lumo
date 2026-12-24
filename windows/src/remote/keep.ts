@@ -31,6 +31,7 @@ export interface Outgoing {
   /** The model picked for a new chat. */
   provider?: string;
   model?: string;
+  effort?: string;
   /** The PC has it: it shows here until the chat does. */
   sent?: boolean;
   /** Why the PC didn't take it. */
