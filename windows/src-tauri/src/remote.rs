@@ -68,8 +68,10 @@ static PROBLEM: Mutex<Option<String>> = Mutex::new(None);
 /// The island's page listens (`remote_ready`).
 static READY: AtomicBool = AtomicBool::new(false);
 static NEXT: AtomicU64 = AtomicU64::new(1);
+/// Where the island's answer to one question goes: what it said, or why not.
+type Reply = oneshot::Sender<Result<Value, String>>;
 /// What the island was asked and hasn't answered yet.
-static ASKED: Mutex<Option<HashMap<u64, oneshot::Sender<Result<Value, String>>>>> = Mutex::new(None);
+static ASKED: Mutex<Option<HashMap<u64, Reply>>> = Mutex::new(None);
 /// The chats whose answer being written was asked from a device.
 static FROM_DEVICE: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 
