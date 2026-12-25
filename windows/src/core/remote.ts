@@ -212,6 +212,69 @@ export interface RemoteLevels {
   levels: RemoteLevel[];
 }
 
+// ── With the PC off ───────────────────────────────────────────────────────────
+//
+// A device that keeps the chats (Settings → Other devices → Chat with the PC
+// off) has them whole, with their files, and asks an AI by itself.
+
+/** What a device keeps, asked each time the chats change. */
+export interface RemoteKeep {
+  /** The chats, the newest first; `was` is another once the chat is, "" while it is being answered. */
+  chats: { id: string; was: string }[];
+  /** Who can answer there, each with its models. */
+  providers: KeptProvider[];
+  /** The keys made for the devices, by provider. */
+  keys: Record<string, string>;
+  /** Lumo's instructions for the AI. */
+  system: string;
+  /** The keys open only after the device's Face ID, fingerprint or Windows Hello. */
+  confirm: boolean;
+}
+
+export interface KeptProvider {
+  id: string;
+  name: string;
+  color: string;
+  /** The model a chat starts on. */
+  first: string;
+  models: RemoteModels["models"];
+}
+
+export interface KeptFile extends RemoteFile {
+  /** What the PC calls it, to ask for it: none for what can't be had again. */
+  id?: string;
+  /** Selected text that went with the question. */
+  text?: string;
+}
+
+export interface KeptTurn extends RemoteTurn {
+  /** What the conversation holds for it, when it isn't `text`. */
+  kept?: string;
+  files?: KeptFile[];
+  at?: number;
+}
+
+/** A chat whole, as a device keeps it. */
+export interface KeptChat {
+  id: string;
+  title: string;
+  /** When it was last saved on the PC (epoch ms). */
+  at: number;
+  model: RemoteModel;
+  turns: KeptTurn[];
+  /** /compact: `summary` stands for the first `upto` turns. */
+  compact?: { upto: number; summary: string };
+}
+
+/** What was said on the device, for its chat on the PC (core/chat-merge.ts FromDevice). */
+export interface RemoteMerge {
+  chat: string;
+  as: string;
+  from: { turns: number; at: number } | null;
+  turns: { role: "user" | "assistant"; text: string; at: number; files?: { file: string; thumb?: string }[]; stopped?: boolean }[];
+  on: { provider: string; model: string; effort?: string; picked: boolean };
+}
+
 /** From `before` to `now`, as the shortest step: what they share at the start isn't sent again. */
 export function stepOf(chat: string, before: string, now: RemoteLive): RemoteStep {
   let at = 0;

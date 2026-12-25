@@ -4,6 +4,7 @@
 import { h, svg } from "../views/dom";
 import { ICONS } from "../views/icons";
 import { N_, t } from "../i18n/i18n";
+import { fromHere } from "./alone";
 import { MAX_FILES, upload, type Coming } from "./files";
 import type { SentFile } from "./keep";
 import { forget, Now, Refused, Unreached } from "./link";
@@ -152,7 +153,7 @@ export function field(actions: { send: (text: string, files: SentFile[]) => void
   const take = (files: Iterable<File>) => {
     const all = [...files];
     if (!all.length) return;
-    if (Now.phase !== "open") return toast(t(NEEDS_PC));
+    if (Now.phase !== "open" && !fromHere()) return toast(t(NEEDS_PC));
     if (waiting.length + all.length > MAX_FILES) toast(t("At most {count} files", { count: MAX_FILES }));
     for (const file of all.slice(0, MAX_FILES - waiting.length)) {
       const picture = file.type.startsWith("image/") ? URL.createObjectURL(file) : "";
@@ -186,7 +187,7 @@ export function field(actions: { send: (text: string, files: SentFile[]) => void
     }
     draw();
   };
-  clip.addEventListener("click", () => (Now.phase === "open" ? pick.click() : toast(t(NEEDS_PC))));
+  clip.addEventListener("click", () => (Now.phase === "open" || fromHere() ? pick.click() : toast(t(NEEDS_PC))));
   pick.addEventListener("change", () => {
     take(pick.files ?? []);
     pick.value = "";

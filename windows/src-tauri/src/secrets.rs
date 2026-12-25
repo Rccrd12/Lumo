@@ -58,6 +58,9 @@ pub const KNOWN_KEYS: &[&str] = &[
     // sealed with, and the one its notifications are signed with.
     "remote-devices-key",
     "remote-push-key",
+    // The keys those devices ask the AIs with while this PC is off (remote.rs AI_KEYS).
+    "remote-anthropic-key",
+    "remote-google-key",
 ];
 
 fn entry(key: &str) -> Option<Entry> {

@@ -71,6 +71,17 @@ self.addEventListener("fetch", (e) => {
   else if (url.pathname.startsWith("/assets/") || url.pathname.startsWith("/icons/")) e.respondWith(file(e.request));
 });
 
+// The page as the PC gives it now, kept in place of the one before (src/remote/sync.ts).
+self.addEventListener("message", (e) => {
+  if (e.data !== "page") return;
+  e.waitUntil(
+    fetch("/", { cache: "no-store" })
+      .then(keepPage)
+      .catch(() => {})
+      .then(() => e.ports[0]?.postMessage("kept")),
+  );
+});
+
 self.addEventListener("push", (e) => {
   let said = {};
   try {

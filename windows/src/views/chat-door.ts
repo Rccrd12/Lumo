@@ -38,6 +38,8 @@ export interface ChatDoor {
   setModel(chatId: string, provider: string, model: string, effort?: string): void;
   /** False when the name says nothing. */
   rename(chatId: string, title: string): boolean;
+  /** Past chats have this one with turns said elsewhere, from its turn `first` on: it shows them if it is on screen. */
+  joined(chatId: string, first: number): void;
   /** As its bin in Past chats: the chat goes with all that is its own. */
   remove(chatId: string): void;
 }

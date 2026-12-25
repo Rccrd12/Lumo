@@ -11,20 +11,22 @@ import { State, isSessionTask, type AgentTask, type ApprovalInfo, type ChatMessa
 import { ASK_TITLES, CUT_TEXT, approvalOffer, askTitle, cutEnds } from "../core/approvals";
 import { oneLine, DOT_COLORS, type ChatDot } from "../core/chat-marks";
 import { isComputerTool } from "../core/computer";
+import { alreadyIn, joinChat } from "../core/chat-merge";
 import { shownChat } from "../core/computer-use";
-import { loadChats, newChatId, onChatsStored, setChatModel, type SavedChat, type SavedTurn } from "../core/chats";
+import { cliOf, compactOf, loadChats, nameChat, newChatId, onChatsStored, saveChat, setChatModel, type SavedChat, type SavedTurn } from "../core/chats";
 import { lastTextStep } from "../core/diff";
 import { sessionAside } from "../core/pills";
 import { planFinished, planProgress } from "../core/agent-plan";
 import { activeModel, apiCaps, effortFor, effortsFor, isApiProvider, providerDef, visibleProviders, PROVIDERS, type ProviderDef } from "../core/providers";
 import { groupByEffort, variantFor } from "../core/effort-groups";
 import { defaultOrchestrator, isOrchestratorRow, offersOrchestrator, orchestratorModel, orchestratorName } from "../core/orchestrator";
-import { stepOf, type RemoteChat, type RemoteComputer, type RemoteEmail, type RemoteHome, type RemoteLevel, type RemoteLevels, type RemoteModel, type RemoteModels, type RemoteRequest, type RemoteTurn, type RemoteWhole, type RemoteWork } from "../core/remote";
+import { stepOf, type KeptChat, type KeptProvider, type KeptTurn, type RemoteChat, type RemoteComputer, type RemoteEmail, type RemoteHome, type RemoteLevel, type RemoteLevels, type RemoteMerge, type RemoteModel, type RemoteModels, type RemoteRequest, type RemoteTurn, type RemoteWhole, type RemoteWork } from "../core/remote";
 import { formatSize } from "../core/screen";
+import { MAX_THUMB, type SentItem } from "../core/sent";
 import { TERMINAL_TEXT } from "../core/terminal";
 import { isWorkshopChat } from "../core/tools";
 import { atWork } from "../views/home";
-import { AGY } from "../views/chat-attach";
+import { AGY, fileDetail } from "../views/chat-attach";
 import { chatDoor } from "../views/chat-door";
 import { failedParts, warningWords } from "../views/chat-messages";
 import { effortLabel } from "../views/chat-strings";
@@ -333,10 +335,10 @@ async function levelsOf(p: ProviderDef, model: string): Promise<RemoteLevel[]> {
   return levels;
 }
 
-/** A provider's models with their efforts, as the picker lists them (views/chat-models.ts). */
-async function modelsOf(p: ProviderDef): Promise<RemoteModels["models"]> {
+/** A provider's models with their efforts, as the picker lists them (views/chat-models.ts). `ask`: who is asked for them. */
+async function modelsOf(p: ProviderDef, ask = Bridge.chatModels): Promise<RemoteModels["models"]> {
   // A busy network now and then: once more before saying no.
-  const listed = await Bridge.chatModels(p.id).catch((err) => (isApiProvider(p.id) ? Bridge.chatModels(p.id) : Promise.reject(err)));
+  const listed = await ask(p.id).catch((err) => (isApiProvider(p.id) ? ask(p.id) : Promise.reject(err)));
   const name = (id: string, label: string) => {
     const said = chatDoor?.modelName(p.id, id) || id;
     return said === id && label ? label : said;
@@ -362,6 +364,115 @@ async function modelsOf(p: ProviderDef): Promise<RemoteModels["models"]> {
     once = true;
     return [{ id: orchestratorModel(both), name: orchestratorName(both) }];
   });
+}
+
+// ── With the PC off ───────────────────────────────────────────────────────────
+//
+// A device keeps the chats with their files, and brings back what was said
+// there meanwhile (src/remote/sync.ts). remote.rs adds the keys, which never
+// come through here, and lets only a device it may ask.
+
+/** Who a device can ask by itself, by the name of the key made for the devices. */
+const AWAY_KEYS: Record<string, string> = { anthropic: "remote-anthropic-key", google: "remote-google-key" };
+/** A provider's list of models isn't asked again before this. */
+const LIST_FOR_MS = 600_000;
+const lists = new Map<string, { at: number; models: RemoteModels["models"] }>();
+
+async function awayProviders(): Promise<KeptProvider[]> {
+  const all = await Promise.all(Object.entries(AWAY_KEYS).map(async ([id, key]): Promise<KeptProvider | null> => {
+    if (!(await Bridge.secretPresent(key))) return null;
+    const p = providerDef(id);
+    const wanted = activeModel({ ...State.settings, chatProvider: p.id });
+    let list = lists.get(id);
+    if (!list || Date.now() - list.at > LIST_FOR_MS) {
+      // With the devices' own key: this PC may have none there.
+      const models = await modelsOf(p, Bridge.remoteModels).catch(() => list?.models ?? []);
+      list = { at: Date.now(), models };
+      lists.set(id, list);
+    }
+    const { models } = list;
+    if (!models.length) return { id, name: t(p.name), color: p.accent, first: wanted, models: [{ id: wanted, name: nameOf(id, wanted) }] };
+    const first = models.find((m) => m.id === wanted) ?? models.find((m) => !m.older && p.prefer && m.id.includes(p.prefer)) ?? models[0];
+    return { id, name: t(p.name), color: p.accent, first: first.id, models };
+  }));
+  return all.filter((p) => p != null);
+}
+
+/** Another text once the chat is another: its name and its model too. */
+const stampOf = (c: SavedChat) => JSON.stringify([c.updatedAt, c.turns.length, c.title, c.provider, c.model ?? "", c.effort ?? "", compactOf(c.id)?.upto ?? 0]);
+
+function keptTurn(turn: SavedTurn, at: number): KeptTurn {
+  const { files: _, ...shown } = turnOf(turn);
+  const files = (turn.sent ?? []).map((f, i) => ({
+    name: f.label,
+    ...(f.thumb ? { thumb: f.thumb } : {}),
+    ...(f.path && (f.kind === "file" || f.thumb) ? { id: `${at}.${i}` } : {}),
+    ...(f.text ? { text: f.text } : {}),
+  }));
+  return { ...shown, ...(turn.kept ? { kept: turn.kept } : {}), ...(turn.at != null ? { at: turn.at } : {}), ...(files.length ? { files } : {}) };
+}
+
+async function keep(id: string): Promise<unknown> {
+  const all = chats().filter((c) => !isWorkshopChat(c.id));
+  // One being answered is kept once its answer is there: until then, as it was.
+  if (!id) return { chats: all.map((c) => ({ id: c.id, was: chatDoor!.look(c.id, chats)?.run ? "" : stampOf(c) })), providers: await awayProviders() };
+  const c = all.find((x) => x.id === id);
+  if (!c) throw t(TEXT.noChat);
+  const compact = compactOf(id);
+  const whole: KeptChat = { id, title: c.title, at: c.updatedAt, model: modelOf(chatDoor!.settings(id)), turns: c.turns.map(keptTurn), ...(compact ? { compact } : {}) };
+  return whole;
+}
+
+/** Where a kept chat's file is: said to remote.rs alone, which sends what is in it. */
+function keptPath(id: string, file: string): string {
+  const [turn, item] = file.split(".").map(Number);
+  const path = isWorkshopChat(id) ? undefined : chats().find((c) => c.id === id)?.turns[turn]?.sent?.[item]?.path;
+  if (!path) throw t(TEXT.noFile);
+  return path;
+}
+
+/** What was said on a device while this PC was off: into its chat, or a chat of its own beside it. */
+async function merge(body: Body): Promise<{ chat: string }> {
+  const { chat: id, as, from, turns: said, on } = body as unknown as RemoteMerge;
+  const own = /^[\w-]{1,100}$/;
+  if (!own.test(id) || !own.test(as) || isWorkshopChat(id) || isWorkshopChat(as) || !on?.provider) throw t(TEXT.noChat);
+  const turns: SavedTurn[] = said.map((m) => ({ role: m.role === "user" ? "user" : "assistant", content: String(m.text ?? ""), at: Number(m.at) || Date.now() }));
+  const x = {
+    chat: id, as, turns, device: word(body, "device") || t("Other devices"),
+    from: from ? { turns: Number(from.turns), at: Number(from.at) } : null,
+    on: { provider: String(on.provider), model: String(on.model), ...(effortIn({ effort: on.effort }) != null ? { effort: on.effort } : {}), picked: on.picked === true },
+  };
+  const before = alreadyIn(loadChats(), x);
+  if (before) return { chat: before };
+  const ids = said.flatMap((m) => (m.files ?? []).map((f) => f.file));
+  if (ids.some((f) => !files.has(f))) throw t(TEXT.noFile);
+  // It goes in this chat: looked at only now, and again under its name once its files are in its folder.
+  const busy = chatDoor!.look(id, loadChats)?.run != null;
+  const to = joinChat(loadChats(), x, busy).chat.id;
+  const taken = ids.map((f) => files.get(f)!);
+  const paths = taken.length ? await Bridge.chatFilesAdopt(taken.map((f) => ({ chat: to, path: f.path, name: f.name }))) : [];
+  for (const f of ids) files.delete(f);
+  let next = 0;
+  said.forEach((m, i) => {
+    if (!m.files?.length) return;
+    const sent = m.files.map((f): SentItem => {
+      const { name } = taken[next];
+      const path = paths?.[next] || taken[next].path;
+      next++;
+      const thumb = typeof f.thumb === "string" && f.thumb.length <= MAX_THUMB && /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(f.thumb) ? f.thumb : "";
+      return { kind: "file", label: name, detail: fileDetail({ name }), title: path, key: path, path, ...(thumb ? { thumb } : {}) };
+    });
+    turns[i] = { ...turns[i], sent, kept: `${sent.map((f) => `File: ${f.path}`).join("\n")}\n\n${turns[i].content}`.trim() };
+  });
+  const joined = joinChat(loadChats(), x, busy);
+  // A CLI's session with nothing saying what it has seen would be taken as having seen all of it: a new one reads the whole chat.
+  const session = cliOf(joined.chat.id) ? joined.chat.session : null;
+  void Bridge.log(`merge ${turns.length} turns into chat ${joined.chat.id} (another device)`);
+  saveChat({ ...joined.chat, session });
+  if (x.on.picked) setChatModel(joined.chat.id, x.on.provider, x.on.model, x.on.effort);
+  if (joined.name) nameChat(joined.chat.id, joined.name, "user");
+  chatDoor!.joined(joined.chat.id, joined.first);
+  return { chat: joined.chat.id };
 }
 
 /** An effort a device may ask for: one of the words the providers use. */
@@ -429,6 +540,12 @@ async function answerTo(island: Pick<Island, "answered">, what: string, body: Bo
     }
     case "models":
       return models(body);
+    case "keep":
+      return keep(id);
+    case "kept":
+      return { path: keptPath(id, word(body, "file")) };
+    case "merge":
+      return merge(body);
     case "decide":
       return decide(island, body);
     default:

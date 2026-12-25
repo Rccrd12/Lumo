@@ -1998,7 +1998,7 @@ From there you can:
   computer use can only be denied from a device, unless Settings allows it;
 - watch the PC while the AI you asked from there uses it, and steer it (below);
 - write with the PC off: the message waits on the device and goes when the PC
-  is back.
+  is back, or the device asks the AI by itself (**With the PC off**, below).
 
 <img src="screenshots/other-devices-computer.png" width="900" alt="Lumo on a phone while the AI uses the PC: its screen live over the chat, as big as the page with a message to the AI, the plan, and the phone lying down">
 
@@ -2048,6 +2048,41 @@ your Wi-Fi; with Tailscale it is encrypted end to end.
 **The PC has to be on.** **Keep the PC awake** (on by default, only while the
 switch above is on) stops it from going to sleep while it is plugged in; the
 screen still turns off.
+
+<img src="screenshots/other-devices-pc-off.png" width="900" alt="Lumo on a phone with the PC off: the home, a chat Claude answers from the phone, a chat whose model runs on the PC asking who answers">
+
+**With the PC off.** **Chat with the PC off** (off by default; it needs
+Tailscale, because only an https page opens with the PC off) lets a device go
+on without the PC:
+
+1. Turn it on and save a key for Claude, for Google AI or for both. Make new
+   ones for this, with a spending limit of their own: you pay what the devices
+   ask by use, and you can delete these keys without touching the PC's.
+2. Open Lumo on the device with the PC on. Every chat comes there with its
+   photos, PDFs and text files (500 MB at most, the newest chats first), and
+   from then on only what changed.
+
+With the PC off the home says so and everything still opens. A chat with a
+Claude or Google model by API goes on from the device. One whose model runs on
+the PC (a local model, Claude Code, Codex, a subscription) asks whether to
+answer now with a model of your key or wait for the PC. The AI reads what you
+write, photos, PDFs and text files, and searches the web; Word and Excel files,
+the PC's folders, agents and tools wait for the PC. When the PC is back what was
+said on the device goes in the same chats. One that went on in both places
+becomes two, the device's with the device's name.
+
+Leaving Lumo while it answers doesn't lose the answer: Google finishes it on its
+own servers and the page takes it when it opens again; with Claude the page
+keeps what had arrived and asks for the rest when it opens, which costs a little
+more.
+
+The keys are kept encrypted in the browser's own storage. **Ask for Face ID when
+Lumo opens** closes them and the chats' screen behind Face ID, a fingerprint or
+Windows Hello whenever the PC is off; the chats themselves are protected like the
+rest of the device's data. **Disconnect** erases chats, files and
+keys from a device the next time it reaches the PC: for one you lost, delete the
+key where you made it. A browser may erase a site's data when the device is
+short on space; the chats are then only on the PC, as before.
 
 ## Your tools
 
@@ -2365,7 +2400,7 @@ own window.
 - The only network requests Lumo makes are to the services you configure yourself, and to the sites of the images in chat answers: such an image is downloaded by Lumo at once (https and public addresses only, image files only, 8 MB at most), and the site sees your IP address and the image's full address, which the AI writes and could fill with words from your chat. The pictures an email links to (and its backgrounds), in the island's Email view, are downloaded the same way (an http one on https) only after a click on Load images (or at once, if you turn on Settings → Security → Email images always), and the sender's site then learns that you opened the email; the tracking pixels Lumo recognises are never downloaded. Settings → Security → Images from the web turns both off.
 - Screenshots are taken only when you ask, and shown to you before anything is sent. The names of the windows and documents you have open go with a chat question unless you turn it off in Settings → Security, where you also choose whether the AI may read your email and calendar.
 - Email and the calendar are only read unless you allow more in Settings → Security; then every email sent, moved or deleted waits for your click on its card. GitHub reaches the chat only once you turn it on there.
-- **Settings → Other devices** is off by default. On, this PC serves Lumo's page to the devices you connect, on your home network or through your own Tailscale: nothing goes through a server of Lumo's, there is none. The PC's screen is shown to a device only while the AI uses it for something asked from a device, with Start using the computer on (off by default). A notification, if you turn them on, goes from your PC to the push service of the device's browser (Apple's, Google's, Mozilla's or Microsoft's), encrypted so that only your device reads it.
+- **Settings → Other devices** is off by default. On, this PC serves Lumo's page to the devices you connect, on your home network or through your own Tailscale: nothing goes through a server of Lumo's, there is none. The PC's screen is shown to a device only while the AI uses it for something asked from a device, with Start using the computer on (off by default). A notification, if you turn them on, goes from your PC to the push service of the device's browser (Apple's, Google's, Mozilla's or Microsoft's), encrypted so that only your device reads it. With **Chat with the PC off**, off by default, your chats and their files are also kept on those devices, and with the PC off the device sends what you write in a chat, with its earlier messages and files, straight to Anthropic or Google with the key you made for it. Google keeps an answer on its servers until the device has read it, then the device asks for it to be deleted.
 - The log and the weekly recap history stay on your machine.
 
 ## Limits and notes

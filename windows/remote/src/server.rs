@@ -44,6 +44,8 @@ const COOKIE_SECONDS: u64 = 180 * 24 * 60 * 60;
 
 /// The biggest file a device sends for a message.
 pub const MAX_FILE: usize = 32 * 1024 * 1024;
+/// The biggest a chat's turns said on a device may be.
+const MAX_MERGE: usize = 4 * 1024 * 1024;
 /// The most files that go with one message.
 const MAX_FILES: usize = 10;
 /// The files taken at once: the others wait, on the device.
@@ -69,9 +71,12 @@ pub struct Rights {
     pub answer: bool,
     /// Allow only after the device's own Face ID, fingerprint or Windows Hello.
     pub confirm: bool,
+    /// Keep the chats, and ask the AIs by themselves while this PC is off.
+    pub alone: bool,
 }
 
 pub type Asked<'a> = Pin<Box<dyn Future<Output = Result<Value, Refusal>> + Send + 'a>>;
+pub type Bytes<'a> = Pin<Box<dyn Future<Output = Result<Vec<u8>, Refusal>> + Send + 'a>>;
 
 /// The PC's screen while an AI a device set to work uses it, or what changed of it.
 #[derive(Debug, Default)]
@@ -96,6 +101,11 @@ pub trait App: Send + Sync + 'static {
     /// The screen the AI of `chat` works on, for a device that has it up to `after`:
     /// answers when something changed, or after a while.
     fn screen<'a>(&'a self, chat: String, after: u64) -> Shown<'a>;
+    /// A file of a chat, for a device that keeps the chats: `file` is what the island called it.
+    fn kept<'a>(&'a self, chat: String, file: String) -> Bytes<'a>;
+    /// What a device asks the AIs with while this PC is off: the keys made
+    /// for the devices, and Lumo's instructions. Asked only with `Rights::alone`.
+    fn alone(&self) -> Value;
     fn rights(&self) -> Rights;
     /// This PC's name, Lumo's language and version.
     fn about(&self) -> Value;
@@ -179,6 +189,11 @@ fn answered(said: Result<Value, Refusal>) -> Response {
         Err(Refusal::Late) => failed(504, "late"),
         Err(Refusal::Said(why)) => Response::json(409, &json!({ "error": "said", "text": why })),
     }
+}
+
+/// One of the words of an address's query, when it says something of a sane length.
+fn asked_for(call: &Call, name: &str) -> Option<String> {
+    call.request.query(name).filter(|v| !v.is_empty() && v.len() <= 100)
 }
 
 fn text(body: &Value, name: &str) -> Option<String> {
@@ -377,7 +392,9 @@ impl<A: App> Server<A> {
         if call.request.method == "POST" && call.request.path == "/api/file" {
             return self.file_from(stream, &call, body).await.map(Reply::Whole);
         }
-        call.request.body = body.read(stream, http::MAX_BODY, http::PATIENCE).await?;
+        // What was said while this PC was off comes all together.
+        let most = if call.request.path == "/api/merge" { MAX_MERGE } else { http::MAX_BODY };
+        call.request.body = body.read(stream, most, http::PATIENCE).await?;
         Ok(self.reply(&call).await)
     }
 
@@ -398,7 +415,7 @@ impl<A: App> Server<A> {
     async fn reply(&self, call: &Call) -> Reply {
         let r = &call.request;
         match (r.method.as_str(), r.path.strip_prefix("/api/")) {
-            ("GET" | "HEAD", None) => self.file(&r.path).into(),
+            ("GET" | "HEAD", None) => self.file(&r.path).asking_ais(self.keeps(call)).into(),
             ("GET", Some(what)) => self.read(call, what).await,
             ("POST", Some(what)) => {
                 // Only the page this server gave changes anything.
@@ -419,6 +436,12 @@ impl<A: App> Server<A> {
         // A built file's name changes with what is in it; the others are asked again.
         let keep = if path.starts_with("/assets/") { "public, max-age=31536000, immutable" } else { "no-cache" };
         Response::new(200, asset_type(&name), body).header("Cache-Control", keep)
+    }
+
+    /// Whether the chats may be kept on the device that calls: only over HTTPS,
+    /// where the page opens with this PC off and nobody reads on the way.
+    fn keeps(&self, call: &Call) -> bool {
+        call.secure && self.app.rights().alone
     }
 
     /// The device that calls, by its cookie.
@@ -443,7 +466,7 @@ impl<A: App> Server<A> {
         let Some(device) = device else { return failed(401, "device").into() };
         match what {
             "events" => {
-                let chat = call.request.query("chat").filter(|c| !c.is_empty() && c.len() <= 100);
+                let chat = asked_for(call, "chat");
                 Reply::Events { device: device.id, chat }
             }
             "models" => {
@@ -458,8 +481,33 @@ impl<A: App> Server<A> {
                 let frame = self.app.screen(chat, after).await;
                 Response::new(200, "image/jpeg", frame.picture).header("Cache-Control", "no-store").header("Lumo-Frame", frame.about.to_string()).into()
             }
+            "keep" if self.keeps(call) => self.keep(call).await.into(),
+            "kept" if self.keeps(call) => {
+                let (Some(chat), Some(file)) = (asked_for(call, "chat"), asked_for(call, "file")) else { return failed(400, "request").into() };
+                let Ok(_turn) = self.files.acquire().await else { return Reply::Nobody };
+                match self.app.kept(chat, file).await {
+                    Ok(bytes) => Response::new(200, "application/octet-stream", bytes).header("Cache-Control", "no-store"),
+                    Err(why) => answered(Err(why)),
+                }
+                .into()
+            }
             _ => failed(404, "missing").into(),
         }
+    }
+
+    /// The chats a device is to keep, with what it asks the AIs with; or one of them, whole.
+    async fn keep(&self, call: &Call) -> Response {
+        if let Some(chat) = asked_for(call, "chat") {
+            return self.asked("keep", json!({ "chat": chat })).await;
+        }
+        let mut said = match self.app.ask("keep", json!({})).await {
+            Ok(said) => said,
+            Err(why) => return answered(Err(why)),
+        };
+        if let (Some(said), Value::Object(more)) = (said.as_object_mut(), self.app.alone()) {
+            said.extend(more);
+        }
+        Response::json(200, &said)
     }
 
     /// What the page needs before anything else: whether it is connected.
@@ -475,6 +523,7 @@ impl<A: App> Server<A> {
             "device": device.name,
             "answers": rights.answer,
             "confirms": rights.confirm,
+            "alone": self.keeps(call),
             "push": call.secure.then(|| self.app.push_key()).flatten(),
             "pushOn": device.push.is_some(),
         });
@@ -514,6 +563,14 @@ impl<A: App> Server<A> {
                     return failed(400, "request");
                 }
                 self.asked(what, body).await
+            }
+            // What was said on the device while this PC was off, for its chat: taken
+            // with the switch off again too, or it would be lost.
+            "merge" if call.secure => {
+                if text(&body, "chat").is_none_or(|v| v.is_empty()) || body.get("turns").and_then(Value::as_array).is_none_or(Vec::is_empty) {
+                    return failed(400, "request");
+                }
+                self.asked("merge", json!({ "chat": body["chat"], "as": body["as"], "from": body["from"], "turns": body["turns"], "on": body["on"], "device": device.name })).await
             }
             "decide" => self.decide(call, &device, body).await,
             "passkey" => self.passkey(call, &device, &body),

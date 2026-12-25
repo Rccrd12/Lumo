@@ -14,6 +14,8 @@ pub const MAX_BODY: usize = 512 * 1024;
 /// How long a caller has to say what it wants, and to take the answer; and
 /// for a body that may take longer, how long it may say nothing.
 pub const PATIENCE: Duration = Duration::from_secs(15);
+/// The bytes a second an answer goes at, at the slowest.
+const SLOWEST: u64 = 60_000;
 /// How long a caller already refused may say nothing before it is left.
 const QUIET: Duration = Duration::from_secs(2);
 
@@ -177,15 +179,22 @@ pub struct Response {
     pub status: u16,
     headers: Vec<(&'static str, String)>,
     pub body: Vec<u8>,
+    asks_ais: bool,
 }
 
 impl Response {
     pub fn new(status: u16, kind: &str, body: Vec<u8>) -> Self {
-        Self { status, headers: vec![("Content-Type", kind.to_string())], body }
+        Self { status, headers: vec![("Content-Type", kind.to_string())], body, asks_ais: false }
     }
 
     pub fn json(status: u16, body: &serde_json::Value) -> Self {
         Self::new(status, "application/json; charset=utf-8", body.to_string().into_bytes()).header("Cache-Control", "no-store")
+    }
+
+    /// The page may ask the AIs by itself (Settings → Other devices → With the PC off).
+    pub fn asking_ais(mut self, yes: bool) -> Self {
+        self.asks_ais = yes;
+        self
     }
 
     pub fn header(mut self, name: &'static str, value: impl Into<String>) -> Self {
@@ -218,9 +227,15 @@ fn reason(status: u16) -> &'static str {
 
 /// What the page may load: only what this server gives, and nothing from
 /// anywhere else (an answer's image is a link there). No site may frame it.
-const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+/// `more`: where else it may ask, " https://…" each.
+fn policy(more: &str) -> String {
+    format!("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'{more}; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+}
 
-fn head(status: u16, headers: &[(&'static str, String)], length: Option<usize>) -> String {
+/// The AIs a device asks by itself while the PC is off (src/remote/direct.ts), and nobody else.
+const AIS: &str = " https://api.anthropic.com https://generativelanguage.googleapis.com";
+
+fn head(status: u16, headers: &[(&'static str, String)], length: Option<usize>, more: &str) -> String {
     let mut out = format!("HTTP/1.1 {status} {}\r\nConnection: close\r\n", reason(status));
     for (name, value) in headers {
         // A value never starts a line of its own.
@@ -230,7 +245,7 @@ fn head(status: u16, headers: &[(&'static str, String)], length: Option<usize>) 
     if let Some(length) = length {
         out.push_str(&format!("Content-Length: {length}\r\n"));
     }
-    out.push_str(&format!("Content-Security-Policy: {POLICY}\r\n"));
+    out.push_str(&format!("Content-Security-Policy: {}\r\n", policy(more)));
     out.push_str("X-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nCross-Origin-Opener-Policy: same-origin\r\nCross-Origin-Resource-Policy: same-origin\r\n\r\n");
     out
 }
@@ -238,14 +253,16 @@ fn head(status: u16, headers: &[(&'static str, String)], length: Option<usize>) 
 /// Sends an answer whole.
 pub async fn write<S: AsyncWrite + Unpin>(stream: &mut S, response: &Response, only_head: bool) -> std::io::Result<()> {
     let send = async {
-        stream.write_all(head(response.status, &response.headers, Some(response.body.len())).as_bytes()).await?;
+        stream.write_all(head(response.status, &response.headers, Some(response.body.len()), if response.asks_ais { AIS } else { "" }).as_bytes()).await?;
         if !only_head {
             stream.write_all(&response.body).await?;
         }
         stream.flush().await?;
         stream.shutdown().await
     };
-    tokio::time::timeout(PATIENCE * 4, send).await.unwrap_or_else(|_| Err(std::io::ErrorKind::TimedOut.into()))
+    // A chat's file goes to a phone on a slow network too.
+    let within = PATIENCE * 4 + Duration::from_secs(response.body.len() as u64 / SLOWEST);
+    tokio::time::timeout(within, send).await.unwrap_or_else(|_| Err(std::io::ErrorKind::TimedOut.into()))
 }
 
 /// Waits for a caller refused before its request was all read to have its
@@ -266,7 +283,7 @@ pub async fn see_off<S: AsyncRead + Unpin>(stream: &mut S) {
 /// Starts an answer that goes on: events, as they come (`event`).
 pub async fn start_events<S: AsyncWrite + Unpin>(stream: &mut S) -> std::io::Result<()> {
     let headers = [("Content-Type", "text/event-stream".to_string()), ("Cache-Control", "no-store".to_string())];
-    stream.write_all(head(200, &headers, None).as_bytes()).await?;
+    stream.write_all(head(200, &headers, None, "").as_bytes()).await?;
     stream.flush().await
 }
 
@@ -334,7 +351,7 @@ mod tests {
 
     #[test]
     fn a_header_never_makes_another() {
-        let text = head(200, &[("Content-Type", "a\r\nSet-Cookie: x=1".into())], Some(0));
+        let text = head(200, &[("Content-Type", "a\r\nSet-Cookie: x=1".into())], Some(0), "");
         assert!(text.contains("Content-Type: aSet-Cookie: x=1\r\n"));
         assert!(!text.contains("\r\nSet-Cookie"));
     }

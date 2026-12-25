@@ -30,7 +30,8 @@ internals.invoke = async (cmd, args) => {
 
 const { buildPrompt } = await import("../src/views/chat.ts");
 const { DEFAULT_SETTINGS, State } = await import("../src/core/state.ts");
-const { loadChats } = await import("../src/core/chats.ts");
+const { loadChats, saveChat, setCompact } = await import("../src/core/chats.ts");
+const { alreadyIn, joinChat } = await import("../src/core/chat-merge.ts");
 const { afterStep, stepOf } = await import("../src/core/remote.ts");
 const { pickedAnswers, registerRemote, remoteRequest } = await import("../src/island/remote.ts");
 
@@ -434,4 +435,86 @@ test("an open page hears of what changes, and only of that", () => {
   } finally {
     mock.timers.reset();
   }
+});
+
+// ── With the PC off ───────────────────────────────────────────────────────────
+
+const past = (extra = {}) => ({
+  id: "c1", title: "Bills", updatedAt: 100, provider: "mantissa", model: "qwen", session: null,
+  turns: [{ role: "user", content: "How much?", at: 50, kept: "File: C:\\bills.csv\n\nHow much?", sent: [{ kind: "file", label: "bills.csv", detail: "CSV", title: "C:\\bills.csv", key: "C:\\bills.csv", path: "C:\\bills.csv" }] },
+    { role: "assistant", content: "€636.", at: 100 }], ...extra,
+});
+const away = (extra = {}) => ({
+  chat: "c1", as: "c9", from: { turns: 2, at: 100 }, turns: [{ role: "user", text: "And then?", at: 200 }, { role: "assistant", text: "Sixty.", at: 210 }],
+  on: { provider: "anthropic", model: "claude-opus-5-6", picked: false }, device: "iPhone", ...extra,
+});
+const texts = (id) => loadChats().find((c) => c.id === id)?.turns.map((x) => x.content);
+
+test("a device is told which chats to keep, then each one whole, and never where its files are", async () => {
+  answers.secret_present = ({ key }) => key === "remote-anthropic-key";
+  answers.remote_models = [{ id: "claude-opus-5-6", label: "Claude Opus 5.6", reasoning: ["high"] }];
+  saveChat(past({ id: "k1" }));
+  setCompact("k1", { upto: 2, summary: "Bills." });
+  const { value } = await ask("keep");
+  assert.deepEqual(value.chats.map((c) => c.id), ["k1"]);
+  assert.deepEqual(value.providers.map((p) => [p.id, p.models.map((m) => m.id)]), [["anthropic", ["claude-opus-5-6"]]]);
+  const { was } = value.chats[0];
+  const whole = (await ask("keep", { chat: "k1" })).value;
+  assert.deepEqual([whole.at, whole.turns.length, whole.turns[0].files, whole.compact], [100, 2, [{ name: "bills.csv", id: "0.0" }], { upto: 2, summary: "Bills." }]);
+  assert.equal((await ask("kept", { chat: "k1", file: "0.0" })).value.path, "C:\\bills.csv");
+  for (const file of ["0.1", "1.0", "C:\\Users\\me\\secret.txt", ""]) assert.ok((await ask("kept", { chat: "k1", file })).error, file);
+  await ask("rename", { chat: "k1", title: "Light" });
+  assert.notEqual((await ask("keep")).value.chats[0].was, was);
+});
+
+test("what was said on the device goes on in its chat, once, and the chat keeps its model", async () => {
+  answers.chat_files_adopt = ({ items }) => items.map((x) => x.path.replace("inbox", `inbox\\chats\\${x.chat}`));
+  saveChat(past());
+  const { file } = (await ask("file", { name: "cat.jpg", path: "C:\\inbox\\cat.jpg" })).value;
+  const body = away();
+  body.turns[0].files = [{ file, thumb: "data:image/jpeg;base64,AAAA" }];
+  assert.deepEqual((await ask("merge", body)).value, { chat: "c1" });
+  assert.deepEqual(texts("c1"), ["How much?", "€636.", "And then?", "Sixty."]);
+  const [chat] = loadChats();
+  assert.deepEqual([chat.provider, chat.updatedAt], ["mantissa", 210]);
+  assert.deepEqual([chat.turns[2].kept, chat.turns[2].sent[0].thumb], ["File: C:\\inbox\\chats\\c1\\cat.jpg\n\nAnd then?", "data:image/jpeg;base64,AAAA"]);
+  // Its answer got lost on the way: the same again changes nothing.
+  assert.deepEqual((await ask("merge", away())).value, { chat: "c1" });
+  assert.equal(texts("c1").length, 4);
+});
+
+test("a chat that went on here too becomes two, one deleted here comes back with what is new, a new one is itself", async () => {
+  saveChat(past({ updatedAt: 150, turns: [...past().turns, { role: "user", content: "Here", at: 140 }, { role: "assistant", content: "Yes", at: 150 }] }));
+  assert.deepEqual((await ask("merge", away())).value, { chat: "c9" });
+  assert.deepEqual([texts("c1").at(-1), texts("c9")], ["Yes", ["How much?", "€636.", "And then?", "Sixty."]]);
+  const { chat } = (await ask("snapshot", { chat: "c9" })).value;
+  assert.deepEqual([chat.title, chat.model.provider], ["Bills · iPhone", "anthropic"]);
+  await ask("merge", away({ chat: "gone", as: "c8" }));
+  assert.deepEqual(texts("c8"), ["And then?", "Sixty."]);
+  await ask("merge", away({ chat: "n1", as: "n2", from: null }));
+  assert.deepEqual([texts("n1"), texts("n2")], [["And then?", "Sixty."], undefined]);
+  // Nothing made up becomes a chat's id.
+  assert.ok((await ask("merge", away({ chat: "../x", from: null }))).error);
+});
+
+test("the chat on the PC's screen shows what was said elsewhere", async () => {
+  answers.chat_send = async () => ({ text: "Hello." });
+  const id = (await ask("send", { text: "Hi" })).value.chat;
+  for (let i = 0; i < 10; i++) await flush();
+  // On the PC's screen.
+  State.chatId = id;
+  const saved = loadChats().find((c) => c.id === id);
+  State.chatHistory = saved.turns.map((x, i) => ({ id: i + 1, role: x.role, content: x.content, turn: i }));
+  await ask("merge", away({ chat: id, from: { turns: saved.turns.length, at: saved.updatedAt } }));
+  assert.deepEqual(State.chatHistory.map((m) => m.content), ["Hi", "Hello.", "And then?", "Sixty."]);
+  assert.equal(sent("chat_restore").at(-1).turns.length, 4);
+});
+
+test("joining: a chat being answered isn't touched, and one that is in already is found", () => {
+  const x = { ...away(), turns: [{ role: "user", content: "a", at: 1 }, { role: "assistant", content: "b", at: 2 }] };
+  assert.equal(joinChat([past()], x, true).chat.id, "c9");
+  assert.equal(joinChat([past()], x, false).chat.id, "c1");
+  assert.equal(joinChat([past()], { ...x, on: { ...x.on, picked: true } }, false).chat.provider, "anthropic");
+  assert.equal(alreadyIn([past()], x), null);
+  assert.equal(alreadyIn([past({ id: "c9", turns: x.turns })], x), "c9");
 });

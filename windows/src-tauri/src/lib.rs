@@ -2010,6 +2010,7 @@ pub fn run() {
             remote::remote_settled,
             remote::remote_status,
             remote::remote_number,
+            remote::remote_models,
             remote::remote_disconnect,
             remote::remote_tailscale,
             remote::remote_tailscale_set,

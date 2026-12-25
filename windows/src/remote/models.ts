@@ -6,6 +6,8 @@ import { h } from "../views/dom";
 import { parseOrchestrator } from "../core/orchestrator";
 import type { RemoteLevel, RemoteLevels, RemoteModel, RemoteModels, RemoteProviders } from "../core/remote";
 import { t } from "../i18n/i18n";
+import { fromHere } from "./alone";
+import { Kept } from "./kept";
 import { ask } from "./link";
 import { dot, icon, label, sheet, whyOf } from "./ui";
 
@@ -27,6 +29,15 @@ function withLevel(m: RemoteModel, level: RemoteLevel | undefined): RemoteModel 
 
 /** The row `on` is: its own, that of one of its efforts, or the one any Orchestrator is under. */
 export const isRow = (m: Listed, on: string) => m.id === on || !!m.levels?.some((l) => l.model === on) || (parseOrchestrator(m.id) != null && parseOrchestrator(on) != null);
+
+/** The PC's lists; with the PC off, those of who answers from here. */
+const listed = {
+  providers: () => (fromHere() ? Promise.resolve({ providers: Kept.providers() }) : ask<RemoteProviders>("models", undefined, PATIENCE_MS)),
+  models: (id: string): Promise<RemoteModels> => {
+    const p = fromHere() ? Kept.providers().find((x) => x.id === id) : undefined;
+    return p ? Promise.resolve({ models: p.models.map((m) => ({ ...m, levels: m.levels ?? [] })) }) : ask<RemoteModels>(`models?provider=${encodeURIComponent(id)}`, undefined, PATIENCE_MS);
+  },
+};
 
 /** `pick` hears each choice at once; the panel stays for the effort where there is one. */
 export function pickModel(now: RemoteModel | null, pick: (model: RemoteModel) => void) {
@@ -97,7 +108,7 @@ export function pickModel(now: RemoteModel | null, pick: (model: RemoteModel) =>
     efforts.hidden = true;
     say(t("Loading models…"));
     try {
-      const { models } = await ask<RemoteModels>(`models?provider=${encodeURIComponent(p.id)}`, undefined, PATIENCE_MS);
+      const { models } = await listed.models(p.id);
       if (mine !== turn) return;
       if (!models.length) return say(t("No models here."));
       drawList(p, models);
@@ -110,7 +121,7 @@ export function pickModel(now: RemoteModel | null, pick: (model: RemoteModel) =>
   async function providers() {
     say(t("Loading models…"));
     try {
-      const { providers } = await ask<RemoteProviders>("models", undefined, PATIENCE_MS);
+      const { providers } = await listed.providers();
       chips.replaceChildren(...providers.map((p) => h("button", { type: "button", class: "rm-chip", "data-id": p.id, onclick: () => void show(p) }, dot(p.color), h("span", { text: p.name }))));
       const first = providers.find((p) => p.id === on?.provider) ?? providers[0];
       if (first) void show(first);

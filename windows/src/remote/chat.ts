@@ -7,7 +7,10 @@ import { renderAnswer } from "../views/context-card";
 import { copyButton, renderMarkdown } from "../views/markdown";
 import type { RemoteFile, RemoteLive, RemoteModel, RemoteTurn } from "../core/remote";
 import { N_, t } from "../i18n/i18n";
-import { ask, newDraft, Now, send, takeBack } from "./link";
+import { again, answers, fromHere, has, inPlaceOf, pick, stop as stopHere, writes } from "./alone";
+import { HERE, type Outgoing } from "./keep";
+import { Kept } from "./kept";
+import { answerHere, ask, letWait, newDraft, Now, send, takeBack } from "./link";
 import { hero, offerChoices, type View } from "./home";
 import { pickModel } from "./models";
 import { drop } from "./press";
@@ -15,6 +18,8 @@ import { buildScreen } from "./screen";
 import { bar, dot, eyes, field, icon, keyed, readWhen, round, rowText, toast, whyOf } from "./ui";
 
 const WAITS = N_("Goes when the PC is back");
+const ON_THE_PC = N_("This model runs on the PC, which is off");
+const NO_WORD = N_("The PC didn't answer");
 /** This near its end, the chat follows what is written. */
 const NEAR_PX = 90;
 
@@ -22,7 +27,10 @@ const NEAR_PX = 90;
 type Piece =
   | { kind: "turn"; key: string; turn: RemoteTurn }
   | { kind: "queued"; key: string; text: string; files: RemoteFile[]; next: boolean }
-  | { kind: "out"; key: string; text: string; files: RemoteFile[]; why: string; waits: boolean };
+  /** `by`: who can answer it from here instead, `why` it isn't sent. */
+  | { kind: "out"; key: string; text: string; files: RemoteFile[]; why: string; waits: boolean; by: RemoteModel | null; tried: boolean }
+  /** Under what was said here: where it goes, or the question once more. */
+  | { kind: "under"; key: string; again: boolean };
 
 /** What went with a question: a picture small, any other file by its name. */
 const filesRow = (files: readonly RemoteFile[] = []) => (files.length
@@ -88,7 +96,9 @@ export function buildChat(back: () => void, left: () => void, go: (to: string) =
   let follows = true;
   let asks = "";
 
-  const nowModel = () => (Now.chatId ? Now.chat?.model : picked ?? Now.home?.model) ?? null;
+  const nowModel = () => (Now.chatId ? Now.chat?.model : picked ?? (fromHere() ? inPlaceOf(Now.home?.model ?? null) : Now.home?.model)) ?? null;
+  /** Who can answer `m` from here, the PC away and its own model there. */
+  const standsIn = (m: Outgoing) => (!fromHere() || m.waits || !has(m.chat) || m.files?.some((f) => !f.file.startsWith(HERE)) ? null : inPlaceOf(m.chat ? Kept.model(m.chat) : nowModel()));
   const input = field({
     send(text, files) {
       follows = true;
@@ -96,13 +106,16 @@ export function buildChat(back: () => void, left: () => void, go: (to: string) =
       else send(null, text, newDraft(), picked ?? undefined, files);
     },
     stop() {
-      if (Now.chatId) void ask("stop", { chat: Now.chatId }).catch((err) => toast(whyOf(err)));
+      if (Now.chatId && writes(Now.chatId)) stopHere(Now.chatId);
+      else if (Now.chatId) void ask("stop", { chat: Now.chatId }).catch((err) => toast(whyOf(err)));
     },
   });
   model.addEventListener("click", () => {
-    if (Now.phase !== "open") return;
+    const here = fromHere() || (Now.chatId != null && Kept.owns.has(Now.chatId));
+    if (here ? !has(Now.chatId) : Now.phase !== "open") return;
     pickModel(nowModel(), (next) => {
-      if (Now.chatId) void ask("model", { chat: Now.chatId, provider: next.provider, model: next.model, effort: next.effort }).catch((err) => toast(whyOf(err)));
+      if (Now.chatId && here) pick(Now.chatId, next);
+      else if (Now.chatId) void ask("model", { chat: Now.chatId, provider: next.provider, model: next.model, effort: next.effort }).catch((err) => toast(whyOf(err)));
       else {
         picked = next;
         sync();
@@ -151,11 +164,13 @@ export function buildChat(back: () => void, left: () => void, go: (to: string) =
       wrote = "";
     }
     const chat = Now.chat;
+    const mine = id && Now.phase === "away" ? Kept.owns.get(id) : undefined;
     const list: Piece[] = [
       ...(chat?.turns ?? []).map((turn, i): Piece => ({ kind: "turn", key: `${id} ${i} ${turn.role}`, turn })),
       ...(chat?.queued ?? []).map((q, i): Piece => ({ kind: "queued", key: `queued ${i}`, text: q.text, files: q.files ?? [], next: q.next === true })),
-      ...Now.outbox.filter((m) => (id ? m.chat === id : m.chat == null && m.draft === Now.draft))
-        .map((m): Piece => ({ kind: "out", key: m.key, text: m.text, files: (m.files ?? []).map((f) => ({ name: f.name })), why: m.why ?? "", waits: Now.phase === "away" })),
+      ...(mine?.turns.length && !mine.writing ? [{ kind: "under", key: "under", again: mine.failed != null } satisfies Piece] : []),
+      ...Now.outbox.filter((m) => (id ? m.chat === id || m.draft === id : m.chat == null && m.draft === Now.draft))
+        .map((m): Piece => ({ kind: "out", key: m.key, text: m.text, files: (m.files ?? []).map((f) => ({ name: f.name, ...(f.thumb ? { thumb: f.thumb } : {}) })), why: m.why ?? "", waits: Now.phase === "away", by: m.why ? null : standsIn(m), tried: m.tried === true })),
     ];
     const isNew = !id && !list.length;
     greeting.el.hidden = !isNew;
@@ -165,7 +180,8 @@ export function buildChat(back: () => void, left: () => void, go: (to: string) =
     const title = chat?.title || (id ? Now.home?.chats.find((c) => c.id === id)?.title || t("Chat") : t("New chat"));
     if (name.textContent !== title) name.textContent = title;
     const on = nowModel();
-    const says = on ? [on.name, on.effortName].filter(Boolean).join(" · ") : "";
+    const elsewhere = fromHere() && !answers(on);
+    const says = on ? [on.name, elsewhere ? t("runs on the PC") : on.effortName, fromHere() && !elsewhere ? t("from here") : ""].filter(Boolean).join(" · ") : "";
     const shows = on ? `${on.color} ${says}` : "";
     model.hidden = !on;
     if (model.dataset.shows !== shows) {
@@ -174,6 +190,11 @@ export function buildChat(back: () => void, left: () => void, go: (to: string) =
     }
     keyed<Piece>(pieces, list, (p) => p.key, () => h("div"), (el, p) => {
       if (p.kind === "turn") return drawTurn(el, p.turn);
+      if (p.kind === "under") {
+        el.className = "rm-under-here";
+        const once = h("button", { type: "button", class: "rm-link", text: t("Try again"), onclick: () => again(Now.chatId!) });
+        return el.replaceChildren(p.again ? once : h("div", { class: "rm-note", text: t("It goes to the PC when it is back") }));
+      }
       el.className = "rm-asked later";
       const said = [...filesRow(p.files), ...(p.text ? [h("div", { class: "rm-bub", text: p.text })] : [])];
       if (p.kind === "queued") return el.replaceChildren(...said, h("div", { class: "rm-wait" }, icon.clock(), h("span", { text: readWhen(p.next) })));
@@ -181,9 +202,25 @@ export function buildChat(back: () => void, left: () => void, go: (to: string) =
         const drop = h("button", { type: "button", class: "rm-link", text: t("Remove"), onclick: () => takeBack(p.key) });
         return el.replaceChildren(...said, h("div", { class: "rm-wait bad" }, h("span", { text: p.why }), drop));
       }
+      if (p.by) {
+        const { key, by } = p;
+        const mine = () => Now.outbox.find((m) => m.key === key);
+        const card = h("div", { class: "rm-choice" }, h("b", { text: t(p.tried ? NO_WORD : ON_THE_PC) }),
+          h("button", { type: "button", class: "rm-bt yes", text: t("Answer now with {model}", { model: by.name }), onclick: () => {
+            const m = mine();
+            if (m) answerHere(m, by);
+          } }),
+          h("button", { type: "button", class: "rm-more", text: t("Wait for the PC"), onclick: () => {
+            const m = mine();
+            if (m) letWait(m);
+          } }));
+        el.className = "rm-asked choosing";
+        return el.replaceChildren(...said, card);
+      }
       el.replaceChildren(...said, ...(p.waits ? [h("div", { class: "rm-wait" }, icon.clock(), h("span", { text: t(WAITS) }))] : []));
     });
-    drawLive(Now.phase === "away" ? null : chat?.live ?? null);
+    const here = id != null && writes(id);
+    drawLive(Now.phase === "away" && !here ? null : chat?.live ?? null);
     watched.sync(chat);
     const works = !watched.el.hidden;
     // Its own request: answered from here, one tap away.
@@ -195,7 +232,7 @@ export function buildChat(back: () => void, left: () => void, go: (to: string) =
     }
     more.classList.toggle("none", !id || Now.gone);
     input.el.hidden = Now.gone;
-    input.sync(Now.phase === "away" ? t("Write for later…") : isNew ? t("Ask me anything…") : works ? t("Write while it works…") : t("Go on…"), chat?.live && !works && Now.phase === "open" ? (chat.live.stopping ? "stopping" : "stop") : "");
+    input.sync(Now.phase === "away" && !fromHere() ? t("Write for later…") : isNew ? t("Ask me anything…") : works ? t("Write while it works…") : t("Go on…"), chat?.live && !works && (Now.phase === "open" || here) ? (chat.live.stopping ? "stopping" : "stop") : "");
     if (follows) scroll.scrollTop = scroll.scrollHeight;
     toEnd.hidden = follows;
   }

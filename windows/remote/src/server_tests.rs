@@ -10,7 +10,7 @@ use tokio::net::{TcpListener, TcpStream};
 
 use crate::devices::Devices;
 use crate::passkey::tests::Authenticator;
-use crate::server::{App, Asked, Frame, Refusal, Rights, Server, Shown, Watched};
+use crate::server::{App, Asked, Bytes, Frame, Refusal, Rights, Server, Shown, Watched};
 
 #[derive(Default)]
 struct Fake {
@@ -39,6 +39,12 @@ impl App for Fake {
     }
     fn screen<'a>(&'a self, chat: String, after: u64) -> Shown<'a> {
         Box::pin(async move { Frame { about: json!({ "n": after + 1, "chat": chat }), picture: vec![0xFF, 0xD8, 0, 13, 10, 13, 10, 0xD9] } })
+    }
+    fn kept<'a>(&'a self, chat: String, file: String) -> Bytes<'a> {
+        Box::pin(async move { if file == "0.0" { Ok(chat.into_bytes()) } else { Err(Refusal::Said("Gone".into())) } })
+    }
+    fn alone(&self) -> Value {
+        json!({ "keys": { "anthropic": "sk-devices" }, "system": "Be Lumo" })
     }
     fn rights(&self) -> Rights {
         *self.rights.lock().unwrap()
@@ -74,7 +80,7 @@ impl Run {
     async fn start() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
-        let app = Fake { rights: Mutex::new(Rights { answer: true, confirm: false }), ..Fake::default() };
+        let app = Fake { rights: Mutex::new(Rights { answer: true, ..Rights::default() }), ..Fake::default() };
         let server = Arc::new(Server::new(app, Devices::default()));
         tokio::spawn(server.clone().run(listener));
         Self { server, port }
@@ -409,5 +415,47 @@ fn notifications_are_only_over_https() {
         assert_eq!(run.post("/api/push", &there, json!({ "subscription": null })).await.2, json!({ "on": false }));
         assert_eq!(run.post("/api/leave", &there, json!({})).await.0, 200);
         assert_eq!(run.server.devices(|d| d.list().len()), 1);
+    });
+}
+
+#[test]
+fn a_device_keeps_the_chats_only_when_the_user_said_so_and_over_https() {
+    live(async {
+        let run = Run::start().await;
+        let near = run.pair("Phone", "").await;
+        let far = run.pair("Phone", SERVED).await;
+        let origin = "Origin: https://pc.tail1.ts.net\r\n";
+        let merge = json!({ "chat": "c1", "as": "c2", "from": null, "turns": [{ "role": "user", "text": "Hi" }], "more": 1 });
+        // Off, as it is until the user turns it on: neither the keys nor the chats, and the page asks nobody but this PC.
+        for path in ["/api/keep", "/api/keep?chat=c1", "/api/kept?chat=c1&file=0.0"] {
+            assert_eq!(run.get(path, &far).await.0, 404, "{path}");
+        }
+        assert!(!run.get("/", SERVED).await.1.contains("anthropic"));
+        assert!(run.asked().is_empty());
+
+        run.server.app.rights.lock().unwrap().alone = true;
+        // Over the home's plain HTTP somebody else on it could read the keys: never there.
+        for path in ["/api/keep", "/api/kept?chat=c1&file=0.0"] {
+            assert_eq!(run.get(path, &near).await.0, 404, "{path}");
+        }
+        assert_eq!(run.post("/api/merge", &near, merge.clone()).await.0, 404);
+        assert!(!run.get("/", "").await.1.contains("anthropic"));
+        assert!(run.get("/api/hello", &near).await.2.contains("\"alone\":false"));
+        // Nor to who isn't connected.
+        assert_eq!(run.get("/api/keep", SERVED).await.0, 401);
+
+        assert!(run.get("/api/hello", &far).await.2.contains("\"alone\":true"));
+        assert!(run.get("/", SERVED).await.1.contains("connect-src 'self' https://api.anthropic.com https://generativelanguage.googleapis.com;"));
+        let said: Value = serde_json::from_str(&run.get("/api/keep", &far).await.2).unwrap();
+        assert_eq!(said, json!({ "did": "keep", "keys": { "anthropic": "sk-devices" }, "system": "Be Lumo" }));
+        // One chat comes without the keys.
+        assert_eq!(serde_json::from_str::<Value>(&run.get("/api/keep?chat=c1", &far).await.2).unwrap(), json!({ "did": "keep" }));
+        assert_eq!(run.get("/api/kept?chat=c1&file=0.0", &far).await.2, "c1");
+        assert_eq!(run.get("/api/kept?chat=c1&file=9.9", &far).await.0, 409);
+        assert_eq!(run.get("/api/kept?chat=c1", &far).await.0, 400);
+        run.asked();
+        assert_eq!(run.post("/api/merge", &format!("{origin}{far}"), json!({ "chat": "c1", "turns": [] })).await.0, 400);
+        assert_eq!(run.post("/api/merge", &far, merge).await.0, 200);
+        assert_eq!(run.asked(), [("merge".into(), json!({ "chat": "c1", "as": "c2", "from": null, "turns": [{ "role": "user", "text": "Hi" }], "on": null, "device": "Phone 2" }))]);
     });
 }

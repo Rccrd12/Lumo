@@ -7,10 +7,13 @@ import { chatWhen } from "../core/chat-dates";
 import { NAME_CHARS } from "../core/chats";
 import type { RemoteChatRow, RemoteRequest, RemoteWork } from "../core/remote";
 import { N_, language, t, tn } from "../i18n/i18n";
+import { fromHere, stop } from "./alone";
 import { Keep, type Outgoing } from "./keep";
-import { ask, Now, removeChat, takeBack } from "./link";
+import { Kept } from "./kept";
+import { ask, Now, removeChat, takeBack, told } from "./link";
 import { type Choice, lift, press } from "./press";
 import { bar, dot, eyes, icon, keyed, label, round, rowText, sheet, toast, whyOf } from "./ui";
+import { Vault } from "./vault";
 
 export interface View {
   el: HTMLElement;
@@ -31,7 +34,7 @@ const when = (at: number) => (Date.now() - at < 60_000 ? t("now") : chatWhen(at)
 
 /** The words under the greeting: what counts most now. */
 function headline(): { title: string; line: string } {
-  if (Now.phase === "away") {
+  if (Now.phase === "away" && !fromHere()) {
     const at = Keep.seen();
     return { title: t("The PC doesn't answer"), line: at ? t("Last heard at {time}", { time: lastSeen(at) }) : t("It may be off or asleep.") };
   }
@@ -40,7 +43,8 @@ function headline(): { title: string; line: string } {
   const working = (Now.home?.working.length ?? 0) + (Now.home?.chats.filter((c) => c.dot === "working").length ?? 0);
   return {
     title: name ? t("Hi {name}", { name }) : t("Hi"),
-    line: Now.starting ? t("Lumo is opening on the PC…")
+    line: fromHere() ? t("I answer from here")
+      : Now.starting ? t("Lumo is opening on the PC…")
       : !Now.home ? t("Connecting…")
       : waiting ? tn("One request waits for you", "{count} requests wait for you", waiting)
       : working ? tn("One is at work", "{count} are at work", working)
@@ -57,7 +61,7 @@ export function hero(): View {
   return {
     el: h("div", { class: "rm-hero" }, slot, title, line),
     sync() {
-      const away = Now.phase === "away";
+      const away = Now.phase === "away" && !fromHere();
       if (shut !== away) {
         shut = away;
         slot.replaceChildren(eyes(away ? "shut" : ""));
@@ -112,7 +116,19 @@ function rename(id: string) {
 
 /** What can be done to a chat, the same as its row in Past chats on the PC; `gone`: the one on the page was deleted. */
 export function offerChoices(id: string, show: (choices: Choice[]) => void, gone: () => void) {
-  if (Now.phase !== "open") return toast(t("The PC doesn't answer."));
+  if (Now.phase !== "open") {
+    // One begun here is this device's alone: it can go without the PC.
+    if (Kept.owns.get(id)?.from !== null) return toast(t("The PC doesn't answer."));
+    return show([{
+      icon: ICONS.trash, text: t("chat|Delete"), sure: t("Tap again to delete"), bad: true,
+      run: () => {
+        stop(id);
+        void Kept.drop(id).catch(() => {});
+        if (Now.chatId === id) gone();
+        else told();
+      },
+    }]);
+  }
   show([
     { icon: ICONS.pencil, text: t("Rename"), run: () => rename(id) },
     {
@@ -140,7 +156,19 @@ export function buildHome(go: (to: string) => void, menu: () => void): View {
   const list = h("div", { class: "rm-list" });
   const listLabel = label(t("Chat"));
   const empty = h("p", { class: "rm-empty" });
-  const body = h("div", { class: "rm-scroll" }, top.el, h("div", { class: "rm-lists" }, needsLabel, needs, worksLabel, works, listLabel, list, empty));
+  // The passkey that opens the keys with the PC off is made here, once, on a tap.
+  const face = h("button", { class: "rm-row hot", type: "button" }, icon.face(), rowText(t("Set up Face ID"), "", t("For when the PC is off")), h("span", { class: "rm-go", text: t("Set up") })) as HTMLButtonElement;
+  face.addEventListener("click", async () => {
+    face.disabled = true;
+    try {
+      await Vault.setUp();
+    } catch (err) {
+      toast(err instanceof DOMException ? t("Not confirmed.") : err instanceof Error && err.message ? err.message : whyOf(err));
+    }
+    face.disabled = false;
+    told();
+  });
+  const body = h("div", { class: "rm-scroll" }, top.el, h("div", { class: "rm-lists" }, face, needsLabel, needs, worksLabel, works, listLabel, list, empty));
 
   const request = (r: RemoteRequest) => {
     const el = h("button", { class: "rm-row hot", type: "button" });
@@ -156,7 +184,8 @@ export function buildHome(go: (to: string) => void, menu: () => void): View {
     sync() {
       pc.sync();
       top.sync();
-      listLabel.firstElementChild!.textContent = Now.phase === "away" ? t("Chats kept on this device") : t("Chat");
+      face.hidden = Now.phase !== "open" || Vault.state() !== "unset";
+      listLabel.firstElementChild!.textContent = Now.phase === "away" && !fromHere() ? t("Chats kept on this device") : t("Chat");
       // The PC away: what waited may have been answered there meanwhile.
       const requests = Now.phase === "away" ? [] : Now.home?.requests ?? [];
       const working = Now.phase === "away" ? [] : Now.home?.working ?? [];
@@ -168,10 +197,12 @@ export function buildHome(go: (to: string) => void, menu: () => void): View {
       keyed<RemoteWork>(works, working, (w) => w.id, () => h("div", { class: "rm-row" }), (el, w) => {
         el.replaceChildren(dot(w.color), rowText(w.name, w.aside, w.line), w.count ? h("span", { class: "rm-c", text: w.count }) : h("span"));
       });
-      const kept = Now.phase === "away" ? new Set(Keep.chats().map((c) => c.id)) : null;
+      // With the PC away, the chats this device has: all of them (kept.ts), or the last ones opened (keep.ts).
+      const kept = Now.phase === "away" && !Kept.lines.size ? new Set(Keep.chats().map((c) => c.id)) : null;
+      const chats = Kept.rows(Now.phase === "away" && !kept ? null : Now.home?.chats ?? []);
       const rows: Row[] = [
         ...Now.outbox.filter((m) => m.chat == null && !m.sent).map((m) => ({ id: `new ${m.key}`, out: m })),
-        ...(Now.home?.chats ?? []).filter((c) => !kept || kept.has(c.id)).map((c) => ({ ...c, waits: Now.outbox.filter((m) => m.chat === c.id && !m.sent).length })),
+        ...chats.filter((c) => !kept || kept.has(c.id)).map((c) => ({ ...c, waits: Now.outbox.filter((m) => m.chat === c.id && !m.sent).length })),
       ];
       keyed<Row>(list, rows, (r) => r.id, (r) => {
         const el = h("button", { class: "rm-line", type: "button" });

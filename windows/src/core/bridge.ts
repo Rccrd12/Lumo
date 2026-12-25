@@ -380,6 +380,8 @@ export const Bridge = {
   remoteStatus: () => call<RemoteStatus>("remote_status"),
   /** The number a new device types; `fresh` makes another one. */
   remoteNumber: (fresh: boolean) => call<RemoteNumber>("remote_number", { fresh }),
+  /** The models the key made for the devices opens at `provider`; says no with the provider's own words. */
+  remoteModels: (provider: string) => callOrThrow<ModelInfo[]>("remote_models", { provider }),
   remoteDisconnect: (id: string) => call<void>("remote_disconnect", { id }),
   remoteTailscale: () => call<RemoteTailscale>("remote_tailscale"),
   /** The page's address outside home, given or taken back by Tailscale on this PC. */

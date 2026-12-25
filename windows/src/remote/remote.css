@@ -593,6 +593,17 @@ button.rm-row:active { transform: scale(0.975); }
 #lumo .rm-bt:disabled { opacity: 0.45; cursor: default; }
 #lumo .rm-more { display: block; width: 100%; min-height: 48px; margin-top: 6px; text-align: center; font: 500 16px var(--rm-font); color: #a7acb5; }
 
+/* ── With the PC off ────────────────────────────────────────────────────── */
+
+.rm-asked.choosing { width: 100%; max-width: none; }
+.rm-asked.choosing > :not(.rm-choice) { max-width: 82%; }
+.rm-choice { width: 100%; margin-top: 14px; padding: 18px; border-radius: 18px; background: rgba(255, 255, 255, 0.065); display: flex; flex-direction: column; gap: 14px; }
+.rm-choice b { font: 600 16.5px/1.35 var(--rm-font); color: var(--ink-2); }
+#lumo .rm-choice .rm-bt { flex: none; width: 100%; }
+#lumo .rm-choice .rm-more { margin: 0; }
+.rm-under-here { margin-top: -12px; }
+.rm-lock .rm-bt { flex: none; display: flex; margin: 34px auto 0; padding-inline: 34px; }
+
 /* ── Options, and the panel from below ───────────────────────────────────── */
 
 .rm-options { display: flex; flex-direction: column; gap: 8px; }

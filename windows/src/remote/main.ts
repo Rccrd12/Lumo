@@ -1,7 +1,8 @@
 // Lumo on another device: a full-screen page the PC serves (remote/src/server.rs),
 // which a phone, a tablet or another computer opens in its browser or from its
 // Home screen. The chats, the models and the agents stay on the PC: this page
-// shows them and asks for them (link.ts).
+// shows them and asks for them (link.ts). With the PC off, if the user wants it,
+// it goes on by itself with the chats it keeps (sync.ts, alone.ts).
 //
 // One view at a time on a narrow screen; on a wide one the home stays beside
 // the chat. The address says which: #/, #/new, #/chat/ID, #/request/ID, and
@@ -15,16 +16,21 @@ import "./remote.css";
 
 import { h } from "../views/dom";
 import { language, t } from "../i18n/i18n";
+import { fromHere } from "./alone";
 import { buildChat } from "./chat";
 import { buildConnect } from "./connect";
 import { AS_APP, IOS, refreshNotifications, register } from "./device";
 import { heights } from "./fit";
 import { buildHome, type View } from "./home";
-import { look, newDraft, Now, onNow, onOpened, send, start } from "./link";
+import { look, newDraft, Now, onBecame, onNow, onOpened, send, start } from "./link";
+import { Kept } from "./kept";
+import { buildLock } from "./lock";
 import { openMenu } from "./menu";
 import { buildRequest } from "./request";
 import { back, become, go, here, onMoved, type Way } from "./route";
+import { beginAlone } from "./sync";
 import { closeAll, eyes, field } from "./ui";
+import { Vault } from "./vault";
 
 /** The light on top: what counts most now (the island's colours). */
 const LIGHT = { asks: "#f5a524", works: "#3b9eff", rest: "#ffd68c", away: "#6d6350" };
@@ -43,6 +49,7 @@ let home: View | null = null;
 let homeField: ReturnType<typeof field> | null = null;
 let chat: View | null = null;
 let connect: View | null = null;
+let lock: View | null = null;
 let request: { id: string; view: View } | null = null;
 let words = "";
 let light = "";
@@ -65,7 +72,7 @@ function build() {
   home.el.append(homeField.el);
   // Deleted from its own page: back to the list, or a new one beside it.
   chat = buildChat(back, () => (NARROW.matches ? back() : go("#/new")), go);
-  connect = null;
+  connect = lock = null;
   request = null;
   side.replaceChildren(home.el);
 }
@@ -73,11 +80,13 @@ function build() {
 function draw() {
   build();
   const route = here();
-  app.dataset.at = Now.phase === "connect" ? "connect" : route.name;
-  document.body.classList.toggle("away", Now.phase === "away");
+  const locked = Now.phase === "away" && Vault.state() === "locked";
+  app.dataset.at = Now.phase === "connect" || locked ? "connect" : route.name;
+  document.body.classList.toggle("away", Now.phase === "away" && !fromHere());
   const own = Now.home?.requests.length ?? 0;
-  const works = Now.chat?.live != null || Now.home?.chats.some((c) => c.dot === "working") || (Now.home?.working.length ?? 0) > 0;
-  const shines = Now.phase === "away" ? LIGHT.away : route.name === "chat" || route.name === "screen" ? (Now.chat?.live ? LIGHT.works : LIGHT.rest) : own ? LIGHT.asks : works ? LIGHT.works : LIGHT.rest;
+  // With the PC away, only what is written here.
+  const works = Now.phase === "away" ? [...Kept.owns.values()].some((o) => o.writing) : Now.chat?.live != null || Now.home?.chats.some((c) => c.dot === "working") || (Now.home?.working.length ?? 0) > 0;
+  const shines = Now.phase === "away" && !fromHere() ? LIGHT.away : route.name === "chat" || route.name === "screen" ? (Now.chat?.live ? LIGHT.works : LIGHT.rest) : own && Now.phase !== "away" ? LIGHT.asks : works ? LIGHT.works : LIGHT.rest;
   // Only when it changes: the whole page is styled again with it.
   if (light !== shines) app.style.setProperty("--light", (light = shines));
   if (Now.phase === "connect" || (route.name !== "chat" && route.name !== "screen")) chat?.rest?.();
@@ -88,12 +97,18 @@ function draw() {
     return;
   }
   connect = null;
+  if (locked) {
+    lock ??= buildLock();
+    if (main.firstElementChild !== lock.el) main.replaceChildren(lock.el);
+    return;
+  }
+  lock = null;
   if (Now.phase === "opening" && !Now.home) {
     if (!main.querySelector(".rm-opening")) main.replaceChildren(h("div", { class: "rm-opening" }, eyes()));
     return;
   }
   home!.sync();
-  homeField!.sync(Now.phase === "away" ? t("Write for later…") : t("Ask me anything…"), "");
+  homeField!.sync(Now.phase === "away" && !fromHere() ? t("Write for later…") : t("Ask me anything…"), "");
   if (route.name !== "request") request = null;
   // On a narrow screen the view one comes back from stays as it was: it is seen leaving.
   if (route.name === "home" && NARROW.matches && main.firstElementChild) return;
@@ -157,8 +172,11 @@ onNow(() => {
 
 // The first message of a new chat went: the page moves to that chat, if it is still on it.
 onOpened((m, id) => {
-  if (Now.chatId == null && m.draft === Now.draft) become(`#/chat/${encodeURIComponent(id)}`);
+  if (Now.chatId == null ? m.draft === Now.draft : m.draft === Now.chatId) become(`#/chat/${encodeURIComponent(id)}`);
 });
+
+// One begun here has another id on the PC now.
+onBecame((id) => become(`#/chat/${encodeURIComponent(id)}`));
 
 onMoved(moved);
 NARROW.addEventListener("change", draw);
@@ -207,4 +225,5 @@ document.addEventListener("touchstart", () => {}, { passive: true });
 
 fit();
 moved("still");
+void beginAlone();
 void start().then(refreshNotifications);

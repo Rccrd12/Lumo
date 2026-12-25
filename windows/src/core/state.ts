@@ -458,6 +458,10 @@ export interface Settings {
   remoteComputer: boolean;
   /** While the devices may come in, this PC on mains stays awake. */
   remoteAwake: boolean;
+  /** The devices keep the chats and ask Claude or Google by themselves while this PC is off. Off until the user turns it on. */
+  remoteAlone: boolean;
+  /** The keys for that open on a device only after its Face ID, fingerprint or Windows Hello. */
+  remoteAloneConfirm: boolean;
   /** A local model's chat compacts itself before a question once its context is over 80 % (settings.rs). */
   chatAutoCompact: boolean;
   /** A local model's answer shows the tokens it made and how many a second, on a line under it (settings.rs). */
@@ -655,6 +659,8 @@ export const DEFAULT_SETTINGS: Settings = {
   remoteConfirm: false,
   remoteComputer: false,
   remoteAwake: true,
+  remoteAlone: false,
+  remoteAloneConfirm: false,
   chatAutoCompact: true,
   chatTokenSpeed: true,
   localToolRounds: 100,

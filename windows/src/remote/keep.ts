@@ -1,7 +1,8 @@
 // What the page keeps on the device: who it is connected to, the messages
 // written while the PC didn't answer, and, over HTTPS alone (where the page
 // opens with the PC off), the home and the last chats opened, to read them
-// meanwhile. All of it goes when the device is disconnected.
+// meanwhile. All of it goes when the device is disconnected. The whole chats,
+// kept to go on without the PC, are in shelf.ts.
 
 import type { RemoteChat, RemoteHome } from "../core/remote";
 
@@ -11,10 +12,15 @@ const MAX_CHATS = 12;
 /** All they may take, in characters. */
 const MAX_CHARS = 1_500_000;
 
-/** A file the PC has, waiting for its message: what the PC calls it, and its name. */
+/** A file on this device, not on the PC yet, is named with this first. */
+export const HERE = "here:";
+
+/** A file waiting for its message: what the PC calls it, or its place here with the PC off, and its name. */
 export interface SentFile {
   file: string;
   name: string;
+  /** A small picture of it (a data URL), for one that is here. */
+  thumb?: string;
 }
 
 /** A message on its way to the PC. */
@@ -36,6 +42,10 @@ export interface Outgoing {
   sent?: boolean;
   /** Why the PC didn't take it. */
   why?: string;
+  /** It went, and nothing came back: the PC may have it. */
+  tried?: boolean;
+  /** The user has it wait for the PC. */
+  waits?: boolean;
 }
 
 /** What the server said of this device, for the page to open without it. */
@@ -44,6 +54,9 @@ export interface Known {
   pc: string;
   lang: string;
 }
+
+/** A name nothing else has. */
+export const ownName = () => [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join("");
 
 function read<T>(name: string, fallback: T): T {
   try {

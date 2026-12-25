@@ -6,7 +6,7 @@
 //! address and the number to type, a new one each time the last is used.
 
 use lumo_remote::devices::Devices;
-use lumo_remote::server::{Asked, Frame, Shown, Watched};
+use lumo_remote::server::{Asked, Bytes, Frame, Shown, Watched};
 use lumo_remote::{Refusal, Rights, Server};
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -15,7 +15,7 @@ use std::time::Duration;
 use tokio::net::TcpListener;
 
 const MODELS: [(&str, &str, &str, &str); 3] =
-    [("claude", "claude-opus-5-6", "Claude Opus 5.6", "#d97757"), ("claude", "claude-sonnet-5-6", "Claude Sonnet 5.6", "#d97757"), ("mantissa", "qwen4-35b", "Qwen4 35B A3B", "#a78bfa")];
+    [("anthropic", "claude-opus-5-6", "Claude Opus 5.6", "#d97757"), ("anthropic", "claude-sonnet-5-6", "Claude Sonnet 5.6", "#d97757"), ("mantissa", "qwen4-35b", "Qwen4 35B A3B", "#a78bfa")];
 
 const ANSWER: &str = "So far **€636** over five bills. The highest is July and August, **€171**, a third above the average.\n\n\
 ```lumo-chart bar Electricity, €\nJan-Feb: 142\nMar-Apr: 118\nMay-Jun: 96\nJul-Aug: 171\nSep-Oct: 109\n```\n\n\
@@ -39,7 +39,7 @@ fn levels() -> Value {
 }
 
 fn model(at: usize) -> Value {
-    with_effort(at, if MODELS[at].0 == "claude" { "high" } else { "" })
+    with_effort(at, if MODELS[at].0 == "anthropic" { "high" } else { "" })
 }
 
 fn with_effort(at: usize, effort: &str) -> Value {
@@ -99,6 +99,12 @@ fn desktop(tick: u64, at: (usize, usize, usize, usize)) -> Vec<u8> {
     bmp
 }
 
+/// Another text once the chat is another.
+fn was(row: &Value, open: &Value) -> String {
+    let chat = &open[row["id"].as_str().unwrap_or_default()];
+    json!([row["at"], row["title"], chat["turns"].as_array().map(Vec::len), chat["model"]]).to_string()
+}
+
 struct Island {
     lang: String,
     rights: Rights,
@@ -143,7 +149,7 @@ impl Island {
             "model": model(0),
             "open": {
                 "c1": { "id": "c1", "title": "Electricity bills", "model": model(0), "live": null, "queued": [], "turns": [
-                    { "role": "user", "text": "How much did we spend on electricity this year? The sheet is in Documents", "files": [{ "name": "bills.xlsx" }] },
+                    { "role": "user", "text": "How much did we spend on electricity this year? The sheet is in Documents", "files": [{ "name": "bills.csv" }] },
                     { "role": "assistant", "text": ANSWER }] },
                 "c2": { "id": "c2", "title": "Lisbon in four days", "model": model(0), "live": null, "queued": [], "turns": [
                     { "role": "user", "text": "Plan four days in Lisbon" },
@@ -159,7 +165,7 @@ impl Island {
                 "c4": { "id": "c4", "title": "A present for Marta", "model": model(0), "live": null, "queued": [], "turns": [] }
             }
         });
-        Self { lang, rights: Rights { answer: !on("LUMO_NO_ANSWERS"), confirm: on("LUMO_CONFIRM") }, state: Mutex::new(state), files: Mutex::default(), server: OnceLock::new() }
+        Self { lang, rights: Rights { answer: !on("LUMO_NO_ANSWERS"), confirm: on("LUMO_CONFIRM"), alone: on("LUMO_ALONE") }, state: Mutex::new(state), files: Mutex::default(), server: OnceLock::new() }
     }
 
     fn home(&self) -> Value {
@@ -288,6 +294,50 @@ impl lumo_remote::App for Island {
                     Ok(json!({ "chat": id }))
                 }
                 "discard" => Ok(json!({})),
+                "keep" if id.is_empty() => {
+                    let s = self.state.lock().unwrap();
+                    let chats: Vec<Value> = s["chats"].as_array().into_iter().flatten()
+                        .map(|c| json!({ "id": c["id"], "was": if s["open"][c["id"].as_str().unwrap_or_default()]["live"].is_null() { was(c, &s["open"]) } else { String::new() } })).collect();
+                    let list = |of: &str| MODELS.iter().filter(|m| m.0 == of).map(|m| json!({ "id": m.1, "name": m.2, "levels": levels() })).collect::<Vec<_>>();
+                    Ok(json!({ "chats": chats, "providers": [
+                        { "id": "anthropic", "name": "Claude", "color": "#d97757", "first": MODELS[0].1, "models": list("anthropic") },
+                        { "id": "google", "name": "Gemini", "color": "#4285f4", "first": "gemini-4-argon", "models": [{ "id": "gemini-4-argon", "name": "Gemini 4 Argon" }] }] }))
+                }
+                "keep" => {
+                    let s = self.state.lock().unwrap();
+                    let mut whole = s["open"][&id].clone();
+                    if whole.is_null() {
+                        return Err(Refusal::Said("This chat is no longer there.".into()));
+                    }
+                    whole["at"] = s["chats"].as_array().into_iter().flatten().find(|c| c["id"] == id.as_str()).map(|c| c["at"].clone()).unwrap_or_default();
+                    for (turn, said) in whole["turns"].as_array_mut().into_iter().flatten().enumerate() {
+                        for (at, file) in said.get_mut("files").and_then(Value::as_array_mut).into_iter().flatten().enumerate() {
+                            file["id"] = json!(format!("{turn}.{at}"));
+                        }
+                    }
+                    Ok(whole)
+                }
+                "merge" => {
+                    println!("merge {body}");
+                    let mut s = self.state.lock().unwrap();
+                    let turns: Vec<Value> = body["turns"].as_array().into_iter().flatten().map(|t| json!({ "role": t["role"], "text": t["text"], "stopped": t["stopped"] == true })).collect();
+                    let there = s["open"][&id]["turns"].as_array().map(Vec::len);
+                    let at = lumo_remote::now_ms();
+                    // The same rules as the island's (src/core/chat-merge.ts), without their fine print.
+                    let same = there.is_some() && there.map(|n| json!(n)) == body["from"].get("turns").cloned();
+                    let to = if same || (there.is_none() && body["from"].is_null()) { id.clone() } else { body["as"].as_str().unwrap_or_default().to_string() };
+                    if same {
+                        s["open"][&id]["turns"].as_array_mut().unwrap().extend(turns);
+                    } else {
+                        let title = turns[0]["text"].clone();
+                        s["open"][&to] = json!({ "id": to, "title": title, "model": model(0), "live": null, "queued": [], "turns": turns });
+                        s["chats"].as_array_mut().unwrap().insert(0, json!({ "id": to, "title": title, "at": at, "color": "#d97757", "line": "Claude Opus 5.6", "dot": null }));
+                    }
+                    drop(s);
+                    self.tell("home", &self.home(), None);
+                    self.tell("chat", &self.chat(&to), Some(&to));
+                    Ok(json!({ "chat": to }))
+                }
                 "stop" => {
                     self.state.lock().unwrap()["open"][&id]["live"] = Value::Null;
                     Ok(json!({}))
@@ -295,10 +345,10 @@ impl lumo_remote::App for Island {
                 "models" => Ok(match body["provider"].as_str() {
                     Some(_) if body["model"].is_string() => json!({ "levels": [{ "id": "", "name": "Auto" }, { "id": "off", "name": "Off" }, { "id": "on", "name": "On" }] }),
                     Some(p) => json!({ "models": MODELS.iter().filter(|m| m.0 == p).map(|m| match p {
-                        "claude" => json!({ "id": m.1, "name": m.2, "levels": levels() }),
+                        "anthropic" => json!({ "id": m.1, "name": m.2, "levels": levels() }),
                         _ => json!({ "id": m.1, "name": m.2 }),
                     }).collect::<Vec<_>>() }),
-                    None => json!({ "providers": [{ "id": "claude", "name": "Claude", "color": "#d97757" }, { "id": "mantissa", "name": "Mantissa", "color": "#a78bfa" }] }),
+                    None => json!({ "providers": [{ "id": "anthropic", "name": "Claude", "color": "#d97757" }, { "id": "mantissa", "name": "Mantissa", "color": "#a78bfa" }] }),
                 }),
                 "model" => {
                     let at = MODELS.iter().position(|m| body["model"] == m.1).unwrap_or(0);
@@ -381,6 +431,16 @@ impl lumo_remote::App for Island {
                 };
             }
         })
+    }
+    fn kept<'a>(&'a self, chat: String, file: String) -> Bytes<'a> {
+        Box::pin(async move {
+            println!("kept {chat} {file}");
+            Ok(b"Months;Cost\nJanuary;71\nFebruary;71\n".to_vec())
+        })
+    }
+    /// The keys are nobody's: the AIs refuse them, or the test answers in their place.
+    fn alone(&self) -> Value {
+        json!({ "keys": { "anthropic": "sk-ant-example", "google": "example" }, "system": "You are Lumo.", "confirm": std::env::var("LUMO_ALONE_CONFIRM").is_ok_and(|v| v == "1") })
     }
     fn rights(&self) -> Rights {
         self.rights

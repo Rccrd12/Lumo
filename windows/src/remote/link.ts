@@ -5,8 +5,8 @@
 // the PC then sends notifications instead. Lost, it is opened again by itself.
 
 import { resolveLanguage, setLanguage, systemLanguages, t, N_ } from "../i18n/i18n";
-import { afterStep, type RemoteChat, type RemoteHome, type RemoteStep, type RemoteWhole } from "../core/remote";
-import { Keep, type Outgoing, type SentFile } from "./keep";
+import { afterStep, type RemoteChat, type RemoteHome, type RemoteModel, type RemoteStep, type RemoteWhole } from "../core/remote";
+import { HERE, Keep, ownName, type Outgoing, type SentFile } from "./keep";
 
 export interface Hello {
   paired: boolean;
@@ -18,6 +18,8 @@ export interface Hello {
   answers?: boolean;
   /** Allow asks for Face ID first. */
   confirms?: boolean;
+  /** The chats may be kept here, to go on with the PC off (sync.ts). */
+  alone?: boolean;
   /** The key to subscribe to notifications with; null where there are none. */
   push?: string | null;
   pushOn?: boolean;
@@ -45,6 +47,32 @@ export const Now = {
   /** The new chat being written, "" until its first message (keep.ts Outgoing.draft). */
   draft: "",
 };
+
+/** What this device does by itself with the PC off (sync.ts). */
+export interface StandIn {
+  /** It has the chats, and a key to ask an AI with. */
+  ready(): boolean;
+  /** The PC is there: what was said here goes to it, before anything new does. */
+  back(): Promise<void>;
+  changed(home: RemoteHome): void;
+  /** What the PC says of a chat, with what was said in it here. */
+  over(id: string, chat: RemoteChat | null): RemoteChat | null;
+  /** The chat comes on screen, as this device has it. */
+  shown(id: string): RemoteChat | null;
+  /** What was said here in this chat is still to go to the PC. */
+  holds(chat: string | null): boolean;
+  /** `m` is answered from here, by `on` or who answers its chat: gives the chat; null: it waits for the PC. */
+  take(m: Outgoing, on?: RemoteModel): string | null;
+  /** A file that is here goes to the PC, which names it. */
+  give(f: SentFile): Promise<SentFile>;
+  discard(f: SentFile): void;
+  /** A chat was deleted. */
+  drop(id: string): void;
+  /** Disconnected: nothing of it stays. */
+  leave(): void;
+}
+let alone: StandIn | null = null;
+export const lend = (it: StandIn) => void (alone = it);
 
 const listeners = new Set<() => void>();
 export const onNow = (fn: () => void) => void listeners.add(fn);
@@ -113,6 +141,7 @@ export function answered<T>(status: number, body: string): T {
 export function disconnected() {
   close();
   Keep.clear();
+  alone?.leave();
   Now.phase = "connect";
   Now.home = null;
   Now.chat = null;
@@ -127,6 +156,8 @@ export function disconnected() {
 const SILENCE_MS = 45_000;
 /** A short gap (the phone changes network) isn't worth a word. */
 const GRACE_MS = 2500;
+/** With the chats here, the PC isn't waited for longer than this. */
+const EARLY_MS = 3500;
 const RETRY_MS = [800, 1500, 3000, 6000, 10_000];
 
 let source: EventSource | null = null;
@@ -134,10 +165,13 @@ let silence: ReturnType<typeof setTimeout> | undefined;
 let retry: ReturnType<typeof setTimeout> | undefined;
 let grace: ReturnType<typeof setTimeout> | undefined;
 let tries = 0;
+/** The PC spoke on the stream that is open now. */
+let met = false;
 
 function close() {
   source?.close();
   source = null;
+  met = false;
   clearTimeout(silence);
   clearTimeout(retry);
 }
@@ -150,14 +184,20 @@ function heard() {
   silence = setTimeout(lost, SILENCE_MS);
 }
 
+/** The PC is out of reach: what waited for it is answered from here, where it can be. */
+function goAway() {
+  if (Now.phase === "away" || Now.phase === "connect") return;
+  Now.phase = "away";
+  Now.starting = false;
+  if (Now.chatId && alone) Now.chat = alone.shown(Now.chatId) ?? Now.chat;
+  takeWaiting();
+  told();
+}
+
 function lost() {
   close();
   if (document.hidden) return;
-  grace ??= setTimeout(() => {
-    Now.phase = "away";
-    Now.starting = false;
-    told();
-  }, GRACE_MS);
+  grace ??= setTimeout(goAway, GRACE_MS);
   retry = setTimeout(() => void start(), RETRY_MS[Math.min(tries++, RETRY_MS.length - 1)]);
 }
 
@@ -178,12 +218,13 @@ function open() {
     });
   on<RemoteWhole>("whole", (whole) => {
     tries = 0;
+    met = true;
     Now.phase = "open";
     Now.starting = false;
     takeHome(whole.home);
     if (id) takeChat(whole.chat);
     told();
-    void flush();
+    void (alone?.back() ?? Promise.resolve()).then(flush);
   });
   on("wait", () => {
     Now.starting = true;
@@ -213,6 +254,7 @@ function open() {
 
 function takeHome(home: RemoteHome) {
   Now.home = home;
+  alone?.changed(home);
   Keep.setSeen(Date.now());
   if (Now.hello?.secure) Keep.setHome(home);
   const badge = navigator as Navigator & { setAppBadge?: (n: number) => Promise<void>; clearAppBadge?: () => Promise<void> };
@@ -220,8 +262,10 @@ function takeHome(home: RemoteHome) {
 }
 
 function takeChat(chat: RemoteChat | null) {
-  Now.chat = chat;
-  Now.gone = !chat;
+  const id = Now.chatId!;
+  Now.chat = alone ? alone.over(id, chat) : chat;
+  // One begun here is on its way to the PC.
+  Now.gone = !Now.chat && !Now.outbox.some((m) => m.draft === id);
   if (!chat) {
     if (Now.chatId) Keep.dropChat(Now.chatId);
     return;
@@ -234,18 +278,20 @@ function takeChat(chat: RemoteChat | null) {
 /** Asks the PC who this device is, then opens the stream. */
 export async function start() {
   clearTimeout(retry);
+  const known = Keep.known();
+  if (known && !Now.hello) speak(known.lang);
+  const early = setTimeout(() => {
+    if (alone?.ready() && !document.hidden) goAway();
+  }, EARLY_MS);
   let hello: Hello;
   try {
     hello = await ask<Hello>("hello", undefined, 8000);
   } catch {
-    const known = Keep.known();
-    if (known) speak(known.lang);
-    if (Now.phase === "opening") {
-      Now.phase = "away";
-      told();
-    }
+    if (Now.phase === "opening") goAway();
     lost();
     return;
+  } finally {
+    clearTimeout(early);
   }
   speak(hello.lang);
   Now.hello = hello;
@@ -253,7 +299,10 @@ export async function start() {
     clearTimeout(grace);
     grace = undefined;
     // Disconnected on the PC meanwhile.
-    if (Keep.known()) Keep.clear();
+    if (Keep.known()) {
+      Keep.clear();
+      alone?.leave();
+    }
     Object.assign(Now, { phase: "connect", home: null, chat: null, outbox: [] });
     told();
     return;
@@ -274,7 +323,7 @@ export function look(id: string | null) {
   Now.chatId = id;
   Now.gone = false;
   // As it was last seen, until the PC says.
-  Now.chat = id ? Keep.chats().find((c) => c.id === id) ?? null : null;
+  Now.chat = id ? alone?.shown(id) ?? Keep.chats().find((c) => c.id === id) ?? null : null;
   if (Now.hello?.paired && !document.hidden) open();
 }
 
@@ -312,28 +361,33 @@ function settle(chat: RemoteChat) {
 let flushing = false;
 
 /** The messages waiting go, in their order; the PC away, they wait for it. */
-async function flush() {
+export async function flush() {
   if (flushing) return;
   flushing = true;
   try {
     for (;;) {
-      const next = Now.outbox.find((m) => !m.sent && !m.why);
-      if (!next) return;
+      const next = Now.outbox.find((m) => !m.sent && !m.why && !alone?.holds(m.chat));
+      // The stream opens again first: the PC may have gone while the page was off screen.
+      if (!next || !met || Now.phase !== "open") return;
       try {
+        // The files that are here first: each keeps the PC's name for it, so none goes twice.
+        for (const [i, f] of (next.files ?? []).entries()) {
+          const given = await (alone?.give(f) ?? f);
+          if (given === f) continue;
+          next.files![i] = given;
+          alone!.discard(f);
+          keepOutbox();
+        }
         const { chat } = await ask<{ chat: string }>("send", { key: next.key, chat: next.chat ?? undefined, text: next.text, files: next.files?.map((f) => f.file), provider: next.provider, model: next.model, effort: next.effort });
         next.sent = true;
         next.at = Date.now();
-        if (next.chat == null) {
-          next.chat = chat;
-          // What was written after it in the same new chat goes there too.
-          for (const m of Now.outbox) if (m.chat == null && m.draft === next.draft) m.chat = chat;
-          opened?.(next, chat);
-        }
+        placed(next, chat);
         if (chat !== Now.chatId) Now.outbox = Now.outbox.filter((m) => m !== next);
         else if (Now.chat) settle(Now.chat);
       } catch (err) {
         if (err instanceof Refused && err.code !== "away" && err.code !== "late") next.why = err.message;
-        else return void setTimeout(() => Now.phase === "open" && void flush(), 3000);
+        else next.tried = true;
+        if (!next.why) return void setTimeout(() => void flush(), 3000);
       } finally {
         keepOutbox();
         told();
@@ -348,23 +402,71 @@ async function flush() {
 let opened: ((m: Outgoing, chat: string) => void) | null = null;
 export const onOpened = (fn: NonNullable<typeof opened>) => void (opened = fn);
 
-/** A name nothing else has. */
-const ownName = () => [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join("");
+/** `m`, the first of a new chat, opened `chat`: what was written after it goes there too. */
+function placed(m: Outgoing, chat: string) {
+  if (m.chat != null) return;
+  for (const other of Now.outbox) if (other.chat == null && other.draft === m.draft) other.chat = chat;
+  m.chat = chat;
+  opened?.(m, chat);
+}
+
+/** A chat said here has another id on the PC, or none yet (null): what waits for it goes there. */
+export function became(from: string, to: string | null) {
+  for (const m of Now.outbox) if (m.chat === from) Object.assign(m, to ? { chat: to } : { chat: null, draft: from });
+  keepOutbox();
+  if (to && Now.chatId === from) moved?.(to);
+}
+let moved: ((to: string) => void) | null = null;
+export const onBecame = (fn: (to: string) => void) => void (moved = fn);
+
+/** One more message for the PC. */
+export function queue(m: Outgoing) {
+  Now.outbox = [...Now.outbox, m];
+  keepOutbox();
+}
+
+/** With the PC away, what waits for it is answered from here, unless the PC may have it already or the user has it wait. */
+export function takeWaiting() {
+  if (Now.phase !== "away" || !alone) return;
+  for (const m of Now.outbox) if (!m.sent && !m.why && !m.tried && !m.waits) answerHere(m);
+  told();
+}
+
+/** One message answered from here; `on`: by this model, in place of one that runs on the PC. */
+export function answerHere(m: Outgoing, on?: RemoteModel): boolean {
+  const chat = alone?.take(m, on);
+  if (!chat) return false;
+  Now.outbox = Now.outbox.filter((x) => x !== m);
+  placed(m, chat);
+  keepOutbox();
+  return true;
+}
+
+/** It waits for the PC after all. */
+export function letWait(m: Outgoing) {
+  m.waits = true;
+  Now.outbox = [...Now.outbox];
+  keepOutbox();
+  told();
+}
 
 /** `draft`: the new chat it is written in, with the model picked there (`on`). `files`: what the PC already has of it. */
 export function send(chat: string | null, text: string, draft?: string, on?: { provider: string; model: string; effort?: string }, files: SentFile[] = []) {
   const m: Outgoing = { key: ownName(), chat, text, at: Date.now(), ...(files.length ? { files } : {}), ...(chat == null ? { draft } : {}), ...(chat == null && on?.model ? { provider: on.provider, model: on.model, effort: on.effort } : {}) };
-  Now.outbox = [...Now.outbox, m];
-  keepOutbox();
+  queue(m);
+  if (Now.phase === "away") answerHere(m);
   told();
-  if (Now.phase === "open") void flush();
+  void flush();
 }
 
 export const newDraft = () => (Now.draft ||= ownName());
 
 /** Files that won't go with a message after all: the PC lets go of them. */
 export function forget(files: readonly SentFile[] = []) {
-  for (const f of files) void ask("discard", { file: f.file }).catch(() => {});
+  for (const f of files) {
+    if (f.file.startsWith(HERE)) alone?.discard(f);
+    else void ask("discard", { file: f.file }).catch(() => {});
+  }
 }
 
 /** A chat goes from the PC, and from here with what was still to send in it. */
@@ -374,6 +476,7 @@ export async function removeChat(id: string) {
   Now.outbox = Now.outbox.filter((m) => m.chat !== id);
   if (Now.home) Now.home = { ...Now.home, chats: Now.home.chats.filter((c) => c.id !== id) };
   Keep.dropChat(id);
+  alone?.drop(id);
   keepOutbox();
   told();
 }

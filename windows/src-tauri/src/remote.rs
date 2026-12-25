@@ -9,6 +9,9 @@
 //     comes from there (`remote_publish`), only while a page is open;
 //   - the list of devices is a file sealed with a key kept in the Windows
 //     Credential Manager, like the key notifications are signed with;
+//   - with "Chat with the PC off" on, and only over Tailscale's HTTPS, a device
+//     keeps the chats with their files, and asks Claude or Google by itself
+//     while this PC is off, with a key the user made for the devices;
 //   - outside home, `tailscale serve` gives the page an HTTPS address only the
 //     user's own devices reach. Lumo runs it on a click in Settings, never by itself.
 //
@@ -25,7 +28,7 @@ use std::time::{Duration, Instant};
 
 use lumo_remote::devices::Devices;
 use lumo_remote::push::{self, Sender};
-use lumo_remote::server::{Asked, Shown, Watched, MAX_FILE};
+use lumo_remote::server::{Asked, Bytes, Shown, Watched, MAX_FILE};
 use lumo_remote::{b64, now_ms, random, tailscale, App, Refusal, Rights, Server};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -40,6 +43,9 @@ use crate::{files, log, platform, secrets};
 /// The key the list of devices is sealed with, and the one notifications are signed with.
 pub const LIST_KEY: &str = "remote-devices-key";
 pub const PUSH_KEY: &str = "remote-push-key";
+/// The keys the devices ask the AIs with while this PC is off, by provider:
+/// the user's own for them, never the ones this PC uses.
+pub const AI_KEYS: [(&str, &str); 2] = [("anthropic", "remote-anthropic-key"), ("google", "remote-google-key")];
 
 /// How long the island may take to answer a device.
 const ISLAND_LIMIT: Duration = Duration::from_secs(12);
@@ -185,7 +191,26 @@ impl App for Lumo {
     fn rights(&self) -> Rights {
         let shared = self.handle.state::<crate::Shared>();
         let s = lock(&shared.settings);
-        Rights { answer: s.remote_answer, confirm: s.remote_confirm }
+        Rights { answer: s.remote_answer, confirm: s.remote_confirm, alone: s.remote_alone }
+    }
+
+    fn kept<'a>(&'a self, chat: String, file: String) -> Bytes<'a> {
+        Box::pin(async move {
+            // The island knows where the chat's files are; the device never hears it.
+            let said = self.ask("kept", json!({ "chat": chat, "file": file })).await?;
+            let path = PathBuf::from(said["path"].as_str().unwrap_or_default());
+            let read = tauri::async_runtime::spawn_blocking(move || {
+                let known = std::fs::metadata(&path).ok().filter(|m| m.is_file() && m.len() <= MAX_FILE as u64);
+                known.and_then(|_| std::fs::read(&path).ok())
+            });
+            read.await.ok().flatten().ok_or_else(|| Refusal::Said(t("The PC no longer has this file. Attach it again.")))
+        })
+    }
+
+    fn alone(&self) -> Value {
+        let keys: serde_json::Map<String, Value> = AI_KEYS.iter().filter_map(|(provider, name)| Some((provider.to_string(), json!(secrets::get(name)?)))).collect();
+        let confirm = lock(&self.handle.state::<crate::Shared>().settings).remote_alone_confirm;
+        json!({ "keys": keys, "system": crate::chat::system_prompt_away(), "confirm": confirm })
     }
 
     fn about(&self) -> Value {
@@ -493,6 +518,14 @@ pub fn remote_number(fresh: bool) -> Option<Number> {
     Some(Number { digits, seconds, locked })
 }
 
+/// The models the key made for the devices opens at `provider`, for the ones they pick there.
+#[tauri::command]
+pub async fn remote_models(provider: String) -> Result<Vec<crate::chat::ModelInfo>, String> {
+    let key = AI_KEYS.iter().find(|(p, _)| *p == provider).and_then(|(_, name)| secrets::get(name));
+    let key = key.ok_or_else(|| t("No API key — add it in Settings."))?;
+    crate::chat::models_of_key(&provider, &key).await
+}
+
 #[tauri::command]
 pub fn remote_disconnect(id: String) {
     if let Some(server) = server() {
@@ -624,7 +657,7 @@ mod tests {
 
     #[test]
     fn its_keys_can_be_stored() {
-        for key in [LIST_KEY, PUSH_KEY] {
+        for key in [LIST_KEY, PUSH_KEY].into_iter().chain(AI_KEYS.map(|(_, key)| key)) {
             assert!(secrets::KNOWN_KEYS.contains(&key), "{key}");
         }
     }

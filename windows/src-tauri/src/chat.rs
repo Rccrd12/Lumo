@@ -1545,6 +1545,13 @@ Lumo may tell you which windows and documents are open on the user's computer, a
     ) + &language_note()
 }
 
+/// Lumo's instructions on another device while this PC is off (remote.rs):
+/// the AI there reads what the user sends and searches the web, nothing more.
+pub fn system_prompt_away() -> String {
+    system_prompt(true, false)
+        + " Right now the user writes from another device and their computer is off: you can read what they attach and search the web, but not open, make or change anything on the computer, nor set timers. When they ask for that, say it can be done once the computer is on."
+}
+
 /// The window context line, as ClaudeService.chat() writes it.
 pub fn window_line(app_name: &str, title: &str, url: Option<&str>) -> String {
     let mut text = format!("Context — App: {app_name}, Window: {title}");
@@ -2164,6 +2171,14 @@ pub struct Compacted {
     /// None for the others, and before the chat's first answer since Lumo started.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next: Option<u64>,
+}
+
+/// The models a key opens at `provider`: the one made for the user's other devices (remote.rs).
+pub async fn models_of_key(provider: &str, key: &str) -> Result<Vec<ModelInfo>, String> {
+    match openai_compat::provider(provider) {
+        Some(p) => openai_compat::models(p, key).await,
+        None => claude::models(key).await,
+    }
 }
 
 pub async fn models(settings: &Settings, provider: &str) -> Result<Vec<ModelInfo>, String> {

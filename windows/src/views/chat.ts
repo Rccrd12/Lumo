@@ -5343,6 +5343,20 @@ export function buildPrompt(
       State.notify();
       return true;
     },
+    joined(chatId, first) {
+      const saved = loadChats().find((c) => c.id === chatId);
+      const parked = State.parkedChat();
+      const shown = chatId === State.chatId ? State : parked?.chatId === chatId ? parked : null;
+      if (saved && shown) {
+        shown.chatHistory = [...shown.chatHistory, ...saved.turns.slice(first).map((turn, i) => messageOf(turn, first + i))];
+        if (shown === State) {
+          void Bridge.chatRestore(chatId, State.chatHistory.filter((m) => !m.failed).map(conversationTurn), State.chatSession, compactOf(chatId), cliOf(chatId));
+          renderedCount = -1;
+        }
+      }
+      drawPastChats();
+      State.notify();
+    },
     remove(chatId) {
       removeChat(chatId, true);
       drawPastChats();
