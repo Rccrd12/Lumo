@@ -280,7 +280,8 @@ export function buildComputerView(actions: ComputerViewActions): ViewHost {
       if (onScreen()) lastShown = c.steps.map((s) => ({ ...s }));
       if (!c.paused) {
         askedInPause = false;
-        if (asking) closeField(true);
+        // Off screen the keyboard is already with another window, or another view.
+        if (asking) closeField(onScreen());
       }
       const p = parts(c);
       el.classList.toggle("cu-paused", c.paused);

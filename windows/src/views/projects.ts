@@ -270,13 +270,18 @@ export function buildProjectList(list: readonly OrchestraSummary[] | null, on: P
         c.style.transform = shift ? `translateY(${shift}px)` : "";
       });
     };
-    const up = () => {
+    const up = (e: PointerEvent) => {
       card.removeEventListener("pointermove", move);
       card.removeEventListener("pointerup", up);
       card.removeEventListener("pointercancel", up);
       if (!moving) return;
-      // A click does not follow a drag.
-      card.addEventListener("click", (e) => e.stopImmediatePropagation(), { capture: true, once: true });
+      // The click that ends a drag opens nothing. It comes at once, or not at
+      // all (a drag cut short has none): the next one is a real one.
+      if (e.type !== "pointercancel") {
+        const swallow = (c: Event) => c.stopImmediatePropagation();
+        card.addEventListener("click", swallow, { capture: true, once: true });
+        setTimeout(() => card.removeEventListener("click", swallow, { capture: true }), 0);
+      }
       // It lands where it goes: the room the others made for it.
       const land = to === from ? 0 : to > from ? tops[to] + cards[to].offsetHeight - card.offsetHeight - tops[from] : tops[to] - tops[from];
       card.classList.add("landing");

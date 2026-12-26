@@ -174,6 +174,15 @@ function isField(el: Field | HTMLElement): el is Field {
   return el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement;
 }
 
+/**
+ * The selected text of a field. A number's and an email's never say where
+ * their selection is (selectionStart is null): the page's selection has its words.
+ */
+function selectedIn(field: Field): string {
+  if (field.selectionStart != null) return field.value.slice(field.selectionStart, field.selectionEnd ?? field.selectionStart);
+  return document.activeElement === field ? window.getSelection()?.toString() ?? "" : "";
+}
+
 /** What Cut, Copy, Paste and Select all can do for a right click on `target`. */
 export function textContextOf(target: EventTarget | null): { context: TextContext; field: Field | HTMLElement | null } {
   const field = fieldOf(target);
@@ -181,9 +190,7 @@ export function textContextOf(target: EventTarget | null): { context: TextContex
   let hasText = false;
   if (field && isField(field)) {
     // Passwords are typed, never copied out.
-    const start = field.selectionStart ?? 0;
-    const end = field.selectionEnd ?? 0;
-    selected = end > start && !(field instanceof HTMLInputElement && field.type === "password");
+    selected = selectedIn(field) !== "" && !(field instanceof HTMLInputElement && field.type === "password");
     hasText = field.value !== "";
   } else if (field) {
     hasText = (field.textContent ?? "") !== "";
@@ -212,7 +219,7 @@ async function copySelection(field: Field | HTMLElement | null, cut: boolean) {
   let text: string;
   if (field && isField(field)) {
     field.focus();
-    text = field.value.slice(field.selectionStart ?? 0, field.selectionEnd ?? 0);
+    text = selectedIn(field);
   } else {
     text = window.getSelection()?.toString() ?? "";
   }
@@ -244,10 +251,18 @@ async function pasteInto(field: Field | HTMLElement) {
 
 /** Puts `text` where the selection is, as typing would (the field hears an input). */
 function replaceSelection(field: Field, text: string) {
-  const start = field.selectionStart ?? field.value.length;
+  const start = field.selectionStart;
   const end = field.selectionEnd ?? start;
+  const selected = selectedIn(field);
   if (document.execCommand("insertText", false, text)) return;
-  field.setRangeText(text, start, end, "end");
+  if (start != null) {
+    field.setRangeText(text, start, end ?? start, "end");
+  } else {
+    // A number or an email takes no range: the selected words, else the end.
+    const at = field.value.lastIndexOf(selected);
+    if (at < 0) return;
+    field.value = field.value.slice(0, at) + text + field.value.slice(at + selected.length);
+  }
   field.dispatchEvent(new Event("input", { bubbles: true }));
 }
 

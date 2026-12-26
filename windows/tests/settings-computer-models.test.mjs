@@ -135,3 +135,35 @@ test("the quick models are known by their names", () => {
   for (const id of ["claude-opus-5-5", "gemini-3-pro", "gpt-5.5-codex", "gemini-2.5-pro", "minimax-m2"]) assert.ok(!isFast(id), id);
   assert.ok(isFast("x-1", "GPT mini"), "by its label too");
 });
+
+test("a press anywhere on the field leaves its menu to the click, which closes it", async () => {
+  const [plans] = computerModelRows();
+  await flush();
+  const field = plans.find(".cm-field")[0];
+  const proto = Object.getPrototypeOf(field);
+  proto.contains ??= function (node) {
+    for (let n = node; n; n = n.parentNode) if (n === this) return true;
+    return false;
+  };
+  let press = null;
+  const plain = document.addEventListener;
+  document.addEventListener = (type, fn) => {
+    if (type === "pointerdown") press = fn;
+  };
+  try {
+    field.fire("click");
+    const [menu] = plans.find(".cm-pop");
+    // As a browser: the data-role attribute is in dataset too.
+    menu.dataset.role = menu.getAttribute("data-role");
+    // The words inside the field, not the field itself: closed here, the click opened it again.
+    press({ target: field.find("B")[0] });
+    assert.equal(plans.find(".cm-pop").length, 1);
+    field.fire("click");
+    assert.equal(plans.find(".cm-pop").length, 0);
+    field.fire("click");
+    press({ target: document.body });
+    assert.equal(plans.find(".cm-pop").length, 0, "anywhere else closes it");
+  } finally {
+    document.addEventListener = plain;
+  }
+});
