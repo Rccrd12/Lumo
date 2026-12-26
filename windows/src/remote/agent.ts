@@ -92,6 +92,7 @@ export function buildAgent(back: () => void, go: (to: string) => void): View {
     const works = a?.state === "working" || a?.state === "waiting";
     now.hidden = !a;
     if (a) doing.textContent = a.state === "working" ? a.line : [t(STATE[a.state]), a.at ? when(a.at) : ""].filter(Boolean).join(" · ");
+    doing.classList.toggle("rm-wave", a?.state === "working");
     now.classList.toggle("bad", a?.state === "failed");
     now.classList.toggle("over", !!a && !works);
     waits.hidden = !asks;

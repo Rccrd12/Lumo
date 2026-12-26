@@ -570,6 +570,18 @@ button.rm-row:active { transform: scale(0.975); }
 .rm-answer :is(.rc-card, .rc-callout) { content-visibility: visible; }
 .rm-said.live { margin-top: 18px; }
 .rm-doing { display: flex; align-items: center; gap: 12px; margin: 16px 4px 0; font: 400 15px/1.35 var(--rm-font); color: #8e939c; }
+/* The light that crosses what it is doing, as on the PC (.typing-label): from left
+   to right in 2 s, then 1 s of rest. The words are their own grey, clipped to the text. */
+.rm-wave {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  background: linear-gradient(90deg, currentColor 42%, #fff 50%, currentColor 58%) 100% 0 / 300% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: rm-wave 3s linear infinite;
+}
+@keyframes rm-wave { 66.667%, 100% { background-position: 0 0; } }
 .rm-under { display: flex; align-items: center; margin: 4px 0 0 -10px; }
 .rm-when { padding: 0 8px; font: 400 14px var(--rm-font); color: #7d828b; white-space: nowrap; }
 #lumo .rm-copy { width: 38px; height: 38px; display: grid; place-items: center; color: #6b7079; border-radius: 50%; }
@@ -1025,6 +1037,7 @@ button.rm-row:active { transform: scale(0.975); }
 }
 @media (prefers-reduced-motion: reduce) {
   .rm-eyes i,
+  .rm-wave,
   .rm-over,
   .rm-sheet,
   .rm-toast,

@@ -120,7 +120,7 @@ export function buildChat(back: () => void, left: () => void, go: (to: string) =
   const pieces = h("div", { class: "rm-pieces" });
   // The answer being written: its text, and the eyes with what it is doing.
   const writing = h("div", { class: "reply rm-answer" });
-  const doing = h("span");
+  const doing = h("span", { class: "rm-wave" });
   const at = h("div", { class: "rm-doing" }, eyes("small"), doing);
   const live = h("div", { class: "rm-said live" }, writing, at);
   const waits = h("button", { class: "rm-row hot", type: "button" });
