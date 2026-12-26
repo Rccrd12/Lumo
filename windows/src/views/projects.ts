@@ -20,7 +20,7 @@ import { agyHeadless } from "../core/terms";
 import { Sound } from "../core/sound";
 import { State, type OrchestraPick } from "../core/state";
 import { t, tn } from "../i18n/i18n";
-import { sentAgo } from "../core/chat-dates";
+import { sentAgo } from "./chat-messages";
 import { STRINGS, effortLabel } from "./chat-strings";
 import { readyProviders } from "./chat-models";
 import { DEFAULT_ICON, GEAR_LINE, NONE_LINE, PROJECT_COLORS, REPO_LINE, SEARCH_LINE, findIcons, iconSvg, projectMark } from "./project-icons";

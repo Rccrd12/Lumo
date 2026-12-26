@@ -128,8 +128,7 @@ import { AGY, CHAT_FILE_KINDS, COMPUTER_ICON, PICTURE_FILE, attachGroup, attachR
 import { splitFix } from "./chat-fix";
 import { orchestratorName, parseOrchestrator } from "../core/orchestrator";
 import { cliModelName } from "../core/model-names";
-import { FIRST_ACTIVITY_MS, MODEL_CHECK_WAIT_MS, PEEK_EVERY_MS, PLAN_ASK_GUARD_MS, TABS_WAIT_MS, THINKING, TIMED, WARNING_COLOR, activityLabel, activitySince, bubble, chatSpeaker, compactMark, checklistsToTell, checklistsTold, conversationTurn, drawAnswer, drawReply, failedParts, firstActivity, islandActivityLabel, messageOf, newMessageId, noteChecklists, noteChip, noticeAway, refreshTimes, runSpeaker, savedTurns, sendFromCard, sentBadges, sentTimes, setSendFromCard, setSentTimes, settle, smallPicture, speedLine, speedText, timedLabel, typingDots, uploadedChip, type Run } from "./chat-messages";
-import { sentAgo } from "../core/chat-dates";
+import { FIRST_ACTIVITY_MS, MODEL_CHECK_WAIT_MS, PEEK_EVERY_MS, PLAN_ASK_GUARD_MS, TABS_WAIT_MS, THINKING, TIMED, WARNING_COLOR, activityLabel, activitySince, bubble, chatSpeaker, compactMark, checklistsToTell, checklistsTold, conversationTurn, drawAnswer, drawReply, failedParts, firstActivity, islandActivityLabel, messageOf, newMessageId, noteChecklists, noteChip, noticeAway, refreshTimes, runSpeaker, savedTurns, sendFromCard, sentAgo, sentBadges, sentTimes, setSendFromCard, setSentTimes, settle, smallPicture, speedLine, speedText, timedLabel, typingDots, uploadedChip, type Run } from "./chat-messages";
 import { buildPicker, readyProviders } from "./chat-models";
 import { lendChats, type AgainRefused } from "./chat-door";
 import { shownSoFar } from "./chat-messages";
@@ -182,9 +181,8 @@ function usageRingSvg(): { el: SVGSVGElement; set(pct: number | null, color: str
 // What the rest of Lumo and the tests ask of views/chat.ts, wherever it lives now.
 export {
   SETTLE_MS, activityLabel, activitySince, chatSpeaker, conversationTurn, failedParts, firstActivity, inWorkspace, islandActivityLabel,
-  plainQuestion, settle, timedLabel, warningWords,
+  plainQuestion, sentAgo, settle, timedLabel, warningWords,
 } from "./chat-messages";
-export { sentAgo } from "../core/chat-dates";
 export { fileDetail } from "./chat-attach";
 
 /** Within this of the end the log is at its end, and stuck to it. */

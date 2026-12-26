@@ -110,6 +110,8 @@ export function conversationTurn(m: { role: "user" | "assistant"; content: strin
   return { role: m.role, content: m.kept ?? m.content };
 }
 
+export { sentAgo };
+
 export function refreshTimes(times = sentTimes, now = Date.now()) {
   for (const { el, at } of times) {
     const text = sentAgo(at, now);
