@@ -58,13 +58,21 @@ pub fn forget() {
 
 /// The screen `bgr` of `w` × `h` (the view `rect`) just sent whole to the chat `chat`'s model.
 pub fn sent_whole(chat: &str, rect: (i32, i32, i32, i32), w: u32, h: u32, bgr: Vec<u8>) {
-    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(Last { chat: chat.to_string(), rect, w, h, bgr, in_row: 0 });
+    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(seen_whole(chat, rect, w, h, bgr));
+}
+
+fn seen_whole(chat: &str, rect: (i32, i32, i32, i32), w: u32, h: u32, bgr: Vec<u8>) -> Last {
+    Last { chat: chat.to_string(), rect, w, h, bgr, in_row: 0 }
 }
 
 /// What to send the chat `chat`'s model of the screen `bgr` (`w` × `h`, the
 /// view `rect`) after an action, the last screen it saw kept up to date.
 pub fn after_action(chat: &str, rect: (i32, i32, i32, i32), w: u32, h: u32, bgr: Vec<u8>, grid: bool) -> Frame {
-    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    next_frame(&mut LAST.lock().unwrap_or_else(|e| e.into_inner()), chat, rect, w, h, bgr, grid)
+}
+
+/// `after_action`, with `last` the last screen the model saw.
+fn next_frame(last: &mut Option<Last>, chat: &str, rect: (i32, i32, i32, i32), w: u32, h: u32, bgr: Vec<u8>, grid: bool) -> Frame {
     let frame = match last.as_ref() {
         Some(l) if !grid && l.chat == chat && l.rect == rect && (l.w, l.h) == (w, h) => match changed(&l.bgr, &bgr, w, h) {
             None => Frame::Same,
@@ -202,7 +210,9 @@ mod tests {
     #[test]
     fn after_an_action_the_whole_screen_a_region_or_nothing() {
         let (w, h, rect) = (1000u32, 600u32, (0, 0, 2000, 1200));
-        forget();
+        // A memory of its own: the computer's tests, at the same time, start turns, which forget the shared one.
+        let mut last = None;
+        let mut after_action = |chat: &str, rect, w, h, bgr, grid| next_frame(&mut last, chat, rect, w, h, bgr, grid);
         let a = screen(w, h);
         assert_eq!(after_action("c", rect, w, h, a.clone(), false), Frame::Whole, "nothing seen yet");
         assert_eq!(after_action("c", rect, w, h, a.clone(), false), Frame::Same);
@@ -225,9 +235,8 @@ mod tests {
         paint(&mut g, w, (10, 550, 20, 560));
         assert_eq!(after_action("other", rect, w, h, g.clone(), true), Frame::Whole, "a model on the grid");
         assert_eq!(after_action("other", (0, 0, 1000, 600), w, h, g.clone(), false), Frame::Whole, "another screen");
-        sent_whole("other", rect, w, h, g.clone());
-        assert_eq!(after_action("other", rect, w, h, g, false), Frame::Same);
-        forget();
+        last = Some(seen_whole("other", rect, w, h, g.clone()));
+        assert_eq!(next_frame(&mut last, "other", rect, w, h, g, false), Frame::Same, "sent whole before");
     }
 
     #[test]

@@ -15,14 +15,14 @@ import type { AskQuote } from "../core/chats";
 import { THUMB_EDGE, groupKey, keptItems, readSent, sentGroups, type SentGroup, type SentItem } from "../core/sent";
 import type { ChatPermissions, SavedTurn } from "../core/chats";
 import { checklistNote, lineagesOf, listsInChat, noteChatChecklists, withTold, type Checklist } from "../core/checklists";
-import { ageLabel } from "../core/plan";
+import { sentAgo } from "../core/chat-dates";
 import { SCREEN_STRINGS } from "../core/screen";
 import { COMPUTER_TEXT } from "../core/computer";
 import { currentStep } from "../core/computer-use";
 import { computerRecapBox } from "./computer-recap";
 import { durationText } from "../core/duration";
 import { commandEnd, type RanCommand } from "../core/terminal";
-import { N_, dayMonth, language, t, tl } from "../i18n/i18n";
+import { N_, language, t, tl } from "../i18n/i18n";
 import { type CopyDiff, type CopyView, type Pair, type Segment, copyView, counts, pairs, wordMarks } from "../core/copy-diff";
 import { COMPACT_TEXT, UPLOADED_TEXT, compactNotice, speakerName, takeTimers } from "../core/compact";
 import { takeListens } from "../core/listen";
@@ -110,11 +110,7 @@ export function conversationTurn(m: { role: "user" | "assistant"; content: strin
   return { role: m.role, content: m.kept ?? m.content };
 }
 
-export function sentAgo(at: number, now = Date.now()): string {
-  if (now - at < 86_400_000) return ageLabel(at, now);
-  const d = new Date(at);
-  return dayMonth(d.getMonth(), d.getDate());
-}
+export { sentAgo };
 
 export function refreshTimes(times = sentTimes, now = Date.now()) {
   for (const { el, at } of times) {
@@ -958,6 +954,8 @@ export interface Run {
   touched?: ReplyFile[];
   /** A local model's: the tokens it made so far and their seconds (`chat-tokens`), shown under its text (ChatMessage.speed). */
   speed?: TokenSpeed;
+  /** Its question was typed on another device (Settings → Other devices). */
+  device?: boolean;
   /** Settles once the answer is over (answered, stopped or failed). */
   done: Promise<void>;
 }
@@ -1200,6 +1198,11 @@ export function drawReply(reply: HTMLElement, content: string, workshop: boolean
   if (!streaming) void linkFiles(reply);
 }
 
+/** An answer's text so far without the lines it writes for Lumo (a timer, something to listen for). */
+export function shownSoFar(text: string): string {
+  return takeListens(takeTimers(text).text).text;
+}
+
 /**
  * An answer as far as it is written, without Lumo's lines; in the tool
  * workshop, the tool's blocks give way to a line saying it is being written.
@@ -1207,7 +1210,7 @@ export function drawReply(reply: HTMLElement, content: string, workshop: boolean
  * finished answer replaces it.
  */
 export function drawAnswer(into: HTMLElement, text: string, workshop: boolean, scope: string) {
-  const shown = takeListens(takeTimers(text).text).text;
+  const shown = shownSoFar(text);
   if (!workshop) {
     renderAnswer(into, shown, { streaming: true, scope });
     return;

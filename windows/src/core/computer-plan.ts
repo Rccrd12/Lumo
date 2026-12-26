@@ -139,7 +139,7 @@ export interface ComputerPillParts {
   text: string;
   segments: ComputerStep["status"][];
   place: string;
-  /** Paused: Esc does nothing then (only the island's Resume goes on), so no Esc keycap. */
+  /** Paused with Esc, which does nothing more then (only the island's Resume goes on): no Esc keycap. */
   paused: boolean;
 }
 
@@ -148,7 +148,7 @@ export function computerPillParts(state: ComputerState | null): ComputerPillPart
   const text = stepNowText(state.steps) ?? "";
   const { step, total } = stepPlace(state.steps);
   return {
-    color: state.color, agent: state.agent, text, segments: state.steps.map((s) => s.status), place: `${step}/${total}`, paused: state.paused,
+    color: state.color, agent: state.agent, text, segments: state.steps.map((s) => s.status), place: `${step}/${total}`, paused: state.paused && !state.afar,
   };
 }
 
@@ -164,7 +164,7 @@ export function computerPillKey(parts: ComputerPillParts | null): string {
  * the island opens on it, and goes back to it when a card leaves.
  */
 export function pausedPlanWaits(active: boolean, state: ComputerState | null): boolean {
-  return active && !!state?.engaged && state.paused && !state.stopped;
+  return active && !!state?.engaged && state.paused && !state.afar && !state.stopped;
 }
 
 /** Where the island is when a computer-state comes or the plan leaves. */
@@ -184,13 +184,14 @@ export interface PlanSpot {
  * reveal, and a step done does not take over a view the user opened
  * meanwhile (a chat, Settings): the closed island's line and the chat's plan
  * strip say it. The start still folds what is open, as computer use always did.
+ * A pause from a device moves nothing: that device looks at the screen under it.
  */
 export type PlanMove = "leave" | "pause" | "resume" | "reveal" | null;
 
 export function planMove(was: ComputerState | null, state: ComputerState, spot: PlanSpot): PlanMove {
   if (!state.engaged || state.stopped) return "leave";
-  if (state.paused) return "pause";
-  if (was?.paused) return "resume";
+  if (state.paused) return state.afar ? null : "pause";
+  if (was?.paused && !was.afar) return "resume";
   if (!state.reveal || spot.card || spot.appPaused) return null;
   if (state.reveal === "step" && spot.mode === "expanded" && spot.view !== "computer") return null;
   return "reveal";

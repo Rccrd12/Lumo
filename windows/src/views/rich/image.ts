@@ -214,6 +214,10 @@ function done() {
   else running = Math.max(0, running - 1);
 }
 
+/** Where an image's bytes come from: Rust here, the PC on the user's other devices (src/remote/main.ts). */
+let download: (url: string, asked: boolean) => Promise<ArrayBuffer | null> = Bridge.webImage;
+export const imagesFrom = (from: typeof download) => void (download = from);
+
 /** Downloads the image through Rust once, however many cards wait for it. */
 function load(url: string): Promise<void> {
   let job = pending.get(url);
@@ -222,7 +226,7 @@ function load(url: string): Promise<void> {
     const wait = turn();
     if (wait) await wait;
     try {
-      const data = await Bridge.webImage(url, asked.has(url));
+      const data = await download(url, asked.has(url));
       const bytes = data ? new Uint8Array(data) : null;
       const type = bytes && imageType(bytes);
       if (!bytes || !type) {

@@ -4,6 +4,8 @@
 // how long at most), and each command that ran, under its answer and saved
 // with the chat.
 
+import { N_ } from "../i18n/i18n";
+
 /** A command's card (terminal.rs `lumo_terminal`): who asks, and how it will run. */
 export interface TerminalAsk {
   /** The provider that asks ("Ollama", "LM Studio"…), and its colour. */
@@ -15,6 +17,18 @@ export interface TerminalAsk {
   seconds: number;
 }
 
+/** A local model's command on its card (terminal.rs): who asks, and where and how it runs. */
+export const TERMINAL_TEXT = {
+  wants: N_("wants to use the terminal"),
+  tool: N_("Terminal"),
+  folder: N_("Only the chat's folder"),
+  offline: N_("No internet"),
+  online: N_("Wants the internet: for this command only"),
+  limit: N_("At most {time}"),
+  sandbox: N_("Windows sandbox"),
+  chatAllow: N_("Allow for this chat"),
+  chatAllowHint: N_("This chat's next commands run without asking, until Lumo closes; one that wants the internet still asks"),
+};
 /** A command that ran, as the answer shows it (terminal.rs `chat-command`). */
 export interface RanCommand {
   command: string;
