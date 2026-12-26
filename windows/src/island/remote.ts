@@ -862,10 +862,12 @@ const needed = () => watched.pages > 0 || asked.size > 0;
 /** Something changed: the open pages hear of it, a few times a second at most. */
 function changed() {
   notices();
-  if (!watched.pages || timer != null) return;
+  if (!watched.pages) return;
   const wait = last + EVERY_MS - performance.now();
+  // Not left to the timer alone: with the PC locked, or something over the
+  // island, the browser holds a page's timers back, and the answer would come whole.
   if (wait <= 0) publish();
-  else timer = setTimeout(publish, wait);
+  else timer ??= setTimeout(publish, wait);
 }
 
 // ── Notifications ─────────────────────────────────────────────────────────────

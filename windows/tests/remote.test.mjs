@@ -214,6 +214,32 @@ test("a message from a device is asked in its chat, and the page follows the ans
   assert.deepEqual(sent("remote_notify").map((n) => [n.notice.body, n.notice.hereFirst]), [["€636 so far.", false]]);
 });
 
+test("the pieces of an answer go out as they come, even when the browser holds the page's timers", async () => {
+  answers.chat_send = () => new Promise(() => {});
+  const { chat } = (await ask("send", { text: "How much electricity?" })).value;
+  await flush();
+  watch(chat);
+  await ask("snapshot", { chat });
+  calls.length = 0;
+  // The island hidden, or the PC locked: a timer goes off late, if ever.
+  let now = performance.now() + 1000;
+  mock.method(performance, "now", () => now);
+  mock.method(globalThis, "setTimeout", () => 1);
+  try {
+    let text = "";
+    for (const word of "So far €636 over five bills , the highest in July".split(" ")) {
+      text += `${word} `;
+      now += 66;
+      emit("chat-delta", { chat, text });
+    }
+    const pieces = [...told("chat"), ...told("live")];
+    assert.ok(pieces.length >= 5, `${pieces.length} pieces`);
+    assert.ok(told("live").map((s) => s.add).join("").length > text.length / 2);
+  } finally {
+    mock.restoreAll();
+  }
+});
+
 test("what is written while an answer asked from a device goes on is read at its next step", async () => {
   let finish;
   answers.chat_send = () => new Promise((resolve) => (finish = resolve));

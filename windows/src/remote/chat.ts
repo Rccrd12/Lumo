@@ -170,6 +170,8 @@ export function buildChat(back: () => void, left: () => void, go: (to: string) =
   let ink: Ink | null = null;
   /** The chat was here before its answer's first words: they are written from the start. */
   let early = false;
+  /** The last message while the answer had no words yet; null when none is awaited. */
+  let before: RemoteTurn | null = null;
   /** The chat as it was when the PC last said nothing of it: kept here, or before the page was put away. */
   let stale: RemoteChat | null = null;
   const unsure = () => {
@@ -257,12 +259,15 @@ export function buildChat(back: () => void, left: () => void, go: (to: string) =
       // Just finished: what isn't uncovered yet goes on in its place among the messages.
       const last = turns[turns.length - 1];
       const into = last?.role === "assistant" && !last.failed ? turnEl?.querySelector<HTMLElement>(".rm-answer") : null;
-      if (ink?.behind && into) {
+      // What comes with its end is written on too, even the whole of it: a short answer, or a PC slow to say it.
+      if (!ink && into && early && before && (last.at !== before.at || last.text !== before.text) && chat && !chat.live && inkWorks()) ink = new Ink(() => {});
+      if (into && ink && (ink.behind || (wrote && last.text.length > wrote.length))) {
         ink.update(last.text, true);
         if (ink.target !== into) ink.mount(into, (el, words) => renderAnswer(el, words, { streaming: words.length < last.text.length }));
       } else dropInk();
       if (wrote) writing.replaceChildren();
       wrote = "";
+      before = (now && last) || null;
       if (chat && chat !== stale) early = Now.phase === "open" || fromHere();
     } else if (!inkWorks()) {
       if (now.text !== wrote) renderAnswer(writing, now.text, { streaming: true });
@@ -272,6 +277,7 @@ export function buildChat(back: () => void, left: () => void, go: (to: string) =
         dropInk();
         ink = new Ink((el, words) => renderAnswer(el, words, { streaming: true }));
       }
+      before = null;
       ink.update(now.text);
       // Gone back to its tools: its last word is whole.
       if (now.label) ink.pause();

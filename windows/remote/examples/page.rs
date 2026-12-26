@@ -381,6 +381,9 @@ impl Island {
     async fn write(&self, id: String) {
         self.row(&id, "#3b9eff", "Answering", json!("working"));
         tokio::time::sleep(Duration::from_millis(900)).await;
+        // LUMO_BEAT: the pieces go only this often, in ms, as from a PC slow to say them; past the answer's end, it comes whole.
+        let beat = Duration::from_millis(std::env::var("LUMO_BEAT").ok().and_then(|ms| ms.parse().ok()).unwrap_or(0));
+        let mut said = std::time::Instant::now();
         let mut at = 0;
         let mut text = String::new();
         let words = ANSWER.split_inclusive(' ').count();
@@ -397,11 +400,15 @@ impl Island {
                     c["planAt"] = json!(lumo_remote::now_ms());
                 });
             }
-            let label = "";
-            self.state.lock().unwrap()["open"][&id]["live"] = json!({ "text": text, "label": label, "stopping": false });
-            self.tell("live", &json!({ "chat": id, "at": at, "add": piece, "label": label, "stopping": false }), Some(&id));
-            at = text.encode_utf16().count();
             tokio::time::sleep(Duration::from_millis(45)).await;
+            if said.elapsed() < beat {
+                continue;
+            }
+            said = std::time::Instant::now();
+            let whole = self.chat(&id)["live"]["text"].as_str().map(str::len).unwrap_or_default();
+            self.state.lock().unwrap()["open"][&id]["live"] = json!({ "text": text, "label": "", "stopping": false });
+            self.tell("live", &json!({ "chat": id, "at": at, "add": &text[whole..], "label": "", "stopping": false }), Some(&id));
+            at = text.encode_utf16().count();
         }
         self.change(&id, |c| {
             let stopped = c["live"].is_null();
