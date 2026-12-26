@@ -19,11 +19,12 @@ import { lastTextStep, parseDiffStep } from "../core/diff";
 import { failureWords } from "../core/failure";
 import { baseName, type ReplyFile } from "../core/file-names";
 import { sessionAside } from "../core/pills";
-import { planFinished, planProgress } from "../core/agent-plan";
+import { planFinished, planKey, planProgress, type PlanStep } from "../core/agent-plan";
 import { activeModel, apiCaps, effortFor, effortsFor, isApiProvider, providerDef, visibleProviders, PROVIDERS, type ProviderDef } from "../core/providers";
 import { groupByEffort, variantFor } from "../core/effort-groups";
 import { defaultOrchestrator, isOrchestratorRow, offersOrchestrator, orchestratorModel, orchestratorName } from "../core/orchestrator";
-import { agentAt, madeId, stepOf, type RemoteAgent, type RemoteChange, type RemoteChat, type RemoteComputer, type RemoteEmail, type RemoteHits, type RemoteHome, type RemoteLevel, type RemoteLevels, type RemoteMade, type RemoteModel, type RemoteModels, type RemoteRequest, type RemoteTurn, type RemoteWhole, type RemoteWork } from "../core/remote";
+import type { SentItem } from "../core/sent";
+import { agentAt, madeId, stepOf, type RemoteAgent, type RemoteChange, type RemoteChat, type RemoteComputer, type RemoteEmail, type RemoteFile, type RemoteHits, type RemoteHome, type RemoteLevel, type RemoteLevels, type RemoteMade, type RemoteModel, type RemoteModels, type RemotePlan, type RemoteRequest, type RemoteTurn, type RemoteWhole, type RemoteWork } from "../core/remote";
 import { formatSize } from "../core/screen";
 import { TERMINAL_TEXT } from "../core/terminal";
 import { isWorkshopChat } from "../core/tools";
@@ -107,6 +108,9 @@ function modelOf(settings: Settings): RemoteModel {
 
 const waiting = (): ApprovalInfo[] => [State.pendingApproval, ...State.approvalQueue].filter((r): r is ApprovalInfo => r != null && r.requestId !== "");
 
+/** How many wait for the user, for the number on the page's icon: the projects with a question too. */
+const owed = () => waiting().length + projectRows().filter((p) => p.dot === "waiting").length;
+
 /** A request as its card says it (views/views.ts buildApproval), for a device. */
 export function remoteRequest(req: ApprovalInfo, title: (chatId: string) => string | null = () => null): RemoteRequest {
   const task = State.tasks.find((x) => x.id === req.pillId);
@@ -130,6 +134,7 @@ export function remoteRequest(req: ApprovalInfo, title: (chatId: string) => stri
     chat: req.fromChat && req.chat ? req.chat : "",
     title: req.email ? t(ASK_TITLES.email) : req.plan?.length ? t(ASK_TITLES.plan) : computer ? t(ASK_TITLES.computer)
       : terminal ? t(ASK_TITLES.command) : req.questions?.[0]?.question ?? t(askTitle(req.tool)),
+    agent: !req.fromChat && task && isSessionTask(task) ? task.id : "",
     folder: !req.fromChat ? task?.sessionCwd ?? "" : "",
     changes: req.fromChat ? [] : changesOf(req.pillId, MAX_CHANGES),
     tool: terminal && tool ? t(TERMINAL_TEXT.tool) : tool,
@@ -182,6 +187,7 @@ function asideOf(task: AgentTask, name: string): string {
 }
 
 const planOf = (task: AgentTask) => State.plans.find((p) => p.pillId === task.id && p.steps.length > 0);
+const planShown = (steps: readonly PlanStep[]): RemotePlan => steps.map((s) => ({ text: s.text, status: s.status === "skipped" ? "done" : s.status }));
 
 function workRow(task: AgentTask): RemoteWork {
   const name = task.sessionTitle || task.name;
@@ -220,7 +226,7 @@ function agentOf(task: AgentTask, state: RemoteAgent["state"]): RemoteAgent {
     ...(state === "failed" ? { failed: true } : {}),
     folder: task.sessionCwd ?? "",
     state,
-    plan: (planOf(task)?.steps ?? []).map((s) => ({ text: s.text, status: s.status === "skipped" ? "done" : s.status })),
+    plan: planShown(planOf(task)?.steps ?? []),
     steps,
     changes: changesOf(task.id, MAX_AGENT_CHANGES),
     says,
@@ -258,7 +264,7 @@ function agentEnded(id: string) {
     title: failed ? t(TEXT.agentFailed, { name: agent.name }) : t(COMPACT_TEXT.finished, { helper: agent.name }),
     body: oneLine(agent.says),
     to: `#/agent/${encodeURIComponent(id)}`,
-    waiting: waiting().length,
+    waiting: owed(),
     hereFirst: false,
     awayOnly: true,
   });
@@ -285,11 +291,17 @@ const measureKey = (f: AnswerFile) => `${f.at} ${f.path}`;
 function filesIn(id: string): AnswerFile[] {
   if (isProjectChat(id)) return projectFiles(id);
   if (isWorkshopChat(id)) return [];
-  return chatDoor?.look(id, chats)?.messages.flatMap((m) => (m.files ?? []).map((f) => ({ path: f.path, at: m.at ?? 0 }))) ?? [];
+  return chatDoor?.look(id, chats)?.messages.flatMap((m) => [...(m.files ?? []), ...(m.sent ?? [])].flatMap(({ path }) => (path ? { path, at: m.at ?? 0 } : []))) ?? [];
 }
 
 const made = (files: readonly ReplyFile[]): RemoteMade[] =>
   files.map((f) => ({ id: madeId(f.path), name: baseName(f.path), kind: f.kind, size: sizes.get(f.path) ?? null }));
+
+/** What went with a question: what the PC still has opens there too. */
+const sentFiles = (items: readonly SentItem[]): RemoteFile[] => items.map((f) => {
+  const size = f.path ? sizes.get(f.path) : null;
+  return { name: f.label, ...(f.thumb ? { thumb: f.thumb } : {}), ...(size != null ? { id: madeId(f.path!), size } : {}) };
+});
 
 async function measure(files: readonly AnswerFile[]) {
   if (!files.length) return;
@@ -339,11 +351,12 @@ function turnOf(m: ChatMessage | SavedTurn): RemoteTurn {
   return {
     role: m.role,
     text: now.failed ? failedParts(m.content)[0] : m.content,
-    ...(m.sent?.length ? { files: m.sent.map((f) => ({ name: f.label, ...(f.thumb ? { thumb: f.thumb } : {}) })) } : {}),
+    ...(m.sent?.length ? { files: sentFiles(m.sent) } : {}),
     ...(files.length ? { made: files } : {}),
     ...(now.stopped ? { stopped: true } : {}),
     ...(now.failed ? { failed: true } : {}),
     ...(m.warning ? { warning: warningWords(m.warning).line } : {}),
+    ...(m.at != null ? { at: m.at } : {}),
   };
 }
 
@@ -362,8 +375,8 @@ function chat(id: string): RemoteChat | null {
   const first = Math.max(0, look.messages.length - MAX_TURNS);
   const turns = look.messages.slice(first).map(turnOf);
   // A question is asked again by its place in the chat, once nothing is being written.
+  let question = "";
   if (!look.run && !look.queued.length) {
-    let question = "";
     turns.forEach((turn, i) => {
       if (turn.role === "user") turn.id = question = String(first + i);
     });
@@ -371,9 +384,13 @@ function chat(id: string): RemoteChat | null {
     const end = turns[turns.length - 1];
     if (question && end.role === "assistant" && !look.problem) end.id = question;
   }
-  if (look.problem) turns.push({ role: "assistant", text: look.problem, failed: true });
+  if (look.problem) turns.push({ role: "assistant", text: look.problem, failed: true, ...(question ? { id: question } : {}) });
   const computer = computerOf(id, look.device);
-  return { id, title: look.title || t("Chat"), model: modelOf(chatDoor!.settings(id)), turns, live: look.run, queued: look.queued, ...(computer ? { computer } : {}) };
+  const plan = State.plans.find((p) => p.key === planKey("chat", id))?.steps;
+  return {
+    id, title: look.title || t("Chat"), model: modelOf(chatDoor!.settings(id)), turns, live: look.run, queued: look.queued,
+    ...(computer ? { computer } : {}), ...(plan?.length ? { plan: planShown(plan) } : {}),
+  };
 }
 
 // ── What a device asks ────────────────────────────────────────────────────────
@@ -807,9 +824,10 @@ export function registerRemote(island: Pick<Island, "answered">) {
     changed,
     model: (provider, model, effort) => modelOf({ ...State.settings, chatProvider: provider as Settings["chatProvider"], chatModels: { ...State.settings.chatModels, [provider]: model }, chatEffort: effort, ...(provider === "anthropic" ? { model } : {}) }),
     made,
+    sent: sentFiles,
     asks(tag, open, who, question, to) {
       if (!open) return void Bridge.remoteSettled(tag);
-      void Bridge.remoteNotify({ tag, title: t(TEXT.asksQuestion, { name: who }), body: oneLine(question), to: `#/chat/${encodeURIComponent(to)}`, waiting: waiting().length, hereFirst: true });
+      void Bridge.remoteNotify({ tag, title: t(TEXT.asksQuestion, { name: who }), body: oneLine(question), to: `#/chat/${encodeURIComponent(to)}`, waiting: owed(), hereFirst: true });
     },
   });
   void Bridge.remoteReady();

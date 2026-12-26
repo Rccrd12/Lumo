@@ -5,10 +5,11 @@ import { h, svg } from "../views/dom";
 import { ICONS } from "../views/icons";
 import type { RemoteEmail, RemoteRequest } from "../core/remote";
 import { N_, t } from "../i18n/i18n";
+import { changeRows } from "./agent";
 import { confirmed } from "./device";
 import { ask, Now, Refused } from "./link";
 import type { View } from "./home";
-import { bar, eyes, icon, label, round, rowText, toast, whyOf } from "./ui";
+import { bar, eyes, icon, label, round, toast, whyOf } from "./ui";
 
 type Decision = "allow" | "deny" | "always" | "edits" | "answer";
 
@@ -23,7 +24,7 @@ function mail(m: RemoteEmail): HTMLElement {
 
 const ELSEWHERE = N_("Nothing left to answer here");
 
-export function buildRequest(id: string, back: () => void, menu: () => void): View {
+export function buildRequest(id: string, back: () => void, menu: () => void, go: (to: string) => void): View {
   const name = h("b");
   const aside = h("span");
   const title = h("h1");
@@ -122,9 +123,8 @@ export function buildRequest(id: string, back: () => void, menu: () => void): Vi
       ...(r.about ? [h("p", { class: "rm-about", text: r.about })] : []),
       ...(r.warning ? [h("div", { class: "rm-warning" }, svg(ICONS.warning, 16, { stroke: 1.8 }), h("span", { text: r.warning }))] : []),
       ...questions(r, ready),
-      ...(r.changes.length ? [label(t("Before this")), h("div", { class: "rm-list" }, ...r.changes.map((c) =>
-        h("div", { class: "rm-line" }, rowText(c.name, "", c.created ? t("New file") : t("Changed")),
-          h("span", { class: "rm-edit" }, h("ins", { text: `+${c.added}` }), h("del", { text: `−${c.removed}` })))))] : []));
+      ...(r.changes.length ? [label(t("Before this")), changeRows(r.changes)] : []),
+      ...(r.agent ? [h("button", { type: "button", class: "rm-option more", text: t("See all it did"), onclick: () => go(`#/agent/${encodeURIComponent(r.agent)}`) })] : []));
 
     // What can be answered from here (Settings → Other devices), and what only on the PC.
     const hello = Now.hello;

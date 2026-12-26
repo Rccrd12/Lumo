@@ -7,7 +7,7 @@ import { ask, Now, Refused } from "./link";
 
 const UA = navigator.userAgent;
 /** An iPad says it is a Mac: only one of the two has a touch screen. */
-const IPAD = /iPad/.test(UA) || (/Macintosh/.test(UA) && navigator.maxTouchPoints > 1);
+export const IPAD = /iPad/.test(UA) || (/Macintosh/.test(UA) && navigator.maxTouchPoints > 1);
 export const IOS = IPAD || /iPhone|iPod/.test(UA);
 
 /** Opened from its icon, in its own window. */

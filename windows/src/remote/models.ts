@@ -28,9 +28,10 @@ function withLevel(m: RemoteModel, level: RemoteLevel | undefined): RemoteModel 
 /** The row `on` is: its own, that of one of its efforts, or the one any Orchestrator is under. */
 export const isRow = (m: Listed, on: string) => m.id === on || !!m.levels?.some((l) => l.model === on) || (parseOrchestrator(m.id) != null && parseOrchestrator(on) != null);
 
-/** `pick` hears each choice at once; the panel stays for the effort where there is one. */
-export function pickModel(now: RemoteModel | null, pick: (model: RemoteModel) => void) {
+/** `pick` hears each choice at once; the panel stays for the effort where there is one. `chat`: whose model it is, since not every provider can work in a project. */
+export function pickModel(now: RemoteModel | null, chat: string | null, pick: (model: RemoteModel) => void) {
   let on = now;
+  const of = chat ? `&chat=${encodeURIComponent(chat)}` : "";
   const chips = h("div", { class: "rm-chips" });
   const list = h("div", { class: "rm-options" });
   const grid = h("div", { class: "rm-levels", role: "radiogroup", "aria-label": t("Effort") });
@@ -50,7 +51,7 @@ export function pickModel(now: RemoteModel | null, pick: (model: RemoteModel) =>
     let levels = m?.levels ?? [];
     if (m && !m.levels) {
       efforts.hidden = true;
-      levels = await ask<RemoteLevels>(`models?provider=${encodeURIComponent(p.id)}&model=${encodeURIComponent(m.id)}`, undefined, PATIENCE_MS).then((r) => r.levels, () => []);
+      levels = await ask<RemoteLevels>(`models?provider=${encodeURIComponent(p.id)}&model=${encodeURIComponent(m.id)}${of}`, undefined, PATIENCE_MS).then((r) => r.levels, () => []);
       if (mine !== turn || !isRow(m, on!.model)) return true;
     }
     efforts.hidden = levels.length < 2;
@@ -97,7 +98,7 @@ export function pickModel(now: RemoteModel | null, pick: (model: RemoteModel) =>
     efforts.hidden = true;
     say(t("Loading models…"));
     try {
-      const { models } = await ask<RemoteModels>(`models?provider=${encodeURIComponent(p.id)}`, undefined, PATIENCE_MS);
+      const { models } = await ask<RemoteModels>(`models?provider=${encodeURIComponent(p.id)}${of}`, undefined, PATIENCE_MS);
       if (mine !== turn) return;
       if (!models.length) return say(t("No models here."));
       drawList(p, models);
@@ -110,7 +111,7 @@ export function pickModel(now: RemoteModel | null, pick: (model: RemoteModel) =>
   async function providers() {
     say(t("Loading models…"));
     try {
-      const { providers } = await ask<RemoteProviders>("models", undefined, PATIENCE_MS);
+      const { providers } = await ask<RemoteProviders>(`models?${of.slice(1)}`, undefined, PATIENCE_MS);
       chips.replaceChildren(...providers.map((p) => h("button", { type: "button", class: "rm-chip", "data-id": p.id, onclick: () => void show(p) }, dot(p.color), h("span", { text: p.name }))));
       const first = providers.find((p) => p.id === on?.provider) ?? providers[0];
       if (first) void show(first);

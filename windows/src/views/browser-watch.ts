@@ -17,7 +17,7 @@
 import { Bridge, type AgentWebTab, type BrowserAct, type BrowserFrame } from "../core/bridge";
 import { browserAgentsOf, browserOf } from "../core/chat-agents";
 import { State } from "../core/state";
-import { N_, t, tl } from "../i18n/i18n";
+import { N_, t, tc, tl } from "../i18n/i18n";
 import { clear, h, svg } from "./dom";
 import { ICONS } from "./icons";
 import type { ViewActions, ViewHost } from "./views";
@@ -53,12 +53,6 @@ export const WATCH_TEXT = {
   ask: N_("agents|Ask"),
   stop: N_("agents|Stop"),
 };
-
-/** A key with its context ("agents|Hide"): its translation, else its English after the "|". */
-function tc(key: string): string {
-  const text = t(key);
-  return text === key ? key.slice(key.indexOf("|") + 1) : text;
-}
 
 /** How often a picture on screen is asked again: the large one, and each of a row. */
 const FRAME_MS = 450;

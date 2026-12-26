@@ -111,7 +111,7 @@ import { PREVIEW_STRINGS, SCREEN_STRINGS, withSelection, emptyScreen, filePrevie
 import { MAX_PASTE_BYTES, PASTE_STRINGS, pasteAction, pastedFiles, pastedName } from "../core/paste";
 import { closePicture } from "./picture";
 import type { ViewHost } from "./views";
-import { N_, language, t, tl, tn } from "../i18n/i18n";
+import { N_, language, t, tc, tl, tn } from "../i18n/i18n";
 import { LIVE_STRINGS } from "../live/strings";
 import { COMPACT_TEXT, compactNews, compactNotice, compactTimer, parseDuration, takeTimers } from "../core/compact";
 import { LISTEN_COLOR, LISTEN_STRINGS, activeWatches, answersInChat, firedTitle, listenMessage, listeningLine, takeListens, untilText, watchColor, watchLabel, type ListenAsk, type ListenFired, type ListenWatch } from "../core/listen";
@@ -128,13 +128,14 @@ import { AGY, CHAT_FILE_KINDS, COMPUTER_ICON, PICTURE_FILE, attachGroup, attachR
 import { splitFix } from "./chat-fix";
 import { orchestratorName, parseOrchestrator } from "../core/orchestrator";
 import { cliModelName } from "../core/model-names";
-import { FIRST_ACTIVITY_MS, MODEL_CHECK_WAIT_MS, PEEK_EVERY_MS, PLAN_ASK_GUARD_MS, TABS_WAIT_MS, THINKING, TIMED, WARNING_COLOR, activityLabel, activitySince, bubble, chatSpeaker, compactMark, checklistsToTell, checklistsTold, conversationTurn, drawAnswer, drawReply, failedParts, firstActivity, islandActivityLabel, messageOf, newMessageId, noteChecklists, noteChip, noticeAway, refreshTimes, runSpeaker, savedTurns, sendFromCard, sentAgo, sentBadges, sentTimes, setSendFromCard, setSentTimes, settle, smallPicture, speedLine, speedText, timedLabel, typingDots, uploadedChip, type Run } from "./chat-messages";
+import { FIRST_ACTIVITY_MS, MODEL_CHECK_WAIT_MS, PEEK_EVERY_MS, PLAN_ASK_GUARD_MS, TABS_WAIT_MS, THINKING, TIMED, WARNING_COLOR, activityLabel, activitySince, bubble, chatSpeaker, compactMark, checklistsToTell, checklistsTold, conversationTurn, drawAnswer, drawReply, failedParts, firstActivity, islandActivityLabel, messageOf, newMessageId, noteChecklists, noteChip, noticeAway, refreshTimes, runSpeaker, savedTurns, sendFromCard, sentBadges, sentTimes, setSendFromCard, setSentTimes, settle, smallPicture, speedLine, speedText, timedLabel, typingDots, uploadedChip, type Run } from "./chat-messages";
+import { sentAgo } from "../core/chat-dates";
 import { buildPicker, readyProviders } from "./chat-models";
 import { lendChats, type AgainRefused } from "./chat-door";
 import { shownSoFar } from "./chat-messages";
 import { buildOrchestra } from "./orchestra";
 import { Orchestra, type OrchestraAttached } from "../core/orchestra-bridge";
-import { AUTO_COMPACT_PCT, COMPACT_ICON, COMPACT_STRINGS, FILLED_ICONS, HOLD_TEXT, MAX_LISTEN_ASKS, RESTART_ON_EDIT, SANDBOX_TEXT, STRINGS, effortLabel, modeText, tc } from "./chat-strings";
+import { AUTO_COMPACT_PCT, COMPACT_ICON, COMPACT_STRINGS, FILLED_ICONS, HOLD_TEXT, MAX_LISTEN_ASKS, RESTART_ON_EDIT, SANDBOX_TEXT, STRINGS, effortLabel, modeText } from "./chat-strings";
 
 // ── Usage ring ────────────────────────────────────────────────────────────────
 
@@ -181,8 +182,9 @@ function usageRingSvg(): { el: SVGSVGElement; set(pct: number | null, color: str
 // What the rest of Lumo and the tests ask of views/chat.ts, wherever it lives now.
 export {
   SETTLE_MS, activityLabel, activitySince, chatSpeaker, conversationTurn, failedParts, firstActivity, inWorkspace, islandActivityLabel,
-  plainQuestion, sentAgo, settle, timedLabel, warningWords,
+  plainQuestion, settle, timedLabel, warningWords,
 } from "./chat-messages";
+export { sentAgo } from "../core/chat-dates";
 export { fileDetail } from "./chat-attach";
 
 /** Within this of the end the log is at its end, and stuck to it. */

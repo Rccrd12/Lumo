@@ -29512,6 +29512,400 @@
    "ru": "Мышь движется, когда у ПК никого нет, а устройство видит его экран вживую.",
    "id": "Mouse bergerak tanpa orang di depan PC, dan perangkat melihat layarnya langsung.",
    "it": "Il mouse si muove senza nessuno al PC, e il dispositivo ne vede lo schermo in diretta."
+  },
+  "{name} stopped on an error": {
+   "zh-Hans": "{name} 因错误停止了",
+   "hi": "{name} किसी गड़बड़ी से रुक गया",
+   "es": "{name} se detuvo por un error",
+   "ar": "توقف {name} بسبب خطأ",
+   "fr": "{name} s'est arrêté sur une erreur",
+   "bn": "{name} একটি ত্রুটিতে থেমে গেছে",
+   "pt-BR": "{name} parou por causa de um erro",
+   "ru": "{name}: остановка из-за ошибки",
+   "id": "{name} berhenti karena kesalahan",
+   "it": "{name} si è fermato per un errore"
+  },
+  "This chat is busy on the PC. Try again in a moment.": {
+   "zh-Hans": "这个聊天正在电脑上使用。请稍后再试。",
+   "hi": "यह चैट PC पर व्यस्त है। थोड़ी देर में फिर कोशिश करें।",
+   "es": "Este chat está ocupado en el PC. Inténtalo de nuevo en un momento.",
+   "ar": "هذه المحادثة مشغولة على الكمبيوتر. حاول مجددًا بعد لحظات.",
+   "fr": "Ce chat est occupé sur le PC. Réessayez dans un instant.",
+   "bn": "এই চ্যাটটি PC-তে ব্যস্ত। একটু পরে আবার চেষ্টা করুন।",
+   "pt-BR": "Este chat está ocupado no PC. Tente de novo daqui a pouco.",
+   "ru": "Этот чат сейчас занят на ПК. Попробуйте чуть позже.",
+   "id": "Obrolan ini sedang sibuk di PC. Coba lagi sebentar lagi.",
+   "it": "Questa chat è occupata sul PC. Riprova tra un momento."
+  },
+  "Its agents are still at work. Wait for them, or stop them on the PC.": {
+   "zh-Hans": "它的智能体仍在工作。请等它们完成，或在电脑上停止它们。",
+   "hi": "इसके एजेंट अभी काम कर रहे हैं। उनका इंतज़ार करें, या उन्हें PC पर रोकें।",
+   "es": "Sus agentes siguen trabajando. Espera a que acaben o detenlos en el PC.",
+   "ar": "ما زال وكلاؤها يعملون. انتظرهم أو أوقفهم على الكمبيوتر.",
+   "fr": "Ses agents travaillent encore. Attendez-les, ou arrêtez-les sur le PC.",
+   "bn": "এর এজেন্টরা এখনও কাজ করছে। তাদের জন্য অপেক্ষা করুন, বা PC-তে থামান।",
+   "pt-BR": "Os agentes dele ainda estão trabalhando. Espere por eles ou pare-os no PC.",
+   "ru": "Его агенты ещё работают. Дождитесь их или остановите на ПК.",
+   "id": "Agennya masih bekerja. Tunggu mereka, atau hentikan di PC.",
+   "it": "I suoi agenti stanno ancora lavorando. Aspettali, o fermali sul PC."
+  },
+  "This chat went on meanwhile. Look at it again.": {
+   "zh-Hans": "这个聊天期间有了新内容。请再看一下。",
+   "hi": "इस बीच यह चैट आगे बढ़ गई। इसे फिर से देखें।",
+   "es": "Este chat ha seguido mientras tanto. Vuelve a mirarlo.",
+   "ar": "تابعت هذه المحادثة في هذه الأثناء. ألقِ نظرة عليها مجددًا.",
+   "fr": "Ce chat a continué entre-temps. Regardez-le à nouveau.",
+   "bn": "এর মধ্যে এই চ্যাটটি এগিয়ে গেছে। আবার দেখুন।",
+   "pt-BR": "Este chat continuou enquanto isso. Olhe de novo.",
+   "ru": "Чат тем временем продолжился. Посмотрите его ещё раз.",
+   "id": "Obrolan ini sudah berlanjut. Lihat lagi.",
+   "it": "Nel frattempo questa chat è andata avanti. Guardala di nuovo."
+  },
+  "This file is no longer on the PC.": {
+   "zh-Hans": "电脑上已没有这个文件。",
+   "hi": "यह फ़ाइल अब PC पर नहीं है।",
+   "es": "Este archivo ya no está en el PC.",
+   "ar": "لم يعد هذا الملف على الكمبيوتر.",
+   "fr": "Ce fichier n'est plus sur le PC.",
+   "bn": "এই ফাইলটি আর PC-তে নেই।",
+   "pt-BR": "Este arquivo não está mais no PC.",
+   "ru": "Этого файла больше нет на ПК.",
+   "id": "Berkas ini sudah tidak ada di PC.",
+   "it": "Questo file non è più sul PC."
+  },
+  "Stopped on an error": {
+   "zh-Hans": "因错误停止",
+   "hi": "गड़बड़ी से रुका",
+   "es": "Detenido por un error",
+   "ar": "توقف بسبب خطأ",
+   "fr": "Arrêté sur une erreur",
+   "bn": "ত্রুটিতে থেমেছে",
+   "pt-BR": "Parado por um erro",
+   "ru": "Остановка из-за ошибки",
+   "id": "Berhenti karena kesalahan",
+   "it": "Fermo per un errore"
+  },
+  "Earlier steps": {
+   "zh-Hans": "之前的步骤",
+   "hi": "पहले के चरण",
+   "es": "Pasos anteriores",
+   "ar": "الخطوات السابقة",
+   "fr": "Étapes précédentes",
+   "bn": "আগের ধাপ",
+   "pt-BR": "Etapas anteriores",
+   "ru": "Предыдущие шаги",
+   "id": "Langkah sebelumnya",
+   "it": "Passi precedenti"
+  },
+  "This one is over, and Lumo no longer has what it did.": {
+   "zh-Hans": "它已结束，Lumo 不再保留它做过的事。",
+   "hi": "यह खत्म हो चुका है, और Lumo के पास अब इसका काम नहीं है।",
+   "es": "Este ha terminado y Lumo ya no tiene lo que hizo.",
+   "ar": "انتهى هذا، ولم يعد لدى Lumo ما فعله.",
+   "fr": "Celui-ci est terminé, et Lumo n'a plus ce qu'il a fait.",
+   "bn": "এটি শেষ হয়ে গেছে, আর Lumo-র কাছে এর কাজ আর নেই।",
+   "pt-BR": "Este já terminou, e o Lumo não tem mais o que ele fez.",
+   "ru": "Работа окончена, и у Lumo больше нет записи о ней.",
+   "id": "Yang ini sudah selesai, dan Lumo tidak lagi menyimpan apa yang dikerjakannya.",
+   "it": "Questo ha finito, e Lumo non ha più quello che ha fatto."
+  },
+  "Its plan": {
+   "zh-Hans": "它的计划",
+   "hi": "इसकी योजना",
+   "es": "Su plan",
+   "ar": "خطته",
+   "fr": "Son plan",
+   "bn": "এর পরিকল্পনা",
+   "pt-BR": "O plano dele",
+   "ru": "Его план",
+   "id": "Rencananya",
+   "it": "Il suo piano"
+  },
+  "Files changed": {
+   "zh-Hans": "更改的文件",
+   "hi": "बदली गई फ़ाइलें",
+   "es": "Archivos cambiados",
+   "ar": "الملفات المعدّلة",
+   "fr": "Fichiers modifiés",
+   "bn": "বদলানো ফাইল",
+   "pt-BR": "Arquivos alterados",
+   "ru": "Изменённые файлы",
+   "id": "Berkas yang diubah",
+   "it": "File modificati"
+  },
+  "What it did": {
+   "zh-Hans": "它做了什么",
+   "hi": "इसने क्या किया",
+   "es": "Lo que hizo",
+   "ar": "ما فعله",
+   "fr": "Ce qu'il a fait",
+   "bn": "এটি যা করেছে",
+   "pt-BR": "O que ele fez",
+   "ru": "Что сделано",
+   "id": "Yang dikerjakannya",
+   "it": "Cosa ha fatto"
+  },
+  "What comes after it goes.": {
+   "zh-Hans": "它之后的内容会被删除。",
+   "hi": "इसके बाद का सब हट जाएगा।",
+   "es": "Lo que viene después se borra.",
+   "ar": "يُحذف ما بعدها.",
+   "fr": "Ce qui suit disparaît.",
+   "bn": "এর পরের সবকিছু মুছে যাবে।",
+   "pt-BR": "O que vem depois some.",
+   "ru": "Всё, что после него, исчезнет.",
+   "id": "Yang ada setelahnya akan hilang.",
+   "it": "Quello che viene dopo sparisce."
+  },
+  "Project": {
+   "zh-Hans": "项目",
+   "hi": "प्रोजेक्ट",
+   "es": "Proyecto",
+   "ar": "مشروع",
+   "fr": "Projet",
+   "bn": "প্রজেক্ট",
+   "pt-BR": "Projeto",
+   "ru": "Проект",
+   "id": "Proyek",
+   "it": "Progetto"
+  },
+  "Rename this project": {
+   "zh-Hans": "重命名此项目",
+   "hi": "इस प्रोजेक्ट का नाम बदलें",
+   "es": "Cambiar el nombre de este proyecto",
+   "ar": "إعادة تسمية هذا المشروع",
+   "fr": "Renommer ce projet",
+   "bn": "এই প্রজেক্টের নাম বদলান",
+   "pt-BR": "Renomear este projeto",
+   "ru": "Переименовать этот проект",
+   "id": "Ganti nama proyek ini",
+   "it": "Rinomina questo progetto"
+  },
+  "Search chats": {
+   "zh-Hans": "搜索聊天",
+   "hi": "चैट खोजें",
+   "es": "Buscar chats",
+   "ar": "ابحث في المحادثات",
+   "fr": "Rechercher un chat",
+   "bn": "চ্যাট খুঁজুন",
+   "pt-BR": "Buscar chats",
+   "ru": "Поиск по чатам",
+   "id": "Cari obrolan",
+   "it": "Cerca nelle chat"
+  },
+  "Show all ({count})": {
+   "zh-Hans": "全部显示（{count}）",
+   "hi": "सभी दिखाएँ ({count})",
+   "es": "Mostrar todos ({count})",
+   "ar": "عرض الكل ({count})",
+   "fr": "Tout afficher ({count})",
+   "bn": "সব দেখান ({count})",
+   "pt-BR": "Mostrar todos ({count})",
+   "ru": "Показать все ({count})",
+   "id": "Tampilkan semua ({count})",
+   "it": "Mostra tutti ({count})"
+  },
+  "No chat has these words.": {
+   "zh-Hans": "没有聊天包含这些词。",
+   "hi": "किसी चैट में ये शब्द नहीं हैं।",
+   "es": "Ningún chat tiene estas palabras.",
+   "ar": "لا توجد محادثة بهذه الكلمات.",
+   "fr": "Aucun chat ne contient ces mots.",
+   "bn": "কোনো চ্যাটে এই শব্দগুলো নেই।",
+   "pt-BR": "Nenhum chat tem essas palavras.",
+   "ru": "Ни в одном чате нет этих слов.",
+   "id": "Tidak ada obrolan dengan kata-kata ini.",
+   "it": "Nessuna chat ha queste parole."
+  },
+  "No longer on the PC": {
+   "zh-Hans": "已不在电脑上",
+   "hi": "अब PC पर नहीं",
+   "es": "Ya no está en el PC",
+   "ar": "لم يعد على الكمبيوتر",
+   "fr": "N'est plus sur le PC",
+   "bn": "আর PC-তে নেই",
+   "pt-BR": "Não está mais no PC",
+   "ru": "Больше нет на ПК",
+   "id": "Sudah tidak ada di PC",
+   "it": "Non è più sul PC"
+  },
+  "file|Created": {
+   "zh-Hans": "已创建",
+   "hi": "बनाई गई",
+   "es": "Creado",
+   "ar": "أُنشئ",
+   "fr": "Créé",
+   "bn": "তৈরি",
+   "pt-BR": "Criado",
+   "ru": "Создан",
+   "id": "Dibuat",
+   "it": "Creato"
+  },
+  "file|Edited": {
+   "zh-Hans": "已修改",
+   "hi": "बदली गई",
+   "es": "Modificado",
+   "ar": "عُدّل",
+   "fr": "Modifié",
+   "bn": "বদলানো",
+   "pt-BR": "Modificado",
+   "ru": "Изменён",
+   "id": "Diubah",
+   "it": "Modificato"
+  },
+  "No preview for this file. Save it to open it.": {
+   "zh-Hans": "此文件无法预览。保存后即可打开。",
+   "hi": "इस फ़ाइल का प्रीव्यू नहीं है। खोलने के लिए इसे सहेजें।",
+   "es": "No hay vista previa de este archivo. Guárdalo para abrirlo.",
+   "ar": "لا معاينة لهذا الملف. احفظه لفتحه.",
+   "fr": "Pas d'aperçu pour ce fichier. Enregistrez-le pour l'ouvrir.",
+   "bn": "এই ফাইলের প্রিভিউ নেই। খুলতে সেভ করুন।",
+   "pt-BR": "Este arquivo não tem prévia. Salve para abrir.",
+   "ru": "Предпросмотра нет. Сохраните файл, чтобы открыть его.",
+   "id": "Tidak ada pratinjau untuk berkas ini. Simpan untuk membukanya.",
+   "it": "Nessuna anteprima per questo file. Salvalo per aprirlo."
+  },
+  "This file is empty.": {
+   "zh-Hans": "此文件为空。",
+   "hi": "यह फ़ाइल खाली है।",
+   "es": "Este archivo está vacío.",
+   "ar": "هذا الملف فارغ.",
+   "fr": "Ce fichier est vide.",
+   "bn": "এই ফাইলটি খালি।",
+   "pt-BR": "Este arquivo está vazio.",
+   "ru": "Этот файл пуст.",
+   "id": "Berkas ini kosong.",
+   "it": "Questo file è vuoto."
+  },
+  "It's here now. Tap again.": {
+   "zh-Hans": "已经到了。请再点一次。",
+   "hi": "अब आ गई है। फिर से टैप करें।",
+   "es": "Ya está aquí. Toca otra vez.",
+   "ar": "وصل الآن. انقر مرة أخرى.",
+   "fr": "Il est arrivé. Touchez encore.",
+   "bn": "এখন এসে গেছে। আবার ট্যাপ করুন।",
+   "pt-BR": "Já chegou. Toque de novo.",
+   "ru": "Файл загружен. Нажмите ещё раз.",
+   "id": "Sudah sampai. Ketuk lagi.",
+   "it": "Ora c'è. Tocca di nuovo."
+  },
+  "Save or share": {
+   "zh-Hans": "保存或分享",
+   "hi": "सहेजें या शेयर करें",
+   "es": "Guardar o compartir",
+   "ar": "حفظ أو مشاركة",
+   "fr": "Enregistrer ou partager",
+   "bn": "সেভ বা শেয়ার করুন",
+   "pt-BR": "Salvar ou compartilhar",
+   "ru": "Сохранить или поделиться",
+   "id": "Simpan atau bagikan",
+   "it": "Salva o condividi"
+  },
+  "Share": {
+   "zh-Hans": "分享",
+   "hi": "शेयर करें",
+   "es": "Compartir",
+   "ar": "مشاركة",
+   "fr": "Partager",
+   "bn": "শেয়ার করুন",
+   "pt-BR": "Compartilhar",
+   "ru": "Поделиться",
+   "id": "Bagikan",
+   "it": "Condividi"
+  },
+  "The first {count} rows.": {
+   "zh-Hans": "前 {count} 行。",
+   "hi": "पहली {count} पंक्तियाँ।",
+   "es": "Las primeras {count} filas.",
+   "ar": "أول {count} صف.",
+   "fr": "Les {count} premières lignes.",
+   "bn": "প্রথম {count}টি সারি।",
+   "pt-BR": "As primeiras {count} linhas.",
+   "ru": "Первые строки: {count}.",
+   "id": "{count} baris pertama.",
+   "it": "Le prime {count} righe."
+  },
+  "See all it did": {
+   "zh-Hans": "查看它做的一切",
+   "hi": "इसका सारा काम देखें",
+   "es": "Ver todo lo que hizo",
+   "ar": "عرض كل ما فعله",
+   "fr": "Voir tout ce qu'il a fait",
+   "bn": "এটি যা করেছে সব দেখুন",
+   "pt-BR": "Ver tudo o que ele fez",
+   "ru": "Посмотреть всё, что сделано",
+   "id": "Lihat semua yang dikerjakannya",
+   "it": "Vedi tutto quello che ha fatto"
+  },
+  "Show all": {
+   "zh-Hans": "全部显示",
+   "hi": "सब दिखाएँ",
+   "es": "Mostrar todo",
+   "ar": "عرض الكل",
+   "fr": "Tout afficher",
+   "bn": "সব দেখান",
+   "pt-BR": "Mostrar tudo",
+   "ru": "Показать всё",
+   "id": "Tampilkan semua",
+   "it": "Mostra tutto"
+  },
+  "Edit your message": {
+   "zh-Hans": "修改你的消息",
+   "hi": "अपना संदेश बदलें",
+   "es": "Edita tu mensaje",
+   "ar": "عدّل رسالتك",
+   "fr": "Modifiez votre message",
+   "bn": "আপনার বার্তা বদলান",
+   "pt-BR": "Edite sua mensagem",
+   "ru": "Измените сообщение",
+   "id": "Ubah pesan Anda",
+   "it": "Modifica il tuo messaggio"
+  },
+  "{count} more files": {
+   "zh-Hans": {
+    "other": "还有 {count} 个文件"
+   },
+   "hi": {
+    "one": "एक और फ़ाइल",
+    "other": "{count} और फ़ाइलें"
+   },
+   "es": {
+    "one": "Un archivo más",
+    "other": "{count} archivos más"
+   },
+   "ar": {
+    "zero": "لا ملفات أخرى",
+    "one": "ملف آخر",
+    "two": "ملفان آخران",
+    "few": "{count} ملفات أخرى",
+    "many": "{count} ملفًا آخر",
+    "other": "{count} ملف آخر"
+   },
+   "fr": {
+    "one": "Un autre fichier",
+    "other": "{count} autres fichiers"
+   },
+   "bn": {
+    "one": "আরও একটি ফাইল",
+    "other": "আরও {count}টি ফাইল"
+   },
+   "pt-BR": {
+    "one": "Mais um arquivo",
+    "other": "Mais {count} arquivos"
+   },
+   "ru": {
+    "one": "Ещё {count} файл",
+    "few": "Ещё {count} файла",
+    "many": "Ещё {count} файлов",
+    "other": "Ещё {count} файла"
+   },
+   "id": {
+    "other": "{count} berkas lagi"
+   },
+   "it": {
+    "one": "Un altro file",
+    "other": "Altri {count} file"
+   }
   }
  }
 }

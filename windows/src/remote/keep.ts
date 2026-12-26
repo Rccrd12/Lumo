@@ -43,6 +43,8 @@ export interface Known {
   user: string;
   pc: string;
   lang: string;
+  /** Images from the web are on. */
+  images?: boolean;
 }
 
 function read<T>(name: string, fallback: T): T {
@@ -66,7 +68,11 @@ function write(name: string, value: unknown) {
 export const Keep = {
   known: () => read<Known | null>("known", null),
   setKnown: (known: Known) => write("known", known),
-  home: () => read<RemoteHome | null>("home", null),
+  /** One an older page kept has fewer lists. */
+  home: () => {
+    const home = read<RemoteHome | null>("home", null);
+    return home && { ...home, ended: home.ended ?? [], projects: home.projects ?? [] };
+  },
   setHome: (home: RemoteHome) => write("home", home),
   /** When the PC last answered (epoch ms). */
   seen: () => read<number>("seen", 0),

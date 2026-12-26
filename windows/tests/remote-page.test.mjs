@@ -2,7 +2,7 @@
 // messages that wait for it, what it keeps, its addresses, and the QR code
 // Settings shows for it.
 
-import { beforeEach, test } from "node:test";
+import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { installFakeDom } from "./fakedom.mjs";
 
@@ -59,19 +59,24 @@ globalThis.EventSource = class {
 };
 
 const { Keep } = await import("../src/remote/keep.ts");
-const { look, newDraft, Now, onOpened, removeChat, send, start, takeBack } = await import("../src/remote/link.ts");
+const { disconnected, look, newDraft, Now, onOpened, removeChat, send, start, takeBack } = await import("../src/remote/link.ts");
 const { heights } = await import("../src/remote/fit.ts");
 const { isRow, modelAt } = await import("../src/remote/models.ts");
 const { routeOf } = await import("../src/remote/route.ts");
 const { frames, nextAfter, taken } = await import("../src/remote/frames.ts");
 const { followed, placed } = await import("../src/remote/screen.ts");
 const { qrModules } = await import("../src/core/qr.ts");
+const { atWork } = await import("../src/remote/home.ts");
+const { cellsOf, fileAt, shownAs } = await import("../src/remote/made.ts");
+const { around, held } = await import("../src/remote/zoom.ts");
+const { drawTimes, drawTurn } = await import("../src/remote/turns.ts");
+const { h } = await import("../src/views/dom.ts");
 
 const flush = async () => {
   for (let i = 0; i < 10; i++) await new Promise((resolve) => setImmediate(resolve));
 };
 const model = { provider: "claude", model: "m", name: "M", color: "#fff" };
-const home = (extra = {}) => ({ requests: [], working: [], chats: [], model, ...extra });
+const home = (extra = {}) => ({ requests: [], working: [], ended: [], projects: [], chats: [], model, ...extra });
 const chat = (extra = {}) => ({ id: "c1", title: "Bills", model, turns: [], live: null, queued: [], ...extra });
 const hello = (extra = {}) => [200, { paired: true, secure: true, lang: "en", user: "Ada", pc: "PC", answers: true, ...extra }];
 const open = () => streams.findLast((s) => !s.closed);
@@ -79,6 +84,9 @@ const messages = () => asked.filter(([name]) => name === "send").map(([, body]) 
 
 const opened = [];
 onOpened((m, id) => opened.push([m.text, id]));
+
+// The link it leaves open would be waited for.
+after(disconnected);
 
 beforeEach(async () => {
   mem.clear();
@@ -227,12 +235,15 @@ test("another model keeps the effort where it has it, and Antigravity's efforts 
 
 test("the page is as tall as the screen in an iPhone's app, and leaves room to the keyboard only while one writes", () => {
   const phone = { iosApp: true, window: { width: 402, height: 812 }, screen: { width: 402, height: 874 }, sight: 812, writing: false };
-  assert.deepEqual(heights(phone), { whole: 874, page: 874, keyboard: false });
+  assert.deepEqual(heights(phone), { whole: 874, page: 874, keyboard: false, bare: false });
   // Back from another app, whose keyboard iOS still counts.
   assert.equal(heights({ ...phone, sight: 546 }).page, 874);
-  assert.deepEqual(heights({ ...phone, sight: 478, writing: true }), { whole: 874, page: 478, keyboard: true });
+  assert.deepEqual(heights({ ...phone, sight: 478, writing: true }), { whole: 874, page: 478, keyboard: true, bare: false });
   // The cursor in the field, the keyboard not up yet.
   assert.equal(heights({ ...phone, writing: true }).page, 874);
+  // Only the bar with the arrows is left over the field: nothing to write with.
+  assert.equal(heights({ ...phone, writing: true }).bare, true);
+  assert.equal(heights({ ...phone, sight: 764, writing: true }).bare, true);
   // Lying down iOS says the same screen; beside another app only its window counts.
   assert.equal(heights({ ...phone, window: { width: 874, height: 402 }, sight: 402 }).page, 402);
   assert.equal(heights({ ...phone, window: { width: 320, height: 700 }, sight: 700 }).page, 700);
@@ -257,8 +268,62 @@ test("the address says the view, whatever its id holds", () => {
   assert.deepEqual(routeOf(`#/chat/${encodeURIComponent("a/b?c")}`), { name: "chat", id: "a/b?c" });
   assert.deepEqual(routeOf("#/screen/c1"), { name: "screen", id: "c1" });
   assert.deepEqual(routeOf("#/request/r1"), { name: "request", id: "r1" });
+  assert.deepEqual(routeOf(`#/agent/${encodeURIComponent("integration_claude:s/1")}`), { name: "agent", id: "integration_claude:s/1" });
+  assert.deepEqual(routeOf(fileAt("orch-o1-m-t1", "ab12")), { name: "file", id: "orch-o1-m-t1", file: "ab12" });
+  assert.deepEqual(routeOf("#/file/c1"), { name: "home" });
   assert.deepEqual(routeOf("#/chat/%E0%A4%A"), { name: "home" });
   assert.deepEqual(routeOf("#/chat/"), { name: "home" });
+});
+
+// ── The home, the files, the messages ─────────────────────────────────────────
+
+test("who is at work is the agents, the projects and the chats being answered, each with where a tap goes", () => {
+  const work = (id) => ({ id, name: id, aside: "", color: "#fff", line: "", count: "" });
+  const row = (id, dot) => ({ id, title: id, color: "#fff", line: "", count: "1/2", dot, at: 0 });
+  assert.deepEqual(atWork(null), []);
+  const now = atWork(home({ working: [work("a/1")], ended: [work("a2")], projects: [row("orch-1-m-coordinator", "working"), row("orch-2-m-coordinator", "waiting")], chats: [row("c1", "working"), row("c2", "unread")] }));
+  assert.deepEqual(now.map((w) => [w.name, w.to]), [["a/1", "#/agent/a%2F1"], ["orch-1-m-coordinator", "#/chat/orch-1-m-coordinator"], ["c1", "#/chat/c1"]]);
+});
+
+test("a file opens as what it is, or only to be saved", () => {
+  assert.deepEqual(["a.PNG", "notes.md", "bills.csv", "script.py", "Makefile", "report.pdf", "x.exe"].map((name) => shownAs(name, 1000)), ["picture", "markdown", "table", "text", "text", "", ""]);
+  // Too big to be read here.
+  assert.equal(shownAs("log.txt", 50 * 1024 * 1024), "");
+  assert.equal(shownAs("photo.jpg", 5 * 1024 * 1024), "picture");
+});
+
+test("a table reads as its program wrote it", () => {
+  assert.deepEqual(cellsOf('a,b\r\n"1,5","say ""hi""\nthere"\r\n'), [["a", "b"], ["1,5", 'say "hi"\nthere']]);
+  assert.deepEqual(cellsOf("a;b\n1,5;2"), [["a", "b"], ["1,5", "2"]]);
+  assert.deepEqual(cellsOf("a\tb\n1\t"), [["a", "b"], ["1", ""]]);
+  assert.deepEqual(cellsOf("a\nb\nc", 2), [["a"], ["b"]]);
+  assert.deepEqual(cellsOf(""), []);
+});
+
+test("a picture made bigger stays under the fingers and never past its sides", () => {
+  const room = { width: 400, height: 800 };
+  assert.deepEqual(held({ x: 900, y: -900 }, 2, room), { x: 200, y: -400 });
+  const [x, y] = [held({ x: 50, y: 50 }, 1, room).x, held({ x: 50, y: 50 }, 1, room).y].map(Math.abs);
+  assert.deepEqual([x, y], [0, 0]);
+  // The middle stays the middle; a point at the side comes to it.
+  assert.deepEqual(around({ x: 0, y: 0 }, { x: 0, y: 0 }, 1, 3), { x: 0, y: 0 });
+  assert.deepEqual(around({ x: 0, y: 0 }, { x: 100, y: 0 }, 1, 2), { x: -100, y: 0 });
+});
+
+test("an answer says how long ago it came, and says it again as time goes by", () => {
+  const does = { go() {}, async again() {}, edit() {} };
+  const el = h("div");
+  const at = Date.now() - 5 * 60_000;
+  drawTurn(el, { chat: "c1", turn: { role: "assistant", text: "€636.", at }, last: false, bare: false }, does);
+  const when = el.querySelector(".rm-when");
+  assert.equal(when.textContent, "5 min ago");
+  when.textContent = "now";
+  when.dateTime = when.getAttribute("datetime");
+  drawTimes(el);
+  assert.equal(when.textContent, "5 min ago");
+  // One of before the times were kept.
+  drawTurn(el, { chat: "c1", turn: { role: "assistant", text: "€636." }, last: false, bare: false }, does);
+  assert.equal(el.querySelector(".rm-when"), null);
 });
 
 // ── The PC's screen ───────────────────────────────────────────────────────────

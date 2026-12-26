@@ -43,7 +43,7 @@ export interface RemoteAgent extends RemoteWork {
   /** Where it works. */
   folder: string;
   state: "working" | "waiting" | "done" | "failed";
-  plan: { text: string; status: "pending" | "active" | "done" }[];
+  plan: RemotePlan;
   /** Its steps, the newest last. `more`: what a step's line cuts short. */
   steps: { text: string; more?: string; code?: string }[];
   /** The files it changed, the newest first. */
@@ -131,6 +131,8 @@ export interface RemoteRequest {
   chat: string;
   /** What it asks, in Lumo's words: "Can I run this?". */
   title: string;
+  /** The agent that asks, whose session a tap opens; "" for a chat's. */
+  agent: string;
   /** Where its session works. */
   folder: string;
   /** The files that session changed so far, the newest first. */
@@ -166,6 +168,9 @@ export interface RemoteFile {
   name: string;
   /** A small picture of it (a data URL), when it is one. */
   thumb?: string;
+  /** What the page asks for it by, as for an answer's (RemoteMade), while the PC has it; and its bytes. */
+  id?: string;
+  size?: number;
 }
 
 /**
@@ -188,6 +193,9 @@ export interface RemoteCard {
 }
 
 /** One message of a chat. */
+/** The steps an AI said it follows, and where each stands. */
+export type RemotePlan = { text: string; status: "pending" | "active" | "done" }[];
+
 export interface RemoteTurn {
   /** Only in a project: "relay", a message between its members; "card", a question; "note", a line of Lumo's. */
   role: "user" | "assistant" | "relay" | "card" | "note";
@@ -210,6 +218,8 @@ export interface RemoteTurn {
   failed?: boolean;
   /** The problem said under an answer. */
   warning?: string;
+  /** When it was sent, or the answer came. */
+  at?: number;
 }
 
 export interface RemoteChat {
@@ -224,6 +234,8 @@ export interface RemoteChat {
   queued: RemoteQueued[];
   /** Asked from a device, it is using the computer. */
   computer?: RemoteComputer;
+  /** The plan its AI follows, or the last one it followed. */
+  plan?: RemotePlan;
   /** The project it is a chat of. */
   project?: RemoteProject;
 }
@@ -231,7 +243,7 @@ export interface RemoteChat {
 /** A project's chats: the coordinator's first, then its threads'. */
 export interface RemoteProject {
   members: { chat: string; name: string; color: string; line: string; state: "waiting" | "working" | "done" | "failed" | "idle" }[];
-  plan: { text: string; status: "pending" | "active" | "done" }[];
+  plan: RemotePlan;
   /** Why the chat on screen can't be written to, or "". */
   locked: string;
 }

@@ -16,7 +16,8 @@ import {
 } from "../core/orchestra-bridge";
 import { ORCHESTRA_ACCENT, orchestraProviders, resolvePick } from "../core/orchestra-picks";
 import { providerDef, type ProviderDef } from "../core/providers";
-import type { RemoteChat, RemoteMade, RemoteModel, RemoteProject, RemoteProjectRow, RemoteTurn } from "../core/remote";
+import type { SentItem } from "../core/sent";
+import type { RemoteChat, RemoteFile, RemoteMade, RemoteModel, RemoteProject, RemoteProjectRow, RemoteTurn } from "../core/remote";
 import { State, type OrchestraPick } from "../core/state";
 import { chatDoor } from "../views/chat-door";
 import { splitFix } from "../views/chat-fix";
@@ -42,6 +43,8 @@ interface Host {
   model(provider: string, model: string, effort: string): RemoteModel;
   /** An answer's files as the page has them. */
   made(files: readonly ReplyFile[]): RemoteMade[];
+  /** What went with a question, as the page has it. */
+  sent(items: readonly SentItem[]): RemoteFile[];
   /** The notification of a member's question; `open` false: it was answered. */
   asks(card: string, open: boolean, who: string, question: string, chat: string): void;
 }
@@ -171,6 +174,7 @@ function projectOf(snap: OrchestraSnapshot, m: OrchestraMember): RemoteProject {
   };
 }
 
+const sentAt = (msg: OrchestraMessage) => (Number.isFinite(msg.at) && msg.at > 0 ? { at: msg.at } : {});
 const note = (text: string, extra: Partial<RemoteTurn> = {}): RemoteTurn => ({ role: "note", text, ...extra });
 
 /** Lumo's own lines in a member's chat, in the projects view's words. */
@@ -230,7 +234,7 @@ function turnsOf(snap: OrchestraSnapshot, m: OrchestraMember): RemoteTurn[] {
       shared = [];
       const made = host.made(own);
       const text = cleanAnswer(msg.text);
-      turns.push({ role: "assistant", text, ...(made.length ? { made } : {}), ...(asked && again ? { id: again } : {}) });
+      turns.push({ role: "assistant", text, ...(made.length ? { made } : {}), ...(asked && again ? { id: again } : {}), ...sentAt(msg) });
       continue;
     }
     hand();
@@ -239,8 +243,8 @@ function turnsOf(snap: OrchestraSnapshot, m: OrchestraMember): RemoteTurn[] {
       asked ||= msg.id === again;
       turns.push({
         role: "user", text: msg.text,
-        ...(msg.sent?.length ? { files: msg.sent.map((f) => ({ name: f.label, ...(f.thumb ? { thumb: f.thumb } : {}) })) } : {}),
-        ...(msg.id === again ? { id: msg.id } : {}),
+        ...(msg.sent?.length ? { files: host.sent(msg.sent) } : {}),
+        ...(msg.id === again ? { id: msg.id } : {}), ...sentAt(msg),
       });
     } else if (msg.kind === "card" && msg.card) {
       const c = msg.card;
@@ -289,7 +293,7 @@ export function projectAnswer(chat: string): { title: string; busy: boolean; sai
 
 /** The files a page may ask for in `chat`. */
 export function projectFiles(chat: string): AnswerFile[] {
-  return at(chat)?.m.messages.flatMap((x) => [...(x.file ? [x.file] : []), ...(x.answer?.files ?? [])].map(({ path }) => ({ path, at: x.at }))) ?? [];
+  return at(chat)?.m.messages.flatMap((x) => [...(x.file ? [x.file] : []), ...(x.answer?.files ?? []), ...(x.sent ?? [])].flatMap(({ path }) => (path ? { path, at: x.at } : []))) ?? [];
 }
 
 /** The providers that may play the member of `chat`. */
