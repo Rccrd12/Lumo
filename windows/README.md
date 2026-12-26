@@ -2006,7 +2006,9 @@ From there you can:
   PC sends a notification;
 - open the **projects**: the coordinator and each thread, the plan, the
   messages between them, and their questions, which a tap on an option
-  answers. A project is made and deleted on the PC;
+  answers. The + beside **Projects** makes a new one, with its name, its goal,
+  its models and its GitHub repositories; its folder and its icon are chosen on
+  the PC, where a project is deleted too;
 - send photos and files with a message, ten at a time and up to 32 MB each,
   while the PC is on. They go in the chat's own folder on the PC; an iPhone's
   HEIC photo becomes a JPEG first, so any model can see it;

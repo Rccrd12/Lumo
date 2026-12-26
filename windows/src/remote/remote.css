@@ -276,7 +276,8 @@ button.rm-row:active { transform: scale(0.975); }
 #lumo .rm-seek:active { background: rgba(255, 255, 255, 0.1); }
 .rm-find { display: none; align-items: center; gap: 6px; padding: 0 0 14px; }
 .finding .rm-find { display: flex; }
-.finding :is(.rm-hero, .rm-label-row) { display: none; }
+.finding :is(.rm-hero, .rm-label-row:not(.always)) { display: none; }
+#lumo .rm-seek[hidden] { display: none; }
 .rm-home.finding .rm-comp { display: none; }
 .rm-find-in { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; height: 46px; padding: 0 14px; border-radius: 23px; background: #1d1e22; color: #8e939c; }
 .rm-find-in input { flex: 1; min-width: 0; border: 0; outline: none; background: none; color: var(--ink); font: 400 17px var(--rm-font); -webkit-appearance: none; appearance: none; user-select: text; -webkit-user-select: text; }
@@ -867,6 +868,17 @@ button.rm-row:active { transform: scale(0.975); }
 }
 .rm-name-in:focus { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--light) 75%, transparent); }
 #lumo .rm-name .rm-bt { flex: none; }
+/* A new project: its name, what it is for, and who works on it. */
+.rm-goal { height: auto; min-height: 96px; padding-block: 15px; resize: none; line-height: 1.4; scrollbar-width: none; }
+.rm-new-project .rm-bt { margin-top: 4px; }
+.rm-set-now { display: flex; align-items: center; gap: 8px; min-width: 0; margin-top: 3px; }
+.rm-option .rm-set-now small { margin: 0; min-width: 0; }
+.rm-choice-dot { flex: none; display: flex; }
+.rm-choice-dot[hidden] { display: none; }
+.rm-set > svg { color: #8e939c; }
+#lumo .rm-set:disabled > svg { visibility: hidden; }
+.rm-repos { gap: 12px; }
+.rm-repos .rm-name-in { flex: none; -webkit-appearance: none; appearance: none; }
 .keys-up .rm-sheet { padding-bottom: 16px; }
 
 /* ── A chat held: lifted off the page, with what can be done to it ───────── */

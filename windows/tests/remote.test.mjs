@@ -574,6 +574,32 @@ test("a project opens on the page with its chats, its plan and its question, whi
   assert.equal(sent("orchestra_delete").length, 0);
 });
 
+test("a project is made from a device: its name, its goal, its repositories and who works on it", async () => {
+  answers.orchestra_list = [];
+  answers.secret_present = true;
+  answers.github_repo_names = [{ name: "ada/site", private: true, description: "The site" }, { name: "ada/notes", private: false, description: "" }];
+  answers.orchestra_create = ({ project: made }) => ({ ...project(), id: "o2", title: made.title, coordinator: { ...member("coordinator", "Coordinator", "idle", []), chat: "orch-o2-m-coordinator" }, threads: [], plan: [] });
+  State.settings = { ...State.settings, orchestraCoordinator: CLAUDE, orchestraThread: { ...CLAUDE, model: "claude-sonnet-5-6" } };
+
+  const start = (await ask("project")).value;
+  assert.deepEqual([start.coordinator.model, start.thread.model, start.github], ["claude-opus-5-6", "claude-sonnet-5-6", true]);
+  assert.deepEqual((await ask("repos")).value, { repos: [{ name: "ada/site", private: true }, { name: "ada/notes" }] });
+
+  assert.equal((await ask("create", { title: "  " })).error, "Write a name first.");
+  assert.equal(sent("orchestra_create").length, 0);
+  watch();
+  // A folder is never said by a device; what isn't a repository's name goes nowhere.
+  const made = await ask("create", { title: " Site ", goal: "New photos", folder: "C:\\Users", repos: ["ada/site", "../x y", 3], coordinator: null, thread: { ...CLAUDE, effort: "low" } });
+  assert.deepEqual(made.value, { chat: "orch-o2-m-coordinator" });
+  assert.deepEqual(sent("orchestra_create").map((x) => x.project), [
+    { title: "Site", icon: "", color: "", goal: "New photos", folder: "", repos: ["ada/site"], coordinator: CLAUDE, thread: { ...CLAUDE, effort: "low" }, resume: true },
+  ]);
+  // The next one starts from its models, and it is in the list at once.
+  assert.equal(State.settings.orchestraThread.effort, "low");
+  await rest();
+  assert.deepEqual(told("home").at(-1).projects.map((p) => [p.id, p.title]), [["orch-o2-m-coordinator", "Site"]]);
+});
+
 // ── What goes out ─────────────────────────────────────────────────────────────
 
 test("a request is notified once, and taken back when it is answered", () => {

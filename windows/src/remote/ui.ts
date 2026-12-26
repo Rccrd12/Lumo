@@ -343,7 +343,8 @@ export function over(layer: HTMLElement): () => void {
     setTimeout(() => layer.remove(), 200);
   };
   const key = (e: KeyboardEvent) => {
-    if (e.key === "Escape") close();
+    // One at a time: of a panel over another, that one.
+    if (e.key === "Escape" && [...open].at(-1) === close) close();
   };
   // The finger that opened it may still be down: letting go is no tap on what came under it.
   let own = false;

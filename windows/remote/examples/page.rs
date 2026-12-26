@@ -482,6 +482,23 @@ impl lumo_remote::App for Island {
                     Ok(json!({ "chat": id }))
                 }
                 "discard" => Ok(json!({})),
+                "project" => Ok(json!({ "coordinator": model(0), "thread": model(1), "led": false, "github": true })),
+                "repos" => Ok(json!({ "repos": [
+                    { "name": "ada/portfolio" }, { "name": "ada/thesis", "private": true }, { "name": "ada/bills-sheet", "private": true }, { "name": "ada/lab-notes" }] })),
+                "create" => {
+                    println!("create {body}");
+                    let chat = format!("orch-p{}-m-coordinator", lumo_remote::now_ms());
+                    let color = body["coordinator"]["color"].as_str().unwrap_or("#d97757");
+                    {
+                        let mut s = self.state.lock().unwrap();
+                        let row = json!({ "id": chat, "title": body["title"], "color": "#f2d38e", "line": "Ready", "count": "", "dot": null });
+                        s["projects"].as_array_mut().unwrap().insert(0, row);
+                        s["open"][&chat] = json!({ "id": chat, "title": body["title"], "model": model(0), "live": null, "queued": [], "turns": [], "project": {
+                            "members": [{ "chat": chat, "name": "Coordinator", "color": color, "line": "Ready", "state": "idle" }], "plan": [], "locked": "" } });
+                    }
+                    self.tell("home", &self.home(), None);
+                    Ok(json!({ "chat": chat }))
+                }
                 "keep" if id.is_empty() => {
                     let s = self.state.lock().unwrap();
                     let chats: Vec<Value> = s["chats"].as_array().into_iter().flatten()

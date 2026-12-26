@@ -334,6 +334,21 @@ export interface RemoteProviders {
 export interface RemoteModels {
   models: { id: string; name: string; older?: boolean; missing?: string; levels?: RemoteLevel[] }[];
 }
+/** What a new project starts from, as New project on the PC does. */
+export interface RemoteNewProject {
+  coordinator: RemoteModel;
+  thread: RemoteModel;
+  /** Antigravity CLI as the coordinator carries out the threads too: they take no model. */
+  led: boolean;
+  /** GitHub is connected: its repositories can be put in the project. */
+  github: boolean;
+}
+export interface RemoteRepos {
+  repos: { name: string; private?: boolean }[];
+}
+/** Whose models are asked for (`models`) before there is a project: its coordinator's, or its threads'. */
+export const newMember = (role: "coordinator" | "thread") => `orch-new-m-${role === "coordinator" ? role : "t1"}`;
+
 /** The efforts of one model, for a local server's, which is asked about each. */
 export interface RemoteLevels {
   levels: RemoteLevel[];

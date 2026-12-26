@@ -165,7 +165,7 @@ impl App for Lumo {
             let (tell, told) = oneshot::channel();
             lock(&ASKED).get_or_insert_default().insert(id, tell);
             let sent = self.handle.emit_to(WINDOW_LABEL, "remote-ask", json!({ "id": id, "what": what, "body": body }));
-            let limit = if what == "models" { MODELS_LIMIT } else { ISLAND_LIMIT };
+            let limit = if matches!(what, "models" | "repos") { MODELS_LIMIT } else { ISLAND_LIMIT };
             let answer = match sent {
                 Ok(()) => tokio::time::timeout(limit, told).await,
                 Err(_) => Ok(Ok(Err(String::new()))),

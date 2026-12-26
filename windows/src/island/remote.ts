@@ -7,7 +7,7 @@
 // notifications, and those only while the switch is on.
 
 import { Bridge, onEvent, type Decision } from "../core/bridge";
-import { State, isSessionTask, stepDetailAt, type AgentTask, type ApprovalInfo, type ChatMessage, type OutgoingEmail, type Settings } from "../core/state";
+import { State, isSessionTask, stepDetailAt, type AgentTask, type ApprovalInfo, type ChatMessage, type OrchestraPick, type OutgoingEmail, type Settings } from "../core/state";
 import { ASK_TITLES, CUT_TEXT, approvalOffer, askTitle, cutEnds } from "../core/approvals";
 import { oneLine, DOT_COLORS, type ChatDot } from "../core/chat-marks";
 import { isComputerTool } from "../core/computer";
@@ -38,8 +38,8 @@ import { N_, t } from "../i18n/i18n";
 import { answerQueued } from "./hooks";
 import type { Island } from "./island";
 import {
-  type AnswerFile, askMemberAgain, chooseFor, followProjects, keepProjects, openProject, projectAnswer, projectChat, projectFiles, projectProviders, projectRows, projectTitle, readProjects,
-  renameProject, sendToMember, setMemberModel, stopMember,
+  type AnswerFile, askMemberAgain, chooseFor, createProject, followProjects, keepProjects, newProject, openProject, projectAnswer, projectChat, projectFiles, projectProviders, projectRepos,
+  projectRows, projectTitle, readProjects, renameProject, sendToMember, setMemberModel, stopMember,
 } from "./remote-projects";
 
 /** How often an answer being written goes to the pages, at most. */
@@ -631,6 +631,14 @@ async function merge(body: Body): Promise<{ chat: string }> {
 /** An effort a device may ask for: one of the words the providers use. */
 const effortIn = (body: Body) => (typeof body.effort === "string" && /^[a-z]{0,12}$/.test(body.effort) ? body.effort : undefined);
 
+/** A GitHub repository by its name, "owner/name". */
+const REPO = /^[\w.-]+\/[\w.-]+$/;
+/** Who a device picked to play a role of a new project. */
+function pickIn(said: unknown): OrchestraPick | null {
+  const pick = (said ?? {}) as Body;
+  return word(pick, "provider") && word(pick, "model") ? { provider: word(pick, "provider"), model: word(pick, "model"), effort: effortIn(pick) ?? "" } : null;
+}
+
 async function answerTo(island: Pick<Island, "answered">, what: string, body: Body): Promise<unknown> {
   if (!chatDoor) throw t(TEXT.noChat);
   const id = word(body, "chat");
@@ -740,6 +748,18 @@ async function answerTo(island: Pick<Island, "answered">, what: string, body: Bo
     }
     case "models":
       return models(body);
+    case "project":
+      return newProject();
+    case "repos":
+      return projectRepos();
+    case "create": {
+      if (!word(body, "title").trim()) throw t(TEXT.noName);
+      const repos = Array.isArray(body.repos) ? body.repos.filter((r): r is string => typeof r === "string" && REPO.test(r)) : [];
+      const chat = await createProject({ title: word(body, "title").trim(), goal: word(body, "goal"), repos, coordinator: pickIn(body.coordinator), thread: pickIn(body.thread) });
+      if (!chat) throw t(TEXT.noChat);
+      void Bridge.log(`new project ${chat} (another device)`);
+      return { chat };
+    }
     case "keep":
       return keep(id);
     case "merge":

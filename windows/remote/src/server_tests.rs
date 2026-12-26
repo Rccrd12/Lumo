@@ -202,11 +202,13 @@ fn a_question_is_asked_again_and_a_projects_one_answered_only_where_the_devices_
         assert_eq!(run.post("/api/again", &cookie, json!({ "chat": "c1" })).await.0, 400);
         assert_eq!(run.post("/api/again", &cookie, json!({ "chat": "c1", "turn": "2", "text": "Better" })).await.2["did"], "again");
         assert_eq!(run.post("/api/search", &cookie, json!({ "text": "bills" })).await.2["did"], "search");
+        assert_eq!(run.post("/api/create", &cookie, json!({ "goal": "New photos" })).await.0, 400);
+        assert_eq!(run.post("/api/create", &cookie, json!({ "title": "Site" })).await.2["did"], "create");
         let pick = json!({ "chat": "orch-a-m-t1", "turn": "m4", "choice": 1 });
         assert_eq!(run.post("/api/choose", &cookie, pick.clone()).await.2["did"], "choose");
         run.server.app.rights.lock().unwrap().answer = false;
         assert_eq!(run.post("/api/choose", &cookie, pick).await.0, 403);
-        assert_eq!(run.asked().len(), 3);
+        assert_eq!(run.asked().len(), 4);
     });
 }
 
@@ -314,7 +316,7 @@ fn nobody_gets_in_without_the_number() {
             assert_eq!(run.get(path, "").await.0, 401);
             assert_eq!(run.get(path, "Cookie: lumo=0000000000000000000000000000000000000000000000000000000000000000\r\n").await.0, 401);
         }
-        for path in ["send", "stop", "pause", "resume", "model", "rename", "delete", "decide", "push", "passkey", "leave"] {
+        for path in ["send", "stop", "pause", "resume", "model", "rename", "delete", "decide", "project", "repos", "create", "push", "passkey", "leave"] {
             assert_eq!(run.post(&format!("/api/{path}"), "", json!({ "text": "hi" })).await.0, 401, "{path}");
         }
         assert!(run.asked().is_empty());

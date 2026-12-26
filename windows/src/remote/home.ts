@@ -7,12 +7,14 @@ import { ICONS } from "../views/icons";
 import { chatWhen } from "../core/chat-dates";
 import { isProjectChat } from "../core/chat-files";
 import { NAME_CHARS, searchChats, type SavedChat } from "../core/chats";
+import { ORCHESTRA_ACCENT } from "../core/orchestra-picks";
 import type { RemoteChatRow, RemoteHits, RemoteHome, RemoteProjectRow, RemoteRequest, RemoteWork } from "../core/remote";
 import { N_, language, t, tc, tn } from "../i18n/i18n";
 import { fromHere, stop } from "./alone";
 import { Keep, type Outgoing } from "./keep";
 import { Kept } from "./kept";
 import { ask, asking, Now, removeChat, takeBack, told } from "./link";
+import { newProject } from "./new-project";
 import { type Choice, lift, press } from "./press";
 import { bar, dot, eyes, icon, keyed, label, round, rowText, sheet, toast, whyOf } from "./ui";
 import { Vault } from "./vault";
@@ -238,6 +240,9 @@ export function buildHome(go: (to: string) => void, menu: () => void): View {
     told();
   });
   const seek = round(svg(SEARCH, 18, { stroke: 2 }), t("Search chats"), () => seeking(true), "rm-seek");
+  const add = round(icon.plus(), t("New project"), () => newProject(go), "rm-seek");
+  // Without a project yet, the way to the first.
+  const first = h("button", { class: "rm-row", type: "button", onclick: () => newProject(go) }, h("span", { class: "rm-project", style: `--at:${ORCHESTRA_ACCENT}` }, icon.plus()), rowText(t("New project"), "", t("Several models work together on one goal")), icon.next());
   /** The chats with the words looked for; null: nothing is. */
   let hits: RemoteHits["hits"] | null = null;
   let finding = false;
@@ -247,7 +252,7 @@ export function buildHome(go: (to: string) => void, menu: () => void): View {
     sync();
   }, () => seeking(false));
   const body = h("div", { class: "rm-scroll" }, top.el, h("div", { class: "rm-lists" },
-    find.el, face, needsLabel, needs, worksLabel, works, oversLabel, overs, projectsLabel, projects, h("div", { class: "rm-label-row" }, listLabel, seek), list, empty));
+    find.el, face, needsLabel, needs, worksLabel, works, oversLabel, overs, h("div", { class: "rm-label-row always" }, projectsLabel, add), first, projects, h("div", { class: "rm-label-row" }, listLabel, seek), list, empty));
   const el = h("section", { class: "rm-home" },
     bar(round(icon.plus(), t("New chat"), () => go("#/new")), h("div", { class: "rm-brand" }, eyes("small"), h("div", {}, h("b", { text: "Lumo" }), pc.el)), round(icon.more(), t("More"), menu)),
     body);
@@ -326,7 +331,11 @@ export function buildHome(go: (to: string) => void, menu: () => void): View {
     // Looked for, a project is found by its name.
     const named = hits ? (Now.home?.projects ?? []).filter((p) => p.title.toLowerCase().includes(find.words.value.trim().toLowerCase())) : home?.projects ?? [];
     const some = few("projects", named);
-    projectsLabel.replaceChildren(...(some.rows.length ? [label(t("Projects"))] : []));
+    // Made only with the PC there.
+    const makes = Now.phase === "open" && home != null;
+    projectsLabel.replaceChildren(...(some.rows.length || makes ? [label(t("Projects"))] : []));
+    add.hidden = !makes || !some.rows.length;
+    first.hidden = !makes || some.rows.length > 0;
     keyed<RemoteProjectRow>(projects, some.rows, (p) => p.id, (p) => {
       const row = h("button", { class: "rm-row", type: "button" });
       press(row, () => go(`#/chat/${encodeURIComponent(p.id)}`), () => offerChoices(p.id, (choices) => lift(row, choices), () => {}));

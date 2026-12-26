@@ -663,7 +663,7 @@ impl<A: App> Server<A> {
             }
             // A project's question is answered as the agents' are: only where the user lets the devices.
             "choose" if !self.app.rights().answer => failed(403, "answers"),
-            "stop" | "pause" | "resume" | "model" | "discard" | "rename" | "delete" | "again" | "choose" | "search" => {
+            "stop" | "pause" | "resume" | "model" | "discard" | "rename" | "delete" | "again" | "choose" | "search" | "project" | "repos" | "create" => {
                 let (what, needed): (&'static str, &[&str]) = match what {
                     "stop" => ("stop", &["chat"]),
                     "pause" => ("pause", &["chat"]),
@@ -674,6 +674,9 @@ impl<A: App> Server<A> {
                     "again" => ("again", &["chat", "turn"]),
                     "choose" => ("choose", &["chat", "turn"]),
                     "search" => ("search", &["text"]),
+                    "project" => ("project", &[]),
+                    "repos" => ("repos", &[]),
+                    "create" => ("create", &["title"]),
                     _ => ("model", &["chat", "provider", "model"]),
                 };
                 if needed.iter().any(|name| text(&body, name).is_none_or(|v| v.trim().is_empty())) {
