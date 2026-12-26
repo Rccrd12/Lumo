@@ -396,7 +396,12 @@ export interface RemoteMerge {
   chat: string;
   as: string;
   from: { turns: number; at: number } | null;
-  turns: { role: "user" | "assistant"; text: string; at: number; files?: { file: string; thumb?: string }[]; stopped?: boolean }[];
+  turns: {
+    role: "user" | "assistant"; text: string; at: number; stopped?: boolean;
+    files?: { file: string; thumb?: string }[];
+    /** The files an answer made there. */
+    made?: { file: string; kind: RemoteMade["kind"] }[];
+  }[];
   on: { provider: string; model: string; effort?: string; picked: boolean };
 }
 

@@ -43,7 +43,7 @@ async function give(f: SentFile): Promise<SentFile> {
   return { file: said.file, name: said.name };
 }
 
-const together = (a: OwnTurn, b: OwnTurn): OwnTurn => ({ ...a, ...b, at: a.at, text: [a.text, b.text].filter(Boolean).join("\n\n"), ...(a.files || b.files ? { files: [...(a.files ?? []), ...(b.files ?? [])] } : {}) });
+const together = (a: OwnTurn, b: OwnTurn): OwnTurn => ({ ...a, ...b, at: a.at, text: [a.text, b.text].filter(Boolean).join("\n\n"), ...(a.files || b.files ? { files: [...(a.files ?? []), ...(b.files ?? [])] } : {}), ...(a.made || b.made ? { made: [...(a.made ?? []), ...(b.made ?? [])] } : {}) });
 
 /** The questions with their answers, one each in turn, and the last question when nothing answered it. */
 export function settled(turns: readonly OwnTurn[]): { said: OwnTurn[]; asked: OwnTurn | null } {
@@ -62,10 +62,12 @@ async function hand(own: Own) {
   let to: string | null = own.from ? own.id : null;
   if (said.length) {
     const turns: RemoteMerge["turns"] = [];
-    for (const { role, text, at, files, stopped } of said) {
+    for (const { role, text, at, files, made, stopped } of said) {
       const given: NonNullable<RemoteMerge["turns"][number]["files"]> = [];
       for (const f of files ?? []) given.push({ file: (await give(f)).file, ...(f.thumb ? { thumb: f.thumb } : {}) });
-      turns.push({ role, text, at, ...(given.length ? { files: given } : {}), ...(stopped ? { stopped } : {}) });
+      const gave: NonNullable<RemoteMerge["turns"][number]["made"]> = [];
+      for (const f of made ?? []) gave.push({ file: (await give(f)).file, kind: f.kind });
+      turns.push({ role, text, at, ...(given.length ? { files: given } : {}), ...(gave.length ? { made: gave } : {}), ...(stopped ? { stopped } : {}) });
     }
     const { provider, model, effort } = own.on;
     const body: RemoteMerge = { chat: own.id, as: own.as, from: own.from, turns, on: { provider, model, ...(effort ? { effort } : {}), picked: own.picked } };

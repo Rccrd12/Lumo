@@ -104,6 +104,7 @@ const { Kept } = await import("../src/remote/kept.ts");
 const { Vault } = await import("../src/remote/vault.ts");
 const { Shelf } = await import("../src/remote/shelf.ts");
 const { answer, Declined, Lost, unbroken } = await import("../src/remote/direct.ts");
+const { plainName } = await import("../src/remote/container.ts");
 
 const settle = async (ms = 0) => {
   for (let i = 0; i < 40; i++) await new Promise((resolve) => setImmediate(resolve));
@@ -240,9 +241,9 @@ test("with the PC off a question goes to Claude, with the chat, its files and Lu
   const { url, headers, body } = lastAsk();
   assert.equal(url, "https://api.anthropic.com/v1/messages");
   assert.equal(headers["x-api-key"], "sk-a");
-  assert.match(body.system[0].text, /^Be Lumo\. Today is /);
+  assert.match(body.system[0].text, /^Be Lumo\. Today is .*open_file reads: chart\.png, notes\.docx, bills\.csv\.$/);
   assert.deepEqual(body.messages.map((m) => [m.role, m.content.map((c) => c.text)]), [
-    ["user", ["File: bills.csv\n\nMonth;Cost\nJan;71", "File: bills.csv\n\nHow much?\n\n[Attached but not readable while the computer is off: notes.docx, gone.pdf]"]],
+    ["user", ["File: bills.csv\n\nMonth;Cost\nJan;71", "File: bills.csv\n\nHow much?\n\n[Attached, for open_file: notes.docx]\n\n[Attached but not readable while the computer is off: gone.pdf]"]],
     ["assistant", ["€636."]], ["user", ["And with another plan?"]]]);
   assert.equal(Now.chat.turns[3].text, "About sixty euros.");
   assert.equal(asked.filter(([n]) => n === "send").length, 0);
@@ -274,6 +275,35 @@ test("the PC back, what was said goes in its chat before anything new does", asy
   assert.deepEqual(Now.chat.turns.map((x) => x.text), ["How much?", "€636.", "And then?", "Sixty."]);
   open().say("chat", { ...Now.chat, turns: [...Now.chat.turns] });
   assert.equal(Now.chat.turns.length, 4);
+});
+
+test("a file Claude makes stays on the device, opens there, and goes in the chat on the PC", async () => {
+  await meet();
+  await until(async () => (await Shelf.keys("files")).length > 2, "the files");
+  await off();
+  look("c1");
+  ai = [program("box", ["give_file", { name: "bills.xlsx", data: btoa("one") }], ["give_file", { name: "chart.png", data: btoa("new chart") }]), program("box", ["give_file", { name: "bills.xlsx", data: btoa("two") }]), stream(claude("Done."))];
+  send("c1", "Make it an Excel file");
+  await until(() => !writes("c1"), "the answer");
+  const { text, made } = Now.chat.turns.at(-1);
+  // Made twice in one answer, it is one; the chart was in the chat already.
+  assert.deepEqual([text, made.map((f) => [f.name, f.kind, f.size])], ["Done.", [["chart.png", "edited", 9], ["bills.xlsx", "created", 3]]]);
+  assert.equal(new TextDecoder().decode((await Kept.file("c1", made[1])).bytes), "two");
+  assert.equal((await Shelf.keys("files")).filter((k) => k.startsWith("here:")).length, 2);
+  // The next question finds the computer as it was left, and the files made on it.
+  ai = [program("box", ["open_file", { name: "bills.xlsx" }]), () => (assert.deepEqual(results(), [btoa("two")]), stream(claude("Two.")))];
+  send("c1", "What's in it?");
+  await until(() => !writes("c1") && Now.chat.turns.at(-1).text === "Two.", "the next answer");
+  assert.equal(toAi.at(-2).body.container, "box");
+  assert.match(lastAsk().body.system[0].text, /reads: bills\.xlsx, chart\.png, /);
+  let n = 0;
+  pc = on({ merge: [200, { chat: "c1" }], file: () => [200, { file: `pc${++n}`, name: "x" }] });
+  await start();
+  open().say("whole", { home: home(), chat: null });
+  await until(() => posts("merge").length && !Kept.owns.size, "the PC");
+  assert.deepEqual(posts("merge")[0].turns.map((x) => x.made), [undefined, [{ file: "pc1", kind: "edited" }, { file: "pc2", kind: "created" }], undefined, undefined]);
+  await settle();
+  assert.equal((await Shelf.keys("files")).filter((k) => k.startsWith("here:")).length, 0);
 });
 
 test("a chat that went on in both places becomes two, and the page follows its own", async () => {
@@ -403,10 +433,15 @@ test("Stop keeps what came, and Try again goes on from an answer given up", asyn
 
 // ── The AIs ───────────────────────────────────────────────────────────────────
 
-const question = (extra = {}) => ({ provider: "anthropic", model: "m", effort: "", key: "k", system: "s", said: [{ role: "user", text: "Hi", files: [] }], written: "", id: "", ...extra });
+/** The device's files, for the programs Claude runs. */
+const desk = (has = {}) => {
+  const gave = [];
+  return { gave, names: Object.keys(has), open: async (name) => (has[name] ? enc.encode(has[name]).buffer : null), give: async (name, bytes) => void gave.push([name, new TextDecoder().decode(bytes)]), given: () => gave.map(([n]) => n) };
+};
+const question = (extra = {}) => ({ provider: "anthropic", model: "m", effort: "", key: "k", system: "s", said: [{ role: "user", text: "Hi", files: [] }], written: "", id: "", container: "", desk: desk(), ...extra });
 const hears = () => {
   const all = { text: "", ids: [], doing: [] };
-  return { all, text: (x) => (all.text = x), doing: (x) => all.doing.push(x), id: (x) => all.ids.push(x), alive() {} };
+  return { all, text: (x) => (all.text = x), doing: (x) => all.doing.push(x), id: (x) => all.ids.push(x), container: (x) => (all.container = x), alive() {} };
 };
 const never = () => new AbortController().signal;
 
@@ -425,6 +460,66 @@ test("Claude: what a model refuses is left out, a pause goes on, a refusal is sa
   ai = [stream([{ type: "message_delta", delta: { stop_reason: "refusal" } }])];
   await assert.rejects(answer(question(), hears(), never()), (e) => e instanceof Declined && e.message === "Claude declined this one.");
   ai = [stream([{ type: "message_start" }])];
+  await assert.rejects(answer(question(), hears(), never()), Lost);
+});
+
+/** Claude runs a program that calls the page's tools, and waits for what they say. */
+const program = (container, ...calls) => stream([
+  { type: "message_start", message: { container: null } },
+  { type: "content_block_start", index: 0, content_block: { type: "server_tool_use", id: "s1", name: "code_execution", input: {} } },
+  { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: "{\"code\":\"…\"}" } }, { type: "content_block_stop", index: 0 },
+  ...calls.flatMap(([name, input, caller = "code_execution_20260120"], i) => [
+    { type: "content_block_start", index: i + 1, content_block: { type: "tool_use", id: `t${i}`, name, input, caller: { type: caller, tool_id: "s1" } } }, { type: "content_block_stop", index: i + 1 }]),
+  { type: "message_delta", delta: { stop_reason: "tool_use", container: { id: container, expires_at: "2027" } } }]);
+const results = () => lastAsk().body.messages.at(-1).content.map((c) => c.content);
+
+test("Claude's programs open the chat's files and give new ones, without the model reading them", async () => {
+  const d = desk({ "sales.xlsx": "sheet" });
+  const h = hears();
+  ai = [program("box1", ["open_file", { name: "sales.xlsx" }], ["open_file", { name: "no.txt" }], ["open_file", { name: "sales.xlsx" }, "direct"]),
+    () => (assert.deepEqual(results(), [btoa("sheet"), "error: no file called no.txt. There are: sales.xlsx", "error: call open_file from Python, in code_execution"]),
+      program("box1", ["give_file", { name: "../out/chart?.png", data: btoa("a picture") }], ["give_file", { name: "b.txt", data: "%%" }], ["rm", {}])),
+    () => (assert.deepEqual(results(), ["ok", "error: data has to be the whole file in base64", "error: there is no such tool"]), stream(claude("Here it is.")))];
+  toAi.length = 0;
+  assert.equal(await answer(question({ desk: d }), h, never()), "Here it is.");
+  assert.deepEqual(d.gave, [["chart_.png", "a picture"]]);
+  assert.ok(h.all.doing.includes("Running a command"));
+  assert.equal(h.all.container, "box1");
+  // The first asks for a computer, the others go on in the same one; the code there wants nothing but the results.
+  assert.deepEqual(toAi.map((a) => a.body.container), [undefined, "box1", "box1"]);
+  const { messages, tools, system } = lastAsk().body;
+  assert.deepEqual(messages.map((m) => [m.role, m.content.map((c) => c.type)]), [["user", ["text"]],
+    ["assistant", ["server_tool_use", "tool_use", "tool_use", "tool_use"]], ["user", ["tool_result", "tool_result", "tool_result"]],
+    ["assistant", ["server_tool_use", "tool_use", "tool_use", "tool_use"]], ["user", ["tool_result", "tool_result", "tool_result"]]]);
+  // With the web search the computer costs nothing.
+  assert.deepEqual(tools.map((x) => x.name), ["web_search", "code_execution", "give_file", "open_file"]);
+  assert.equal(new Set(toAi.map((a) => a.body.system[0].text)).size, 1);
+  assert.match(system[0].text, /sales\.xlsx/);
+});
+
+test("a file too big doesn't pass, nor too many of them, and a file alone is an answer", async () => {
+  const big = btoa("x".repeat(9 * 1024 * 1024));
+  const d = desk();
+  ai = [program("b", ["give_file", { name: "a", data: btoa("x".repeat(11 * 1024 * 1024)) }], ["give_file", { name: "b", data: big }], ["give_file", { name: "c", data: big }], ["give_file", { name: "d", data: big }]),
+    () => (assert.deepEqual(results(), ["error: 10 MB at most for one file", "ok", "ok", "error: 18 MB at most for all the files of one answer"]), stream([{ type: "message_delta", delta: { stop_reason: "end_turn" } }]))];
+  assert.equal(await answer(question({ desk: d }), hears(), never()), "");
+  assert.deepEqual(d.given(), ["b", "c"]);
+  assert.deepEqual(["C:\\a\\b.txt", " .. ", "x/", undefined, `${"n".repeat(200)}.xlsx`].map((n) => plainName(n).length > 30 ? plainName(n).slice(-7) : plainName(n)), ["b.txt", "file", "file", "file", "nn.xlsx"]);
+});
+
+test("a computer that is gone, or that a model can't have, doesn't stop the answer", async () => {
+  const q = { container: "old", said: [{ role: "user", text: "Hi", files: [], shut: ["a.xlsx"] }] };
+  ai = [() => says(404, { error: { message: "Container old not found" } }), () => says(400, { error: { message: "tools.1: code_execution_20260120 is not supported" } }), stream(claude("Fine."))];
+  const h = hears();
+  toAi.length = 0;
+  assert.equal(await answer(question(q), h, never()), "Fine.");
+  assert.equal(h.all.container, "");
+  const { container, tools, system, messages } = lastAsk().body;
+  assert.deepEqual([container, tools.map((x) => x.name), system[0].text], [undefined, ["web_search"], "s"]);
+  assert.match(toAi[0].body.messages[0].content[0].text, /for open_file: a\.xlsx/);
+  assert.match(messages[0].content[0].text, /not readable while the computer is off: a\.xlsx/);
+  // Half way, what it was doing there is lost: asked again from what is written.
+  ai = [program("b", ["give_file", { name: "a", data: btoa("a") }]), () => says(400, { error: { message: "container expired" } })];
   await assert.rejects(answer(question(), hears(), never()), Lost);
 });
 

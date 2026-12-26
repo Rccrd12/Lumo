@@ -666,6 +666,25 @@ test("what was said on the device goes on in its chat, once, and the chat keeps 
   assert.equal(texts("c1").length, 4);
 });
 
+test("the files Claude made on the device are the chat's here, and the device still hears no path", async () => {
+  answers.chat_files_adopt = ({ items }) => items.map((x) => x.path.replace("inbox", `inbox\\chats\\${x.chat}`));
+  answers.chat_file_sizes = ({ paths }) => paths.map(() => 7);
+  saveChat(past());
+  const one = (await ask("file", { name: "bills.xlsx", path: "C:\\inbox\\bills.xlsx" })).value.file;
+  const two = (await ask("file", { name: "note.txt", path: "C:\\inbox\\note.txt" })).value.file;
+  const body = away();
+  body.turns[0].files = [{ file: two }];
+  body.turns[1].made = [{ file: one, kind: "created" }];
+  await ask("merge", body);
+  const [chat] = loadChats();
+  assert.equal(chat.turns[2].sent[0].path, "C:\\inbox\\chats\\c1\\note.txt");
+  assert.deepEqual(chat.turns[3].files, [{ path: "C:\\inbox\\chats\\c1\\bills.xlsx", kind: "created" }]);
+  assert.equal(chat.turns[3].kept, "Sixty.\n\nFiles made: C:\\inbox\\chats\\c1\\bills.xlsx");
+  const whole = (await ask("keep", { chat: "c1" })).value;
+  assert.deepEqual([whole.turns[3].made[0].name, whole.turns[3].kept], ["bills.xlsx", "Sixty.\n\nFiles made: bills.xlsx"]);
+  assert.ok(!JSON.stringify(whole).includes("C:"));
+});
+
 test("a chat that went on here too becomes two, one deleted here comes back with what is new, a new one is itself", async () => {
   saveChat(past({ updatedAt: 150, turns: [...past().turns, { role: "user", content: "Here", at: 140 }, { role: "assistant", content: "Yes", at: 150 }] }));
   assert.deepEqual((await ask("merge", away())).value, { chat: "c9" });

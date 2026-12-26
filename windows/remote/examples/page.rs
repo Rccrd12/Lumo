@@ -211,7 +211,7 @@ struct Island {
     rights: Rights,
     state: Mutex<Value>,
     /// The files that came, by name: what is in them is not kept.
-    files: Mutex<Vec<String>>,
+    files: Mutex<Vec<(String, Vec<u8>)>>,
     server: OnceLock<std::sync::Weak<Server<Island>>>,
 }
 
@@ -459,7 +459,7 @@ impl lumo_remote::App for Island {
                     let text = body["text"].as_str().unwrap_or_default().to_string();
                     let names = self.files.lock().unwrap().clone();
                     let files: Vec<Value> = body["files"].as_array().into_iter().flatten()
-                        .filter_map(|f| names.get(f.as_str()?.parse::<usize>().ok()?)).map(|name| json!({ "name": name })).collect();
+                        .filter_map(|f| names.get(f.as_str()?.parse::<usize>().ok()?)).map(|(name, _)| json!({ "name": name })).collect();
                     if self.chat(&id).is_null() {
                         let title: String = text.chars().take(40).collect();
                         let mut s = self.state.lock().unwrap();
@@ -507,7 +507,15 @@ impl lumo_remote::App for Island {
                 "merge" => {
                     println!("merge {body}");
                     let mut s = self.state.lock().unwrap();
-                    let turns: Vec<Value> = body["turns"].as_array().into_iter().flatten().map(|t| json!({ "role": t["role"], "text": t["text"], "stopped": t["stopped"] == true })).collect();
+                    let came = self.files.lock().unwrap();
+                    let made = |t: &Value| -> Vec<Value> {
+                        t["made"].as_array().into_iter().flatten().filter_map(|f| {
+                            let (name, bytes) = came.get(f["file"].as_str()?.parse::<usize>().ok()?)?;
+                            Some(json!({ "id": format!("came{}", f["file"].as_str()?), "name": name, "kind": f["kind"], "size": bytes.len() }))
+                        }).collect()
+                    };
+                    let turns: Vec<Value> = body["turns"].as_array().into_iter().flatten().map(|t| json!({ "role": t["role"], "text": t["text"], "stopped": t["stopped"] == true, "made": made(t) })).collect();
+                    drop(came);
                     let there = s["open"][&id]["turns"].as_array().map(Vec::len);
                     let at = lumo_remote::now_ms();
                     // The same rules as the island's (src/core/chat-merge.ts), without their fine print.
@@ -588,12 +596,19 @@ impl lumo_remote::App for Island {
         Box::pin(async move {
             println!("file {name} {}", bytes.len());
             let mut files = self.files.lock().unwrap();
-            files.push(name.clone());
+            files.push((name.clone(), bytes));
             Ok(json!({ "file": (files.len() - 1).to_string(), "name": name }))
         })
     }
     fn made<'a>(&'a self, _: String, file: String) -> Given<'a, Made> {
         Box::pin(async move {
+            // One made on the device.
+            if let Some(n) = file.strip_prefix("came").and_then(|n| n.parse::<usize>().ok()) {
+                let (name, bytes) = self.files.lock().unwrap().get(n).cloned().ok_or_else(|| Refusal::Said("This file is no longer on the PC.".into()))?;
+                let path = std::env::temp_dir().join(format!("lumo-page-{file}"));
+                let open = std::fs::write(&path, &bytes).and_then(|()| std::fs::File::open(&path)).map_err(|_| Refusal::Late)?;
+                return Ok(Made { name, size: bytes.len() as u64, file: open });
+            }
             let found = FILES.iter().find(|f| f.0 == file).ok_or_else(|| Refusal::Said("This file is no longer on the PC.".into()))?;
             let bytes = inside(found);
             let path = std::env::temp_dir().join(format!("lumo-page-{}", found.1));

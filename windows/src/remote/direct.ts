@@ -1,6 +1,7 @@
 // The AIs a device asks by itself while the PC is off: Claude and Google,
 // the two whose API answers a web page. One question at a time, its answer
-// as it is written.
+// as it is written. Claude can run commands and make files too, on a computer
+// of its own in the cloud (container.ts).
 //
 // The connection may break half way: the phone locks, another app comes in
 // front. Google goes on by itself and is asked for its answer later, by its
@@ -8,6 +9,7 @@
 // is asked again and goes on from what had already come.
 
 import { N_, t } from "../i18n/i18n";
+import { carrier, CODE_TOOLS, codeNote, type Desk } from "./container";
 
 /** A picture, a PDF or a text that goes with a message. */
 export interface Piece {
@@ -20,6 +22,9 @@ export interface Said {
   role: "user" | "assistant";
   text: string;
   files: Piece[];
+  /** What went with it and no AI reads by itself: here, for a program to open, and gone. */
+  shut?: string[];
+  gone?: string[];
 }
 
 export interface Question {
@@ -34,6 +39,10 @@ export interface Question {
   written: string;
   /** What Google calls the answer it is writing. */
   id: string;
+  /** Claude's own computer, as it was left by the chat's last answer; "" for a new one. */
+  container: string;
+  /** The chat's files, for the programs Claude runs there. */
+  desk: Desk;
 }
 
 export interface Hears {
@@ -43,6 +52,8 @@ export interface Hears {
   doing(words: string): void;
   /** Google's name for it; "" once it is gone from there. */
   id(id: string): void;
+  /** Claude's name for its computer; "" once it is gone. */
+  container(id: string): void;
   /** Something came, whatever it is: the connection lives. */
   alive(): void;
 }
@@ -56,6 +67,8 @@ const CUT = N_("The answer was cut off at the length limit: ask to continue.");
 const NOTHING = N_("No response text.");
 const THINKING = N_("Thinking…");
 const SEARCHING = N_("Searching the web");
+const RUNNING = N_("Running a command");
+const EDITING = N_("Editing a file");
 const GO_ON = "Your answer was cut off by the connection. Continue exactly from where it stops, in the same language: don't repeat anything, don't comment on it, don't start over.";
 
 type Json = Record<string, unknown>;
@@ -139,7 +152,7 @@ async function taken(ask: () => Promise<Response>, name: string, loosen: (r: Ref
     if (r.ok) return r;
     const no = await refusalOf(r);
     if (passes(no.status) && tries < 3) await wait(2000 * 2 ** tries++, signal);
-    else if (no.status !== 400 || !loosen(no)) throw declined(name, no);
+    else if ((no.status !== 400 && no.status !== 404) || !loosen(no)) throw declined(name, no);
   }
 }
 
@@ -152,23 +165,30 @@ export function base64(bytes: ArrayBuffer): string {
 
 /** Past this an inline text is cut, as in the app (chat.rs). */
 const MAX_TEXT = 200_000;
+/** What was said, and what went with it that the AI doesn't have before it; `opens`: its programs can open what is here. */
+export function wordsOf({ text, shut = [], gone = [] }: Said, opens = false): string {
+  const lost = opens ? gone : [...shut, ...gone];
+  return [text, ...(opens && shut.length ? [`[Attached, for open_file: ${shut.join(", ")}]`] : []), ...(lost.length ? [`[Attached but not readable while the computer is off: ${lost.join(", ")}]`] : [])].join("\n\n").trim();
+}
+
 const inline = (f: Piece) => `File: ${f.name}\n\n${new TextDecoder().decode(f.bytes).slice(0, MAX_TEXT)}`;
 
 // ── Claude ────────────────────────────────────────────────────────────────────
 
 const CLAUDE = "https://api.anthropic.com/v1/messages";
-/** Rounds of a long search, each asked for when the one before pauses. */
-const MAX_ROUNDS = 8;
+/** The rounds of one answer: a long search or a long program is asked for again when it pauses, and each file its programs give or open is one. */
+const MAX_ROUNDS = 40;
 
 type Block = Json & { type: string; text?: string };
 
-function claudeMessage(m: Said): Json {
+function claudeMessage(m: Said, opens: boolean): Json {
+  const text = wordsOf(m, opens);
   const files = m.files.map((f): Json => {
     if (f.type === "text/plain") return { type: "text", text: inline(f) };
     const source = { type: "base64", media_type: f.type, data: base64(f.bytes) };
     return f.type === "application/pdf" ? { type: "document", source, title: f.name.slice(0, 200) } : { type: "image", source };
   });
-  return { role: m.role, content: [...files, ...(m.text.trim() || !files.length ? [{ type: "text", text: m.text.trim() || "…" }] : [])] };
+  return { role: m.role, content: [...files, ...(text || !files.length ? [{ type: "text", text: text || "…" }] : [])] };
 }
 
 /** Longer than this it is no word, but a language written without spaces. */
@@ -185,19 +205,44 @@ export function unbroken(written: string): string {
 
 async function claude(q: Question, hears: Hears, signal: AbortSignal): Promise<string> {
   const before = unbroken(q.written);
-  const messages = q.said.map(claudeMessage);
-  if (before.trim()) messages.push({ role: "assistant", content: [{ type: "text", text: before.trimEnd() }] }, { role: "user", content: [{ type: "text", text: GO_ON }] });
   const cache = { cache_control: { type: "ephemeral" } };
+  /** It has its computer: not every model does, nor every key. */
+  let code = true;
+  let round = 0;
+  const had = q.desk.given();
+  /** What came of this answer, after what was said. */
+  const more: Json[] = [];
+  if (before.trim()) more.push({ role: "assistant", content: [{ type: "text", text: before.trimEnd() }] }, { role: "user", content: [{ type: "text", text: GO_ON }] });
   const body: Json = {
-    model: q.model, max_tokens: 32_000, stream: true, messages, fallbacks: "default", ...cache,
-    system: [{ type: "text", text: q.system, ...cache }],
-    tools: [{ type: "web_search_20260209", name: "web_search", max_uses: 5 }],
+    model: q.model, max_tokens: 32_000, stream: true, fallbacks: "default", ...cache,
     ...(q.effort ? { output_config: { effort: q.effort } } : {}),
+    ...(q.container ? { container: q.container } : {}),
   };
-  const drops: [string, RegExp][] = [["output_config", /effort|output_config/], ["tools", /web_search|tools/], ["fallbacks", /fallback/]];
+  const fill = () => {
+    body.messages = [...q.said.map((m) => claudeMessage(m, code)), ...more];
+    body.system = [{ type: "text", text: q.system + (code ? codeNote(q.desk.names, had) : ""), ...cache }];
+    if (body.tools !== null) body.tools = [{ type: "web_search_20260209", name: "web_search", max_uses: 5 }, ...(code ? CODE_TOOLS : [])];
+  };
+  const drops: [string, RegExp][] = [["output_config", /effort|output_config/], ["fallbacks", /fallback/]];
   const loosen = ({ text }: Refusal) => {
     if (body.max_tokens !== 8192 && text.includes("max_tokens")) {
       body.max_tokens = 8192;
+      return true;
+    }
+    if (body.container && /container/i.test(text)) {
+      // Gone, or not to be had any more: another one, and with an answer half way from what is written of it.
+      delete body.container;
+      hears.container("");
+      if (round > 0) throw new Lost();
+      return true;
+    }
+    if (code && /code_execution|allowed_callers|programmatic|(give|open)_file/i.test(text)) {
+      code = false;
+      return true;
+    }
+    if (body.tools !== null && /web_search|tools/.test(text)) {
+      body.tools = null;
+      code = false;
       return true;
     }
     const drop = drops.find(([name, says]) => name in body && says.test(text));
@@ -205,29 +250,45 @@ async function claude(q: Question, hears: Hears, signal: AbortSignal): Promise<s
     return !!drop;
   };
   const headers = { "x-api-key": q.key, "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true" };
-  const ask = () => call(CLAUDE, { ...headers, ...("fallbacks" in body ? { "anthropic-beta": "server-side-fallback-2026-07-01" } : {}) }, body, signal);
+  const ask = () => {
+    fill();
+    const { tools, ...rest } = body;
+    return call(CLAUDE, { ...headers, ...("fallbacks" in body ? { "anthropic-beta": "server-side-fallback-2026-07-01" } : {}) }, { ...rest, ...(tools ? { tools } : {}) }, signal);
+  };
 
+  const carry = carrier(q.desk);
   let text = before;
-  for (let round = 0; ; round++) {
-    const { blocks, stop } = await claudeRound(await taken(ask, "Claude", loosen, signal), text, hears, (now) => (text = now));
-    if (stop === "pause_turn" && round < MAX_ROUNDS) {
-      messages.push({ role: "assistant", content: blocks });
+  for (; ; round++) {
+    const { blocks, stop, container } = await claudeRound(await taken(ask, "Claude", loosen, signal), text, round > 0, hears, (now) => (text = now));
+    if (container && container !== body.container) hears.container((body.container = container) as string);
+    const calls = blocks.filter((b) => b.type === "tool_use");
+    if ((stop === "pause_turn" || (stop === "tool_use" && calls.length)) && round < MAX_ROUNDS) {
+      more.push({ role: "assistant", content: blocks });
+      if (stop === "tool_use") {
+        const results: Json[] = [];
+        for (const one of calls) results.push(await carry(one));
+        if (signal.aborted) throw new Lost();
+        // Nothing but the results: the code there waits for them.
+        more.push({ role: "user", content: results });
+      }
       continue;
     }
     if (stop === "max_tokens") text = text.trim() ? `${text}\n\n_${t(CUT)}_` : text;
-    if (!text.trim()) throw new Declined(t(NOTHING));
+    if (!text.trim() && !q.desk.given().length) throw new Declined(t(NOTHING));
     return text.trim();
   }
 }
 
-async function claudeRound(r: Response, before: string, hears: Hears, wrote: (whole: string) => void): Promise<{ blocks: Block[]; stop: string }> {
+/** `later`: not the first of its answer. */
+async function claudeRound(r: Response, before: string, later: boolean, hears: Hears, wrote: (whole: string) => void): Promise<{ blocks: Block[]; stop: string; container: string }> {
   const blocks: Block[] = [];
   let text = before;
-  let looked = false;
+  let looked = later;
   let input = "";
+  let container = "";
   const add = (more: string) => {
     if (!more) return;
-    // A new sentence after a search starts a paragraph of its own.
+    // A new sentence after a search or a command starts a paragraph of its own.
     if (looked && /[^\s]$/.test(text) && /^[^\s]/.test(more)) text += "\n\n";
     looked = false;
     // The space the answer broke at is there already.
@@ -236,20 +297,22 @@ async function claudeRound(r: Response, before: string, hears: Hears, wrote: (wh
     hears.text(text);
     hears.doing("");
   };
+  const at = (e: { container?: { id?: string } | null } | undefined) => (container = e?.container?.id ?? container);
   for await (const e of events(r, hears)) {
-    const at = e.index as number;
-    if (e.type === "content_block_start") {
+    const n = e.index as number;
+    if (e.type === "message_start") at(e.message as Json);
+    else if (e.type === "content_block_start") {
       const block = { ...(e.content_block as Block) };
-      blocks[at] = block;
+      blocks[n] = block;
       input = "";
       if (block.type === "server_tool_use") {
         looked = true;
-        hears.doing(t(SEARCHING));
+        hears.doing(t(block.name === "web_search" ? SEARCHING : block.name === "text_editor_code_execution" ? EDITING : RUNNING));
       } else if (block.type === "text") add(block.text ?? "");
       else if (block.type === "thinking") hears.doing(t(THINKING));
     } else if (e.type === "content_block_delta") {
       const d = e.delta as Json & { type: string };
-      const block = blocks[at];
+      const block = blocks[n];
       if (!block) continue;
       if (d.type === "text_delta") {
         block.text = (block.text ?? "") + d.text;
@@ -261,16 +324,17 @@ async function claudeRound(r: Response, before: string, hears: Hears, wrote: (wh
     } else if (e.type === "content_block_stop") {
       if (input) {
         try {
-          blocks[at].input = JSON.parse(input);
+          blocks[n].input = JSON.parse(input);
         } catch {
           // Cut: it goes back as it started.
         }
         input = "";
       }
     } else if (e.type === "message_delta") {
+      at(e.delta as Json);
       const { stop_reason: stop, stop_details: why } = e.delta as { stop_reason?: string; stop_details?: { explanation?: string } };
       if (stop === "refusal") throw new Declined(why?.explanation || t("Claude declined this one."));
-      if (stop) return { blocks: blocks.filter(Boolean), stop };
+      if (stop) return { blocks: blocks.filter((b) => b && (b.type !== "text" || b.text)), stop, container };
     } else if (e.type === "error") {
       const { type, message } = e.error as { type?: string; message?: string };
       // Trouble on their side, half way: asked again from here, like a broken connection.
@@ -358,7 +422,7 @@ async function google(q: Question, hears: Hears, signal: AbortSignal): Promise<s
       type: m.role === "user" ? "user_input" : "model_output",
       content: [
         ...m.files.map((f) => (f.type === "text/plain" ? { type: "text", text: inline(f) } : { type: f.type === "application/pdf" ? "document" : "image", data: base64(f.bytes), mime_type: f.type })),
-        ...(m.text.trim() || !m.files.length ? [{ type: "text", text: m.text.trim() || "…" }] : []),
+        ...(wordsOf(m) || !m.files.length ? [{ type: "text", text: wordsOf(m) || "…" }] : []),
       ],
     })),
     tools: [{ type: "google_search" }],
@@ -425,7 +489,7 @@ async function googlePlain(q: Question, searches: boolean, level: string, hears:
       role: m.role === "user" ? "user" : "model",
       parts: [
         ...m.files.map((f) => (f.type === "text/plain" ? { text: inline(f) } : { inlineData: { mimeType: f.type, data: base64(f.bytes) } })),
-        ...(m.text.trim() || !m.files.length ? [{ text: m.text.trim() || "…" }] : []),
+        ...(wordsOf(m) || !m.files.length ? [{ text: wordsOf(m) || "…" }] : []),
       ],
     })),
     ...(searches ? { tools: [{ google_search: {} }] } : {}),

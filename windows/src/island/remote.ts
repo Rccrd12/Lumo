@@ -568,7 +568,8 @@ function keptTurn(turn: SavedTurn): KeptTurn {
   const { sent = [], kept } = turn;
   const files = sentFiles(sent).map((f, i) => ({ ...f, ...(sent[i].text ? { text: sent[i].text } : {}) }));
   // What the AI was told names each file by where it is here: there, by its name.
-  const words = sent.reduce((all, f) => (f.path ? all.replaceAll(f.path, f.label) : all), kept ?? "");
+  const words = [...sent.map((f) => [f.path, f.label]), ...(turn.files ?? []).map((f) => [f.path, baseName(f.path)])]
+    .reduce((all, [path, name]) => (path ? all.replaceAll(path, name!) : all), kept ?? "");
   return { ...turnOf(turn), role: turn.role, ...(files.length ? { files } : {}), ...(words ? { kept: words } : {}) };
 }
 
@@ -597,7 +598,7 @@ async function merge(body: Body): Promise<{ chat: string }> {
   };
   const before = alreadyIn(loadChats(), x);
   if (before) return { chat: before };
-  const ids = said.flatMap((m) => (m.files ?? []).map((f) => f.file));
+  const ids = said.flatMap((m) => [...(m.files ?? []), ...(m.made ?? [])].map((f) => f.file));
   if (ids.some((f) => !files.has(f))) throw t(TEXT.noFile);
   // It goes in this chat: looked at only now, and again under its name once its files are in its folder.
   const busy = chatDoor!.look(id, loadChats)?.run != null;
@@ -605,13 +606,16 @@ async function merge(body: Body): Promise<{ chat: string }> {
   const taken = ids.map((f) => files.get(f)!);
   const paths = taken.length ? await Bridge.chatFilesAdopt(taken.map((f) => ({ chat: to, path: f.path, name: f.name }))) : [];
   for (const f of ids) files.delete(f);
-  let next = 0;
+  const placed = new Map(ids.map((f, i) => [f, { name: taken[i].name, path: paths?.[i] || taken[i].path }]));
   said.forEach((m, i) => {
+    if (m.made?.length) {
+      const files = m.made.map((f): ReplyFile => ({ path: placed.get(f.file)!.path, kind: f.kind === "edited" ? "edited" : "created" }));
+      // The AI that goes on from here finds them.
+      turns[i] = { ...turns[i], files, kept: `${turns[i].content}\n\nFiles made: ${files.map((f) => f.path).join(", ")}`.trim() };
+    }
     if (!m.files?.length) return;
     const sent = m.files.map((f): SentItem => {
-      const { name } = taken[next];
-      const path = paths?.[next] || taken[next].path;
-      next++;
+      const { name, path } = placed.get(f.file)!;
       const thumb = typeof f.thumb === "string" && f.thumb.length <= MAX_THUMB && /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(f.thumb) ? f.thumb : "";
       return { kind: "file", label: name, detail: fileDetail({ name }), title: path, key: path, path, ...(thumb ? { thumb } : {}) };
     });
