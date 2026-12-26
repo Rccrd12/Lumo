@@ -68,6 +68,7 @@ const { filling, followed, inside, placed } = await import("../src/remote/screen
 const { qrModules } = await import("../src/core/qr.ts");
 const { atWork } = await import("../src/remote/home.ts");
 const { planUnder } = await import("../src/remote/chat.ts");
+const { planRing } = await import("../src/remote/ui.ts");
 const { usageCard } = await import("../src/remote/usage.ts");
 const { cellsOf, fileAt, shownAs } = await import("../src/remote/made.ts");
 const { places } = await import("../src/remote/press.ts");
@@ -472,4 +473,15 @@ test("a plan's use is that of the limit nearest to its end, and none once it is 
   ]);
   assert.equal(card.el.hidden, false);
   assert.equal(card.el.textContent, "UsageClaude78%Codex—");
+});
+
+test("a plan's circle fills with the steps done, and is whole at the end", () => {
+  const ring = planRing();
+  const looks = () => [ring.el.querySelector(".arc").getAttribute("style"), ring.el.className];
+  ring.set(0, 4);
+  assert.deepEqual(looks(), ["stroke-dasharray:0 100", "rm-ring-of none"]);
+  ring.set(1, 4);
+  assert.deepEqual(looks(), ["stroke-dasharray:25 100", "rm-ring-of"]);
+  ring.set(4, 4);
+  assert.deepEqual(looks(), ["stroke-dasharray:100 100", "rm-ring-of full"]);
 });

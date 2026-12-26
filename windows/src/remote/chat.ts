@@ -21,7 +21,7 @@ import { become } from "./route";
 import { buildScreen } from "./screen";
 import { filesRow } from "./made";
 import { drawTimes, drawTurn, turnBox, type TurnDoes } from "./turns";
-import { bar, dot, eyes, field, icon, keyed, planList, readWhen, round, rowText, sheet, toast, whyOf } from "./ui";
+import { bar, dot, eyes, field, icon, keyed, planList, planRing, readWhen, redraw, round, rowText, sheet, toast, whyOf } from "./ui";
 
 const WAITS = N_("Goes when the PC is back");
 const ON_THE_PC = N_("This model runs on the PC, which is off");
@@ -45,7 +45,8 @@ type Piece =
 const over = (plan: RemotePlan) => plan.every((s) => s.status === "done");
 /** The step to name: the one under way, else the next, else the last. */
 const stepOf = (plan: RemotePlan) => (plan.find((s) => s.status === "active") ?? plan.find((s) => s.status === "pending") ?? plan[plan.length - 1]).text;
-const placeOf = (plan: RemotePlan) => t("{done} of {total}", { done: plan.filter((s) => s.status === "done").length, total: plan.length });
+const doneOf = (plan: RemotePlan) => plan.filter((s) => s.status === "done").length;
+const placeOf = (plan: RemotePlan) => t("{done} of {total}", { done: doneOf(plan), total: plan.length });
 
 /** The place in `turns` of the question a plan is for: the last one asked before it moved on. -1: none here. */
 export const planUnder = (turns: readonly RemoteTurn[], at: number) => turns.reduce((found, turn, i) => (turn.role === "user" && (turn.at ?? 0) <= at ? i : found), -1);
@@ -58,7 +59,8 @@ interface Rail {
 /** Over the messages: the chats of the project `chat` is in, its coordinator's and its threads', and its plan. */
 function buildRail(): Rail {
   const row = h("div", { class: "rm-members", role: "tablist" });
-  const planned = h("button", { type: "button", class: "rm-planned" });
+  const ring = planRing();
+  const planned = h("button", { type: "button", class: "rm-planned" }, ring.el);
   const el = h("div", { class: "rm-rail" }, row, planned);
   /** The project's chats start with this: going from one to another, its row stays. */
   let of = "";
@@ -99,13 +101,35 @@ function buildRail(): Rail {
       if (steps.isConnected && plan.length && JSON.stringify(plan) !== JSON.stringify(shown)) steps.replaceChildren(planList(plan));
       shown = plan;
       planned.hidden = !plan.length;
-      if (plan.length) planned.replaceChildren(svg(ICONS.plan, 16, { stroke: 1.8 }), h("b", { text: placeOf(plan) }), h("span", { text: stepOf(plan) }), icon.next());
+      if (plan.length) {
+        ring.set(doneOf(plan), plan.length);
+        redraw(ring.el, h("b", { text: placeOf(plan) }), h("span", { text: stepOf(plan) }), icon.next());
+      }
       row.hidden = !of || !row.children.length;
       el.hidden = row.hidden && !plan.length;
     },
   };
 }
 type Member = RemoteProject["members"][number];
+
+type Todo = Extract<Piece, { kind: "plan" }>;
+/** How each plan in the chat is drawn again. */
+const todos = new WeakMap<HTMLElement, (p: Todo) => void>();
+
+/** The plan in the chat: how far it is, and its steps, which a tap folds. */
+function todoBox(fold: () => void): HTMLElement {
+  const ring = planRing();
+  const head = h("button", { type: "button", class: "rm-todo-head", onclick: fold }, ring.el);
+  const el = h("div", {}, head);
+  todos.set(el, ({ plan, open, works }) => {
+    el.className = works ? "rm-todo" : "rm-todo still";
+    head.setAttribute("aria-expanded", String(open));
+    ring.set(doneOf(plan), plan.length);
+    redraw(ring.el, rowText(t("The plan"), placeOf(plan), open || over(plan) ? "" : stepOf(plan)), svg(open ? ICONS.chevronUp : ICONS.chevronDown, 15, { stroke: 2 }));
+    redraw(head, ...(open ? [planList(plan)] : []));
+  });
+  return el;
+}
 
 /** `left`: the chat on the page was deleted from it. */
 export function buildChat(back: () => void, left: () => void, go: (to: string) => void): View {
@@ -314,16 +338,12 @@ export function buildChat(back: () => void, left: () => void, go: (to: string) =
       model.dataset.shows = shows;
       model.replaceChildren(...(on ? [dot(on.color), h("span", { text: says }), icon.down()] : []));
     }
-    keyed<Piece>(pieces, list, (p) => p.key, (p) => (p.kind === "turn" ? turnBox() : h("div")), (el, p) => {
+    keyed<Piece>(pieces, list, (p) => p.key, (p) => (p.kind === "turn" ? turnBox() : p.kind === "plan" ? todoBox(() => {
+      steps = !steps;
+      sync();
+    }) : h("div")), (el, p) => {
       if (p.kind === "turn") return drawTurn(el, p, does);
-      if (p.kind === "plan") {
-        el.className = p.works ? "rm-todo" : "rm-todo still";
-        const fold = h("button", { type: "button", class: "rm-todo-head", "aria-expanded": String(p.open), onclick: () => {
-          steps = !p.open;
-          sync();
-        } }, svg(ICONS.plan, 18, { stroke: 1.8 }), rowText(t("The plan"), placeOf(p.plan), p.open || over(p.plan) ? "" : stepOf(p.plan)), svg(p.open ? ICONS.chevronUp : ICONS.chevronDown, 15, { stroke: 2 }));
-        return el.replaceChildren(fold, ...(p.open ? [planList(p.plan)] : []));
-      }
+      if (p.kind === "plan") return todos.get(el)!(p);
       if (p.kind === "under") {
         el.className = "rm-under-here";
         const once = h("button", { type: "button", class: "rm-link", text: t("Try again"), onclick: () => again(Now.chatId!) });

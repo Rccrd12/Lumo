@@ -653,8 +653,7 @@ button.rm-row:active { transform: scale(0.975); }
 .rm-screen-row { display: flex; align-items: center; gap: 8px; padding: 8px; }
 #lumo .rm-now { flex: 1; min-width: 0; min-height: 50px; display: flex; align-items: center; gap: 9px; padding: 4px 8px; border-radius: 15px; }
 #lumo .rm-now:active { background: rgba(255, 255, 255, 0.1); }
-.rm-now > svg { flex: none; color: color-mix(in srgb, var(--who) 70%, #fff); }
-.rm-now > svg:last-child { color: #8e939c; }
+.rm-now > svg { flex: none; color: #8e939c; }
 .rm-now .rm-n { font-size: 15.5px; }
 .rm-now .rm-s { font-size: 14px; margin-top: 0; }
 #lumo .rm-hold { flex: none; display: grid; place-items: center; width: 50px; height: 50px; border-radius: 16px; background: rgba(255, 255, 255, 0.11); color: var(--ink); transition: transform 0.2s, background 0.2s; }
@@ -671,6 +670,17 @@ button.rm-row:active { transform: scale(0.975); }
 .rm-steps { list-style: none; display: flex; flex-direction: column; gap: 4px; }
 .rm-steps li { position: relative; display: flex; gap: 13px; padding: 10px 6px; font: 400 16.5px/1.4 var(--rm-font); color: #aab0b9; }
 .rm-steps i { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; box-shadow: inset 0 0 0 2px #3a3d44; }
+/* How far a plan is, as big as the marks of its steps. */
+.rm-ring-of { position: relative; flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; color: #06240f; transition: background 0.3s 0.2s; }
+.rm-ring-of > * { grid-area: 1 / 1; }
+.rm-ring-of > :first-child { width: 100%; height: 100%; transform: rotate(-90deg); }
+.rm-ring-of circle { fill: none; stroke: #3a3d44; stroke-width: 4; }
+.rm-ring-of .arc { stroke: var(--green-2); transition: stroke-dasharray 0.5s ease-out; }
+.rm-ring-of.none .arc { visibility: hidden; }
+.rm-ring-of.full { background: var(--green-2); }
+.rm-ring-of.full .track { visibility: hidden; }
+.rm-ring-of > :last-child { opacity: 0; transition: opacity 0.2s 0.3s; }
+.rm-ring-of.full > :last-child { opacity: 1; }
 /* From each mark to the next, over the space between two steps. */
 .rm-steps li:not(:last-child)::before { content: ""; position: absolute; inset: 34px auto -14px; inset-inline-start: 17px; width: 2px; background: #3a3d44; }
 .rm-steps li.done:not(:last-child)::before { background: var(--green-2); }
@@ -681,7 +691,7 @@ button.rm-row:active { transform: scale(0.975); }
 
 /* In the chat, under the question it is for. */
 .rm-todo { border-radius: 20px; background: rgba(255, 255, 255, 0.055); }
-#lumo .rm-todo-head { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 10px 16px; border-radius: 20px; }
+#lumo .rm-todo-head { display: flex; align-items: center; gap: 13px; width: 100%; min-height: 52px; padding: 10px 17px; border-radius: 20px; }
 #lumo .rm-todo-head:active { background: rgba(255, 255, 255, 0.06); }
 .rm-todo-head > svg { flex: none; color: #9398a1; }
 .rm-todo > .rm-steps { padding: 0 11px 8px; }

@@ -61,6 +61,40 @@ export function planList(steps: RemotePlan): HTMLElement {
   return h("ol", { class: "rm-steps" }, ...steps.map((s) => h("li", { class: s.status }, h("i", {}, s.status === "done" ? svg(ICONS.check, 13, { stroke: 3 }) : null), h("span", { text: s.text }))));
 }
 
+export interface Ring {
+  el: HTMLElement;
+  set(done: number, total: number): void;
+}
+
+/** A circle that fills as a plan goes on, full once every step is done. */
+export function planRing(): Ring {
+  const NS = "http://www.w3.org/2000/svg";
+  const drawing = document.createElementNS(NS, "svg");
+  drawing.setAttribute("viewBox", "0 0 24 24");
+  const [track, arc] = ["track", "arc"].map((cls) => {
+    const c = document.createElementNS(NS, "circle");
+    c.classList.add(cls);
+    for (const [name, value] of Object.entries({ cx: "12", cy: "12", r: "10", pathLength: "100" })) c.setAttribute(name, value);
+    return c;
+  });
+  drawing.append(track, arc);
+  const el = h("i", { class: "rm-ring-of", "aria-hidden": "true" }, drawing, svg(ICONS.check, 13, { stroke: 3 }));
+  return {
+    el,
+    set(done, total) {
+      arc.setAttribute("style", `stroke-dasharray:${total ? (done / total) * 100 : 0} 100`);
+      el.classList.toggle("none", done === 0);
+      el.classList.toggle("full", total > 0 && done === total);
+    },
+  };
+}
+
+/** All that comes after `first` is drawn again; it stays, and what moves in it goes on. */
+export function redraw(first: HTMLElement, ...rest: (Node | string)[]) {
+  while (first.nextSibling) first.nextSibling.remove();
+  first.after(...rest);
+}
+
 /** What each list shows now, by key: an item drawn again only when it changes. */
 const drawn = new WeakMap<HTMLElement, Map<string, { el: HTMLElement; was: string }>>();
 
