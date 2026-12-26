@@ -302,6 +302,15 @@ impl Island {
         json!({ "requests": s["requests"], "working": s["working"], "ended": s["ended"], "projects": s["projects"], "chats": s["chats"], "model": s["model"] })
     }
 
+    fn agent(&self, id: &str) -> Value {
+        let mut agent = agents()[id].take();
+        let s = self.state.lock().unwrap();
+        if let Some(row) = ["working", "ended"].iter().flat_map(|list| s[list].as_array().unwrap()).find(|r| r["id"] == id && agent.is_object()) {
+            agent["muted"] = row["muted"].clone();
+        }
+        agent
+    }
+
     fn chat(&self, id: &str) -> Value {
         self.state.lock().unwrap()["open"][id].clone()
     }
@@ -405,7 +414,7 @@ impl lumo_remote::App for Island {
             let id = body["chat"].as_str().unwrap_or_default().to_string();
             match what {
                 "snapshot" => Ok(match id.strip_prefix("agent:") {
-                    Some(agent) => json!({ "home": self.home(), "chat": null, "agent": agents()[agent] }),
+                    Some(agent) => json!({ "home": self.home(), "chat": null, "agent": self.agent(agent) }),
                     None => json!({ "home": self.home(), "chat": if id.is_empty() { Value::Null } else { self.chat(&id) } }),
                 }),
                 "search" => {
@@ -584,6 +593,18 @@ impl lumo_remote::App for Island {
                     println!("{what} {id} {}", body["title"]);
                     self.tell("home", &self.home(), None);
                     self.tell("chat", &self.chat(&id), Some(&id));
+                    Ok(json!({}))
+                }
+                "mute" => {
+                    let id = body["of"].as_str().unwrap_or_default();
+                    for list in ["chats", "projects", "working", "ended"] {
+                        for row in self.state.lock().unwrap()[list].as_array_mut().unwrap().iter_mut().filter(|r| r["id"] == id) {
+                            row["muted"] = body["on"].clone();
+                        }
+                    }
+                    println!("mute {id} {}", body["on"]);
+                    self.tell("agent", &self.agent(id), Some(&format!("agent:{id}")));
+                    self.tell("home", &self.home(), None);
                     Ok(json!({}))
                 }
                 "decide" => {

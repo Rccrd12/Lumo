@@ -2017,6 +2017,9 @@ From there you can:
   session**, a plan, a question. An email waiting to be sent shows whole, with
   **Send** and **Discard**; to change it, use its card on the PC. The start of
   computer use can only be denied from a device, unless Settings allows it;
+- silence one chat or one project: **Mute**, under its three dots or holding it
+  in the list, stops its notifications on every device, those of its requests
+  too, until **Unmute**. An agent at work has a bell at the top of its page;
 - watch the PC while the AI you asked from there uses it, and steer it (below);
 - write with the PC off: the message waits on the device and goes when the PC
   is back, or the device asks the AI by itself (**With the PC off**, below).

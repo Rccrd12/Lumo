@@ -5,8 +5,8 @@ import { h, svg } from "../views/dom";
 import { ICONS } from "../views/icons";
 import { renderAnswer } from "../views/context-card";
 import type { RemoteAgent, RemoteChange } from "../core/remote";
-import { N_, t } from "../i18n/i18n";
-import { type View, when } from "./home";
+import { N_, t, tc } from "../i18n/i18n";
+import { mute, type View, when } from "./home";
 import { Now } from "./link";
 import { bar, dot, eyes, icon, keyed, label, planList, round, rowText } from "./ui";
 
@@ -40,6 +40,12 @@ export function buildAgent(back: () => void, go: (to: string) => void): View {
   let of: string | null = null;
   let all = false;
   let request = "";
+  let quiet = false;
+  const bell = round(svg(ICONS.bell, 20, { stroke: 1.8 }), "", async () => {
+    bell.disabled = true;
+    if (of) await mute(of, !quiet);
+    bell.disabled = false;
+  });
   waits.addEventListener("click", () => go(`#/request/${encodeURIComponent(request)}`));
   more.addEventListener("click", () => {
     all = true;
@@ -69,10 +75,17 @@ export function buildAgent(back: () => void, go: (to: string) => void): View {
     const row = a ?? [...(Now.home?.working ?? []), ...(Now.home?.ended ?? [])].find((x) => x.id === of);
     // The request it waits for: one tap away.
     const asks = Now.phase === "away" ? undefined : Now.home?.requests.find((r) => r.agent === of);
-    const is = JSON.stringify([a, row, asks, Now.agentGone, Now.phase === "away", all]);
+    const is = JSON.stringify([a, row, asks, Now.agentGone, Now.phase, all]);
     if (is === shown) return;
     shown = is;
     name.textContent = row?.name ?? "Lumo";
+    // No three dots here: there is nothing else to do to it.
+    bell.classList.toggle("none", !row || Now.phase !== "open");
+    quiet = row?.muted === true;
+    bell.classList.toggle("off", quiet);
+    bell.title = tc(quiet ? N_("chat|Unmute") : N_("chat|Mute"));
+    bell.setAttribute("aria-label", bell.title);
+    bell.replaceChildren(svg(quiet ? ICONS.bellOff : ICONS.bell, 20, { stroke: 1.8 }));
     aside.replaceChildren(...(row ? [dot(row.color), h("span", { text: row.aside || (a ? t(STATE[a.state]) : "") })] : []));
     gone.hidden = !!a;
     gone.textContent = Now.phase === "away" ? t("The PC doesn't answer.") : Now.agentGone ? t("This one is over, and Lumo no longer has what it did.") : t("Connecting…");
@@ -101,7 +114,7 @@ export function buildAgent(back: () => void, go: (to: string) => void): View {
   }
 
   return {
-    el: h("section", { class: "rm-chat rm-agentpage" }, bar(round(icon.back(), t("Back"), back, "rm-round rm-back"), h("div", { class: "rm-title" }, name, aside), null), scroll),
+    el: h("section", { class: "rm-chat rm-agentpage" }, bar(round(icon.back(), t("Back"), back, "rm-round rm-back"), h("div", { class: "rm-title" }, name, aside), bell), scroll),
     sync,
   };
 }

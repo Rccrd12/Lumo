@@ -36,6 +36,8 @@ export interface RemoteWork {
   at?: number;
   /** It ended on an error. */
   failed?: boolean;
+  /** It sends no notifications. */
+  muted?: true;
 }
 
 /** An agent's session opened: what it did so far, and what it says at the end. */
@@ -69,6 +71,8 @@ export interface RemoteProjectRow {
   /** "3/8": its plan. */
   count: string;
   dot: "waiting" | "working" | null;
+  /** None of its chats sends notifications. */
+  muted?: true;
 }
 
 export interface RemoteChatRow {
@@ -81,6 +85,8 @@ export interface RemoteChatRow {
   line: string;
   /** Its dot (core/chat-marks.ts), when there is something to know. */
   dot: "waiting" | "working" | "error" | "unread" | null;
+  /** It sends no notifications. */
+  muted?: true;
 }
 
 export interface RemoteModel {

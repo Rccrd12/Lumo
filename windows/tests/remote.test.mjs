@@ -614,6 +614,33 @@ test("a request is notified once, and taken back when it is answered", () => {
   assert.deepEqual(sent("remote_settled"), [{ tag: "r1" }]);
 });
 
+test("a chat, a project and an agent muted from a device send no notifications, and say so", async () => {
+  answers.orchestra_list = [{ id: "o1", title: "Leases", icon: "", color: "", goal: "", updated: 2, state: "idle", working: 0, asking: "", planDone: 0, planTotal: 0, coordinator: CLAUDE, thread: CLAUDE }];
+  answers.orchestra_open = project();
+  State.chatHistory = [{ role: "user", content: "Hi" }, { role: "assistant", content: "Hello" }];
+  State.tasks = [{ id: "integration_claude", name: "Claude Code", color: "#fff", state: "working", steps: [], sessionCwd: "C:\\dev" }];
+  const chat = State.chatId;
+  await ask("snapshot", { chat: "orch-o1-m-coordinator" });
+  // One of its chats is the whole project.
+  for (const of of [chat, "orch-o1-m-t1", "integration_claude"]) assert.equal((await ask("mute", { of, on: true })).error, null, of);
+  assert.ok((await ask("mute", { of: "nobody", on: true })).error);
+  const { home } = (await ask("snapshot", {})).value;
+  assert.deepEqual(home.projects.map((p) => p.muted), [true]);
+
+  let n = 0;
+  const wants = (extra) => {
+    State.pendingApproval = request({ requestId: `m${++n}`, ...extra });
+    State.notify();
+    return sent("remote_notify").filter((x) => x.notice.tag === `m${n}`).length;
+  };
+  assert.equal(wants({}), 0);
+  assert.equal(wants({ fromChat: true, chat }), 0);
+  assert.equal(wants({ fromChat: true, chat: "orch-o1-m-coordinator" }), 0);
+  assert.equal(wants({ fromChat: true, chat: "another" }), 1);
+  await ask("mute", { of: "integration_claude", on: false });
+  assert.equal(wants({}), 1);
+});
+
 test("nothing leaves the island while it is off or no page is open", () => {
   State.settings.remoteOn = false;
   State.pendingApproval = request();

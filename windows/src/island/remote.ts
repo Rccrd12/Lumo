@@ -33,6 +33,7 @@ import { atWork } from "../views/home";
 import { AGY, fileDetail } from "../views/chat-attach";
 import { chatDoor, type AgainRefused } from "../views/chat-door";
 import { failedParts, warningWords } from "../views/chat-messages";
+import { mutedNow, setMuted } from "../core/muted";
 import { effortLabel } from "../views/chat-strings";
 import { N_, t } from "../i18n/i18n";
 import { answerQueued } from "./hooks";
@@ -259,7 +260,7 @@ function agentEnded(id: string) {
   ended.set(id, agent);
   while (ended.size > MAX_ENDED) ended.delete(ended.keys().next().value!);
   changed();
-  if (State.paused) return;
+  if (State.paused || mutedNow()(id)) return;
   void Bridge.remoteNotify({
     tag: `agent-${id}`,
     title: failed ? t(TEXT.agentFailed, { name: agent.name }) : t(COMPACT_TEXT.finished, { helper: agent.name }),
@@ -273,12 +274,15 @@ function agentEnded(id: string) {
 
 function agent(id: string): RemoteAgent | null {
   const task = State.tasks.find((x) => x.id === id && isSessionTask(x));
-  if (task && atWork(task)) return agentOf(task, waiting().some((r) => !r.fromChat && r.pillId === id) ? "waiting" : "working");
-  return ended.get(id) ?? null;
+  const now = task && atWork(task) ? agentOf(task, waiting().some((r) => !r.fromChat && r.pillId === id) ? "waiting" : "working") : ended.get(id);
+  return now ? { ...now, ...quiet(id) } : null;
 }
 
 const endedRows = (): RemoteWork[] => [...ended.values()].reverse().filter((a) => Date.now() - a.at! < ENDED_MS)
   .map(({ id, name, aside, color, line, count, at, failed }) => ({ id, name, aside, color, line, count, at, ...(failed ? { failed } : {}) }));
+
+/** What a row says of a chat, a project or a session that sends no notifications. */
+const quiet = (id: string, muted = mutedNow()) => (muted(id) ? { muted: true as const } : {});
 
 // ── The files of the answers ──────────────────────────────────────────────────
 
@@ -325,12 +329,13 @@ const DOT_LINES: Record<ChatDot["kind"], string> = {
 
 function home(): RemoteHome {
   const requests = waiting();
+  const muted = mutedNow();
   const asking = new Set(requests.filter((r) => !r.fromChat).map((r) => r.pillId));
   return {
     requests: requests.map((r) => remoteRequest(r, titleOf)),
-    working: State.tasks.filter((x) => isSessionTask(x) && atWork(x) && !asking.has(x.id)).map(workRow),
-    ended: endedRows(),
-    projects: projectRows(),
+    working: State.tasks.filter((x) => isSessionTask(x) && atWork(x) && !asking.has(x.id)).map((x) => ({ ...workRow(x), ...quiet(x.id, muted) })),
+    ended: endedRows().map((a) => ({ ...a, ...quiet(a.id, muted) })),
+    projects: projectRows().map((p) => ({ ...p, ...quiet(p.id, muted) })),
     chats: chats().filter((c) => !isWorkshopChat(c.id)).map((c) => {
       const dot = chatDoor?.dot(c.id, chats) ?? null;
       const p = PROVIDERS.find((x) => x.id === c.provider);
@@ -342,6 +347,7 @@ function home(): RemoteHome {
         color: dot && dot.kind !== "unread" ? (dot.kind === "working" ? "#3b9eff" : DOT_COLORS[dot.kind]) : p?.accent ?? "#7d828b",
         line: dot ? (dot.kind === "working" && dot.detail) || t(DOT_LINES[dot.kind]) : model,
         dot: dot?.kind ?? null,
+        ...quiet(c.id, muted),
       };
     }),
     model: modelOf(chatDoor?.settings(null) ?? State.settings),
@@ -741,8 +747,16 @@ async function answerTo(island: Pick<Island, "answered">, what: string, body: Bo
       } else {
         asked.delete(id);
         answering.delete(id);
+        setMuted(id, false);
         chatDoor.remove(id);
       }
+      changed();
+      return {};
+    }
+    case "mute": {
+      const it = word(body, "of");
+      if (!agent(it) && (isProjectChat(it) ? !projectTitle(it) : isWorkshopChat(it) || !chatDoor.look(it, chats))) throw t(TEXT.noChat);
+      setMuted(it, body.on === true);
       changed();
       return {};
     }
@@ -881,6 +895,7 @@ function standing(id: string): { title: string; busy: boolean; waits: boolean; e
 function notices() {
   if (!State.settings.remoteOn) return;
   const requests = waiting();
+  const muted = mutedNow();
   for (const id of told) {
     if (requests.some((r) => r.requestId === id)) continue;
     told.delete(id);
@@ -889,6 +904,8 @@ function notices() {
   for (const req of requests) {
     if (told.has(req.requestId)) continue;
     told.add(req.requestId);
+    // It still waits on the page, for who opens it.
+    if (muted((req.fromChat && req.chat) || req.pillId)) continue;
     const shown = remoteRequest(req, titleOf);
     const words = shown.questions.length ? TEXT.asksQuestion : shown.plan.length ? TEXT.asksPlan : TEXT.asksPermission;
     void Bridge.remoteNotify({
@@ -911,7 +928,7 @@ function notices() {
     // Waiting for its turn: nothing of it is written yet.
     if (now?.waits || !answering.delete(id)) continue;
     asked.delete(id);
-    if (now?.end == null) continue;
+    if (now?.end == null || muted(id)) continue;
     void Bridge.remoteNotify({
       tag: `chat-${id}`,
       title: now.title,
@@ -955,6 +972,7 @@ export function registerRemote(island: Pick<Island, "answered">) {
     sent: sentFiles,
     asks(tag, open, who, question, to) {
       if (!open) return void Bridge.remoteSettled(tag);
+      if (mutedNow()(to)) return;
       void Bridge.remoteNotify({ tag, title: t(TEXT.asksQuestion, { name: who }), body: oneLine(question), to: `#/chat/${encodeURIComponent(to)}`, waiting: owed(), hereFirst: true });
     },
   });

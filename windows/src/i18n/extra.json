@@ -28573,6 +28573,54 @@
    "id": "Putuskan perangkat ini",
    "it": "Scollega questo dispositivo"
   },
+  "chat|Mute": {
+   "zh-Hans": "静音",
+   "hi": "म्यूट करें",
+   "es": "Silenciar",
+   "ar": "كتم الإشعارات",
+   "fr": "Couper les notifications",
+   "bn": "মিউট করুন",
+   "pt-BR": "Silenciar",
+   "ru": "Отключить уведомления",
+   "id": "Bisukan",
+   "it": "Silenzia"
+  },
+  "chat|Unmute": {
+   "zh-Hans": "取消静音",
+   "hi": "अनम्यूट करें",
+   "es": "Activar notificaciones",
+   "ar": "إلغاء كتم الإشعارات",
+   "fr": "Rétablir les notifications",
+   "bn": "আনমিউট করুন",
+   "pt-BR": "Reativar notificações",
+   "ru": "Включить уведомления",
+   "id": "Bunyikan lagi",
+   "it": "Riattiva notifiche"
+  },
+  "chat|Muted": {
+   "zh-Hans": "已静音",
+   "hi": "म्यूट है",
+   "es": "Notificaciones silenciadas",
+   "ar": "الإشعارات مكتومة",
+   "fr": "Notifications coupées",
+   "bn": "মিউট করা আছে",
+   "pt-BR": "Notificações silenciadas",
+   "ru": "Уведомления отключены",
+   "id": "Notifikasi dibisukan",
+   "it": "Notifiche silenziate"
+  },
+  "chat|Unmuted": {
+   "zh-Hans": "已取消静音",
+   "hi": "अनम्यूट किया गया",
+   "es": "Notificaciones activadas",
+   "ar": "الإشعارات مفعّلة من جديد",
+   "fr": "Notifications rétablies",
+   "bn": "আনমিউট করা হয়েছে",
+   "pt-BR": "Notificações reativadas",
+   "ru": "Уведомления включены",
+   "id": "Notifikasi aktif lagi",
+   "it": "Notifiche riattivate"
+  },
   "chat|Delete": {
    "zh-Hans": "删除",
    "hi": "हटाएँ",

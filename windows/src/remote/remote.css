@@ -232,6 +232,8 @@ button.rm-row:active { transform: scale(0.975); }
 }
 .rm-s.mono { font: 400 14px/1.4 var(--mono); color: #d7dae0; }
 .rm-c { flex: none; font: 400 14px var(--rm-font); color: #8e939c; }
+#lumo .rm-round.off { color: #8e939c; }
+.rm-quiet { flex: none; display: flex; margin-inline-end: -4px; color: #7d828b; }
 .rm-go {
   flex: none;
   height: 44px;

@@ -7,6 +7,7 @@ import { ICONS } from "../views/icons";
 import { chatWhen } from "../core/chat-dates";
 import { isProjectChat } from "../core/chat-files";
 import { NAME_CHARS, searchChats, type SavedChat } from "../core/chats";
+import { mutedAs } from "../core/muted";
 import { ORCHESTRA_ACCENT } from "../core/orchestra-picks";
 import type { RemoteChatRow, RemoteHits, RemoteHome, RemoteProjectRow, RemoteRequest, RemoteWork } from "../core/remote";
 import { N_, language, t, tc, tn } from "../i18n/i18n";
@@ -40,7 +41,7 @@ export const when = (at: number) => (Date.now() - at < 60_000 ? t("now") : chatW
 export function atWork(home: RemoteHome | null): (RemoteWork & { to: string })[] {
   if (!home) return [];
   const busy = (row: RemoteChatRow | RemoteProjectRow) => row.dot === "working";
-  const row = (r: RemoteChatRow | RemoteProjectRow, aside: string, count: string) => ({ id: r.id, name: r.title, aside, color: r.color, line: r.line, count, to: `#/chat/${encodeURIComponent(r.id)}` });
+  const row = (r: RemoteChatRow | RemoteProjectRow, aside: string, count: string) => ({ id: r.id, name: r.title, aside, color: r.color, line: r.line, count, ...(r.muted ? { muted: r.muted } : {}), to: `#/chat/${encodeURIComponent(r.id)}` });
   return [
     ...home.working.map((w) => ({ ...w, to: `#/agent/${encodeURIComponent(w.id)}` })),
     ...home.projects.filter(busy).map((p) => row(p, t("Project"), p.count)),
@@ -132,6 +133,21 @@ function rename(id: string) {
 }
 
 /** What can be done to a chat, the same as its row in Past chats on the PC (a project is deleted only there); `gone`: the one on the page was deleted. */
+/** Whether the chat's row, or its project's, says it sends no notifications. */
+const isMuted = (id: string) => [...(Now.home?.chats ?? []), ...(Now.home?.projects ?? [])].some((r) => r.muted === true && mutedAs(r.id) === mutedAs(id));
+
+/** The notifications of a chat, of its whole project or of an agent, off or on again on every device. */
+export async function mute(of: string, on: boolean) {
+  try {
+    await ask("mute", { of, on });
+    toast(tc(on ? N_("chat|Muted") : N_("chat|Unmuted")));
+  } catch (err) {
+    toast(whyOf(err));
+  }
+}
+
+const quietMark = () => h("span", { class: "rm-quiet", role: "img", "aria-label": tc("chat|Muted") }, svg(ICONS.bellOff, 15, { stroke: 1.8 }));
+
 export function offerChoices(id: string, show: (choices: Choice[]) => void, gone: () => void) {
   if (Now.phase !== "open") {
     // One begun here is this device's alone: it can go without the PC.
@@ -146,8 +162,10 @@ export function offerChoices(id: string, show: (choices: Choice[]) => void, gone
       },
     }]);
   }
+  const quiet = isMuted(id);
   show([
     { icon: ICONS.pencil, text: t("Rename"), run: () => rename(id) },
+    { icon: quiet ? ICONS.bell : ICONS.bellOff, text: tc(quiet ? N_("chat|Unmute") : N_("chat|Mute")), run: () => void mute(id, !quiet) },
     ...(isProjectChat(id) ? [] : [{
       icon: ICONS.trash, text: tc(N_("chat|Delete")), sure: t("Tap again to delete"), bad: true,
       run: async () => {
@@ -318,14 +336,14 @@ export function buildHome(go: (to: string) => void, menu: () => void): View {
     worksLabel.replaceChildren(...(working.length ? [label(t("In progress"), working.length)] : []));
     keyed(works, working, (w) => w.to, opens("rm-row", toOf), (el, w) => {
       el.dataset.to = w.to;
-      el.replaceChildren(dot(w.color), rowText(w.name, w.aside, w.line), w.count ? h("span", { class: "rm-c", text: w.count }) : "", goes());
+      el.replaceChildren(dot(w.color), rowText(w.name, w.aside, w.line), w.muted ? quietMark() : "", w.count ? h("span", { class: "rm-c", text: w.count }) : "", goes());
     });
     const over = few("over", home?.ended ?? []);
     oversLabel.replaceChildren(...(over.rows.length ? [label(t("Finished"), home!.ended.length)] : []));
     keyed<RemoteWork>(overs, over.rows, (w) => w.id, opens("rm-row over", toOf), (el, w) => {
       el.dataset.to = `#/agent/${encodeURIComponent(w.id)}`;
       el.replaceChildren(h("span", { class: w.failed ? "rm-over-mark bad" : "rm-over-mark" }, svg(w.failed ? ICONS.warning : ICONS.check, w.failed ? 15 : 13, { stroke: w.failed ? 2 : 3 })),
-        rowText(w.name, w.aside, w.line), h("span", { class: "rm-c", text: w.at ? when(w.at) : "" }), goes());
+        rowText(w.name, w.aside, w.line), w.muted ? quietMark() : "", h("span", { class: "rm-c", text: w.at ? when(w.at) : "" }), goes());
     });
     moreOvers.replaceChildren(...over.more);
     // Looked for, a project is found by its name.
@@ -341,7 +359,7 @@ export function buildHome(go: (to: string) => void, menu: () => void): View {
       press(row, () => go(`#/chat/${encodeURIComponent(p.id)}`), () => offerChoices(p.id, (choices) => lift(row, choices), () => {}));
       return row;
     }, (el, p) => {
-      el.replaceChildren(h("span", { class: "rm-project", style: `--at:${p.color}` }, svg(ICONS.folder, 18, { stroke: 1.7 })), rowText(p.title, "", p.line), p.count ? h("span", { class: "rm-c", text: p.count }) : "", goes());
+      el.replaceChildren(h("span", { class: "rm-project", style: `--at:${p.color}` }, svg(ICONS.folder, 18, { stroke: 1.7 })), rowText(p.title, "", p.line), p.muted ? quietMark() : "", p.count ? h("span", { class: "rm-c", text: p.count }) : "", goes());
     });
     moreProjects.replaceChildren(...some.more);
     // With the PC away, the chats this device has: all of them (kept.ts), or the last ones opened (keep.ts).
@@ -371,7 +389,7 @@ export function buildHome(go: (to: string) => void, menu: () => void): View {
       el.classList.toggle("unread", r.dot === "unread");
       const words = rowText(r.title, "", hit ? "" : line);
       if (hit) words.append(passage(hit.line, hit.match));
-      el.replaceChildren(dot(r.color), words, h("span", { class: "rm-c", text: when(r.at) }));
+      el.replaceChildren(dot(r.color), words, r.muted ? quietMark() : "", h("span", { class: "rm-c", text: when(r.at) }));
     });
     for (const el of list.children) el.classList.toggle("here", false);
     if (Now.chatId) list.querySelectorAll<HTMLElement>(".rm-line").forEach((el, i) => el.classList.toggle("here", rows[i]?.id === Now.chatId));
