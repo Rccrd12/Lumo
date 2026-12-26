@@ -958,6 +958,8 @@ export interface Run {
   touched?: ReplyFile[];
   /** A local model's: the tokens it made so far and their seconds (`chat-tokens`), shown under its text (ChatMessage.speed). */
   speed?: TokenSpeed;
+  /** Its question was typed on another device (Settings → Other devices). */
+  device?: boolean;
   /** Settles once the answer is over (answered, stopped or failed). */
   done: Promise<void>;
 }
@@ -1200,6 +1202,11 @@ export function drawReply(reply: HTMLElement, content: string, workshop: boolean
   if (!streaming) void linkFiles(reply);
 }
 
+/** An answer's text so far without the lines it writes for Lumo (a timer, something to listen for). */
+export function shownSoFar(text: string): string {
+  return takeListens(takeTimers(text).text).text;
+}
+
 /**
  * An answer as far as it is written, without Lumo's lines; in the tool
  * workshop, the tool's blocks give way to a line saying it is being written.
@@ -1207,7 +1214,7 @@ export function drawReply(reply: HTMLElement, content: string, workshop: boolean
  * finished answer replaces it.
  */
 export function drawAnswer(into: HTMLElement, text: string, workshop: boolean, scope: string) {
-  const shown = takeListens(takeTimers(text).text).text;
+  const shown = shownSoFar(text);
   if (!workshop) {
     renderAnswer(into, shown, { streaming: true, scope });
     return;

@@ -50,6 +50,7 @@ mod computer;
 mod computer_elements;
 mod computer_frames;
 mod computer_handoff;
+mod computer_live;
 mod computer_turns;
 mod config_file;
 mod confirmed;
@@ -99,6 +100,7 @@ mod plan_usage;
 mod platform;
 mod recap;
 mod reminders;
+mod remote;
 mod sandbox;
 mod screen;
 mod secrets;
@@ -222,6 +224,7 @@ fn save_settings(app: AppHandle, shared: State<Shared>, settings: Settings) {
     }
     integrations::settings_saved(&app, &settings.active_integrations);
     energy::refresh(&app);
+    remote::refresh(&app);
     if shortcuts_changed {
         shortcuts::apply(&app, &settings.shortcuts);
     }
@@ -912,7 +915,10 @@ async fn chat_send(
     effort: Option<String>,
     permission_mode: Option<String>,
     permission_mode_agy: Option<String>,
+    from_device: Option<bool>,
 ) -> Result<ChatReply, String> {
+    // Asked from a phone, a tablet or another computer: computer use has its own switch then (remote.rs).
+    remote::note_question(&chat_id, from_device == Some(true));
     // Held until the answer is done: the user can move to another chat, and
     // this one keeps being answered in the background.
     let chat = chats.get(&chat_id);
@@ -1997,6 +2003,16 @@ pub fn run() {
             file_moves::pc_files_apply,
             file_moves::pc_files_undo,
             notifications::pc_notifications,
+            remote::remote_ready,
+            remote::remote_reply,
+            remote::remote_publish,
+            remote::remote_notify,
+            remote::remote_settled,
+            remote::remote_status,
+            remote::remote_number,
+            remote::remote_disconnect,
+            remote::remote_tailscale,
+            remote::remote_tailscale_set,
             reminders::reminders_add,
             reminders::reminders_list,
             reminders::reminders_cancel,
@@ -2099,6 +2115,8 @@ pub fn run() {
             integrations::start(handle.clone());
             listen::start(handle.clone());
             reminders::start(handle.clone());
+            // Lumo from other devices, when it is on (Settings → Other devices).
+            remote::refresh(&handle);
             // Each chat's files copied as they come or change (backup.rs).
             backup::start();
             shortcuts::apply(&handle, &loaded.shortcuts);
