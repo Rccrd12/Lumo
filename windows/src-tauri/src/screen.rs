@@ -476,7 +476,7 @@ mod imp {
     use std::time::Duration;
 
     use ::windows::core::{BOOL, GUID, PCWSTR, PWSTR};
-    use ::windows::Win32::Foundation::{CloseHandle, GENERIC_WRITE, HWND, LPARAM, RECT};
+    use ::windows::Win32::Foundation::{CloseHandle, GENERIC_WRITE, HGLOBAL, HWND, LPARAM, RECT};
     use ::windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
     use ::windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
     use ::windows::Win32::Graphics::Gdi::{
@@ -488,9 +488,11 @@ mod imp {
         CLSID_WICImagingFactory, GUID_ContainerFormatJpeg, GUID_ContainerFormatPng, GUID_WICPixelFormat24bppBGR,
         IWICImagingFactory, WICBitmapEncoderNoCache,
     };
-    use ::windows::Win32::System::Com::StructuredStorage::PROPBAG2;
+    use ::windows::Win32::System::Com::StructuredStorage::{CreateStreamOnHGlobal, PROPBAG2};
     use ::windows::Win32::System::Variant::VARIANT;
-    use ::windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
+    use ::windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoUninitialize, IStream, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, STREAM_SEEK_END, STREAM_SEEK_SET,
+    };
     use ::windows::Win32::System::Threading::{
         OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
     };
@@ -564,26 +566,28 @@ mod imp {
     }
 
     pub fn encode_jpeg(w: u32, h: u32, bgr: &[u8], quality: f32) -> Result<Vec<u8>, String> {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static NEXT: AtomicU64 = AtomicU64::new(1);
         if w == 0 || h == 0 || bgr.len() != w as usize * h as usize * 3 {
             return Err("The picture has no pixels".into());
         }
         let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-        let result = (|| {
-            // WIC writes to a file: a private one, read back and deleted at once.
-            let dir = crate::settings::local_dir();
-            crate::platform::ensure_private_dir(&dir).map_err(|e| e.to_string())?;
-            let path = dir.join(format!("computer-{}-{}.jpg", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-            let written = write_image(&path, w, h, bgr, Some(quality)).map_err(|e| e.message());
-            let bytes = written.and_then(|_| std::fs::read(&path).map_err(|e| e.to_string()));
-            let _ = std::fs::remove_file(&path);
-            bytes
+        let result = (|| unsafe {
+            // In memory: many a second go to a device that watches (computer_live.rs).
+            let stream = CreateStreamOnHGlobal(HGLOBAL::default(), true)?;
+            let factory: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+            write_picture(&factory, &stream, w, h, bgr, Some(quality))?;
+            let mut size = 0u64;
+            stream.Seek(0, STREAM_SEEK_END, Some(&mut size))?;
+            stream.Seek(0, STREAM_SEEK_SET, None)?;
+            let mut bytes = vec![0u8; size as usize];
+            let mut read = 0u32;
+            stream.Read(bytes.as_mut_ptr() as *mut _, bytes.len() as u32, Some(&mut read)).ok()?;
+            bytes.truncate(read as usize);
+            Ok(bytes)
         })();
         if com.is_ok() {
             unsafe { CoUninitialize() };
         }
-        result.map_err(|e| crate::i18n::tf("Couldn't take the screenshot: {error}", &[("error", &e)]))
+        result.map_err(|e: ::windows::core::Error| crate::i18n::tf("Couldn't take the screenshot: {error}", &[("error", &e.message())]))
     }
 
     pub fn grab_gray(rect: (i32, i32, i32, i32), w: u32, h: u32) -> Result<Vec<u8>, String> {
@@ -894,9 +898,16 @@ mod imp {
             let factory: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
             let stream = factory.CreateStream()?;
             stream.InitializeFromFilename(PCWSTR(wide.as_ptr()), GENERIC_WRITE.0)?;
+            write_picture(&factory, &stream, w, h, bgr, jpeg)
+        }
+    }
+
+    /// `write_image`, to any stream.
+    unsafe fn write_picture(factory: &IWICImagingFactory, stream: &IStream, w: u32, h: u32, bgr: &[u8], jpeg: Option<f32>) -> ::windows::core::Result<()> {
+        unsafe {
             let container = if jpeg.is_some() { GUID_ContainerFormatJpeg } else { GUID_ContainerFormatPng };
             let encoder = factory.CreateEncoder(&container, std::ptr::null())?;
-            encoder.Initialize(&stream, WICBitmapEncoderNoCache)?;
+            encoder.Initialize(stream, WICBitmapEncoderNoCache)?;
             let mut frame = None;
             let mut options = None;
             encoder.CreateNewFrame(&mut frame, &mut options)?;
@@ -976,6 +987,17 @@ mod tests {
 
     fn win(title: &str, app: &str) -> WindowInfo {
         WindowInfo { id: 0, title: title.into(), app: app.into(), active: false, minimized: false }
+    }
+
+    #[test]
+    fn a_jpeg_is_made_in_memory_whole_and_of_its_size() {
+        let bgr: Vec<u8> = (0..64 * 40).flat_map(|i| [(i % 64 * 4) as u8, 90, 200]).collect();
+        let jpeg = encode_jpeg(64, 40, &bgr, 0.6).expect("the encoder of Windows");
+        assert!(jpeg.starts_with(&[0xFF, 0xD8]) && jpeg.ends_with(&[0xFF, 0xD9]));
+        // Its frame header: the marker, its length, 8 bits a colour, then height and width.
+        let at = jpeg.windows(2).position(|m| m == [0xFF, 0xC0]).expect("a baseline JPEG");
+        assert_eq!(jpeg[at + 4..at + 9], [8, 0, 40, 0, 64]);
+        assert!(encode_jpeg(64, 40, &bgr[1..], 0.6).is_err());
     }
 
     #[test]

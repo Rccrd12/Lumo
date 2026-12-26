@@ -1963,6 +1963,169 @@ The microphone is only asked for when a call starts. On Windows, the
 microphone must be allowed for desktop apps in **Settings → Privacy &
 security → Microphone**.
 
+## Lumo on your other devices
+
+<img src="screenshots/other-devices.png" width="900" alt="Lumo on a phone: the home with what waits for you, a chat with a chart, a permission request">
+
+**Settings → Other devices** opens Lumo to your phone, your tablet or another
+computer: a full-screen page this PC serves, which a browser opens and adds to
+the Home screen or installs as an app. The chats, the models, the files and the
+agents stay on the PC; the page shows them and asks for them. It is off until
+you turn it on.
+
+1. Turn on **Use Lumo from other devices**. The first time Windows Firewall
+   asks: allow private networks. If the page doesn't open, check that Windows
+   has your Wi-Fi as a **Private network** (Settings → Network & internet).
+2. On the device, on the same Wi-Fi, scan the QR code or type the address
+   (`http://192.168.1.20:4870`).
+3. Add it to the Home screen (on an iPhone or an iPad: Share → Add to Home
+   Screen), open Lumo from there and type the six digits Settings shows.
+
+From there you can:
+
+- open the PC's chats or a new one, follow an answer as it is written, stop
+  it, and change the model and its effort. Hold a chat (or right-click it), or
+  tap its three dots once it is open, to rename or delete it, on the PC too.
+  The three dots beside the list turn on notifications and disconnect the
+  device. The magnifier over the list looks for words in every chat. What you
+  ask from a device goes on in the same chat on the PC. The microphone and the
+  slash commands are only on the PC for now;
+- hold one of your messages to **Copy** or **Edit** it, and ask the last
+  question again with the arrow under its answer. An edited message goes in
+  place of the one it was, and what came after it goes, as on the PC;
+- see the plan an AI follows to answer: its steps are in the chat, under your
+  question, and move on as it works, while a circle fills with those done. A
+  tap on **Plan** folds them;
+- see how much of your plans is used, on the home, with the same numbers as the
+  pills turned on on the PC. A tap shows each limit and when it resets;
+- open and save the files an answer made or changed, from the cards under it
+  (below), and the photos and files you sent;
+- see the pictures an answer brings from the web, on the same terms as on the
+  PC: the PC downloads them, by itself only from Wikimedia, from any other
+  site when you tap **Load image**;
+- see the agents at work, those you started outside Lumo too: a tap opens one,
+  with its plan, the files it changed and what it did so far. Those that ended
+  stay under **Finished** for a while, and one that ends while nobody is at the
+  PC sends a notification;
+- open the **projects**: the coordinator and each thread, the plan, the
+  messages between them, and their questions, which a tap on an option
+  answers. The + beside **Projects** makes a new one, with its name, its goal,
+  its models and its GitHub repositories; its folder and its icon are chosen on
+  the PC, where a project is deleted too;
+- send photos and files with a message, ten at a time and up to 32 MB each,
+  while the PC is on. They go in the chat's own folder on the PC; an iPhone's
+  HEIC photo becomes a JPEG first, so any model can see it;
+- see the agents' requests, with the whole command, its folder and the files
+  changed so far, and answer them: **Allow**, **Deny**, **Allow for this
+  session**, a plan, a question. An email waiting to be sent shows whole, with
+  **Send** and **Discard**; to change it, use its card on the PC. The start of
+  computer use can only be denied from a device, unless Settings allows it;
+- silence one chat or one project: **Mute**, under its three dots or holding it
+  in the list, stops its notifications on every device, those of its requests
+  too, until **Unmute**. An agent at work has a bell at the top of its page;
+- watch the PC while the AI you asked from there uses it, and steer it (below);
+- write with the PC off: the message waits on the device and goes when the PC
+  is back, or the device asks the AI by itself (**With the PC off**, below).
+
+<img src="screenshots/other-devices-computer.png" width="900" alt="Lumo on a phone while the AI uses the PC: its screen live over the chat, as big as the page with a message to the AI, the plan, and the phone lying down">
+
+<img src="screenshots/other-devices-work.png" width="900" alt="Lumo on a phone: the files an answer made, an agent with its plan and what it did, a project's coordinator with its question">
+
+**The files.** A tap on a card opens the file on the device: a picture (two
+fingers make it bigger), Markdown, a table, code or text. Anything else is only
+saved. **Save** puts it on the device, with **Save or share** on an iPhone.
+The files stay on the PC: a device asks for one by a name Lumo gave it, only
+for the files of a chat it can open, and never learns where on the PC they are.
+It keeps a copy only with **Chat with the PC off** on (below).
+A saved one comes from an address that works for ten minutes and only for that
+file.
+
+**The PC's screen, live.** With **Start using the computer** on (Settings →
+Other devices → What they may do, off by default), ask from the device for
+something that needs the PC: while the AI works, its screen is over the chat,
+live, with its mouse and its clicks.
+
+- A tap gives it the page, all of it in sight; turn the phone and it is as big
+  as the phone. Two fingers, two taps or the button on top bring it nearer: it
+  then follows the mouse, and one finger moves it. One more tap hides the
+  buttons.
+- **Write while it works**: the AI reads your message before its next move, and
+  drops the one it was about to make. The message says when it was read.
+- **Pause**, the button beside Stop, stops the mouse at once: a click the AI
+  asked for and not made yet is not made, and the AI is told so. You go on
+  seeing the screen, and the same button resumes. Esc at the PC, meanwhile,
+  hides it from the device, as any pause made there.
+- **The plan** opens the steps, with the one under way. **Stop** lets go of the
+  mouse at once and ends the answer.
+- Paused with Esc at the PC, the screen is yours: the device sees a still,
+  blurred picture until you press Resume.
+
+Only the devices that have that chat open see the screen, only while the AI
+uses it for a question asked from a device, and only the monitor it works on.
+Lumo's own windows are in the picture, except for a moment at each screenshot
+the AI takes. The pictures go from the PC straight to the device and are kept
+nowhere. Up to 15 a second, each only what changed since the last: with a
+still screen, nothing goes.
+
+**Tailscale** is optional. At home the Wi-Fi is enough, but it is a plain http
+page, and browsers keep notifications, Face ID and pages that open offline for
+https. With [Tailscale](https://tailscale.com) on the PC and on the device,
+under the same account, **Turn on** has Tailscale give Lumo an https address
+only your own devices can open (`tailscale serve`; Lumo never uses Funnel,
+which would put it on the internet). Then Lumo also works away from home,
+sends notifications (a request that still waits after 20 seconds with somebody
+at the PC, or at once with nobody there; the answer to what you asked from a
+device; an agent that ended with nobody at the PC), and keeps the last chats you opened to read with the PC off. On an
+iPhone notifications need iOS 16.4 and the icon on the Home screen.
+
+**Who gets in.** Only addresses of your home network and of Tailscale are
+answered. A device gets in with a number that works once, for two minutes;
+after five wrong ones Lumo takes no more until you make a new one. Each
+connected device is listed in Settings, where **Disconnect** cuts it off at
+once. **What they may do** says whether they may answer permissions at all, and
+whether each Allow is confirmed with Face ID, a fingerprint or Windows Hello
+(off by default; it needs Tailscale). At home the connection is as private as
+your Wi-Fi; with Tailscale it is encrypted end to end.
+
+**The PC has to be on.** **Keep the PC awake** (on by default, only while the
+switch above is on) stops it from going to sleep while it is plugged in; the
+screen still turns off.
+
+<img src="screenshots/other-devices-pc-off.png" width="900" alt="Lumo on a phone with the PC off: the home, a chat Claude answers from the phone, a chat whose model runs on the PC asking who answers">
+
+**With the PC off.** **Chat with the PC off** (off by default; it needs
+Tailscale, because only an https page opens with the PC off) lets a device go
+on without the PC:
+
+1. Turn it on and save a key for Claude, for Google AI or for both. Make new
+   ones for this, with a spending limit of their own: you pay what the devices
+   ask by use, and you can delete these keys without touching the PC's.
+2. Open Lumo on the device with the PC on. Every chat comes there with its
+   files, those the answers made too (up to 32 MB each and 500 MB in all, the
+   newest chats first), and from then on only what changed.
+
+With the PC off the home says so and everything still opens. A chat with a
+Claude or Google model by API goes on from the device. One whose model runs on
+the PC (a local model, Claude Code, Codex, a subscription) asks whether to
+answer now with a model of your key or wait for the PC. The AI reads what you
+write, photos, PDFs and text files, and searches the web; Word and Excel files,
+the PC's folders, agents and tools wait for the PC. When the PC is back what was
+said on the device goes in the same chats. One that went on in both places
+becomes two, the device's with the device's name.
+
+Leaving Lumo while it answers doesn't lose the answer: Google finishes it on its
+own servers and the page takes it when it opens again; with Claude the page
+keeps what had arrived and asks for the rest when it opens, which costs a little
+more.
+
+The keys are kept encrypted in the browser's own storage. **Ask for Face ID when
+Lumo opens** closes them and the chats' screen behind Face ID, a fingerprint or
+Windows Hello whenever the PC is off; the chats themselves are protected like the
+rest of the device's data. **Disconnect** erases chats, files and
+keys from a device the next time it reaches the PC: for one you lost, delete the
+key where you made it. A browser may erase a site's data when the device is
+short on space; the chats are then only on the PC, as before.
+
 ## Your tools
 
 The wrench tab, between the agents and the "+", holds **your own tools**:
@@ -2156,6 +2319,11 @@ otherwise needs a real drag from Explorer to see — and `dev/recap-preview.html
 the weekly recap card and its shared image on a sample week. None of these pages
 ships in the app.
 
+The page of the other devices runs on its own too, with the real server over a
+made-up island: `npx vite build`, then `cargo run -p lumo-remote --example page`
+prints its address and the number to type. A message with "computer" in it uses a
+made-up screen, live.
+
 `npm run pack` leaves the files in `windows/release/`, the same names the release
 workflow publishes:
 
@@ -2192,10 +2360,13 @@ windows/
     island/            state machine, hooks, integrations
     views/             every island view
     settings/          the settings window
+    remote/            the page of your other devices (remote.html)
   src-tauri/           Rust backend: window, named pipe, Claude API, pollers
   hook/                lumo-hook.exe, the Claude Code relay
   local/               the chat with a model on this machine: stream, tool rounds,
                        checks, tested against a fake server (cargo test -p lumo-local)
+  remote/              the web server your other devices connect to, tested on any
+                       system (cargo test -p lumo-remote)
   e2e/                 end-to-end tests of the real app on every pull request
                        (see e2e/README.md)
   scripts/             icon generator
@@ -2271,6 +2442,7 @@ own window.
 - The only network requests Lumo makes are to the services you configure yourself, and to the sites of the images in chat answers: such an image is downloaded by Lumo at once (https and public addresses only, image files only, 8 MB at most), and the site sees your IP address and the image's full address, which the AI writes and could fill with words from your chat. The pictures an email links to (and its backgrounds), in the island's Email view, are downloaded the same way (an http one on https) only after a click on Load images (or at once, if you turn on Settings → Security → Email images always), and the sender's site then learns that you opened the email; the tracking pixels Lumo recognises are never downloaded. Settings → Security → Images from the web turns both off.
 - Screenshots are taken only when you ask, and shown to you before anything is sent. The names of the windows and documents you have open go with a chat question unless you turn it off in Settings → Security, where you also choose whether the AI may read your email and calendar.
 - Email and the calendar are only read unless you allow more in Settings → Security; then every email sent, moved or deleted waits for your click on its card. GitHub reaches the chat only once you turn it on there.
+- **Settings → Other devices** is off by default. On, this PC serves Lumo's page to the devices you connect, on your home network or through your own Tailscale: nothing goes through a server of Lumo's, there is none. The PC's screen is shown to a device only while the AI uses it for something asked from a device, with Start using the computer on (off by default). A notification, if you turn them on, goes from your PC to the push service of the device's browser (Apple's, Google's, Mozilla's or Microsoft's), encrypted so that only your device reads it. With **Chat with the PC off**, off by default, your chats and their files are also kept on those devices, and with the PC off the device sends what you write in a chat, with its earlier messages and files, straight to Anthropic or Google with the key you made for it. Google keeps an answer on its servers until the device has read it, then the device asks for it to be deleted.
 - The log and the weekly recap history stay on your machine.
 
 ## Limits and notes

@@ -37,7 +37,7 @@ import { clipUnits } from "../../core/clip";
 import { N_, t, language } from "../../i18n/i18n";
 import { head, remember, type RichContext } from "./index";
 import "./chart.css";
-import { onResize } from "./resize";
+import { drawnAt, onResize } from "./resize";
 
 export const CHART_STRINGS = {
   bars: N_("Bars"),
@@ -461,8 +461,25 @@ function tooltip(chart: Chart, title: string, i: number): HTMLElement {
 }
 
 /**
+ * What a finger opened stays when it is lifted, until one lands anywhere but
+ * `within`: then `close`. The one call puts it on watch, `false` takes it off.
+ */
+function staysOpen(within: (at: Node) => boolean, close: () => void): (on: boolean) => void {
+  const elsewhere = (e: Event) => {
+    if (!within(e.target as Node)) close();
+  };
+  return (on) => {
+    // Twice the same listener is one.
+    if (on) document.addEventListener("pointerdown", elsewhere, true);
+    else document.removeEventListener?.("pointerdown", elsewhere, true);
+  };
+}
+
+const byFinger = (e: Event) => (e as PointerEvent).pointerType === "touch";
+
+/**
  * Horizontal bars, one row per label: its name, the bar, its value. The row
- * under the pointer is lit and the others dim (chart.css). With several
+ * under the pointer, or the one a finger touched, is lit and the others dim (chart.css). With several
  * series each row holds a thin bar per series, and the values show beside
  * the row under the pointer.
  */
@@ -475,6 +492,25 @@ function renderBars(chart: Chart, body: HTMLElement): HTMLElement {
   const box = h("div", { class: "rc-bars" + (many ? ` many s${chart.series.length}` : "") });
   const unit = chart.unit ? ` ${chart.unit}` : "";
   let tip: HTMLElement | null = null;
+  let lit: HTMLElement | null = null;
+  const watch = staysOpen((at) => rows.some((row) => row.contains(at)), () => light(null));
+  const rows: HTMLElement[] = [];
+  /** The row whose values show, if any. */
+  const light = (row: HTMLElement | null, touched = false) => {
+    watch(row != null && touched);
+    if (row === lit) return;
+    lit?.classList.remove("on");
+    tip?.remove();
+    tip = null;
+    lit = row;
+    row?.classList.add("on");
+    if (!row || !many) return;
+    const i = rows.indexOf(row);
+    tip = tooltip(chart, chart.labels[i], i);
+    // In the card's body, not in the rows' box: that one scrolls and would clip it.
+    body.append(tip);
+    place(tip, row, row.children[1] as HTMLElement, i);
+  };
   chart.labels.forEach((label, i) => {
     const track = h("span", { class: "rc-brow-track" });
     chart.series.forEach((s, n) => {
@@ -489,20 +525,14 @@ function renderBars(chart: Chart, body: HTMLElement): HTMLElement {
     });
     const row = h("div", { class: "rc-brow" }, h("span", { class: "rc-brow-k", text: label, title: label }), track);
     if (!many) row.append(h("span", { class: "rc-brow-v", text: formatValue(chart.series[0].values[i], chart.digits) }));
-    else {
-      row.setAttribute("aria-label", `${label}: ${chart.series.map((s) => `${s.name} ${formatValue(s.values[i], chart.digits)}${unit}`).join(", ")}`);
-      row.addEventListener("pointerenter", () => {
-        tip?.remove();
-        tip = tooltip(chart, label, i);
-        // In the card's body, not in the rows' box: that one scrolls and would clip it.
-        body.append(tip);
-        place(tip, row, track, i);
-      });
-      row.addEventListener("pointerleave", () => {
-        tip?.remove();
-        tip = null;
-      });
-    }
+    else row.setAttribute("aria-label", `${label}: ${chart.series.map((s) => `${s.name} ${formatValue(s.values[i], chart.digits)}${unit}`).join(", ")}`);
+    row.addEventListener("pointerenter", (e) => light(row, byFinger(e)));
+    row.addEventListener("pointerleave", (e) => {
+      if (!byFinger(e)) light(null);
+    });
+    // The finger scrolls the chat: it didn't ask for the values.
+    row.addEventListener("pointercancel", () => light(null));
+    rows.push(row);
     box.append(row);
   });
 
@@ -513,15 +543,20 @@ function renderBars(chart: Chart, body: HTMLElement): HTMLElement {
   // missing. Taller than the card, the body grows to hold it.
   function place(tip: HTMLElement, row: HTMLElement, track: HTMLElement, i: number) {
     if (typeof track.getBoundingClientRect !== "function") return;
-    const b = body.getBoundingClientRect();
-    const r = track.getBoundingClientRect();
+    const by = drawnAt(body);
+    const own = (el: Element) => {
+      const { left, top, width } = el.getBoundingClientRect();
+      return { left: left / by, top: top / by, width: width / by };
+    };
+    const b = own(body);
+    const r = own(track);
     const end = Math.max(...chart.series.map((s) => (Number.isFinite(s.values[i]) ? (Math.max(s.values[i], 0) - lo) / span : 0)));
     let left = r.left - b.left + r.width * end + 12;
     if (left + tip.offsetWidth > body.clientWidth - 4) left = Math.max(4, r.left - b.left + r.width * end - 12 - tip.offsetWidth);
-    const above = b.top - (body.parentElement?.getBoundingClientRect().top ?? b.top) - 4;
+    const above = b.top - (body.parentElement ? own(body.parentElement).top : b.top) - 4;
     const room = body.clientHeight + Math.max(0, above);
     if (tip.offsetHeight + 2 > room) body.style.minHeight = `${body.clientHeight + tip.offsetHeight + 2 - room}px`;
-    let top = row.getBoundingClientRect().top - b.top - 6;
+    let top = own(row).top - b.top - 6;
     top = Math.min(top, body.clientHeight - tip.offsetHeight - 2);
     tip.style.left = `${left}px`;
     tip.style.top = `${Math.max(-Math.max(0, above), top)}px`;
@@ -541,7 +576,7 @@ function node(tag: string, attrs: Record<string, string | number>, text?: string
 /**
  * The lines: a value axis on the left at round numbers, the labels along
  * the bottom (every other one, or fewer, when they would touch), a line per
- * series. Under the pointer, or with ← → once focused: a dashed line at the
+ * series. Under the pointer, where a finger touched, or with ← → once focused: a dashed line at the
  * nearest label, a dot on each series and their values beside it.
  */
 function renderLines(chart: Chart): HTMLElement {
@@ -634,7 +669,7 @@ function renderLines(chart: Chart): HTMLElement {
   const at = (clientX: number) => {
     if (typeof svgEl.getBoundingClientRect !== "function" || n < 2) return 0;
     const pw = Math.max(10, width - L - R);
-    const x = clientX - svgEl.getBoundingClientRect().left;
+    const x = (clientX - svgEl.getBoundingClientRect().left) / drawnAt(frame);
     return Math.min(n - 1, Math.max(0, Math.round(((x - L) / pw) * (n - 1))));
   };
   const point = (i: number) => {
@@ -642,10 +677,22 @@ function renderLines(chart: Chart): HTMLElement {
     hover = i;
     draw();
   };
+  const off = () => {
+    watch(false);
+    point(-1);
+  };
+  const watch = staysOpen((at) => frame.contains(at), off);
   frame.addEventListener("pointermove", (e) => point(at((e as PointerEvent).clientX)));
-  frame.addEventListener("pointerdown", (e) => point(at((e as PointerEvent).clientX)));
-  frame.addEventListener("pointerleave", () => point(-1));
-  frame.addEventListener("blur", () => point(-1));
+  frame.addEventListener("pointerdown", (e) => {
+    watch(byFinger(e));
+    point(at((e as PointerEvent).clientX));
+  });
+  frame.addEventListener("pointerleave", (e) => {
+    if (!byFinger(e)) off();
+  });
+  // The finger scrolls the chat: it didn't ask for the values.
+  frame.addEventListener("pointercancel", off);
+  frame.addEventListener("blur", off);
   frame.addEventListener("keydown", (e) => {
     const k = e as KeyboardEvent;
     if (k.ctrlKey || k.altKey || k.metaKey) return;

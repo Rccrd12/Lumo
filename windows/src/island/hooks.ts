@@ -155,6 +155,18 @@ function expireQueued(requestId: string): void {
 }
 
 /**
+ * A request in line answered on another device (island/remote.ts) before its
+ * card came up: out of the line. False when it is no longer there.
+ */
+export function answerQueued(requestId: string, send: () => void): boolean {
+  if (!State.approvalQueue.some((q) => q.requestId === requestId)) return false;
+  clearCardTimer(requestId);
+  send();
+  expireQueued(requestId);
+  return true;
+}
+
+/**
  * Lumo answers within 108 s or not at all; after that the terminal has taken
  * over and the card would be lying. The time counts from when the request
  * came, whether its card is up or it waits in line.

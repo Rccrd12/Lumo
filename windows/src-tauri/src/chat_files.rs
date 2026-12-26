@@ -351,9 +351,41 @@ pub fn chat_files_present(paths: Vec<String>) -> Vec<bool> {
     paths.iter().map(|p| allowed(p) && Path::new(p).exists()).collect()
 }
 
+/// How big each of a chat's files is; None for one no longer there, a folder
+/// or no file of a chat's.
+#[tauri::command(async)]
+pub fn chat_file_sizes(paths: Vec<String>) -> Vec<Option<u64>> {
+    paths.iter().map(|p| Some(for_device(p)?.metadata().ok()?.len())).collect()
+}
+
+/// A chat's file, opened to be read by one of the user's devices (remote.rs):
+/// only a file on this PC, and only one a chat may open here.
+pub fn for_device(path: &str) -> Option<std::fs::File> {
+    if !on_drive(path) || !allowed(path) || !Path::new(path).is_file() {
+        return None;
+    }
+    std::fs::File::open(path).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_device_reads_only_a_chats_file() {
+        let dir = std::env::temp_dir().join(format!("lumo-for-device-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (known, other) = (dir.join("known.txt"), dir.join("other.txt"));
+        std::fs::write(&known, "hello").unwrap();
+        std::fs::write(&other, "secret").unwrap();
+        let path = |p: &Path| p.to_string_lossy().to_string();
+        with_store(|s| added(&mut s.paths, &path(&known)));
+        with_store(|s| added(&mut s.paths, &path(&dir)));
+        with_store(|s| added(&mut s.paths, r"\\server\share\a.txt"));
+        let sizes = chat_file_sizes(vec![path(&known), path(&other), path(&dir), r"\\server\share\a.txt".into()]);
+        assert_eq!(sizes, [Some(5), None, None, None]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_path_is_kept_once_as_the_newest_and_the_oldest_go() {

@@ -21,6 +21,7 @@ import { N_, isRtl, onLanguageChange, resolveLanguage, setLanguage, systemLangua
 import { CLOUD, chatBackupsSection, chatFilesSection, chatNamesSection, chatProvidersSection, chatUsageSection } from "./sections/chat";
 import { COPILOT_MISSING, CURSOR_MISSING, apiSection, backgroundSection, chatAgentsSection, cliSection } from "./sections/claude";
 import { antigravityCard, claudeCard, codexCard } from "./sections/agent-cards";
+import { DEVICES, devicesSection } from "./sections/devices";
 import { energyRedraw, generalSection } from "./sections/general";
 import { islandSection } from "./sections/island";
 import { type LocalId, localRedraw, localSection, setLocalRedraw } from "./sections/local";
@@ -74,6 +75,7 @@ const PAGES = [
   { id: "agents", label: N_("Agents") },
   { id: "pills", label: N_("Pills & integrations") },
   { id: "shortcuts", label: N_("Shortcuts") },
+  { id: "devices", label: DEVICES.page },
   { id: "security", label: N_("Security") },
   { id: "updates", label: N_("Updates") },
 ] as const;
@@ -279,6 +281,7 @@ export async function render() {
     agents: [claudeCard(status), antigravityCard(agents?.find((a) => a.id === "antigravity") ?? null, connected), codexCard(agents?.find((a) => a.id === "codex") ?? null, connected), chatAgentsSection(), agentsSection(agents), backgroundSection()],
     pills: [activePillsSection(connected), integrationsSection(present, keyChanged)],
     shortcuts: [shortcutsSection(shortcutReport)],
+    devices: [devicesSection()],
     security: [securitySection()],
     updates: [
       updatesSection(version, setting(t("Check when Lumo opens"),

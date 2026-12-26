@@ -232,6 +232,26 @@ pub struct Settings {
     /// The most a command may take, in seconds: 30, 120 or 600 (anything
     /// else reads as 120, terminal.rs timeout_of).
     pub local_terminal_timeout: u64,
+    /// Settings → Other devices: a phone, a tablet or another computer opens
+    /// Lumo's page on this PC (remote.rs). Off until the user turns it on.
+    pub remote_on: bool,
+    /// The port that page is on; 4870 unless something else on this PC has it.
+    pub remote_port: u16,
+    /// The devices may answer permission requests and questions, each with its own tap.
+    pub remote_answer: bool,
+    /// Allow only after the device's own Face ID, fingerprint or Windows
+    /// Hello (lumo-remote passkey.rs). Off until the user turns it on.
+    pub remote_confirm: bool,
+    /// A message sent from a device may use the computer. Off until the user turns it on.
+    pub remote_computer: bool,
+    /// While the devices may come in, this PC on mains doesn't go to sleep.
+    pub remote_awake: bool,
+    /// The devices keep the chats and, while this PC is off, ask Claude or
+    /// Google by themselves, with the keys made for them (remote.rs AI_KEYS).
+    /// Off until the user turns it on.
+    pub remote_alone: bool,
+    /// Those keys open on a device only after its Face ID, fingerprint or Windows Hello.
+    pub remote_alone_confirm: bool,
     /// A local model's chat is compacted by itself before a question, once
     /// its context is over 80 % full (the ring's last numbers). On by default.
     pub chat_auto_compact: bool,
@@ -501,6 +521,14 @@ impl Default for Settings {
             local_terminal: false,
             local_terminal_network: "ask".into(),
             local_terminal_timeout: 120,
+            remote_on: false,
+            remote_port: 4870,
+            remote_answer: true,
+            remote_confirm: false,
+            remote_computer: false,
+            remote_awake: true,
+            remote_alone: false,
+            remote_alone_confirm: false,
             chat_auto_compact: true,
             chat_token_speed: true,
             local_tool_rounds: 100,
@@ -943,6 +971,14 @@ mod tests {
   "localTerminal": true,
   "localTerminalNetwork": "never",
   "localTerminalTimeout": 600,
+  "remoteOn": true,
+  "remotePort": 4871,
+  "remoteAnswer": false,
+  "remoteConfirm": true,
+  "remoteComputer": true,
+  "remoteAwake": false,
+  "remoteAlone": true,
+  "remoteAloneConfirm": true,
   "chatAutoCompact": false,
   "chatTokenSpeed": false,
   "localToolRounds": 200,
@@ -1587,6 +1623,14 @@ mod tests {
                 "localTerminal",
                 "localTerminalNetwork",
                 "localTerminalTimeout",
+                "remoteOn",
+                "remotePort",
+                "remoteAnswer",
+                "remoteConfirm",
+                "remoteComputer",
+                "remoteAwake",
+                "remoteAlone",
+                "remoteAloneConfirm",
                 "chatAutoCompact",
                 "chatTokenSpeed",
                 "localToolRounds",
