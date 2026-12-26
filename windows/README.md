@@ -2135,6 +2135,12 @@ older than a minute; contributions every 30 minutes. With Energy saving on
 **None** it is every 10 seconds (5 while a CI runs), contributions every 5 minutes. Nothing is fetched while the pill
 is off or Lumo is paused.
 
+When GitHub can't be reached or answers with an error, Lumo tries again later and later:
+up to a minute apart without a connection, up to 5 minutes apart when GitHub turns the
+request down, or when GitHub says if it names a time. `lumo.log` gets one line when a
+problem starts and one when it ends. A token that can't read one of the repositories
+doesn't stop the rest: the line names that repository and what was refused.
+
 ## Build it yourself
 
 You need [Rust](https://rustup.rs), [Node 22.18+](https://nodejs.org), and the

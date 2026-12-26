@@ -228,7 +228,7 @@ impl GitHubPulse {
     }
 
     /// True when a PR's CI or a default branch is still running — the next poll
-    /// then comes after 60 s instead of 5 min.
+    /// then comes sooner (integrations.rs, spawn_github_loops).
     pub fn has_pending(&self) -> bool {
         self.my_prs.iter().any(|p| p.ci == CiState::Pending)
             || self.main_ci.iter().any(|r| r.ci == CiState::Pending)
@@ -441,10 +441,113 @@ query {
 }
 "#;
 
-/// Number of GraphQL errors in a response, for the log (never their text: it
-/// can quote the query, not secrets, but there is no need for it).
-pub fn graphql_error_count(root: &Value) -> usize {
-    root.get("errors").and_then(Value::as_array).map(Vec::len).unwrap_or(0)
+/// What a response's GraphQL errors were about, for the log: how many, then the
+/// type, the field and the repository of the first ones. Never their text: it
+/// can quote the query. The lists' indexes are left out, so the same refusal
+/// reads the same when the order of the repositories changes. None without errors.
+pub fn graphql_errors(root: &Value) -> Option<String> {
+    let errors = root.get("errors").and_then(Value::as_array).filter(|e| !e.is_empty())?;
+    let mut about: Vec<String> = Vec::new();
+    for error in errors {
+        let line = error_about(root, error);
+        if !about.contains(&line) {
+            about.push(line);
+        }
+    }
+    let more = if about.len() > MOST_ERRORS { ", …" } else { "" };
+    about.truncate(MOST_ERRORS);
+    Some(format!("GraphQL errors: {} ({}{more})", errors.len(), about.join(", ")))
+}
+
+/// At most this many different errors in one line of the log.
+const MOST_ERRORS: usize = 3;
+
+/// "FORBIDDEN at viewer.repositories.nodes.defaultBranchRef (owner/repo)".
+fn error_about(root: &Value, error: &Value) -> String {
+    let kind = str_at(error, "type")
+        .or_else(|| error.get("extensions").and_then(|e| str_at(e, "code")))
+        .unwrap_or("no type");
+    let mut out = kind.to_string();
+    let mut fields: Vec<&str> = Vec::new();
+    let mut repo = None;
+    let mut at = root.get("data");
+    for step in error.get("path").and_then(Value::as_array).into_iter().flatten() {
+        at = match step.as_u64() {
+            Some(index) => at.and_then(|v| v.get(index as usize)),
+            None => {
+                let field = step.as_str().unwrap_or("?");
+                fields.push(field);
+                at.and_then(|v| v.get(field))
+            }
+        };
+        // The repository itself, or the one a pull request belongs to.
+        let named = at.and_then(|v| str_at(v, "nameWithOwner").or_else(|| str_at(v.get("repository")?, "nameWithOwner")));
+        repo = named.or(repo);
+    }
+    if !fields.is_empty() {
+        out.push_str(&format!(" at {}", fields.join(".")));
+    }
+    if let Some(repo) = repo {
+        out.push_str(&format!(" ({repo})"));
+    }
+    out
+}
+
+// ── When a poll fails ─────────────────────────────────────────────────────────
+
+/// Why a poll brought nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PollFailure {
+    /// GitHub was not reached.
+    Offline,
+    /// GitHub answered without the data: an HTTP error, a limit, a refusal. With
+    /// the seconds it asked to wait, when it did.
+    Refused { wait: Option<u64> },
+}
+
+/// The longest wait between two tries: short without a connection, which costs
+/// GitHub nothing and comes back at any moment.
+const OFFLINE_WAIT_MAX: u64 = 60;
+const REFUSED_WAIT_MAX: u64 = 300;
+/// The longest wait GitHub is given when it names one (its limits last an hour).
+const ASKED_WAIT_MAX: u64 = 3600;
+
+/// Seconds before the next try after `failures` failed polls in a row (1 = the
+/// first): the usual wait `every`, doubled at each failure up to a limit, and
+/// never less than GitHub asked for. Never quicker than `every` either.
+pub fn retry_wait(every: u64, failures: u32, why: PollFailure) -> u64 {
+    let (most, asked) = match why {
+        PollFailure::Offline => (OFFLINE_WAIT_MAX, 0),
+        PollFailure::Refused { wait } => (REFUSED_WAIT_MAX, wait.unwrap_or(0).min(ASKED_WAIT_MAX)),
+    };
+    let doubled = every.saturating_mul(1 << failures.saturating_sub(1).min(10));
+    doubled.min(most).max(every).max(asked)
+}
+
+/// The seconds GitHub asks to wait, from its headers: `retry-after`, or the time
+/// until `x-ratelimit-reset` (in seconds since 1970) once none are left.
+pub fn asked_wait(retry_after: Option<&str>, remaining: Option<&str>, reset: Option<&str>, now_secs: u64) -> Option<u64> {
+    let number = |v: Option<&str>| v.and_then(|v| v.trim().parse::<u64>().ok());
+    number(retry_after).or_else(|| {
+        let reset = number(reset).filter(|_| number(remaining) == Some(0))?;
+        Some(reset.saturating_sub(now_secs))
+    })
+}
+
+/// What the log was last told of one of the polls, so that a problem that stays
+/// is one line and not one for every poll.
+#[derive(Default)]
+pub struct Told(Option<String>);
+
+impl Told {
+    /// The line to log now, if any: a problem not told yet, or its end.
+    pub fn news(&mut self, problem: Option<String>) -> Option<String> {
+        if problem == self.0 {
+            return None;
+        }
+        self.0 = problem;
+        Some(self.0.clone().unwrap_or_else(|| "no more errors".into()))
+    }
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
@@ -839,8 +942,81 @@ mod tests {
     }
 
     #[test]
-    fn counts_graphql_errors() {
-        assert_eq!(graphql_error_count(&json!({"data": {}})), 0);
-        assert_eq!(graphql_error_count(&json!({"errors": [{}, {}]})), 2);
+    fn says_what_the_graphql_errors_are_about() {
+        assert_eq!(graphql_errors(&json!({"data": {}})), None);
+        assert_eq!(graphql_errors(&json!({"data": {}, "errors": []})), None);
+        assert_eq!(graphql_errors(&json!({"errors": [{}, {}]})).unwrap(), "GraphQL errors: 2 (no type)");
+        // A limit has no path, and its text stays out of the log.
+        let limited = json!({"errors": [{"type": "RATE_LIMITED", "message": "API rate limit exceeded for user"}]});
+        assert_eq!(graphql_errors(&limited).unwrap(), "GraphQL errors: 1 (RATE_LIMITED)");
+
+        // One repository's CI refused: which one, and the rest is parsed anyway.
+        let mut root = valid_pulse();
+        root["data"]["viewer"]["repositories"]["nodes"][0]["defaultBranchRef"]["target"]["statusCheckRollup"] = Value::Null;
+        root["errors"] = json!([{
+            "type": "FORBIDDEN", "message": "Resource not accessible by personal access token",
+            "path": ["viewer", "repositories", "nodes", 0, "defaultBranchRef", "target", "statusCheckRollup"]
+        }]);
+        assert_eq!(
+            graphql_errors(&root).unwrap(),
+            "GraphQL errors: 1 (FORBIDDEN at viewer.repositories.nodes.defaultBranchRef.target.statusCheckRollup (testuser/myrepo))"
+        );
+        assert_eq!(GitHubPulse::parse(&root, 0).unwrap().my_prs.len(), 2);
+
+        // A pull request says its repository too.
+        root["errors"] = json!([{"type": "FORBIDDEN", "path": ["viewer", "pullRequests", "nodes", 1, "commits"]}]);
+        assert_eq!(
+            graphql_errors(&root).unwrap(),
+            "GraphQL errors: 1 (FORBIDDEN at viewer.pullRequests.nodes.commits (testuser/myrepo))"
+        );
+    }
+
+    #[test]
+    fn a_line_of_the_log_names_a_few_errors_once_each() {
+        let at = |field: &str| json!({"type": "FORBIDDEN", "path": [field]});
+        let root = json!({"errors": [at("a"), at("a"), at("b"), at("c"), at("d")]});
+        assert_eq!(
+            graphql_errors(&root).unwrap(),
+            "GraphQL errors: 5 (FORBIDDEN at a, FORBIDDEN at b, FORBIDDEN at c, …)"
+        );
+    }
+
+    #[test]
+    fn a_problem_that_stays_is_logged_once() {
+        let mut told = Told::default();
+        assert_eq!(told.news(None), None, "nothing wrong, nothing to say");
+        assert_eq!(told.news(Some("HTTP 502".into())).as_deref(), Some("HTTP 502"));
+        for _ in 0..4000 {
+            assert_eq!(told.news(Some("HTTP 502".into())), None);
+        }
+        assert_eq!(told.news(Some("HTTP 401".into())).as_deref(), Some("HTTP 401"));
+        assert_eq!(told.news(None).as_deref(), Some("no more errors"));
+        assert_eq!(told.news(None), None);
+        assert_eq!(told.news(Some("HTTP 401".into())).as_deref(), Some("HTTP 401"), "back after it ended");
+    }
+
+    #[test]
+    fn failed_polls_slow_down() {
+        let refused = PollFailure::Refused { wait: None };
+        let waits = |every, why| (1..=8).map(|n| retry_wait(every, n, why)).collect::<Vec<_>>();
+        assert_eq!(waits(10, refused), [10, 20, 40, 80, 160, 300, 300, 300]);
+        assert_eq!(waits(10, PollFailure::Offline), [10, 20, 40, 60, 60, 60, 60, 60]);
+        // Saving energy it already waits longer than that: never quicker.
+        assert_eq!(waits(300, refused), [300; 8]);
+        assert_eq!(waits(300, PollFailure::Offline), [300; 8]);
+        assert_eq!(retry_wait(10, u32::MAX, refused), 300);
+    }
+
+    #[test]
+    fn github_gets_the_wait_it_asks_for() {
+        assert_eq!(retry_wait(10, 1, PollFailure::Refused { wait: Some(900) }), 900);
+        assert_eq!(retry_wait(10, 6, PollFailure::Refused { wait: Some(30) }), 300);
+        assert_eq!(retry_wait(10, 1, PollFailure::Refused { wait: Some(999_999) }), 3600);
+
+        assert_eq!(asked_wait(Some("60"), Some("0"), Some("2000"), 1000), Some(60));
+        assert_eq!(asked_wait(None, Some("0"), Some("2000"), 1000), Some(1000));
+        assert_eq!(asked_wait(None, Some("0"), Some("900"), 1000), Some(0), "already over");
+        assert_eq!(asked_wait(None, Some("12"), Some("2000"), 1000), None, "some requests left");
+        assert_eq!(asked_wait(Some("soon"), None, None, 1000), None);
     }
 }
