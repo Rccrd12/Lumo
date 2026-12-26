@@ -369,7 +369,7 @@ function turnOf(m: ChatMessage | SavedTurn): RemoteTurn {
 function computerOf(id: string, device: boolean): RemoteComputer | null {
   const c = State.computer;
   if (!c || c.stopped || c.chat == null || shownChat(c.chat) !== id || !device || !State.settings.remoteComputer) return null;
-  return { agent: c.agent, color: c.color, paused: c.paused, steps: c.steps.map(({ text, status }) => ({ text, status })), says: c.explanation ?? "" };
+  return { agent: c.agent, color: c.color, paused: c.paused && !c.afar, ...(c.paused && c.afar ? { held: true } : {}), steps: c.steps.map(({ text, status }) => ({ text, status })), says: c.explanation ?? "" };
 }
 
 function chat(id: string): RemoteChat | null {

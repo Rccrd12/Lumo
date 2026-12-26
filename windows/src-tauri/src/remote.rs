@@ -149,6 +149,15 @@ impl App for Lumo {
 
     fn ask<'a>(&'a self, what: &'static str, body: Value) -> Asked<'a> {
         Box::pin(async move {
+            // Not through the island: the mouse stops now, whatever the island is doing.
+            if let "pause" | "resume" = what {
+                let chat = body["chat"].as_str().unwrap_or_default();
+                if matches!(shows_screen(&self.handle, chat), Sight::Off) {
+                    return Err(Refusal::Late);
+                }
+                crate::computer::pause_from_afar(&self.handle, what == "pause");
+                return Ok(json!({}));
+            }
             if !READY.load(Ordering::SeqCst) {
                 return Err(Refusal::Away);
             }

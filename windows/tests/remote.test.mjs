@@ -273,6 +273,13 @@ test("the work on the PC's screen shows on the device that asked for it, and Sto
   // The one that carries out the plan has a chat of its own, which nobody sees.
   State.computer = { ...computer, chat: `${chat}#carries-out`, steps, explanation: "One row a bill." };
   assert.deepEqual(await seen(), { agent: "Claude", color: "#d97757", paused: false, steps, says: "One row a bill." });
+  // Paused from the device, it isn't the PC's pause: the screen stays on there. Then with Esc at the PC.
+  const now = State.computer;
+  State.computer = { ...now, paused: true, afar: true };
+  assert.deepEqual([(await seen()).paused, (await seen()).held], [false, true]);
+  State.computer = { ...now, paused: true };
+  assert.deepEqual([(await seen()).paused, (await seen()).held], [true, undefined]);
+  State.computer = now;
   State.settings.remoteComputer = false;
   assert.equal(await seen(), undefined);
   State.settings.remoteComputer = true;

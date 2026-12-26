@@ -22,6 +22,9 @@ const TEXT = {
   smaller: N_("Back to the chat"),
   coming: N_("Waiting for the screen…"),
   paused: N_("Paused on the PC"),
+  hold: N_("Pause"),
+  resume: N_("Resume"),
+  held: N_("Paused"),
   read: N_("Message read"),
 };
 
@@ -29,14 +32,21 @@ const TEXT = {
 const SHARE = 0.4;
 const SHARE_BESIDE = 0.56;
 const BESIDE = matchMedia("(orientation: landscape) and (max-height: 520px)");
-/** Taller than wide, the page shows a part of the screen near; else all of it. */
 const UPRIGHT = matchMedia("(orientation: portrait)");
-/** Near, the picture is at least this much bigger than when all of it is seen. */
+/** The button and two taps make the picture as big as the page, and at least this much bigger than when all of it is seen. */
 const NEARER = 1.9;
+/** Two fingers make it at most this much bigger. */
+const MOST = 6;
+/** Two taps are this close, in time. */
+const TAPS_MS = 280;
 /** Near, the mouse goes this far from the middle, as a part of the room, before the picture follows it. */
 const LOOSE = 0.24;
 /** After a finger moved the picture, it stays there this long before it follows the mouse again. */
 const HELD_MS = 4000;
+/** After Pause its button does nothing for this long: a second tap in haste must not resume. */
+const HASTE_MS = 900;
+/** The PC says the new state within this long of the answer. */
+const TOLD_MS = 1500;
 /** "Message read" stays this long. */
 const READ_MS = 3500;
 /** Between the AI that plans and the one that carries out, nobody is at work for a moment. */
@@ -51,10 +61,14 @@ const SHRINK = "M19.5 4.5l-6 6M13.5 5.5v5h5M4.5 19.5l6-6M10.5 18.5v-5h-5";
 
 type Point = readonly [x: number, y: number];
 
-/** Where a picture goes in its room: its scale, and its top left corner. Near, `at` is the point kept in the middle, as far as its sides allow. */
-export function placed([w, h]: Point, [rw, rh]: Point, near: boolean, at: Point): { scale: number; x: number; y: number } {
-  const whole = Math.min(rw / w, rh / h);
-  const scale = near ? Math.max(rw / w, rh / h, whole * NEARER) : whole;
+const wholeScale = ([w, h]: Point, [rw, rh]: Point) => Math.min(rw / w, rh / h);
+
+/** How many times bigger than whole the picture is when it leaves no room empty. */
+export const filling = (size: Point, room: Point): number => Math.min(MOST, Math.max(NEARER, Math.max(room[0] / size[0], room[1] / size[1]) / wholeScale(size, room)));
+
+/** Where a picture goes in its room, `zoom` times bigger than when all of it is seen: its scale, and its top left corner. `at` is the point kept in the middle, as far as its sides allow. */
+export function placed([w, h]: Point, [rw, rh]: Point, zoom: number, at: Point): { scale: number; x: number; y: number } {
+  const scale = wholeScale([w, h], [rw, rh]) * zoom;
   const side = (size: number, room: number, point: number) => (size * scale <= room ? (room - size * scale) / 2 : Math.min(0, Math.max(room - size * scale, room / 2 - point * scale)));
   return { scale, x: side(w, rw, at[0]), y: side(h, rh, at[1]) };
 }
@@ -64,6 +78,15 @@ export function followed(at: Point, mouse: Point, room: Point, scale: number): P
   const side = (i: 0 | 1) => {
     const free = (room[i] * LOOSE) / scale;
     return Math.min(mouse[i] + free, Math.max(mouse[i] - free, at[i]));
+  };
+  return [side(0), side(1)];
+}
+
+/** The nearest point to `at` that can be in the middle: the picture never goes past its sides. */
+export function inside(at: Point, size: Point, room: Point, scale: number): Point {
+  const side = (i: 0 | 1) => {
+    const half = Math.min(room[i] / scale, size[i]) / 2;
+    return Math.min(size[i] - half, Math.max(half, at[i]));
   };
   return [side(0), side(1)];
 }
@@ -84,7 +107,8 @@ export function buildScreen(goTo: (to: string) => void): Screen {
   const stage = h("div", { class: "rm-stage" }, canvas, mouse);
   const why = h("b");
   const veil = h("div", { class: "rm-veil" }, eyes("small"), why);
-  const chip = h("div", { class: "rm-on-air" }, h("i"), h("span", { text: t(TEXT.live) }));
+  const air = h("span", { text: t(TEXT.live) });
+  const chip = h("div", { class: "rm-on-air" }, h("i"), air);
   // Full screen, over the picture's end: what the AI says, what was written to it, what it asks.
   const words = h("p");
   const mine = h("div", { class: "rm-mine" });
@@ -92,32 +116,39 @@ export function buildScreen(goTo: (to: string) => void): Screen {
   const captions = h("div", { class: "rm-captions" }, words, mine, asks);
   const room = h("div", { class: "rm-window", role: "button", tabindex: "0", "aria-label": t(TEXT.bigger) }, stage, veil, chip, h("div", { class: "rm-grow" }, svg(ICONS.expand, 16, { stroke: 2 })));
   const who = h("span");
-  const zoom = round(svg(ICONS.expand, 18, { stroke: 2 }), "", () => {
-    near = !near;
+  const nearer = round(svg(ICONS.expand, 18, { stroke: 2 }), "", () => {
+    zoom = zoom > 1 ? 1 : filling(size, space());
     held = 0;
     drawZoom();
     place(true);
   });
   const plan = h("button", { type: "button", class: "rm-now" });
+  const hold = h("button", { type: "button", class: "rm-hold" }) as HTMLButtonElement;
   const stop = h("button", { type: "button", class: "rm-stop" }, svg(ICONS.stop, 20), h("span", { text: t(TEXT.stop) })) as HTMLButtonElement;
   const el = h("section", { class: "rm-screen", hidden: true },
-    h("div", { class: "rm-screen-top" }, round(svg(ICONS.chevronDown, 20, { stroke: 2.2 }), t(TEXT.smaller), leave), h("div", { class: "rm-who" }, h("i"), who), zoom),
-    h("div", { class: "rm-view" }, room, captions), h("div", { class: "rm-screen-row" }, plan, stop));
+    h("div", { class: "rm-screen-top" }, round(svg(ICONS.chevronDown, 20, { stroke: 2.2 }), t(TEXT.smaller), leave), h("div", { class: "rm-who" }, h("i"), who), nearer),
+    h("div", { class: "rm-view" }, room, captions), h("div", { class: "rm-screen-row" }, plan, hold, stop));
 
   let chat: string | null = null;
   let now: RemoteComputer | null = null;
   /** The page is all the screen's. */
   let full = false;
-  let near = false;
+  /** Full screen, how many times bigger than whole the picture is. */
+  let zoom = 1;
   let dark: Dark | null = null;
   /** The picture's size; 0: none came yet. */
   let size: Point = [0, 0];
   let points: Point | null = null;
   let clicks = -1;
-  /** Near, the point of the picture in the middle, and until when it is where a finger left it. */
+  /** Zoomed in, the point of the picture in the middle, and until when it is where a finger left it. */
   let sight: Point = [0, 0];
   let held = 0;
   let stopping = false;
+  /** Asked to pause (true) or to go on (false), until the PC says it is so. */
+  let turning: boolean | null = null;
+  let paused = -Infinity;
+  /** Paused from here: the picture stays. */
+  const holds = () => turning ?? now?.held === true;
 
   // ── The picture ─────────────────────────────────────────────────────────────
 
@@ -156,18 +187,19 @@ export function buildScreen(goTo: (to: string) => void): Screen {
         setTimeout(() => ring.remove(), 600);
         stage.append(ring);
       }
-      if (full && near && (was?.[0] !== points[0] || was?.[1] !== points[1])) place(true);
+      if (full && zoom > 1 && (was?.[0] !== points[0] || was?.[1] !== points[1])) place(true);
     }
     clicks = shot.clicks;
   }
 
+  const space = (): Point => [room.clientWidth, room.clientHeight];
+
   /** The picture where it goes in its room; `glide`: it moves there. */
   function place(glide = false) {
-    const space: Point = [room.clientWidth, room.clientHeight];
-    if (!size[0] || !space[0] || !space[1]) return;
-    const close = full && near;
-    if (close && points && Date.now() > held) sight = followed(sight, points, space, placed(size, space, true, sight).scale);
-    const { scale, x, y } = placed(size, space, close, sight);
+    const page = space();
+    if (!size[0] || !page[0] || !page[1]) return;
+    if (full && zoom > 1 && points && Date.now() > held) sight = followed(sight, points, page, placed(size, page, zoom, sight).scale);
+    const { scale, x, y } = placed(size, page, full ? zoom : 1, sight);
     stage.classList.toggle("glide", glide);
     stage.style.width = `${size[0] * scale}px`;
     stage.style.height = `${size[1] * scale}px`;
@@ -187,55 +219,89 @@ export function buildScreen(goTo: (to: string) => void): Screen {
 
   function drawVeil() {
     const away = Now.phase === "away";
-    const paused = now?.paused === true || dark === "paused";
-    veil.hidden = !away && !paused && size[0] > 0 && dark !== "off";
-    const says = away ? t("The PC doesn't answer") : t(paused ? TEXT.paused : TEXT.coming);
+    const theirs = now?.paused === true || dark === "paused";
+    veil.hidden = !away && !theirs && size[0] > 0 && dark !== "off";
+    const says = away ? t("The PC doesn't answer") : t(theirs ? TEXT.paused : TEXT.coming);
     if (why.textContent !== says) why.textContent = says;
     chip.hidden = !veil.hidden;
     el.classList.toggle("dark", !veil.hidden);
   }
 
   function drawZoom() {
-    const name = t(near ? "Zoom out" : "Zoom in");
-    zoom.replaceChildren(svg(near ? SHRINK : ICONS.expand, 18, { stroke: 2 }));
-    zoom.title = name;
-    zoom.setAttribute("aria-label", name);
+    const name = t(zoom > 1 ? "Zoom out" : "Zoom in");
+    if (nearer.title === name) return;
+    nearer.replaceChildren(svg(zoom > 1 ? SHRINK : ICONS.expand, 18, { stroke: 2 }));
+    nearer.title = name;
+    nearer.setAttribute("aria-label", name);
   }
 
+  /** `next` times bigger than whole, with what was under `from` in the room now under `to`. */
+  function zoomTo(next: number, from: Point, to: Point = from, glide = false) {
+    const page = space();
+    if (!size[0]) return;
+    const was = placed(size, page, zoom, sight);
+    zoom = Math.max(1, Math.min(MOST, next));
+    const { scale } = placed(size, page, zoom, sight);
+    const side = (i: 0 | 1) => (from[i] - [was.x, was.y][i]) / was.scale - (to[i] - page[i] / 2) / scale;
+    sight = inside([side(0), side(1)], size, page, scale);
+    held = Date.now() + HELD_MS;
+    drawZoom();
+    place(glide);
+  }
+
+  // The phone turned: the whole of it again.
   UPRIGHT.addEventListener("change", () => {
-    near = full && UPRIGHT.matches;
+    zoom = 1;
     drawZoom();
     fit();
   });
 
-  // ── A finger on it ──────────────────────────────────────────────────────────
+  // ── Fingers on it ───────────────────────────────────────────────────────────
 
-  let drag: { id: number; x: number; y: number; from: Point; moved: boolean } | null = null;
+  /** One moves it, two make it bigger; `moved`: no tap any more. */
+  const fingers = new Map<number, Point>();
+  let moved = false;
+  /** The tap that waits to know if another follows. */
+  let alone: ReturnType<typeof setTimeout> | undefined;
+
+  const spot = (e: PointerEvent): Point => {
+    const page = room.getBoundingClientRect();
+    return [e.clientX - page.left, e.clientY - page.top];
+  };
   room.addEventListener("pointerdown", (e) => {
-    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, from: sight, moved: false };
+    moved = fingers.size > 0;
+    fingers.set(e.pointerId, spot(e));
+    // Its end is heard here even past the picture.
+    room.setPointerCapture(e.pointerId);
   });
   room.addEventListener("pointermove", (e) => {
-    if (drag?.id !== e.pointerId) return;
-    const by: Point = [e.clientX - drag.x, e.clientY - drag.y];
-    if (!drag.moved && Math.hypot(...by) < DRAG_PX) return;
-    drag.moved = true;
-    if (!full || !near || !size[0]) return;
-    held = Date.now() + HELD_MS;
-    const space: Point = [room.clientWidth, room.clientHeight];
-    const { scale } = placed(size, space, true, sight);
-    // Not past the picture's sides: the way back would start late.
-    const side = (i: 0 | 1) => {
-      const half = Math.min(space[i] / scale, size[i]) / 2;
-      return Math.min(size[i] - half, Math.max(half, drag!.from[i] - by[i] / scale));
-    };
-    sight = [side(0), side(1)];
-    place();
+    const was = fingers.get(e.pointerId);
+    if (!was) return;
+    const now = spot(e);
+    if (!moved && Math.hypot(now[0] - was[0], now[1] - was[1]) < DRAG_PX) return;
+    moved = true;
+    const other = [...fingers].find(([id]) => id !== e.pointerId)?.[1];
+    fingers.set(e.pointerId, now);
+    if (!full || !size[0]) return;
+    if (!other) return zoom > 1 ? zoomTo(zoom, was, now) : undefined;
+    const apart = (p: Point) => Math.max(1, Math.hypot(p[0] - other[0], p[1] - other[1]));
+    const middle = (p: Point): Point => [(p[0] + other[0]) / 2, (p[1] + other[1]) / 2];
+    zoomTo((zoom * apart(now)) / apart(was), middle(was), middle(now));
   });
-  room.addEventListener("pointercancel", () => (drag = null));
+  room.addEventListener("pointercancel", (e) => fingers.delete(e.pointerId));
   room.addEventListener("pointerup", (e) => {
-    const tap = drag?.id === e.pointerId && !drag.moved;
-    drag = null;
-    if (tap) tapped();
+    if (!fingers.delete(e.pointerId) || fingers.size || moved) return;
+    if (!full) return tapped();
+    if (alone === undefined) {
+      alone = setTimeout(() => {
+        alone = undefined;
+        if (full) tapped();
+      }, TAPS_MS);
+      return;
+    }
+    clearTimeout(alone);
+    alone = undefined;
+    zoomTo(zoom > 1 ? 1 : filling(size, space()), spot(e), undefined, true);
   });
   room.addEventListener("keydown", (e) => {
     if (e.target !== room || (e.key !== "Enter" && e.key !== " ")) return;
@@ -277,7 +343,7 @@ export function buildScreen(goTo: (to: string) => void): Screen {
   function drawPlan() {
     if (!now) return;
     const at = stepPlace(now.steps);
-    const line = stepNowText(now.steps) ?? t("Using the computer");
+    const line = holds() ? t(TEXT.held) : stepNowText(now.steps) ?? t("Using the computer");
     const shows = `${at.step}/${at.total} ${line}`;
     if (plan.dataset.shows !== shows) {
       plan.dataset.shows = shows;
@@ -298,12 +364,49 @@ export function buildScreen(goTo: (to: string) => void): Screen {
     if (!chat) return;
     stopping = true;
     drawStop();
+    drawHold();
     ask("stop", { chat }).catch((err) => {
       stopping = false;
       drawStop();
+      drawHold();
       toast(whyOf(err));
     });
   });
+
+  // ── Pause, and on again ─────────────────────────────────────────────────────
+
+  hold.addEventListener("click", () => {
+    if (!chat || !now || performance.now() - paused < HASTE_MS) return;
+    const on = !holds();
+    if (on) paused = performance.now();
+    turning = on;
+    drawHold();
+    const settled = () => {
+      if (turning !== on) return;
+      turning = null;
+      drawHold();
+    };
+    ask(on ? "pause" : "resume", { chat }).then(() => setTimeout(settled, TOLD_MS), (err) => {
+      settled();
+      toast(whyOf(err));
+    });
+  });
+
+  function drawHold() {
+    const held = holds();
+    hold.hidden = now?.paused === true;
+    hold.disabled = stopping || Now.phase !== "open";
+    const says = t(held ? TEXT.resume : TEXT.hold);
+    if (hold.title !== says) {
+      hold.title = says;
+      hold.setAttribute("aria-label", says);
+      hold.replaceChildren(svg(held ? ICONS.play : ICONS.pause, 21));
+    }
+    air.textContent = t(held ? TEXT.held : TEXT.live);
+    if (now) who.textContent = held ? `${now.agent} · ${t(TEXT.held)}` : now.agent;
+    el.classList.toggle("held", held);
+    drawPlan();
+  }
 
   function drawStop() {
     stop.disabled = stopping || Now.phase !== "open";
@@ -383,6 +486,7 @@ export function buildScreen(goTo: (to: string) => void): Screen {
       clicks = -1;
       wrote = { text: "", read: 0 };
       stopping = false;
+      turning = null;
     }
     if (c?.computer) {
       clearTimeout(ended);
@@ -401,6 +505,7 @@ export function buildScreen(goTo: (to: string) => void): Screen {
       size = [0, 0];
       dark = null;
       stopping = false;
+      turning = null;
     }
     const grows = here().name === "screen";
     if (!grows) leaving = false;
@@ -410,8 +515,9 @@ export function buildScreen(goTo: (to: string) => void): Screen {
     if (el.hidden === shown || full !== (grows && shown)) {
       el.hidden = !shown;
       full = grows && shown;
-      near = full && UPRIGHT.matches;
+      zoom = 1;
       held = 0;
+      fingers.clear();
       if (points) sight = points;
       el.parentElement?.classList.toggle("full", full);
       el.parentElement?.classList.remove("bare");
@@ -423,9 +529,9 @@ export function buildScreen(goTo: (to: string) => void): Screen {
     if (!now || !c) return;
     if (c.live?.stopping) stopping = true;
     el.style.setProperty("--who", now.color);
-    if (who.textContent !== now.agent) who.textContent = now.agent;
+    if (turning === (now.held === true)) turning = null;
     drawVeil();
-    drawPlan();
+    drawHold();
     drawStop();
     drawCaptions(c);
   }

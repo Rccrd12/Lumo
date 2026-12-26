@@ -2037,12 +2037,16 @@ Other devices → What they may do, off by default), ask from the device for
 something that needs the PC: while the AI works, its screen is over the chat,
 live, with its mouse and its clicks.
 
-- A tap makes it as big as the page. With the phone upright it is near enough
-  to read and follows the mouse; drag it to look elsewhere, or use the button
-  on top for the whole screen. Lying down, it shows whole. One more tap hides
-  the buttons.
+- A tap gives it the page, all of it in sight; turn the phone and it is as big
+  as the phone. Two fingers, two taps or the button on top bring it nearer: it
+  then follows the mouse, and one finger moves it. One more tap hides the
+  buttons.
 - **Write while it works**: the AI reads your message before its next move, and
   drops the one it was about to make. The message says when it was read.
+- **Pause**, the button beside Stop, stops the mouse at once: a click the AI
+  asked for and not made yet is not made, and the AI is told so. You go on
+  seeing the screen, and the same button resumes. Esc at the PC, meanwhile,
+  hides it from the device, as any pause made there.
 - **The plan** opens the steps, with the one under way. **Stop** lets go of the
   mouse at once and ends the answer.
 - Paused with Esc at the PC, the screen is yours: the device sees a still,

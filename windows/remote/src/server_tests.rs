@@ -272,11 +272,16 @@ fn a_chat_is_renamed_and_deleted_only_by_its_name() {
         assert!(run.asked().is_empty());
         assert_eq!(run.post("/api/rename", &me, json!({ "chat": "c1", "title": "Bills" })).await.0, 200);
         assert_eq!(run.post("/api/delete", &me, json!({ "chat": "c1" })).await.0, 200);
+        assert_eq!(run.post("/api/pause", &me, json!({ "chat": "" })).await.0, 400);
+        assert_eq!(run.post("/api/pause", &me, json!({ "chat": "c1" })).await.0, 200);
+        assert_eq!(run.post("/api/resume", &me, json!({ "chat": "c1" })).await.0, 200);
         // The island is away in these tests: what it was asked is what counts.
         assert_eq!(run.get("/api/models?provider=mantissa&model=qwen4%2F35b", &me).await.0, 503);
         assert_eq!(run.asked(), [
             ("rename".to_string(), json!({ "chat": "c1", "title": "Bills" })),
             ("delete".to_string(), json!({ "chat": "c1" })),
+            ("pause".to_string(), json!({ "chat": "c1" })),
+            ("resume".to_string(), json!({ "chat": "c1" })),
             ("models".to_string(), json!({ "provider": "mantissa", "model": "qwen4/35b", "chat": null })),
         ]);
     });
@@ -309,7 +314,7 @@ fn nobody_gets_in_without_the_number() {
             assert_eq!(run.get(path, "").await.0, 401);
             assert_eq!(run.get(path, "Cookie: lumo=0000000000000000000000000000000000000000000000000000000000000000\r\n").await.0, 401);
         }
-        for path in ["send", "stop", "model", "rename", "delete", "decide", "push", "passkey", "leave"] {
+        for path in ["send", "stop", "pause", "resume", "model", "rename", "delete", "decide", "push", "passkey", "leave"] {
             assert_eq!(run.post(&format!("/api/{path}"), "", json!({ "text": "hi" })).await.0, 401, "{path}");
         }
         assert!(run.asked().is_empty());
