@@ -220,3 +220,41 @@ test("an agent's sound plays at most once in a moment; a click's always plays", 
   assert.equal(Sound.spaced("blip", 10_000), true);
   assert.equal(Sound.spaced("blip", 10_000), true);
 });
+
+// ── A permission asked in the background ──────────────────────────────────────
+
+for (const mode of ["grouped", "hidden"]) {
+  test(`a card of a session in the background leaves the pill to its own sessions (${mode})`, () => {
+    State.settings.backgroundSessions = mode;
+    hook({ hook_event_name: "UserPromptSubmit", session_id: "mine", cwd: "C:\\my-app", prompt: "hi" });
+    bg("PermissionRequest", "b1", { request_id: "r1", tool_name: "Bash", tool_input: { command: "npm test" } });
+    assert.equal(State.pendingApproval?.requestId, "r1", "the card comes up all the same");
+    assert.equal(State.pendingApproval.project, "4242-b1", "and says whose it is");
+    assert.deepEqual(liveSessions.live(CLAUDE).map((s) => s.id), ["mine"]);
+    assert.equal(task(CLAUDE).state, "thinking");
+    State.endApproval();
+    assert.equal(task(CLAUDE).state, "thinking", "answered: the pill is as it was");
+    bg("Stop", "b1");
+    bg("SessionEnd", "b1");
+    // Nobody else is at work behind the pill: the user's own Stop finishes it.
+    hook({ hook_event_name: "Stop", session_id: "mine", cwd: "C:\\my-app", last_assistant_message: "done" });
+    assert.equal(task(CLAUDE).state, "finished");
+  });
+}
+
+test("a pill at rest stays at rest after a card of the background", () => {
+  bg("PermissionRequest", "b1", { request_id: "r1", tool_name: "Bash", tool_input: { command: "npm test" } });
+  bg("PermissionRequest", "b2", { request_id: "r2", tool_name: "Bash", tool_input: { command: "npm test" } });
+  State.endApproval();
+  assert.equal(State.pendingApproval?.requestId, "r2");
+  ms(107_000);
+  assert.equal(State.pendingApproval, null);
+  assert.equal(task(CLAUDE).state, "idle");
+});
+
+test("shown one by one, a session of the background is behind the pill as any other", () => {
+  State.settings.backgroundSessions = "single";
+  bg("PermissionRequest", "b1", { request_id: "r1", tool_name: "Bash", tool_input: { command: "npm test" } });
+  assert.equal(task(CLAUDE).state, "approval");
+  assert.deepEqual(liveSessions.live(CLAUDE).map((s) => s.id), ["b1"]);
+});

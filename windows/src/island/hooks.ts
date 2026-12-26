@@ -15,8 +15,8 @@ import { Bridge, onEvent } from "../core/bridge";
 import { buildFileDiff, fileName, makeDiffStep, toOneLine } from "../core/diff";
 import { failureDetail, fullTextDetail, toolStepDetail } from "../core/step-detail";
 import { Sound } from "../core/sound";
-import { PillSessions } from "../core/pill-sessions";
-import { State, type ApprovalInfo, type AskedQuestion, type OutgoingEmail } from "../core/state";
+import { PillSessions, SILENT_MID_TURN_MS } from "../core/pill-sessions";
+import { State, holdsItsPill, type ApprovalInfo, type AskedQuestion, type OutgoingEmail } from "../core/state";
 import type { MailLimits } from "../core/mail-edit";
 import { stepsFromMarkdown } from "../core/agent-plan";
 import { pillDefinition } from "../core/pills";
@@ -150,7 +150,7 @@ function expireQueued(requestId: string): void {
   if (!req) return;
   State.approvalQueue = State.approvalQueue.filter((q) => q !== req);
   const stillAsking = State.pendingApproval?.pillId === req.pillId || State.approvalQueue.some((q) => q.pillId === req.pillId);
-  if (!req.fromChat && !stillAsking) State.updateTask(req.pillId, "working");
+  if (holdsItsPill(req) && !stillAsking) State.updateTask(req.pillId, "working");
   State.notify();
 }
 
@@ -179,20 +179,22 @@ function cancelStopTimer(id: string): boolean {
   return true;
 }
 
-/**
- * 5.2 s after a Stop, the pill comes to rest: back to idle, or, for an
- * agent's pill (`removes`), off the island.
- */
+/** The pill comes to rest: back to idle, or, for an agent's pill (`removes`), off the island. */
+function restPill(id: string, removes: boolean): void {
+  if (removes) {
+    State.removeTask(id);
+  } else {
+    State.updateTask(id, "idle");
+    State.setPillBadge(id, null);
+  }
+}
+
+/** 5.2 s after a Stop, the pill comes to rest. */
 function armStopTimer(id: string, removes: boolean): void {
   cancelStopTimer(id);
   stopTimers.set(id, window.setTimeout(() => {
     stopTimers.delete(id);
-    if (removes) {
-      State.removeTask(id);
-    } else {
-      State.updateTask(id, "idle");
-      State.setPillBadge(id, null);
-    }
+    restPill(id, removes);
   }, 5200));
 }
 
@@ -203,8 +205,15 @@ function armStopTimer(id: string, removes: boolean): void {
  * from by none of its sessions for this long, mid-turn, the pill goes.
  * Re-armed on every event, per pill; a Stop that leaves it at work for another
  * session counts from when that session was last heard.
+ *
+ * Any other agent's pill comes to rest too, once its sessions are given up
+ * for gone (SILENT_MID_TURN_MS): a terminal closed by its cross says nothing,
+ * and a tool's event can arrive after the Stop it came before (each has a
+ * relay of its own, and Claude Code doesn't wait for them).
  */
 export const AGY_SILENT_MS = 10 * 60_000;
+const AGY_ID = "agent_antigravity";
+const silentMs = (id: string) => (id === AGY_ID ? AGY_SILENT_MS : SILENT_MID_TURN_MS);
 const silenceTimers = new Map<string, number>();
 
 function cancelSilenceTimer(id: string): void {
@@ -224,18 +233,18 @@ function atWork(id: string): boolean {
 }
 
 /**
- * How long until the pill has been silent for AGY_SILENT_MS. After a turn's
+ * How long until the pill has been silent for `silentMs`. After a turn's
  * end it is still at work only for its other sessions mid-turn: counted from
  * the last time one of them was heard, so one that went quiet long ago (run
  * cancelled, its terminal closed) no longer holds the pill once the other
  * session's Stop has come.
  */
 function silenceLeft(id: string, event: string): number {
-  if (!TURN_DONE.has(event)) return AGY_SILENT_MS;
+  if (!TURN_DONE.has(event)) return silentMs(id);
   const busy = liveSessions.live(id).filter((s) => s.midTurn);
-  if (!busy.length) return AGY_SILENT_MS;
+  if (!busy.length) return silentMs(id);
   const last = Math.max(...busy.map((s) => s.seen));
-  return Math.max(0, AGY_SILENT_MS - (Date.now() - last));
+  return Math.max(0, silentMs(id) - (Date.now() - last));
 }
 
 function watchSilence(island: Island, id: string, event: string): void {
@@ -254,6 +263,11 @@ function watchSilence(island: Island, id: string, event: string): void {
       return;
     }
     if (!atWork(id)) return;
+    if (id !== AGY_ID) {
+      cancelStopTimer(id);
+      restPill(id, id.startsWith("agent_"));
+      return;
+    }
     liveSessions.end(id, "");
     island.plan?.endSession(id, t.sessionId ?? "");
     cancelStopTimer(id);
@@ -307,7 +321,7 @@ export function settleRequest(island: Island, requestId: string): void {
   const card = State.pendingApproval;
   if (card?.requestId === requestId) {
     const stillAsking = State.approvalQueue.some((q) => q.pillId === card.pillId);
-    if (!card.fromChat && !stillAsking) State.updateTask(card.pillId, "working");
+    if (holdsItsPill(card) && !stillAsking) State.updateTask(card.pillId, "working");
     dropPendingCard(island);
     return;
   }
@@ -732,15 +746,14 @@ function handleHook(island: Island, payload: HookPayload) {
   if (payload.lumo_island === true && name !== "PermissionRequest") return;
   // A session another program started on its own: on that program's pill with
   // the others (core/background.ts), not at all, or — "single" — as any
-  // session. A permission request always comes up as its card.
-  if (payload.lumo_background === true && name !== "PermissionRequest") {
-    const mode = parseBackgroundMode(State.settings.backgroundSessions);
-    if (mode === "hidden") return;
-    if (mode === "grouped") {
-      // Its runs settle on their own (STALE_MS): nothing of them while paused.
-      if (!quiet) handleBackground(island, payload, name);
-      return;
-    }
+  // session. A permission request always comes up as its card, over a pill
+  // that isn't the session's: its end is never told to that pill.
+  const backgroundMode = parseBackgroundMode(State.settings.backgroundSessions);
+  const background = payload.lumo_background === true && backgroundMode !== "single";
+  if (background && name !== "PermissionRequest") {
+    // Its runs settle on their own (STALE_MS): nothing of them while paused.
+    if (backgroundMode === "grouped" && !quiet) handleBackground(island, payload, name);
+    return;
   }
   const cwd = payload.cwd ?? "";
   const projectName = lastPathComponent(cwd) || "Session";
@@ -777,7 +790,7 @@ function handleHook(island: Island, payload: HookPayload) {
 
   // Every session behind the pill is known, so that one of them stopping or
   // ending leaves the others' work alone. The chat's own runs are not sessions.
-  if (name && name !== "SessionEnd" && payload.lumo_island !== true) {
+  if (name && name !== "SessionEnd" && payload.lumo_island !== true && !background) {
     const title = isClaude && typeof payload.lumo_title === "string" ? payload.lumo_title.trim() : "";
     liveSessions.touch(agentId, sessionId, cwd, projectName, name, title || undefined);
   }
@@ -988,11 +1001,18 @@ function handleHook(island: Island, payload: HookPayload) {
       break;
 
     case "StopFailure": {
+      const code = typeof payload.error === "string" ? payload.error.trim() : "";
+      const details = typeof payload.error_details === "string" ? toOneLine(payload.error_details) : "";
+      // Another session of the pill is still at work: a step and the sound say
+      // this one failed, and the pill goes on working for the other.
+      if (liveSessions.othersBusy(agentId, sessionId)) {
+        State.appendStep(agentId, t("⚠ failed"), details || code ? { text: details || code } : null);
+        if (!quiet) Sound.play("error");
+        break;
+      }
       supersedeStop();
       // Why, as Claude Code says it: the error card shows it, not the last step.
       const failed = State.tasks.find((x) => x.id === agentId);
-      const code = typeof payload.error === "string" ? payload.error.trim() : "";
-      const details = typeof payload.error_details === "string" ? toOneLine(payload.error_details) : "";
       if (failed) failed.failure = code || details ? { code, details } : null;
       State.updateTask(agentId, "error");
       if (quiet) break;
@@ -1136,7 +1156,7 @@ function handleHook(island: Island, payload: HookPayload) {
       }
       // The island's own chat asked: no session pill, the card stays over the chat.
       const fromChat = payload.lumo_island === true;
-      if (!fromChat) {
+      if (!fromChat && !background) {
         ensurePill();
         supersedeStop();
       }
@@ -1163,14 +1183,15 @@ function handleHook(island: Island, payload: HookPayload) {
       const info: ApprovalInfo = {
         requestId,
         sessionId,
-        pillId: fromChat ? (State.focusId ?? agentId) : agentId,
+        pillId: fromChat || (background && !State.tasks.some((x) => x.id === agentId)) ? (State.focusId ?? agentId) : agentId,
         tool,
         // One of the user's tools: its name and what it is given, and the
         // supervisor's words for what it does.
         command: email ? email.to.join(", ") : change ? change.command : userTool ? userToolTarget(userTool.name ?? tool, input) : approvalTarget(tool, input),
-        ...(email ? { email } : change ? { reason: change.reason } : userTool ? (userTool.summary ? { reason: userTool.summary } : {}) : approvalAbout(tool, input, fromChat ? payload.lumo_chat : undefined)),
+        ...(email ? { email } : change ? { change: true, reason: change.reason } : userTool ? (userTool.summary ? { reason: userTool.summary } : {}) : approvalAbout(tool, input, fromChat ? payload.lumo_chat : undefined)),
         ...(questions ? { questions } : {}),
         ...(fromChat ? { fromChat } : {}),
+        ...(background ? { background } : {}),
         // Asked inside one of the chat's agents: its row in the Agents card says so.
         ...(fromChat && typeof payload.agent_id === "string" && payload.agent_id ? { subagentId: payload.agent_id } : {}),
         ...(payload.lumo_session_allow === true && payload.lumo_input_cut !== true && payload.lumo_input_unread !== true && !questions && !agyGate ? { sessionAllow: true } : {}),
@@ -1209,7 +1230,7 @@ function handleHook(island: Island, payload: HookPayload) {
         void Bridge.log(`permission ${tool} req=${requestId}${fromChat ? " (chat)" : ""} (waiting, ${State.approvalQueue.length + 1} in line)`);
         // A human will see it: the relay waits for the decision.
         void Bridge.approvalAck(requestId);
-        if (!fromChat) State.updateTask(agentId, view);
+        if (holdsItsPill(info)) State.updateTask(agentId, view);
         Sound.play(view);
         armCardTimer(island, requestId, cardMs);
         break;
@@ -1229,7 +1250,7 @@ function handleHook(island: Island, payload: HookPayload) {
       // The relay's short ack window closes in 800 ms; everything below this
       // line is synchronous, so the card really is up by the time it lands.
       if (requestId) void Bridge.approvalAck(requestId);
-      if (!fromChat) State.updateTask(agentId, view);
+      if (holdsItsPill(info)) State.updateTask(agentId, view);
       Sound.play(view);
       // Any agent's card (Claude Code, Codex, Copilot CLI, Muse Code) comes up
       // the same way: beginApproval brought its pill to the front. A simple
@@ -1245,7 +1266,7 @@ function handleHook(island: Island, payload: HookPayload) {
     default:
       break;
   }
-  if (validAgent === "antigravity" && payload.lumo_island !== true && name) watchSilence(island, agentId, name);
+  if (payload.lumo_island !== true && !background && name) watchSilence(island, agentId, name);
   // The pill's session goes by its title, when Claude Code has given it one.
   const pill = isClaude && payload.lumo_island !== true ? State.tasks.find((x) => x.id === agentId) : undefined;
   if (pill) pill.sessionTitle = liveSessions.owner(agentId)?.title ?? null;

@@ -253,7 +253,7 @@ async fn start(app: &AppHandle, port: u16, mut tick: impl FnMut(u64)) -> Result<
     }
     let python = python().ok_or_else(|| t("Unsloth Studio isn't installed on this computer."))?;
     // One the user opened is still starting: waited for, not started twice.
-    let mut theirs = owned(|o| o.is_none()) && other_on_port(port);
+    let theirs = owned(|o| o.is_none()) && other_on_port(port);
     if theirs {
         crate::log::line(format!("[unsloth] already starting on port {port} (opened from its own shortcut): waiting for it"));
     }
@@ -265,10 +265,43 @@ async fn start(app: &AppHandle, port: u16, mut tick: impl FnMut(u64)) -> Result<
         crate::log::line(format!("[unsloth] started on port {port} (pid {})", child.id()));
         owned(|o| *o = Some(Owned { child, port, started: Instant::now(), ready: false, last_used: Instant::now(), busy: 0 }));
     }
-    let began = Instant::now();
-    let mut said = 0;
-    tick(0);
-    emit(app, Status { installed: true, state: "starting", owned: true, seconds: 0 });
+    // Left before it answers (Stop on the question that asked for it), the server goes on starting: it is followed all the same.
+    let _left = Left { app: app.clone(), port };
+    until_up(app, port, theirs, tick).await
+}
+
+/// Held by whoever waits for the server Lumo is starting. Dropped before it
+/// answers, the wait goes on by itself: the server would never be said on,
+/// nor be stopped once idle, with nobody left to see it up.
+struct Left {
+    app: AppHandle,
+    port: u16,
+}
+
+impl Drop for Left {
+    fn drop(&mut self) {
+        // Up, ended or stopped: the wait came to its end.
+        if !starting_now() {
+            return;
+        }
+        let (app, port) = (self.app.clone(), self.port);
+        tauri::async_runtime::spawn(async move {
+            let _one = STARTING.lock().await;
+            // Another question may have waited for it meanwhile, or had one started at another address.
+            if owned(|o| o.as_ref().is_some_and(|own| !own.ready && own.port == port)) {
+                let _ = until_up(&app, port, false, |_| {}).await;
+            }
+        });
+    }
+}
+
+/// Waits for the server on `port` to answer: Lumo's, or one the user opened
+/// (`theirs`). `tick` hears each second of the start.
+async fn until_up(app: &AppHandle, port: u16, mut theirs: bool, mut tick: impl FnMut(u64)) -> Result<(), String> {
+    let began = owned(|o| o.as_ref().filter(|_| !theirs).map(|own| own.started)).unwrap_or_else(Instant::now);
+    let mut said = began.elapsed().as_secs();
+    tick(said);
+    emit(app, Status { installed: true, state: "starting", owned: true, seconds: said });
     loop {
         // Asking can take a few seconds (on Windows a port not open yet takes
         // about 2 s to refuse): the seconds go on meanwhile, one at a time.

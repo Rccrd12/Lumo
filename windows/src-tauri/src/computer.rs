@@ -2569,6 +2569,14 @@ struct Early {
     finished: bool,
 }
 
+impl Early {
+    /// Whether it is the call `key` of `chat`: some servers number their calls
+    /// from 0 in every answer, so two chats can hold the same key.
+    fn is(&self, chat: &str, key: &str) -> bool {
+        self.chat == chat && self.key == key
+    }
+}
+
 static EARLY: Mutex<Option<Early>> = Mutex::new(None);
 static EARLY_CHANGED: Condvar = Condvar::new();
 
@@ -2616,7 +2624,7 @@ pub fn streamed(chat: &str, s: crate::act_stream::Streamed) {
     let mut e = early();
     match s {
         Streamed::Item { key, index, item } => match e.as_mut() {
-            Some(x) if x.key == key => {
+            Some(x) if x.is(chat, &key) => {
                 if index == x.items.len() && !x.claimed {
                     x.items.push(item);
                 }
@@ -2630,7 +2638,7 @@ pub fn streamed(chat: &str, s: crate::act_stream::Streamed) {
             _ => {}
         },
         Streamed::End { key } => {
-            if let Some(x) = e.as_mut().filter(|x| x.key == key) {
+            if let Some(x) = e.as_mut().filter(|x| x.is(chat, &key)) {
                 x.written = Some(Instant::now());
             }
         }
@@ -2644,7 +2652,7 @@ pub fn streamed(chat: &str, s: crate::act_stream::Streamed) {
 fn act_early(app: &AppHandle, chat: &str, key: &str) {
     let deadline = Instant::now() + CALL_LIMIT;
     let end = |f: &dyn Fn(&mut Early)| {
-        if let Some(x) = early().as_mut().filter(|x| x.key == key) {
+        if let Some(x) = early().as_mut().filter(|x| x.is(chat, key)) {
             f(x);
             x.finished = true;
         }
@@ -2662,7 +2670,7 @@ fn act_early(app: &AppHandle, chat: &str, key: &str) {
         let next = {
             let mut e = early();
             loop {
-                let Some(x) = e.as_ref().filter(|x| x.key == key) else { return };
+                let Some(x) = e.as_ref().filter(|x| x.is(chat, key)) else { return };
                 if let Some(item) = x.items.get(i) {
                     break Some(item.clone());
                 }
@@ -2684,7 +2692,7 @@ fn act_early(app: &AppHandle, chat: &str, key: &str) {
         let failed = v.get("error").and_then(Value::as_str).map(str::to_string);
         let text = v.get("text").and_then(Value::as_str).unwrap_or("Done.").to_string();
         let mut e = early();
-        let Some(x) = e.as_mut().filter(|x| x.key == key) else { return };
+        let Some(x) = e.as_mut().filter(|x| x.is(chat, key)) else { return };
         match failed {
             Some(why) => {
                 x.failed = Some(why);

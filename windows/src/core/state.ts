@@ -97,6 +97,8 @@ export interface ApprovalInfo {
   questions?: AskedQuestion[];
   /** Asked by the island's own chat (Claude Code provider): no session pill, and the chat comes back after. */
   fromChat?: boolean;
+  /** Asked by a session in the background (core/background.ts), which isn't behind the pill the card borrows. */
+  background?: boolean;
   /** Asked from inside one of the chat's agents (Claude Code's `agent_id`): that agent's row says it waits (core/chat-agents.ts). */
   subagentId?: string;
   /** "Allow for this session" can be offered: the same request is then allowed without a card until the session ends (session_rules.rs). */
@@ -113,6 +115,8 @@ export interface ApprovalInfo {
   project?: string;
   /** An email the AI wants to send (mail.rs, `mail_send`): shown whole, sent only with a click on Send. */
   email?: OutgoingEmail;
+  /** A change to an email, or a file Gemini Live wants to write: what it does is in the card's words (`reason`). */
+  change?: boolean;
   /** The plan Claude Code asks to start (ExitPlanMode), as steps: the card draws them as a list. */
   plan?: import("./agent-plan").PlanStep[];
   /** A file tool's request: the lines it adds and removes, and a Write's size (core/approvals.ts editStat), under the file on the card. */
@@ -153,6 +157,20 @@ export interface ApprovalInfo {
 export function planAskInChat(req: ApprovalInfo | null | undefined): boolean {
   // A plan too long to show whole goes on the card, which says so in amber.
   return req?.fromChat === true && (req.plan?.length ?? 0) > 0 && req.cut !== true && req.unread !== true;
+}
+
+/**
+ * A request whose one line doesn't say what it allows: an email, a question's
+ * options, a plan's steps, the point of a click, how a command will run, what
+ * was cut or couldn't be read. It is answered on its card, never beside the line.
+ */
+export function needsItsCard(req: ApprovalInfo): boolean {
+  return Boolean(req.email || req.questions || req.change || req.plan?.length || req.computerAt || req.terminal || req.cut || req.unread);
+}
+
+/** Asked by a session behind its pill: the pill waits with it, and is at work again once it is answered. */
+export function holdsItsPill(req: ApprovalInfo): boolean {
+  return !req.fromChat && !req.background;
 }
 
 /** An email on its card: from the Email pill's account, to whom, what. */
@@ -989,7 +1007,7 @@ class AppState {
     // (Island.setMode lets go of it then, as a close does with no card).
     this.isPinned = this.pinnedBeforeApproval === true;
     this.pinnedBeforeApproval = null;
-    if (!req.fromChat) this.updateTask(req.pillId, "working");
+    if (holdsItsPill(req)) this.updateTask(req.pillId, "working");
     this.setPillBadge(req.pillId, null);
     const previous = this.focusBeforeApproval;
     this.focusBeforeApproval = null;
@@ -1000,7 +1018,7 @@ class AppState {
     const next = this.approvalQueue.shift();
     if (next) {
       this.beginApproval(next);
-      if (!next.fromChat) this.updateTask(next.pillId, next.questions ? "question" : "approval");
+      if (holdsItsPill(next)) this.updateTask(next.pillId, next.questions ? "question" : "approval");
     }
     this.notify();
   }
@@ -1119,6 +1137,8 @@ class AppState {
       delete t.stepSeq;
       t.pillBadge = null;
       t.finalLine = null;
+      t.failure = null;
+      t.sessionTitle = null;
       const def = pillDefinition(id);
       if (def) t.name = def.name;
       this.clearSessionDiffs(id);
