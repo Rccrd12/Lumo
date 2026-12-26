@@ -28,6 +28,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use crate::i18n::tf;
 use crate::settings;
 
 const CHAT_FILE: &str = "chat.json";
@@ -586,6 +587,8 @@ fn unusable_root(to: &Path, from: &Path, inbox: &Path) -> Option<&'static str> {
 /// "Change…": the backups move to `to` (picked with Windows' folder picker),
 /// each chat's folder renamed there, or copied and its old one put in the
 /// Recycle Bin when `to` is on another drive. The page then saves the setting.
+/// All of them move or none does: on the first that can't, what moved goes
+/// back, and the page is told which and why.
 #[tauri::command(async)]
 pub fn backup_move(to: String) -> Result<String, String> {
     let to = PathBuf::from(to.trim());
@@ -599,30 +602,98 @@ pub fn backup_move(to: String) -> Result<String, String> {
         return Ok(from.to_string_lossy().to_string());
     }
     let to = to.join(BACKUP_NAME);
+    let made = !to.exists();
     ready_root(&to).map_err(|e| e.to_string())?;
-    if let Ok(entries) = std::fs::read_dir(&from) {
-        for entry in entries.flatten() {
-            let dest = to.join(entry.file_name());
-            if dest.exists() || std::fs::rename(entry.path(), &dest).is_ok() {
-                continue;
-            }
-            if copy_tree(&entry.path(), &dest).is_ok() {
-                let _ = crate::platform::to_recycle_bin(&entry.path());
-            }
+    let copied = move_all(&from, &to, |a, b| std::fs::rename(a, b)).map_err(|(item, e)| {
+        if made {
+            // Only when nothing is in it.
+            let _ = std::fs::remove_dir(&to);
         }
+        crate::log::line(format!("backup: not moved from {} to {}: {}: {e}", from.display(), to.display(), item.display()));
+        tf("The backups stay where they were: {path} couldn't be copied ({error}).", &[("path", &item.to_string_lossy()), ("error", &e.to_string())])
+    })?;
+    for old in copied {
+        let _ = crate::platform::to_recycle_bin(&old);
     }
     crate::log::line(format!("backup: moved from {} to {}", from.display(), to.display()));
     Ok(to.to_string_lossy().to_string())
 }
 
-fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(to)?;
-    for (rel, path, _) in walk(from) {
-        let dest = rel_path(to, &rel);
-        if let Some(parent) = dest.parent() {
-            std::fs::create_dir_all(parent)?;
+/// Moves what is in `from` into `to`: each item with `rename`, or copied
+/// whole where that fails (another drive). The items copied, still in `from`
+/// too, for the caller to throw away. On the first that can't be moved
+/// everything is put back as it was: which one, and why.
+fn move_all(from: &Path, to: &Path, rename: impl Fn(&Path, &Path) -> std::io::Result<()>) -> Result<Vec<PathBuf>, (PathBuf, std::io::Error)> {
+    let entries = match std::fs::read_dir(from) {
+        Ok(entries) => entries,
+        // No backups yet.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err((from.to_path_buf(), e)),
+    };
+    let (mut renamed, mut copied) = (Vec::new(), Vec::new());
+    let mut failed = None;
+    for entry in entries {
+        let old = match entry {
+            Ok(entry) => entry.path(),
+            Err(e) => {
+                failed = Some((from.to_path_buf(), e));
+                break;
+            }
+        };
+        let Some(dest) = old.file_name().map(|name| to.join(name)) else { continue };
+        // Already there, from an earlier move: the old one stays.
+        if dest.symlink_metadata().is_ok() {
+            continue;
         }
-        std::fs::copy(&path, &dest)?;
+        if rename(&old, &dest).is_ok() {
+            renamed.push((old, dest));
+            continue;
+        }
+        match copy_tree(&old, &dest) {
+            Ok(()) => copied.push((old, dest)),
+            Err((item, e)) => {
+                remove(&dest);
+                failed = Some((item, e));
+                break;
+            }
+        }
+    }
+    let Some(why) = failed else { return Ok(copied.into_iter().map(|(old, _)| old).collect()) };
+    for (_, dest) in copied {
+        remove(&dest);
+    }
+    for (old, dest) in renamed {
+        if let Err(e) = rename(&dest, &old) {
+            crate::log::line(format!("backup: {} not put back in {}: {e}", dest.display(), old.display()));
+        }
+    }
+    Err(why)
+}
+
+/// Removes the copy `path`, a file or a folder, that a move leaves.
+fn remove(path: &Path) {
+    let _ = if path.is_dir() { std::fs::remove_dir_all(path) } else { std::fs::remove_file(path) };
+}
+
+/// Copies the file or the folder `from` to `to`, whole. Anything that can't
+/// be read or copied is an error (with which one), a link too: unlike `walk`,
+/// which passes over them, the one copied is about to be thrown away.
+fn copy_tree(from: &Path, to: &Path) -> Result<(), (PathBuf, std::io::Error)> {
+    let mut stack = vec![(from.to_path_buf(), to.to_path_buf())];
+    while let Some((from, to)) = stack.pop() {
+        let at = |e: std::io::Error| (from.clone(), e);
+        let meta = std::fs::symlink_metadata(&from).map_err(at)?;
+        if meta.is_dir() {
+            std::fs::create_dir_all(&to).map_err(at)?;
+            for entry in std::fs::read_dir(&from).map_err(at)? {
+                let name = entry.map_err(at)?.file_name();
+                stack.push((from.join(&name), to.join(&name)));
+            }
+        } else if meta.is_file() {
+            std::fs::copy(&from, &to).map_err(at)?;
+        } else {
+            return Err(at(std::io::Error::new(std::io::ErrorKind::Unsupported, "a link")));
+        }
     }
     Ok(())
 }
@@ -660,6 +731,68 @@ mod tests {
         assert_eq!(sync_into(&src, &dir), 1);
         assert_eq!(std::fs::read(dir.join("files").join("a.txt")).unwrap(), b"one two");
         assert!(dir.join("files").join("sub").join("b.py").is_file(), "what left the chat's folder stays");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Another drive: nothing can be renamed there.
+    fn other_drive(_: &Path, _: &Path) -> std::io::Result<()> {
+        Err(std::io::Error::other("another drive"))
+    }
+
+    #[test]
+    fn a_move_to_another_drive_copies_folders_and_loose_files_whole() {
+        let (base, _, root) = scratch("move");
+        let to = base.join("new");
+        std::fs::create_dir_all(&to).unwrap();
+        // Deeper than the chats' folders are followed.
+        let deep = (0..MAX_DEPTH + 3).fold(root.join("c1"), |p, _| p.join("d"));
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::create_dir_all(root.join("c1").join("empty")).unwrap();
+        std::fs::write(deep.join("a.txt"), b"deep").unwrap();
+        std::fs::write(root.join("notes.txt"), b"mine").unwrap();
+        let mut copied = move_all(&root, &to, other_drive).unwrap();
+        copied.sort();
+        assert_eq!(copied, [root.join("c1"), root.join("notes.txt")]);
+        assert_eq!(std::fs::read(to.join("notes.txt")).unwrap(), b"mine", "a file stays a file");
+        assert_eq!(std::fs::read(to.join(deep.strip_prefix(&root).unwrap()).join("a.txt")).unwrap(), b"deep");
+        assert!(to.join("c1").join("empty").is_dir());
+        // Again: what is there already is left alone, and not thrown away.
+        assert!(move_all(&root, &to, other_drive).unwrap().is_empty());
+        // No backups yet: nothing to move.
+        assert!(move_all(&base.join("none"), &to, other_drive).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_move_that_fails_puts_everything_back() {
+        let (base, _, root) = scratch("move-fails");
+        let to = base.join("new");
+        std::fs::create_dir_all(&to).unwrap();
+        for chat in ["c1", "c2", "c3", "c4"] {
+            std::fs::create_dir_all(root.join(chat).join("files")).unwrap();
+            std::fs::write(root.join(chat).join("files").join("a.txt"), chat).unwrap();
+        }
+        // One is renamed, one copied, and the next one's copy fails: something
+        // else took its file's place as it went.
+        let turn = std::cell::Cell::new(0);
+        let done = move_all(&root, &to, |a, b| {
+            turn.set(turn.get() + 1);
+            match turn.get() {
+                1 => std::fs::rename(a, b),
+                2 => other_drive(a, b),
+                3 => {
+                    std::fs::create_dir_all(b.join("files").join("a.txt")).unwrap();
+                    other_drive(a, b)
+                }
+                _ => std::fs::rename(a, b),
+            }
+        });
+        let (item, _) = done.unwrap_err();
+        assert!(item.ends_with(Path::new("files").join("a.txt")), "{}", item.display());
+        for chat in ["c1", "c2", "c3", "c4"] {
+            assert_eq!(std::fs::read(root.join(chat).join("files").join("a.txt")).unwrap(), chat.as_bytes(), "{chat} is where it was");
+        }
+        assert_eq!(std::fs::read_dir(&to).unwrap().count(), 0, "nothing half copied stays");
         let _ = std::fs::remove_dir_all(&base);
     }
 
