@@ -461,6 +461,8 @@ test("a chat shows the plan its AI follows, and not another's", async () => {
   ];
   assert.deepEqual((await ask("snapshot", { chat: "c1" })).value.chat.plan, [{ text: "Read", status: "done" }, { text: "Skip", status: "done" }, { text: "Add", status: "active" }]);
   assert.equal("plan" in (await ask("snapshot", { chat: "c2" })).value.chat, false);
+  // Under which question it goes, the page tells by when it moved on.
+  assert.equal((await ask("snapshot", { chat: "c1" })).value.chat.planAt, 1);
 
   // A step done is told to the page that has the chat.
   watch("c1");
@@ -647,6 +649,31 @@ test("nothing leaves the island while it is off or no page is open", () => {
   State.notify();
   assert.equal(sent("remote_notify").length, 0);
   assert.equal(sent("remote_publish").length, 0);
+});
+
+test("the home of the devices has the use of the plans shown on the PC, asked again as a page opens", async () => {
+  const usage = async () => (await ask("snapshot", {})).value.home.usage;
+  const minute = 60_000;
+  const plan = (five, week) => ({ fiveHour: { usedPct: five, resetsAt: 100 * minute + 400 }, sevenDay: { usedPct: week, resetsAt: 900 * minute - 300 }, updatedAt: 1 });
+  State.planUsage = plan(41.6, 12);
+  State.codexPlanUsage = plan(5, 6);
+  try {
+    assert.equal(await usage(), undefined, "none turned on");
+    Object.assign(State.settings, { showPlanInNotch: true, planRelayInstalled: true });
+    // Whole figures, and the minute of the reset: the page isn't told again of what looks the same.
+    assert.deepEqual(await usage(), [{ id: "claude", name: "Claude", limits: [{ weekly: false, usedPct: 42, resetsAt: 100 * minute }, { weekly: true, usedPct: 12, resetsAt: 900 * minute }] }]);
+    assert.equal(sent("codex_plan_usage").length, 0);
+
+    State.settings.showCodexPlanInNotch = true;
+    assert.deepEqual((await usage()).map((u) => u.id), ["claude", "codex"]);
+    assert.equal(sent("codex_plan_usage").length, 0, "with no page open nothing is asked");
+    watch();
+    assert.equal(sent("codex_plan_usage").length, 1);
+    watch("c1");
+    assert.equal(sent("codex_plan_usage").length, 1, "the same page, on a chat");
+  } finally {
+    State.planUsage = State.codexPlanUsage = null;
+  }
 });
 
 test("an open page hears of what changes, and only of that", () => {

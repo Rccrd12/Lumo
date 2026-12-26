@@ -129,7 +129,7 @@ const AGAIN_MS = 500;
 function easyToOpen(el: HTMLElement, area: HTMLTextAreaElement) {
   let from: { id: number; x: number; y: number; at: number } | null = null;
   let focused = 0;
-  // The paperclip's own click on the hidden input comes by here too: taken for a tap on
+  // The + button's own click on the hidden input comes by here too: taken for a tap on
   // the field, it gave it the cursor with no keyboard, and iOS's bar of arrows over it.
   const others = "button, .rm-att, [type=file]";
   area.addEventListener("focus", () => (focused = performance.now()));
@@ -173,7 +173,7 @@ export function field(actions: { send: (text: string, files: SentFile[]) => void
   const area = h("textarea", { rows: 1, enterkeyhint: TOUCH ? "enter" : "send", autocomplete: "off" }) as HTMLTextAreaElement;
   const btn = h("button", { type: "button", class: "rm-send" }) as HTMLButtonElement;
   const pick = h("input", { type: "file", multiple: true, hidden: true, tabindex: "-1" }) as HTMLInputElement;
-  const clip = h("button", { type: "button", class: "rm-clip", "aria-label": t("Attach files"), title: t("Attach files") }, svg(ICONS.paperclip, 21, { stroke: 1.8 })) as HTMLButtonElement;
+  const clip = h("button", { type: "button", class: "rm-clip", "aria-label": t("Attach files"), title: t("Attach files") }, icon.plus()) as HTMLButtonElement;
   const row = h("div", { class: "rm-atts" });
   row.hidden = true;
   const editNote = h("small");

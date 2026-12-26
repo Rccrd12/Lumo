@@ -67,6 +67,8 @@ const { frames, nextAfter, taken } = await import("../src/remote/frames.ts");
 const { filling, followed, inside, placed } = await import("../src/remote/screen.ts");
 const { qrModules } = await import("../src/core/qr.ts");
 const { atWork } = await import("../src/remote/home.ts");
+const { planUnder } = await import("../src/remote/chat.ts");
+const { usageCard } = await import("../src/remote/usage.ts");
 const { cellsOf, fileAt, shownAs } = await import("../src/remote/made.ts");
 const { places } = await import("../src/remote/press.ts");
 const { around, held } = await import("../src/remote/zoom.ts");
@@ -445,4 +447,29 @@ test("the QR code reads back as the address", () => {
     for (const [x, y] of [[0, 0], [m.length - 7, 0], [0, m.length - 7]]) assert.equal(m[y].slice(x, x + 7).join(""), "1111111");
   }
   assert.equal(qrModules("x".repeat(400)), null);
+});
+
+test("a plan shows under the question it was followed for", () => {
+  const turns = [{ role: "user", text: "One", at: 10 }, { role: "assistant", text: "1", at: 30 }, { role: "user", text: "Two", at: 40 }, { role: "assistant", text: "2", at: 60 }];
+  assert.equal(planUnder(turns, 25), 0);
+  assert.equal(planUnder(turns, 50), 2);
+  // A chat's oldest messages aren't here: nor is their plan.
+  assert.equal(planUnder(turns.slice(2), 25), -1);
+  // Messages from before their times were kept.
+  assert.equal(planUnder(turns.map(({ role, text }) => ({ role, text })), 25), 2);
+});
+
+test("a plan's use is that of the limit nearest to its end, and none once it is out of date", () => {
+  const card = usageCard();
+  const now = Date.now();
+  const limit = (usedPct, hours, weekly = false) => ({ weekly, usedPct, resetsAt: now + hours * 3_600_000 });
+  card.sync(null);
+  assert.equal(card.el.hidden, true);
+  card.sync([
+    { id: "claude", name: "Claude", limits: [limit(42, 2), limit(78, 70, true)] },
+    // Its window reset an hour ago, and nothing newer came.
+    { id: "codex", name: "Codex", limits: [limit(90, -1)] },
+  ]);
+  assert.equal(card.el.hidden, false);
+  assert.equal(card.el.textContent, "UsageClaude78%Codex—");
 });

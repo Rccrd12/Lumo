@@ -252,8 +252,14 @@ impl Island {
                 { "id": "c5", "title": "Electrostatics review", "at": now - 30 * hour, "color": "#d97757", "line": "Claude Opus 5.6", "dot": null },
                 { "id": "c4", "title": "A present for Marta", "at": now - 80 * hour, "color": "#4285f4", "line": "Gemini", "dot": null }],
             "model": model(0),
+            "usage": [
+                { "id": "claude", "name": "Claude", "limits": [{ "weekly": false, "usedPct": 42, "resetsAt": now + 2 * hour + 1_860_000 }, { "weekly": true, "usedPct": 78, "resetsAt": now + 74 * hour }] },
+                { "id": "codex", "name": "Codex", "limits": [{ "weekly": false, "usedPct": 12, "resetsAt": now + 4 * hour }, { "weekly": true, "usedPct": 31, "resetsAt": now + 120 * hour }] },
+                { "id": "antigravity", "name": "Antigravity", "limits": [
+                    { "group": "Gemini", "weekly": false, "usedPct": 8, "resetsAt": now + 3 * hour }, { "group": "Gemini", "weekly": true, "usedPct": 20, "resetsAt": now + 90 * hour },
+                    { "group": "Claude and GPT", "weekly": true, "usedPct": 55, "resetsAt": now + 90 * hour }] }],
             "open": {
-                "c1": { "id": "c1", "title": "Electricity bills", "model": model(0), "live": null, "queued": [], "plan": plan(5), "turns": [
+                "c1": { "id": "c1", "title": "Electricity bills", "model": model(0), "live": null, "queued": [], "plan": plan(5), "planAt": now - 100 * 60_000, "turns": [
                     { "role": "user", "text": "How much did we spend on electricity this year? The sheet is in Documents", "files": [sent("bills")], "id": "0" },
                     { "role": "assistant", "text": ANSWER, "made": [made("chart", "created"), made("sheet", "created"), made("summary", "created"), made("script", "edited"), made("report", "created"), { "id": "gone", "name": "draft.txt", "kind": "created", "size": null }] },
                     { "role": "user", "text": "And how much does the meter say now?", "files": [sent("photo")], "id": "2" },
@@ -299,7 +305,7 @@ impl Island {
 
     fn home(&self) -> Value {
         let s = self.state.lock().unwrap();
-        json!({ "requests": s["requests"], "working": s["working"], "ended": s["ended"], "projects": s["projects"], "chats": s["chats"], "model": s["model"] })
+        json!({ "requests": s["requests"], "working": s["working"], "ended": s["ended"], "projects": s["projects"], "chats": s["chats"], "model": s["model"], "usage": s["usage"] })
     }
 
     fn agent(&self, id: &str) -> Value {
@@ -386,7 +392,10 @@ impl Island {
             // A step of its plan behind, now and then.
             if i % (words / 5 + 1) == 0 {
                 let done = i / (words / 5 + 1);
-                self.change(&id, |c| c["plan"] = plan(done));
+                self.change(&id, |c| {
+                    c["plan"] = plan(done);
+                    c["planAt"] = json!(lumo_remote::now_ms());
+                });
             }
             let label = "";
             self.state.lock().unwrap()["open"][&id]["live"] = json!({ "text": text, "label": label, "stopping": false });

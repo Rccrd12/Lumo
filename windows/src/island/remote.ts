@@ -35,6 +35,7 @@ import { chatDoor, type AgainRefused } from "../views/chat-door";
 import { failedParts, warningWords } from "../views/chat-messages";
 import { mutedNow, setMuted } from "../core/muted";
 import { effortLabel } from "../views/chat-strings";
+import { plansForDevices, refreshPlansForDevices } from "../views/usage";
 import { N_, t } from "../i18n/i18n";
 import { answerQueued } from "./hooks";
 import type { Island } from "./island";
@@ -328,6 +329,7 @@ const DOT_LINES: Record<ChatDot["kind"], string> = {
 };
 
 function home(): RemoteHome {
+  const usage = plansForDevices();
   const requests = waiting();
   const muted = mutedNow();
   const asking = new Set(requests.filter((r) => !r.fromChat).map((r) => r.pillId));
@@ -351,6 +353,7 @@ function home(): RemoteHome {
       };
     }),
     model: modelOf(chatDoor?.settings(null) ?? State.settings),
+    ...(usage.length ? { usage } : {}),
   };
 }
 
@@ -397,10 +400,10 @@ function chat(id: string): RemoteChat | null {
   }
   if (look.problem) turns.push({ role: "assistant", text: look.problem, failed: true, ...(question ? { id: question } : {}) });
   const computer = computerOf(id, look.device);
-  const plan = State.plans.find((p) => p.key === planKey("chat", id))?.steps;
+  const plan = State.plans.find((p) => p.key === planKey("chat", id));
   return {
     id, title: look.title || t("Chat"), model: modelOf(chatDoor!.settings(id)), turns, live: look.run, queued: look.queued,
-    ...(computer ? { computer } : {}), ...(plan?.length ? { plan: planShown(plan) } : {}),
+    ...(computer ? { computer } : {}), ...(plan?.steps.length ? { plan: planShown(plan.steps), planAt: plan.updatedAt } : {}),
   };
 }
 
@@ -802,6 +805,7 @@ function publish() {
   timer = null;
   last = performance.now();
   if (!watched.pages) return;
+  refreshPlansForDevices(false);
   const now = home();
   const key = JSON.stringify(now);
   if (key !== sentHome) {
@@ -952,6 +956,7 @@ export function registerRemote(island: Pick<Island, "answered">) {
     if (!needed()) kept = null;
   });
   void onEvent<{ pages: number; chats: string[] }>("remote-watched", (now) => {
+    if (now.pages > watched.pages) refreshPlansForDevices(true);
     watched = now;
     for (const id of sent.keys()) if (!now.chats.includes(id)) (sent.delete(id), labels.delete(id));
     if (!now.pages) sentHome = "";

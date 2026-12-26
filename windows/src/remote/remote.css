@@ -243,6 +243,23 @@ button.rm-row:active { transform: scale(0.975); }
   color: #1a1206;
   font: 650 16px/44px var(--rm-font);
 }
+/* The plans' use, one beside the other. */
+#lumo .rm-use { display: flex; width: 100%; padding: 12px 0 14px; border-radius: 18px; background: rgba(255, 255, 255, 0.065); transition: transform 0.2s; }
+#lumo .rm-use:active { transform: scale(0.975); }
+.rm-use-one { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 3px 9px; padding: 0 16px; }
+.rm-use-one + .rm-use-one { border-inline-start: 1px solid rgba(255, 255, 255, 0.09); }
+.rm-use-one small { grid-column: 1 / -1; font: 400 14.5px/1.3 var(--rm-font); color: #a3a8b1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rm-use-one b { font: 600 15.5px/1.3 var(--rm-font); color: var(--ink); font-variant-numeric: tabular-nums; }
+.rm-gauge { display: block; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
+.rm-gauge i { display: block; height: 100%; border-radius: 2px; transition: width 0.4s; }
+.rm-limits { display: flex; flex-direction: column; gap: 10px; }
+.rm-limits section { display: flex; flex-direction: column; gap: 15px; padding: 15px 16px 17px; border-radius: 18px; background: rgba(255, 255, 255, 0.055); }
+.rm-limits h3 { display: flex; align-items: center; gap: 10px; font: 600 16.5px/1.3 var(--rm-font); color: var(--ink); }
+.rm-limit { display: flex; flex-direction: column; gap: 7px; }
+.rm-limit > div { display: flex; justify-content: space-between; gap: 12px; font: 400 15.5px/1.3 var(--rm-font); color: #c6cad1; }
+.rm-limit b { font-weight: 400; }
+.rm-limit div span { flex: none; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
+.rm-limits small { font: 400 14px/1.3 var(--rm-font); color: #8e939c; }
 /* Each chat is a button: it gives under the finger, and held it lifts (press.ts). */
 .rm-list { display: flex; flex-direction: column; gap: 8px; }
 .rm-line {
@@ -652,12 +669,23 @@ button.rm-row:active { transform: scale(0.975); }
 /* Its plan, step by step. */
 .rm-count { font: 500 15px/1.3 var(--rm-font); color: #9398a1; margin: -8px 4px 14px; }
 .rm-steps { list-style: none; display: flex; flex-direction: column; gap: 4px; }
-.rm-steps li { display: flex; gap: 13px; padding: 10px 6px; font: 400 16.5px/1.4 var(--rm-font); color: #aab0b9; }
+.rm-steps li { position: relative; display: flex; gap: 13px; padding: 10px 6px; font: 400 16.5px/1.4 var(--rm-font); color: #aab0b9; }
 .rm-steps i { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; box-shadow: inset 0 0 0 2px #3a3d44; }
+/* From each mark to the next, over the space between two steps. */
+.rm-steps li:not(:last-child)::before { content: ""; position: absolute; inset: 34px auto -14px; inset-inline-start: 17px; width: 2px; background: #3a3d44; }
+.rm-steps li.done:not(:last-child)::before { background: var(--green-2); }
 .rm-steps .active { color: var(--ink); font-weight: 600; }
 .rm-steps .active i { box-shadow: inset 0 0 0 2px var(--light); }
 .rm-steps .active i::after { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--light); animation: rm-on-air 1.6s ease-in-out infinite; }
 .rm-steps .done i { background: var(--green-2); color: #06240f; box-shadow: none; }
+
+/* In the chat, under the question it is for. */
+.rm-todo { border-radius: 20px; background: rgba(255, 255, 255, 0.055); }
+#lumo .rm-todo-head { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 10px 16px; border-radius: 20px; }
+#lumo .rm-todo-head:active { background: rgba(255, 255, 255, 0.06); }
+.rm-todo-head > svg { flex: none; color: #9398a1; }
+.rm-todo > .rm-steps { padding: 0 11px 8px; }
+.rm-todo.still .active i::after { animation: none; }
 
 /* As big as the page: the chat's field stays under it. */
 .rm-screen-top,

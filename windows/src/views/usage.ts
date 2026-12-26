@@ -17,6 +17,7 @@ import {
   type AntigravityPlanUsage, type CodexPlanUsage, type PlanKind, type PlanUsage, type PlanWindow,
 } from "../core/plan";
 import { byEffort } from "../core/energy";
+import type { RemoteUsage } from "../core/remote";
 import { State, type Settings } from "../core/state";
 import { USAGE_TEXT } from "../core/chat-usage";
 import { clear, dot, h, svg } from "./dom";
@@ -30,8 +31,7 @@ function pillView(): boolean {
 
 /** The Claude pill is in the header: overview, turned on, relay in. */
 export function claudePillVisible(): boolean {
-  const s = State.settings;
-  return pillView() && s.showPlanInNotch && s.planRelayInstalled;
+  return pillView() && planOn("claude");
 }
 
 /** Codex or agy has its pill: turned on, or the agent was added and the pill not turned off. */
@@ -39,14 +39,20 @@ export function agentPlanWanted(kind: "codex" | "antigravity"): boolean {
   return agentPlanOn(kind, State.settings, State.integrations[PLAN_AGENT[kind]]?.configured ?? false);
 }
 
+/** `kind`'s use is shown where there is a place for it: the header, the home, and the user's other devices. */
+function planOn(kind: PlanKind): boolean {
+  const s = State.settings;
+  return kind === "claude" ? s.showPlanInNotch && s.planRelayInstalled : (kind === "codex" || agyQuotaSource() !== null) && agentPlanWanted(kind);
+}
+
 /** The Codex pill is in the header: overview, wanted (nothing to install). */
 export function codexPillVisible(): boolean {
-  return pillView() && agentPlanWanted("codex");
+  return pillView() && planOn("codex");
 }
 
 /** The Antigravity CLI pill is in the header: overview, wanted, and a way to its quotas. */
 export function antigravityPillVisible(): boolean {
-  return pillView() && agyQuotaSource() !== null && agentPlanWanted("antigravity");
+  return pillView() && planOn("antigravity");
 }
 
 /**
@@ -73,6 +79,27 @@ const usageOf = (kind: PlanKind): PlanUsage | null =>
   kind === "codex" ? State.codexPlanUsage : kind === "antigravity" ? State.antigravityPlanUsage : State.planUsage;
 
 const colorOf = (kind: PlanKind, now = Date.now()) => planColor(dominantPct(usageOf(kind), now));
+
+/** The plans' use for the user's other devices, the same numbers as the pills (island/remote.ts). */
+export function plansForDevices(): RemoteUsage[] {
+  // To the minute: each answer says the same reset a few seconds off.
+  const limit = (w: PlanWindow, weekly: boolean, group = "") => ({ ...(group ? { group } : {}), weekly, usedPct: Math.round(w.usedPct), resetsAt: Math.round(w.resetsAt / 60_000) * 60_000, ...(w.low ? { low: true as const } : {}) });
+  return PLAN_KINDS.filter(planOn).map((id) => {
+    const u = usageOf(id);
+    const buckets = id === "antigravity" ? State.antigravityPlanUsage?.buckets : undefined;
+    return {
+      id, name: PILL_NAME[id],
+      limits: buckets?.map((b) => limit(b.w, b.window === "weekly", antigravityGroupName(b.group)))
+        ?? [...(u?.fiveHour ? [limit(u.fiveHour, false)] : []), ...(u?.sevenDay ? [limit(u.sevenDay, true)] : [])],
+    };
+  });
+}
+
+/** A device's page is open: the plans it shows are asked again as with the island open, Codex's and agy's only as it opens (`opens`). */
+export function refreshPlansForDevices(opens: boolean): void {
+  if (planOn("claude")) refreshClaudePlanOnline();
+  if (opens) for (const kind of ["codex", "antigravity"] as const) if (planOn(kind)) refreshPlanUsage(kind);
+}
 
 /** The colour of the open card's plan, which Lumo wears while it is open. */
 export function openPlanColor(): string {
@@ -414,6 +441,7 @@ export interface PlanPill {
   sync(): void;
 }
 
+const PLAN_KINDS = ["claude", "codex", "antigravity"] as const;
 const PILL_NAME: Record<PlanKind, string> = { claude: "Claude", codex: "Codex", antigravity: "Antigravity" };
 
 /** One pill: colour dot and label, lit while hovered or while its card is open. */
@@ -446,7 +474,7 @@ export function buildPlanPill(kind: PlanKind): PlanPill {
 
 /** The pills shown now, Claude first (the new look's home lists them). */
 export function visiblePlanKinds(): PlanKind[] {
-  return (["claude", "codex", "antigravity"] as const).filter((kind) => planPillVisible(kind));
+  return PLAN_KINDS.filter((kind) => planPillVisible(kind));
 }
 
 /** What the new look's home writes for `kind`: its name, how much is used, the colour of that. */

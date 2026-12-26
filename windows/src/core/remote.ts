@@ -5,6 +5,7 @@
 // them on as they are.
 
 import type { ComputerStep } from "./computer-use";
+import type { PlanKind } from "./plan";
 
 /** What the page shows whole when it opens, then again each time it changes. */
 export interface RemoteHome {
@@ -20,6 +21,16 @@ export interface RemoteHome {
   chats: RemoteChatRow[];
   /** The model a new chat starts with. */
   model: RemoteModel;
+  /** The plans whose use the PC's home shows too. */
+  usage?: RemoteUsage[];
+}
+
+/** How much of a plan is used (core/plan.ts). */
+export interface RemoteUsage {
+  id: PlanKind;
+  name: string;
+  /** `group`: the models a limit is for, when the plan has more than one. */
+  limits: { group?: string; weekly: boolean; usedPct: number; resetsAt: number; low?: true }[];
 }
 
 /** One agent's session, as a row of the home. */
@@ -242,6 +253,8 @@ export interface RemoteChat {
   computer?: RemoteComputer;
   /** The plan its AI follows, or the last one it followed. */
   plan?: RemotePlan;
+  /** When that plan last moved on (epoch ms): it shows under the question asked before. */
+  planAt?: number;
   /** The project it is a chat of. */
   project?: RemoteProject;
 }
