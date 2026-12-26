@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  activeWatches, amountOf, answersInChat, calendarDue, calendarKey, firedTitle, listenMessage, listeningLine, readGitHubTarget, readPullRequest, takeListens, takesText, untilText, watchColor, watchLabel,
+  activeWatches, amountOf, answersInChat, calendarDue, calendarKey, firedTitle, listenMessage, listeningLine, onNetwork, readGitHubTarget, readPullRequest, takeListens, takesText, untilText, watchColor, watchLabel,
 } from "../src/core/listen.ts";
 
 test("a listen line is taken out of the answer, with what to do then", () => {
@@ -25,6 +25,20 @@ test("an event Lumo cannot watch, or no pull request, is taken out and said", ()
   assert.deepEqual(got.listens, []);
   assert.equal(got.text, "ok");
   assert.deepEqual(got.unread, ["[[listen o/r#3 deployed: x]]", "[[listen o#3 merged]]", "[[listen o/r merged]]"]);
+});
+
+test("a file or a folder on another computer is told from one on this PC", () => {
+  const asks = takeListens(
+    '[[listen fs "\\\\server\\share\\out" changed: read it]]\n[[listen fs "//server/share" changed: read it]]\n[[listen fs "C:\\work\\out" changed: read it]]\n[[listen o/r#3 merged]]',
+  ).listens;
+  const [far, slashes, near] = asks.filter((ask) => ask.source === "fs");
+  const github = asks.find((ask) => ask.source === "github.pr");
+  assert.deepEqual([far.target, onNetwork(far)], ["\\\\server\\share\\out", true]);
+  assert.equal(onNetwork(slashes), true);
+  assert.equal(onNetwork({ source: "fs", target: "\\/server/share" }), true, "whichever slashes");
+  assert.equal(onNetwork({ source: "fs", target: "\\\\?\\UNC\\server\\share" }), true);
+  assert.equal(onNetwork(near), false);
+  assert.equal(onNetwork(github), false);
 });
 
 test("code blocks side by side stay two, and only a block of markers goes", () => {

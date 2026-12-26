@@ -2019,3 +2019,17 @@ test("listen requests ask confirmation in default and plan modes, and auto-start
   assert.equal($(".listen-ask").hidden, true, "per-chat auto hides confirmation card");
   assert.equal(sent("listen_add").length, 1, "per-chat auto starts listen immediately");
 });
+
+test("a folder on another computer waits for Listen even where the rest starts at once", async () => {
+  freshStorage();
+  calls.length = 0;
+  State.chatId = "listen-network";
+  State.settings = { ...State.settings, chatProvider: "anthropic", chatPermissionMode: "auto", chatAiTitles: false };
+  answers.chat_send = { text: 'Ok.\n[[listen fs "\\\\server\\share\\out" created: read it]]\n[[listen fs "C:\\work\\out" created: read it]]' };
+  answers.listen_add_local = { id: 1 };
+  await askNamed("watch both folders");
+  assert.deepEqual(sent("listen_add_local").map((a) => a.target), ["C:\\work\\out"], "the one on this PC started");
+  assert.equal($(".listen-ask").hidden, false);
+  assert.ok($(".listen-ask").textContent.includes("server"), "the card names the other");
+  assert.ok(!$(".listen-ask").textContent.includes("C:\\work"), "and only that one");
+});

@@ -114,7 +114,7 @@ import type { ViewHost } from "./views";
 import { N_, language, t, tl, tn } from "../i18n/i18n";
 import { LIVE_STRINGS } from "../live/strings";
 import { COMPACT_TEXT, compactNews, compactNotice, compactTimer, parseDuration, takeTimers } from "../core/compact";
-import { LISTEN_COLOR, LISTEN_STRINGS, activeWatches, answersInChat, firedTitle, listenMessage, listeningLine, takeListens, untilText, watchColor, watchLabel, type ListenAsk, type ListenFired, type ListenWatch } from "../core/listen";
+import { LISTEN_COLOR, LISTEN_STRINGS, activeWatches, answersInChat, firedTitle, listenMessage, listeningLine, onNetwork, takeListens, untilText, watchColor, watchLabel, type ListenAsk, type ListenFired, type ListenWatch } from "../core/listen";
 import { LISTENING_STRINGS, buildListeningPanel, listeningButtonTitle, neededText, watchTile } from "./listening";
 import { addHeard, addPending, dropHeard, heardIn, heardLine, markAsked, markSent, placeHeard, seenChat, unsentOnOpen, waitingElsewhere, wavesLit, type HeardLine } from "../core/heard";
 import { blocksOf, draftKey, draftOf, isWorkshopChat, latestDraft, type ToolDraft, type ToolInfo } from "../core/tools";
@@ -5021,15 +5021,15 @@ export function buildPrompt(
       if (stop.source === "github.pr") void Bridge.listenCancel(stop.repo, stop.number);
       else void Bridge.listenCancelLocal(stop.source, stop.target);
     }
-    // What it asked to listen for starts at once when permissions avoid asking;
-    // otherwise it waits for the user's Listen, over the field.
-    if (answered.listens.length) {
-      if (autoStartsListen(chatId)) {
-        void startListens(chatId, answered.listens);
-      } else {
-        listenAsks.set(chatId, [...(listenAsks.get(chatId) ?? []), ...answered.listens].slice(-MAX_LISTEN_ASKS));
-        drawListenAsk();
-      }
+    // What it asked to listen for starts at once when permissions avoid asking
+    // (a folder on another computer never does); otherwise it waits for the
+    // user's Listen, over the field.
+    const atOnce = autoStartsListen(chatId) ? answered.listens.filter((ask) => !onNetwork(ask)) : [];
+    const asked = answered.listens.filter((ask) => !atOnce.includes(ask));
+    if (atOnce.length) void startListens(chatId, atOnce);
+    if (asked.length) {
+      listenAsks.set(chatId, [...(listenAsks.get(chatId) ?? []), ...asked].slice(-MAX_LISTEN_ASKS));
+      drawListenAsk();
     }
     // A line Lumo could not read is said, never just dropped.
     const unheard = answered.unread;

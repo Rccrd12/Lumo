@@ -158,6 +158,12 @@ fn resolve(places: &Places, path: &str) -> Result<PathBuf, String> {
     Err(format!("{path}: no such file or folder in the project's places (list_files lists them)."))
 }
 
+/// The files the threads shared, those of keys or passwords left out: what
+/// `resolve` won't read by its path is not named or searched either.
+fn shared_files(places: &Places) -> impl Iterator<Item = (&PathBuf, PathBuf)> {
+    places.files.iter().filter_map(|f| Some((f, std::fs::canonicalize(f).ok()?))).filter(|(_, full)| !is_sensitive(places, full))
+}
+
 /// Whether a listing or a search goes into `name`, a folder.
 fn walked(name: &str) -> bool {
     !SKIP_DIRS.contains(&name)
@@ -240,7 +246,7 @@ fn list_places(places: &Places) -> String {
         }
         out.push(format!("{what}: {}\n{}", shown(dir), top.join("\n")));
     }
-    let shared: Vec<String> = places.files.iter().filter(|f| f.is_file()).map(|f| format!("  {}", shown(f))).collect();
+    let shared: Vec<String> = shared_files(places).filter(|(_, full)| full.is_file()).map(|(f, _)| format!("  {}", shown(f))).collect();
     if !shared.is_empty() {
         out.push(format!("Files the threads shared:\n{}", shared.join("\n")));
     }
@@ -338,7 +344,7 @@ fn search(places: &Places, words: &str, path: &str) -> Result<String, String> {
         return Err("Say what to find.".into());
     }
     let starts: Vec<PathBuf> = if path.trim().is_empty() {
-        places.places.iter().map(|(_, d)| d.clone()).chain(places.files.iter().cloned()).filter_map(|p| std::fs::canonicalize(p).ok()).collect()
+        roots(places).into_iter().chain(shared_files(places).map(|(_, full)| full)).collect()
     } else {
         vec![resolve(places, path)?]
     };
@@ -444,6 +450,16 @@ mod tests {
         let mut places = places;
         places.files.push(outside.clone());
         assert_eq!(run(&places, READ_FILE, &json!({ "path": outside.to_string_lossy() })).unwrap().0, "1| no\n");
+        assert!(run(&places, LIST_FILES, &json!({})).unwrap().0.contains("secret.txt"));
+        assert!(run(&places, SEARCH_FILES, &json!({ "text": "no" })).unwrap().0.contains("secret.txt:1: no"));
+        // One of keys, shared too: neither read, nor named, nor searched.
+        std::fs::create_dir_all(root.join("elsewhere")).unwrap();
+        let keys = root.join("elsewhere/.env");
+        std::fs::write(&keys, "TOKEN=hidden").unwrap();
+        places.files.push(keys.clone());
+        assert!(run(&places, READ_FILE, &json!({ "path": keys.to_string_lossy() })).unwrap_err().contains("keys"));
+        assert!(!run(&places, LIST_FILES, &json!({})).unwrap().0.contains(".env"));
+        assert!(run(&places, SEARCH_FILES, &json!({ "text": "hidden" })).unwrap().0.contains("none of the files"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
