@@ -228,7 +228,7 @@ function takeChat(chat: RemoteChat | null) {
   }
   settle(chat);
   // Read later with the PC off: only where the page opens then.
-  if (Now.hello?.secure && !chat.live) Keep.addChat(chat);
+  if (Now.hello?.secure && !chat.live && !chat.computer) Keep.addChat(chat);
 }
 
 /** Asks the PC who this device is, then opens the stream. */

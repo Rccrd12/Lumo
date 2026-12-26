@@ -10,7 +10,8 @@ import { N_, t } from "../i18n/i18n";
 import { ask, newDraft, Now, send, takeBack } from "./link";
 import { hero, type View } from "./home";
 import { pickModel } from "./models";
-import { bar, dot, eyes, field, icon, keyed, round, rowText, toast, whyOf } from "./ui";
+import { buildScreen } from "./screen";
+import { bar, dot, eyes, field, icon, keyed, readWhen, round, rowText, toast, whyOf } from "./ui";
 
 const WAITS = N_("Goes when the PC is back");
 /** This near its end, the chat follows what is written. */
@@ -19,7 +20,7 @@ const NEAR_PX = 90;
 /** What the messages' place shows, each piece with its key. */
 type Piece =
   | { kind: "turn"; key: string; turn: RemoteTurn }
-  | { kind: "queued"; key: string; text: string; files: RemoteFile[] }
+  | { kind: "queued"; key: string; text: string; files: RemoteFile[]; next: boolean }
   | { kind: "out"; key: string; text: string; files: RemoteFile[]; why: string; waits: boolean };
 
 /** What went with a question: a picture small, any other file by its name. */
@@ -71,6 +72,9 @@ export function buildChat(back: () => void, menu: () => void, go: (to: string) =
   const scroll = h("div", { class: "rm-scroll" }, talk);
   const toEnd = round(svg(ICONS.arrowDown, 18), t("To the end"), () => scroll.scrollTo({ top: scroll.scrollHeight, behavior: "smooth" }), "rm-to-end");
 
+  // The PC's screen, while it is used for this chat.
+  const watched = buildScreen(go);
+
   /** The model picked for a new chat. */
   let picked: RemoteModel | null = null;
   let shown: string | null = null;
@@ -100,8 +104,11 @@ export function buildChat(back: () => void, menu: () => void, go: (to: string) =
     });
   });
   waits.addEventListener("click", () => go(`#/request/${encodeURIComponent(asks)}`));
+  let top = 0;
   scroll.addEventListener("scroll", () => {
-    follows = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < NEAR_PX;
+    // The page turned, or something under it grew: only going up leaves the end.
+    follows = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < NEAR_PX || (follows && scroll.scrollTop >= top);
+    top = scroll.scrollTop;
     toEnd.hidden = follows;
   }, { passive: true });
   // A picture or a card that takes its height later, the keyboard coming up: the end stays in sight.
@@ -140,7 +147,7 @@ export function buildChat(back: () => void, menu: () => void, go: (to: string) =
     const chat = Now.chat;
     const list: Piece[] = [
       ...(chat?.turns ?? []).map((turn, i): Piece => ({ kind: "turn", key: `${id} ${i} ${turn.role}`, turn })),
-      ...(chat?.queued ?? []).map((q, i): Piece => ({ kind: "queued", key: `queued ${i}`, text: q.text, files: q.files ?? [] })),
+      ...(chat?.queued ?? []).map((q, i): Piece => ({ kind: "queued", key: `queued ${i}`, text: q.text, files: q.files ?? [], next: q.next === true })),
       ...Now.outbox.filter((m) => (id ? m.chat === id : m.chat == null && m.draft === Now.draft))
         .map((m): Piece => ({ kind: "out", key: m.key, text: m.text, files: (m.files ?? []).map((f) => ({ name: f.name })), why: m.why ?? "", waits: Now.phase === "away" })),
     ];
@@ -163,7 +170,7 @@ export function buildChat(back: () => void, menu: () => void, go: (to: string) =
       if (p.kind === "turn") return drawTurn(el, p.turn);
       el.className = "rm-asked later";
       const said = [...filesRow(p.files), ...(p.text ? [h("div", { class: "rm-bub", text: p.text })] : [])];
-      if (p.kind === "queued") return el.replaceChildren(...said, h("div", { class: "rm-wait" }, icon.clock(), h("span", { text: t("Goes when this answer ends") })));
+      if (p.kind === "queued") return el.replaceChildren(...said, h("div", { class: "rm-wait" }, icon.clock(), h("span", { text: readWhen(p.next) })));
       if (p.why) {
         const drop = h("button", { type: "button", class: "rm-link", text: t("Remove"), onclick: () => takeBack(p.key) });
         return el.replaceChildren(...said, h("div", { class: "rm-wait bad" }, h("span", { text: p.why }), drop));
@@ -171,6 +178,8 @@ export function buildChat(back: () => void, menu: () => void, go: (to: string) =
       el.replaceChildren(...said, ...(p.waits ? [h("div", { class: "rm-wait" }, icon.clock(), h("span", { text: t(WAITS) }))] : []));
     });
     drawLive(Now.phase === "away" ? null : chat?.live ?? null);
+    watched.sync(chat);
+    const works = !watched.el.hidden;
     // Its own request: answered from here, one tap away.
     const request = id && Now.phase === "open" ? Now.home?.requests.find((r) => r.chat === id) : undefined;
     waits.hidden = !request;
@@ -179,14 +188,14 @@ export function buildChat(back: () => void, menu: () => void, go: (to: string) =
       waits.replaceChildren(dot("#f5a524"), rowText(request.title, "", [request.tool, request.command].filter(Boolean).join(" · "), !request.email), h("span", { class: "rm-go", text: t("View") }));
     }
     input.el.hidden = Now.gone;
-    input.sync(Now.phase === "away" ? t("Write for later…") : isNew ? t("Ask me anything…") : t("Go on…"), chat?.live && Now.phase === "open" ? (chat.live.stopping ? "stopping" : "stop") : "");
+    input.sync(Now.phase === "away" ? t("Write for later…") : isNew ? t("Ask me anything…") : works ? t("Write while it works…") : t("Go on…"), chat?.live && !works && Now.phase === "open" ? (chat.live.stopping ? "stopping" : "stop") : "");
     if (follows) scroll.scrollTop = scroll.scrollHeight;
     toEnd.hidden = follows;
   }
 
   const el = h("section", { class: "rm-chat" },
     bar(backBtn, h("div", { class: "rm-title" }, name, model), round(icon.more(), t("More"), menu)),
-    scroll, h("div", { class: "rm-end" }, toEnd), input.el);
+    watched.el, scroll, h("div", { class: "rm-end" }, toEnd), input.el);
   // On a computer a file is dropped anywhere on the chat.
   el.addEventListener("dragover", (e) => {
     if (e.dataTransfer?.types.includes("Files")) e.preventDefault();
@@ -196,5 +205,5 @@ export function buildChat(back: () => void, menu: () => void, go: (to: string) =
     e.preventDefault();
     if (!Now.gone) input.take(e.dataTransfer.files);
   });
-  return { el, sync };
+  return { el, sync, rest: watched.rest };
 }

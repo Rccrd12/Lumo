@@ -6,7 +6,7 @@
 //! address and the number to type, a new one each time the last is used.
 
 use lumo_remote::devices::Devices;
-use lumo_remote::server::{Asked, Watched};
+use lumo_remote::server::{Asked, Frame, Shown, Watched};
 use lumo_remote::{Refusal, Rights, Server};
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -46,6 +46,57 @@ fn with_effort(at: usize, effort: &str) -> Value {
     let (provider, model, name, color) = MODELS[at];
     let words = LEVELS.iter().find(|l| l.0 == effort && !effort.is_empty()).map(|l| l.1);
     json!({ "provider": provider, "model": model, "name": name, "color": color, "effort": effort, "effortName": words })
+}
+
+/// What the one at work on the made-up screen (`desktop`) says it will do, `STEP` for each.
+const STEPS: [&str; 5] = ["Open the bills folder", "Read the amounts of this year", "Write them in the sheet", "Add the total and the average", "Save the sheet in Documents"];
+const STEP: Duration = Duration::from_secs(4);
+
+/// The made-up screen, and how often it changes.
+const SCREEN: (usize, usize) = (960, 540);
+const TICK_MS: u64 = 66;
+/// A line comes up in its window every this many ticks, up to `LINES`.
+const TICKS_PER_LINE: u64 = 14;
+const LINES: u64 = 22;
+
+/// The line `i`: where it is in the screen, as (x, y, width, height).
+fn line(i: u64) -> (usize, usize, usize, usize) {
+    (300, 96 + i as usize * 16, 120 + (i as usize * 97) % 300, 8)
+}
+
+/// The made-up screen at a tick, the part `at` of it, as a picture a browser
+/// draws without being told how it is packed (a BMP: there is no JPEG here).
+fn desktop(tick: u64, at: (usize, usize, usize, usize)) -> Vec<u8> {
+    let (left, top, w, h) = at;
+    let lines = (tick / TICKS_PER_LINE).min(LINES);
+    let color = |x: usize, y: usize| -> [u8; 3] {
+        let within = |(l, t, w, h): (usize, usize, usize, usize)| x >= l && x < l + w && y >= t && y < t + h;
+        match () {
+            () if y >= 510 => [40, 32, 28],
+            () if within((250, 40, 620, 26)) => [214, 206, 200],
+            () if within((250, 66, 620, 410)) => match (0..lines).any(|i| within(line(i))) {
+                true => [96, 84, 78],
+                false => [252, 251, 250],
+            },
+            () if within((40, 40, 170, 300)) => [70, 58, 52],
+            () => [(150 - y / 6) as u8, (70 + x / 16) as u8, (40 + y / 8) as u8],
+        }
+    };
+    let row = (w * 3).div_ceil(4) * 4;
+    let size = 54 + row * h;
+    let mut bmp = Vec::with_capacity(size);
+    bmp.extend(b"BM");
+    for n in [size as u32, 0, 54, 40, w as u32, h as u32, 1 | (24 << 16), 0, 0, 0, 0, 0, 0] {
+        bmp.extend(n.to_le_bytes());
+    }
+    // From the bottom up.
+    for y in (top..top + h).rev() {
+        for x in left..left + w {
+            bmp.extend(color(x, y));
+        }
+        bmp.resize(bmp.len() + row - w * 3, 0);
+    }
+    bmp
 }
 
 struct Island {
@@ -141,6 +192,38 @@ impl Island {
         self.tell("home", &self.home(), None);
     }
 
+    /// The computer used for a chat, step by step, until it ends or is stopped. What is written meanwhile
+    /// is read at the next step; "pause" stops the mouse for as long as a step.
+    async fn work(&self, id: String) {
+        let steps = |now: usize| -> Value { STEPS.iter().enumerate().map(|(i, text)| json!({ "text": text, "status": if i < now { "done" } else if i == now { "active" } else { "pending" } })).collect() };
+        self.row(&id, "#3b9eff", "Using the computer", json!("working"));
+        for (at, step) in STEPS.iter().enumerate() {
+            self.change(&id, |c| {
+                let mut said = c["live"]["text"].as_str().unwrap_or_default().to_string();
+                let read: Vec<Value> = std::mem::take(c["queued"].as_array_mut().unwrap());
+                let pause = read.iter().any(|q| q["text"] == "pause");
+                for q in read {
+                    said += &format!("Got it, “{}”: I change it now.\n\n", q["text"].as_str().unwrap_or_default());
+                    c["turns"].as_array_mut().unwrap().push(json!({ "role": "user", "text": q["text"] }));
+                }
+                said += &format!("{step}.\n\n");
+                c["live"] = json!({ "text": said, "label": "Using the computer", "stopping": false });
+                c["computer"] = json!({ "agent": "Claude Opus 5.6", "color": "#d97757", "paused": pause, "steps": steps(at), "says": "I copy the amounts from the bills into one sheet, then add them up." });
+            });
+            tokio::time::sleep(STEP).await;
+            if self.chat(&id)["live"].is_null() {
+                break;
+            }
+        }
+        self.change(&id, |c| {
+            let stopped = c["live"].is_null();
+            c["live"] = Value::Null;
+            c.as_object_mut().unwrap().remove("computer");
+            c["turns"].as_array_mut().unwrap().push(json!({ "role": "assistant", "text": if stopped { "" } else { "The sheet is in Documents: **€636** in all, €127 a bill." }, "stopped": stopped }));
+        });
+        self.row(&id, "#d97757", "Claude Opus 5.6", Value::Null);
+    }
+
     /// An answer written a few words at a time, until it ends or is stopped.
     async fn write(&self, id: String) {
         self.row(&id, "#3b9eff", "Answering", json!("working"));
@@ -189,13 +272,18 @@ impl lumo_remote::App for Island {
                         s["open"][&id] = json!({ "id": id, "title": title, "model": model(0), "live": null, "queued": [], "turns": [] });
                         s["chats"].as_array_mut().unwrap().insert(0, json!({ "id": id, "title": title, "at": lumo_remote::now_ms(), "color": "#d97757", "line": "", "dot": null }));
                     }
+                    if self.chat(&id)["computer"].is_object() {
+                        self.change(&id, |c| c["queued"].as_array_mut().unwrap().push(json!({ "text": text, "files": files, "next": true })));
+                        return Ok(json!({ "chat": id }));
+                    }
+                    let works = text.to_lowercase().contains("computer");
                     self.change(&id, |c| {
                         c["turns"].as_array_mut().unwrap().push(json!({ "role": "user", "text": text, "files": files }));
                         c["live"] = json!({ "text": "", "label": "Thinking…", "stopping": false });
                     });
                     if let Some(server) = self.server.get().and_then(|s| s.upgrade()) {
                         let to = id.clone();
-                        tokio::spawn(async move { server.app.write(to).await });
+                        tokio::spawn(async move { if works { server.app.work(to).await } else { server.app.write(to).await } });
                     }
                     Ok(json!({ "chat": id }))
                 }
@@ -257,6 +345,41 @@ impl lumo_remote::App for Island {
             let mut files = self.files.lock().unwrap();
             files.push(name.clone());
             Ok(json!({ "file": (files.len() - 1).to_string(), "name": name }))
+        })
+    }
+    fn screen<'a>(&'a self, chat: String, after: u64) -> Shown<'a> {
+        Box::pin(async move {
+            let word = |word: &str| Frame { about: json!({ "state": word }), picture: Vec::new() };
+            loop {
+                let now = self.chat(&chat);
+                if !now["computer"].is_object() {
+                    return word("off");
+                }
+                if now["computer"]["paused"] == true {
+                    return word("paused");
+                }
+                let n = lumo_remote::now_ms() / TICK_MS;
+                if n <= after {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                    continue;
+                }
+                // Its lines come up again and again, a little after the last one.
+                let every = TICKS_PER_LINE * (LINES + 4);
+                let (tick, lines) = (n % every, n % every / TICKS_PER_LINE);
+                let whole = n > after + TICKS_PER_LINE || tick < TICKS_PER_LINE;
+                let at = match lines.min(LINES) {
+                    _ if whole => Some((0, 0, SCREEN.0, SCREEN.1)),
+                    0 => None,
+                    i => Some(line(i - 1)),
+                };
+                // The mouse goes round where the lines are.
+                let round = n as f64 / 18.0;
+                let pointer = [(480.0 + 330.0 * round.cos()) as u64, (270.0 + 190.0 * (round * 1.7).sin()) as u64];
+                return Frame {
+                    about: json!({ "n": n, "w": SCREEN.0, "h": SCREEN.1, "at": at, "pointer": pointer, "clicks": n / 40 }),
+                    picture: at.map_or_else(Vec::new, |at| desktop(tick, at)),
+                };
+            }
         })
     }
     fn rights(&self) -> Rights {

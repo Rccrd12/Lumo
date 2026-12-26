@@ -45,7 +45,7 @@ export const DEVICES = {
   confirm: N_("Confirm before allowing"),
   confirmHint: N_("With Face ID, a fingerprint or Windows Hello. It needs Tailscale."),
   computer: N_("Start using the computer"),
-  computerHint: N_("Mouse and keyboard would move with nobody in front of the PC."),
+  computerHint: N_("The mouse moves with nobody at the PC, and the device sees its screen live."),
   pc: N_("The PC"),
   awake: N_("Keep the PC awake"),
   awakeHint: N_("Plugged in, it doesn't go to sleep. The screen still turns off."),

@@ -10,7 +10,7 @@ use tokio::net::{TcpListener, TcpStream};
 
 use crate::devices::Devices;
 use crate::passkey::tests::Authenticator;
-use crate::server::{App, Asked, Refusal, Rights, Server, Watched};
+use crate::server::{App, Asked, Frame, Refusal, Rights, Server, Shown, Watched};
 
 #[derive(Default)]
 struct Fake {
@@ -36,6 +36,9 @@ impl App for Fake {
     }
     fn file<'a>(&'a self, name: String, bytes: Vec<u8>) -> Asked<'a> {
         Box::pin(async move { Ok(json!({ "file": "f1", "name": name, "size": bytes.len() })) })
+    }
+    fn screen<'a>(&'a self, chat: String, after: u64) -> Shown<'a> {
+        Box::pin(async move { Frame { about: json!({ "n": after + 1, "chat": chat }), picture: vec![0xFF, 0xD8, 0, 13, 10, 13, 10, 0xD9] } })
     }
     fn rights(&self) -> Rights {
         *self.rights.lock().unwrap()
@@ -80,8 +83,10 @@ impl Run {
     async fn raw(&self, text: String) -> (u16, String, String) {
         let mut s = TcpStream::connect(("127.0.0.1", self.port)).await.unwrap();
         s.write_all(text.as_bytes()).await.unwrap();
-        let mut out = String::new();
-        s.read_to_string(&mut out).await.unwrap();
+        let mut out = Vec::new();
+        s.read_to_end(&mut out).await.unwrap();
+        // A letter for each byte: a picture's stay as they are.
+        let out = String::from_utf8(out).unwrap_or_else(|e| e.into_bytes().into_iter().map(char::from).collect());
         let (head, body) = out.split_once("\r\n\r\n").unwrap_or(("", ""));
         (head.split(' ').nth(1).and_then(|s| s.parse().ok()).unwrap_or(0), head.to_string(), body.to_string())
     }
@@ -113,6 +118,23 @@ impl Run {
     fn asked(&self) -> Vec<(String, Value)> {
         std::mem::take(&mut *self.server.app.asked.lock().unwrap())
     }
+}
+
+#[test]
+fn the_screen_goes_only_to_a_connected_device() {
+    live(async {
+        let run = Run::start().await;
+        assert_eq!(run.get("/api/screen?chat=c1&after=4", "").await.0, 401);
+        let cookie = run.pair("Phone", "").await;
+        let (status, head, body) = run.get("/api/screen?chat=c1&after=4", &cookie).await;
+        assert_eq!(status, 200);
+        assert!(head.contains("\r\nContent-Type: image/jpeg\r\n") && head.contains("\r\nCache-Control: no-store\r\n"));
+        assert!(head.contains("\r\nLumo-Frame: {\"chat\":\"c1\",\"n\":5}\r\n") || head.contains("\r\nLumo-Frame: {\"n\":5,\"chat\":\"c1\"}\r\n"), "{head}");
+        assert_eq!(body.chars().map(|c| c as u32).collect::<Vec<_>>(), [0xFF, 0xD8, 0, 13, 10, 13, 10, 0xD9]);
+        assert_eq!(run.get("/api/screen?after=4", &cookie).await.0, 400);
+        // Only looked at: nothing is asked this way.
+        assert_eq!(run.post("/api/screen", &cookie, json!({ "chat": "c1" })).await.0, 404);
+    });
 }
 
 #[test]

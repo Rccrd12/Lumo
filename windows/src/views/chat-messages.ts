@@ -958,6 +958,8 @@ export interface Run {
   touched?: ReplyFile[];
   /** A local model's: the tokens it made so far and their seconds (`chat-tokens`), shown under its text (ChatMessage.speed). */
   speed?: TokenSpeed;
+  /** Its question was typed on another device (Settings → Other devices). */
+  device?: boolean;
   /** Settles once the answer is over (answered, stopped or failed). */
   done: Promise<void>;
 }

@@ -73,6 +73,17 @@ pub struct Rights {
 
 pub type Asked<'a> = Pin<Box<dyn Future<Output = Result<Value, Refusal>> + Send + 'a>>;
 
+/// The PC's screen while an AI a device set to work uses it, or what changed of it.
+#[derive(Debug, Default)]
+pub struct Frame {
+    /// Which one it is and where it goes, for the page (src/remote/screen.ts).
+    pub about: Value,
+    /// A JPEG; empty when there is nothing new to see.
+    pub picture: Vec<u8>,
+}
+
+pub type Shown<'a> = Pin<Box<dyn Future<Output = Frame> + Send + 'a>>;
+
 /// The app behind the server.
 pub trait App: Send + Sync + 'static {
     /// A file of the page, by its path in the app's own bundle.
@@ -82,6 +93,9 @@ pub trait App: Send + Sync + 'static {
     /// Keeps a file a device sends for its next message; the answer names it
     /// for that message, and never says where it is.
     fn file<'a>(&'a self, name: String, bytes: Vec<u8>) -> Asked<'a>;
+    /// The screen the AI of `chat` works on, for a device that has it up to `after`:
+    /// answers when something changed, or after a while.
+    fn screen<'a>(&'a self, chat: String, after: u64) -> Shown<'a>;
     fn rights(&self) -> Rights;
     /// This PC's name, Lumo's language and version.
     fn about(&self) -> Value;
@@ -436,6 +450,13 @@ impl<A: App> Server<A> {
                 let provider = call.request.query("provider").filter(|p| !p.is_empty() && p.len() <= 60);
                 let model = call.request.query("model").filter(|m| !m.is_empty() && m.len() <= 300);
                 self.asked("models", json!({ "provider": provider, "model": model })).await.into()
+            }
+            "screen" => {
+                let chat = call.request.query("chat").filter(|c| !c.is_empty() && c.len() <= 100);
+                let Some(chat) = chat else { return failed(400, "request").into() };
+                let after = call.request.query("after").and_then(|n| n.parse().ok()).unwrap_or(0);
+                let frame = self.app.screen(chat, after).await;
+                Response::new(200, "image/jpeg", frame.picture).header("Cache-Control", "no-store").header("Lumo-Frame", frame.about.to_string()).into()
             }
             _ => failed(404, "missing").into(),
         }

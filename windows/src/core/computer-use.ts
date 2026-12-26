@@ -88,6 +88,9 @@ export interface ComputerPeek {
   app?: string;
 }
 
+/** The chat the user sees for a computer state's `chat`: itself, or the one its part works for (computer_handoff.rs `shown_chat`). */
+export const shownChat = (chat: string) => chat.replace(/#(plans|carries-out)$/, "");
+
 /** The step under way: the active one, else the first not done. Null when every step is done or there is none. */
 export function currentStep(steps: ComputerStep[]): { index: number; step: ComputerStep } | null {
   let i = steps.findIndex((s) => s.status === "active");

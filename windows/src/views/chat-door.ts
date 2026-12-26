@@ -13,8 +13,10 @@ export interface ChatLook {
   messages: readonly (ChatMessage | SavedTurn)[];
   /** Its answer while it is written. */
   run: RemoteLive | null;
-  /** The questions that wait for that answer to end. */
+  /** The messages that answer hasn't read. */
   queued: RemoteQueued[];
+  /** Its last question was typed on a device. */
+  device: boolean;
   /** What went wrong with its last answer, when no message says it. */
   problem: string;
 }

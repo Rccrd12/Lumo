@@ -34,10 +34,16 @@ const { loadChats } = await import("../src/core/chats.ts");
 const { afterStep, stepOf } = await import("../src/core/remote.ts");
 const { pickedAnswers, registerRemote, remoteRequest } = await import("../src/island/remote.ts");
 
+/** The AI at work on the PC's screen (`computer-state`). */
+const computer = { engaged: true, paused: false, stopped: false, agent: "Claude", color: "#d97757", steps: [], since: 0 };
+
 let answered = 0;
 const view = buildPrompt(() => {});
 registerRemote({ answered: () => answered++ });
 const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+/** An answer that ended is written down, and what waited for it goes. */
+const rest = () => new Promise((resolve) => setTimeout(resolve, 60));
 
 let asks = 0;
 /** What a page asks, as remote.rs passes it on: resolves with what the island replies. */
@@ -70,6 +76,7 @@ beforeEach(() => {
   State.tasks = [];
   State.pendingApproval = null;
   State.approvalQueue = [];
+  State.computer = null;
   State.startChat();
   view.sync();
   emit("remote-watched", { pages: 0, chats: [] });
@@ -199,6 +206,79 @@ test("a message from a device is asked in its chat, and the page follows the ans
   assert.equal(last.turns.at(-1).text, "€636 so far.");
   // Its page was closed meanwhile or not: the devices are told once.
   assert.deepEqual(sent("remote_notify").map((n) => [n.notice.body, n.notice.hereFirst]), [["€636 so far.", false]]);
+});
+
+test("what is written while an answer asked from a device goes on is read at its next step", async () => {
+  let finish;
+  answers.chat_send = () => new Promise((resolve) => (finish = resolve));
+  const { chat } = (await ask("send", { text: "Fill in the sheet" })).value;
+  await flush();
+  await ask("send", { chat, text: "Add the average too" });
+  await ask("send", { chat, text: "And save it" });
+  const waiting = async () => (await ask("snapshot", { chat })).value.chat.queued;
+  assert.deepEqual(await waiting(), [{ text: "Add the average too", next: true }, { text: "And save it", next: true }]);
+  const [first, second] = sent("chat_queue_add");
+  assert.deepEqual([first.chatId, first.text, second.text], [chat, "Add the average too", "And save it"]);
+
+  // The answer read the first one.
+  emit("chat-mid-turn", { chat, items: [{ id: first.id, text: first.text }] });
+  assert.deepEqual(await waiting(), [{ text: "And save it", next: true }]);
+  const { turns } = (await ask("snapshot", { chat })).value.chat;
+  assert.ok(turns.some((x) => x.role === "user" && x.text === "Add the average too"));
+
+  // It ended without reading the other, which is asked now, once.
+  finish({ text: "Done." });
+  await rest();
+  assert.deepEqual(sent("chat_queue_take").map((q) => q.id), [second.id]);
+  assert.deepEqual(sent("chat_send").map((q) => q.query), ["Fill in the sheet", "And save it"]);
+  finish({ text: "Saved." });
+  await rest();
+});
+
+test("a message from a device waits for the end of an answer that may do more than the devices may", async () => {
+  let finish;
+  answers.chat_send = () => new Promise((resolve) => (finish = resolve));
+  // Asked on the PC, it may use the computer.
+  const field = view.el.querySelector(".chat-input");
+  field.value = "Fill in the sheet";
+  field.fire("keydown", { key: "Enter" });
+  await flush();
+  const chat = State.chatId;
+  assert.equal(sent("chat_send").length, 1);
+  await ask("send", { chat, text: "Open the browser too" });
+  assert.equal(sent("chat_queue_add").length, 0);
+  assert.deepEqual((await ask("snapshot", { chat })).value.chat.queued, [{ text: "Open the browser too" }]);
+  finish({ text: "Done." });
+  await rest();
+  assert.equal(sent("chat_send").at(-1).query, "Open the browser too");
+  finish({ text: "Opened." });
+  await rest();
+});
+
+test("the work on the PC's screen shows on the device that asked for it, and Stop lets go of the mouse", async () => {
+  let finish;
+  answers.chat_send = () => new Promise((resolve) => (finish = resolve));
+  State.settings.remoteComputer = true;
+  const { chat } = (await ask("send", { text: "Fill in the sheet" })).value;
+  await flush();
+  const seen = async () => (await ask("snapshot", { chat })).value.chat.computer;
+  assert.equal(await seen(), undefined);
+  const steps = [{ text: "Open the sheet", status: "done" }, { text: "Write the amounts", status: "active" }];
+  // The one that carries out the plan has a chat of its own, which nobody sees.
+  State.computer = { ...computer, chat: `${chat}#carries-out`, steps, explanation: "One row a bill." };
+  assert.deepEqual(await seen(), { agent: "Claude", color: "#d97757", paused: false, steps, says: "One row a bill." });
+  State.settings.remoteComputer = false;
+  assert.equal(await seen(), undefined);
+  State.settings.remoteComputer = true;
+  State.computer = { ...computer, chat: "another" };
+  assert.equal(await seen(), undefined);
+  State.computer = { ...computer, chat };
+
+  await ask("stop", { chat });
+  assert.equal(sent("computer_stop").length, 1);
+  assert.equal(sent("chat_stop").length, 1);
+  finish({ text: "", stopped: true });
+  await rest();
 });
 
 test("a device's files go with its message, and what waits in the PC's field stays there", async () => {

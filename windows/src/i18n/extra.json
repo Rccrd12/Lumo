@@ -29089,18 +29089,6 @@
    "id": "Mulai memakai komputer",
    "it": "Avviare l'uso del computer"
   },
-  "Mouse and keyboard would move with nobody in front of the PC.": {
-   "zh-Hans": "鼠标和键盘会在无人看管时动作。",
-   "hi": "माउस और कीबोर्ड चलेंगे जब PC के सामने कोई न हो।",
-   "es": "El ratón y el teclado se moverían sin nadie delante del PC.",
-   "ar": "ستتحرك الفأرة ولوحة المفاتيح دون أحد أمام الحاسوب.",
-   "fr": "La souris et le clavier bougeraient sans personne devant le PC.",
-   "bn": "PC-র সামনে কেউ না থাকলেও মাউস ও কীবোর্ড চলবে।",
-   "pt-BR": "O mouse e o teclado se moveriam sem ninguém na frente do PC.",
-   "ru": "Мышь и клавиатура будут двигаться, когда у ПК никого нет.",
-   "id": "Mouse dan keyboard akan bergerak tanpa ada orang di depan PC.",
-   "it": "Mouse e tastiera si muoverebbero senza nessuno davanti al PC."
-  },
   "The PC": {
    "zh-Hans": "电脑",
    "hi": "PC",
@@ -29416,6 +29404,114 @@
    "ru": "Этого файла больше нет на компьютере. Прикрепите его снова.",
    "id": "PC tidak lagi punya file ini. Lampirkan lagi.",
    "it": "Il PC non ha più questo file. Allegalo di nuovo."
+  },
+  "Live": {
+   "zh-Hans": "实时",
+   "hi": "लाइव",
+   "es": "En directo",
+   "ar": "مباشر",
+   "fr": "En direct",
+   "bn": "লাইভ",
+   "pt-BR": "Ao vivo",
+   "ru": "В эфире",
+   "id": "Langsung",
+   "it": "In diretta"
+  },
+  "Stop it": {
+   "zh-Hans": "停止",
+   "hi": "रोकें",
+   "es": "Parar",
+   "ar": "إيقاف",
+   "fr": "Stop",
+   "bn": "থামান",
+   "pt-BR": "Parar",
+   "ru": "Стоп",
+   "id": "Stop",
+   "it": "Stop"
+  },
+  "Full screen": {
+   "zh-Hans": "全屏",
+   "hi": "पूरी स्क्रीन",
+   "es": "Pantalla completa",
+   "ar": "ملء الشاشة",
+   "fr": "Plein écran",
+   "bn": "পূর্ণ স্ক্রিন",
+   "pt-BR": "Tela cheia",
+   "ru": "Во весь экран",
+   "id": "Layar penuh",
+   "it": "A schermo intero"
+  },
+  "Back to the chat": {
+   "zh-Hans": "返回聊天",
+   "hi": "चैट पर वापस",
+   "es": "Volver al chat",
+   "ar": "العودة إلى المحادثة",
+   "fr": "Revenir au chat",
+   "bn": "চ্যাটে ফিরুন",
+   "pt-BR": "Voltar ao chat",
+   "ru": "Назад в чат",
+   "id": "Kembali ke obrolan",
+   "it": "Torna alla chat"
+  },
+  "Waiting for the screen…": {
+   "zh-Hans": "正在等待屏幕画面…",
+   "hi": "स्क्रीन का इंतज़ार…",
+   "es": "Esperando la pantalla…",
+   "ar": "بانتظار الشاشة…",
+   "fr": "En attente de l'écran…",
+   "bn": "স্ক্রিনের অপেক্ষায়…",
+   "pt-BR": "Esperando a tela…",
+   "ru": "Ждём экран…",
+   "id": "Menunggu layar…",
+   "it": "Aspetto lo schermo…"
+  },
+  "Paused on the PC": {
+   "zh-Hans": "已在电脑上暂停",
+   "hi": "PC पर रोका गया",
+   "es": "En pausa desde el PC",
+   "ar": "أُوقف مؤقتًا من الحاسوب",
+   "fr": "En pause depuis le PC",
+   "bn": "PC থেকে বিরতি দেওয়া",
+   "pt-BR": "Pausado no PC",
+   "ru": "Пауза на ПК",
+   "id": "Dijeda di PC",
+   "it": "In pausa dal PC"
+  },
+  "Message read": {
+   "zh-Hans": "消息已读",
+   "hi": "संदेश पढ़ लिया",
+   "es": "Mensaje leído",
+   "ar": "قُرئت الرسالة",
+   "fr": "Message lu",
+   "bn": "বার্তা পড়া হয়েছে",
+   "pt-BR": "Mensagem lida",
+   "ru": "Сообщение прочитано",
+   "id": "Pesan sudah dibaca",
+   "it": "Messaggio letto"
+  },
+  "Write while it works…": {
+   "zh-Hans": "它工作时也能发消息…",
+   "hi": "काम के दौरान लिखें…",
+   "es": "Escríbele mientras trabaja…",
+   "ar": "اكتب له أثناء عمله…",
+   "fr": "Écrivez-lui pendant qu'il travaille…",
+   "bn": "কাজ চলাকালীন লিখুন…",
+   "pt-BR": "Escreva enquanto trabalha…",
+   "ru": "Пишите, пока он работает…",
+   "id": "Tulis selagi bekerja…",
+   "it": "Scrivi mentre lavora…"
+  },
+  "The mouse moves with nobody at the PC, and the device sees its screen live.": {
+   "zh-Hans": "鼠标会在无人看管时移动，设备会实时看到电脑屏幕。",
+   "hi": "PC के सामने कोई न हो तब भी माउस चलता है, और डिवाइस उसकी स्क्रीन लाइव देखता है।",
+   "es": "El ratón se mueve sin nadie en el PC, y el dispositivo ve su pantalla en directo.",
+   "ar": "تتحرك الفأرة دون أحد أمام الحاسوب، ويرى الجهاز شاشته مباشرة.",
+   "fr": "La souris bouge sans personne devant le PC, et l'appareil voit son écran en direct.",
+   "bn": "PC-র সামনে কেউ না থাকলেও মাউস চলে, আর ডিভাইসটি তার স্ক্রিন লাইভ দেখে।",
+   "pt-BR": "O mouse se move sem ninguém no PC, e o dispositivo vê a tela dele ao vivo.",
+   "ru": "Мышь движется, когда у ПК никого нет, а устройство видит его экран вживую.",
+   "id": "Mouse bergerak tanpa orang di depan PC, dan perangkat melihat layarnya langsung.",
+   "it": "Il mouse si muove senza nessuno al PC, e il dispositivo ne vede lo schermo in diretta."
   }
  }
 }

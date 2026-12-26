@@ -172,6 +172,9 @@ static HAND: Mutex<()> = Mutex::new(());
 /// a turn that started since alone.
 static TURNS_STARTED: AtomicUsize = AtomicUsize::new(0);
 
+/// The clicks so far: a device that watches shows each one.
+static CLICKS: AtomicU64 = AtomicU64::new(0);
+
 /// One picture of the screen at a time: Lumo's windows are kept out of each
 /// and let back in after it, which must not happen in the middle of another.
 static SHOT: Mutex<()> = Mutex::new(());
@@ -344,7 +347,7 @@ fn job() -> MutexGuard<'static, Job> {
 }
 
 /// Wakes the calls held while paused (and the first call's countdown): something changed.
-fn wake() {
+pub fn wake() {
     let _job = job();
     WAKE.notify_all();
 }
@@ -1261,6 +1264,7 @@ fn disengage<R: Runtime>(app: &AppHandle<R>) {
             if let Some(win) = app.get_webview_window(OVERLAY) {
                 let _ = win.hide();
             }
+            crate::computer_live::forget();
         }
     });
 }
@@ -1296,6 +1300,9 @@ pub fn recover() {
 
 /// Tells the overlay what to draw (src/computer/fx.ts says what each one is).
 fn fx<R: Runtime>(app: &AppHandle<R>, payload: Value) {
+    if payload["kind"] == "click" {
+        CLICKS.fetch_add(1, Ordering::Relaxed);
+    }
     let _ = app.emit_to(OVERLAY, "computer-fx", payload);
 }
 
@@ -2254,6 +2261,11 @@ fn held_text(held: &Held, looking: bool, cut: Option<&str>) -> Option<String> {
 /// What a call answers when the one before it took all its time (a long wait).
 const BUSY: &str = "Nothing was done: Lumo was busy with another computer call for all the time this one had. Call this tool again.";
 
+/// What an action answers when the user wrote before it was done: their words come with the answer (chat.rs `step_mail`).
+const WROTE: &str = "Nothing was done: the user wrote to you while you worked. Read their message below first, then go on from what they say.";
+/// The same for the actions left of an act.
+const WROTE_MEANWHILE: &str = "the user wrote to you meanwhile. Read their message below first, then go on from what they say.";
+
 /// The end of one hold: HOLD_CHUNK from now, never past the call's `deadline`.
 fn chunk(deadline: Instant) -> Instant {
     (Instant::now() + HOLD_CHUNK).min(deadline)
@@ -2279,7 +2291,8 @@ fn hold(until: Instant, chat: &str) -> Held {
         if !PAUSED.load(Ordering::SeqCst) {
             return Held::Resumed;
         }
-        if now >= until {
+        // A message written in the chat meanwhile goes with the answer.
+        if now >= until || crate::chat::mail_waits(chat) {
             return Held::Waited;
         }
         job = WAKE.wait_timeout(job, until - now).unwrap_or_else(|e| e.into_inner()).0;
@@ -2348,7 +2361,7 @@ pub async fn serve(app: &AppHandle, request: &Value) -> Value {
         return match parse(&tool, &input) {
             Ok(Action::Wait { secs }) => {
                 let until = (Instant::now() + Duration::from_secs_f64(secs)).min(deadline);
-                tauri::async_runtime::spawn_blocking(move || plain_wait(until)).await.unwrap_or_else(|e| refuse(e.to_string()))
+                tauri::async_runtime::spawn_blocking(move || plain_wait(until, &chat)).await.unwrap_or_else(|e| refuse(e.to_string()))
             }
             Ok(_) => refuse("Lumo couldn't read how long to wait."),
             Err(e) => refuse(e),
@@ -2386,6 +2399,10 @@ pub async fn serve(app: &AppHandle, request: &Value) -> Value {
                 _ => answer,
             };
         }
+    }
+    // What the user wrote meanwhile may change it: read first, then done.
+    if !only_looks(&tool) && crate::chat::mail_waits(&chat) {
+        return refuse(WROTE);
     }
     // One agent at a time (computer_turns.rs): a call that skipped the line
     // while others wait for their turn is told to wait too. The call is over
@@ -2478,6 +2495,9 @@ fn run_all(app: &AppHandle, actions: Vec<Action>, start: bool, chat: &str, deadl
     }
     let mut done: Vec<String> = Vec::new();
     for (i, action) in actions.into_iter().enumerate() {
+        if i > 0 && crate::chat::mail_waits(chat) {
+            return refuse(act_failed(&done, WROTE_MEANWHILE));
+        }
         let v = run(app, action, start && i == 0, chat, deadline, false);
         if let Some(e) = v.get("error").and_then(Value::as_str) {
             return refuse(act_failed(&done, e));
@@ -2681,6 +2701,7 @@ fn act_early(app: &AppHandle, chat: &str, key: &str) {
         };
         let Some(item) = next else { break };
         let v = match act_item(&item, view) {
+            Ok(_) if crate::chat::mail_waits(chat) => refuse(WROTE_MEANWHILE),
             Ok(action) => run(app, action, start && i == 0, chat, deadline, false),
             Err(e) => refuse(e),
         };
@@ -2804,9 +2825,10 @@ fn screen_in_use() -> bool {
 /// A wait that is not computer use (`serve`): until `until`, or the turn's
 /// end (the chat's Stop, the plan's), or the screen taken meanwhile by
 /// another call, which pauses and stops as a wait on it would. Blocking.
-fn plain_wait(until: Instant) -> Value {
+fn plain_wait(until: Instant, chat: &str) -> Value {
     let stop = || STOPPED.load(Ordering::SeqCst) || TURN.load(Ordering::SeqCst) == 0;
-    while Instant::now() < until && !stop() && !PAUSED.load(Ordering::SeqCst) {
+    let wrote = || crate::chat::mail_waits(chat);
+    while Instant::now() < until && !stop() && !PAUSED.load(Ordering::SeqCst) && !wrote() {
         std::thread::sleep(Duration::from_millis(100));
     }
     if stop() {
@@ -2815,7 +2837,7 @@ fn plain_wait(until: Instant) -> Value {
     if PAUSED.load(Ordering::SeqCst) {
         return refuse(held_text(&Held::Waited, true, None).unwrap_or_default());
     }
-    json!({ "text": "Done waiting." })
+    json!({ "text": if wrote() { "Stopped waiting: the user wrote to you." } else { "Done waiting." } })
 }
 
 fn run(app: &AppHandle, mut action: Action, start: bool, chat: &str, deadline: Instant, picture: bool) -> Value {
@@ -2980,14 +3002,7 @@ pub fn screen_for_check(app: &AppHandle) -> Result<String, String> {
     if PAUSED.load(Ordering::SeqCst) || STOPPED.load(Ordering::SeqCst) {
         return Err("The user paused the computer: the screen is theirs for now. Wait, then take a screenshot.".into());
     }
-    let view = match view() {
-        Ok(v) => v,
-        Err(_) => {
-            let rects = crate::screen::monitor_rects();
-            let index = crate::screen::display_under_cursor().unwrap_or(0);
-            View::new(index, *rects.get(index).or(rects.first()).ok_or("No screen was found.")?)
-        }
-    };
+    let view = view_or_first()?;
     let bgr = grab_bgr(app, view.rect, view.w, view.h)?;
     fx(app, json!({ "kind": "look" }));
     jpeg(view.w, view.h, &bgr)
@@ -3045,6 +3060,43 @@ fn view() -> Result<View, String> {
     VIEW.lock()
         .unwrap_or_else(|e| e.into_inner())
         .ok_or_else(|| "Take a screenshot first: coordinates are in its pixels.".to_string())
+}
+
+/// `view`, or before the first screenshot the screen the mouse is on.
+fn view_or_first() -> Result<View, String> {
+    view().or_else(|_| {
+        let rects = crate::screen::monitor_rects();
+        let index = crate::screen::display_under_cursor().unwrap_or(0);
+        Ok(View::new(index, *rects.get(index).or(rects.first()).ok_or("No screen was found.")?))
+    })
+}
+
+/// What a device that follows `chat` from afar may see now (computer_live.rs).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Sight {
+    /// `chat` isn't using the computer.
+    Off,
+    /// The user at this PC paused it: the screen is theirs.
+    Paused,
+    /// The screen its agent works on, in physical pixels.
+    On((i32, i32, i32, i32)),
+}
+
+/// Whether the agent of `chat`, or a part of its work, is the one on the screen now.
+pub fn sight(chat: &str) -> Sight {
+    let its = job().shown.as_deref().is_some_and(|c| crate::computer_handoff::shown_chat(c) == chat);
+    if !its || !(TURN.load(Ordering::SeqCst) > 0) || STOPPED.load(Ordering::SeqCst) || !ENGAGED.load(Ordering::SeqCst) {
+        return Sight::Off;
+    }
+    if PAUSED.load(Ordering::SeqCst) {
+        return Sight::Paused;
+    }
+    view_or_first().map_or(Sight::Off, |v| Sight::On(v.rect))
+}
+
+/// Where the mouse is on the desktop (physical pixels), and the clicks the agents made so far.
+pub fn pointer() -> (Option<(i32, i32)>, u64) {
+    (imp::cursor(), CLICKS.load(Ordering::Relaxed))
 }
 
 /// The part `rect` of the screen as a `w` × `h` PNG, Lumo's windows kept
@@ -3279,14 +3331,15 @@ fn perform(app: &AppHandle, chat: &str, action: Action) -> Result<Value, String>
                 fx(app, json!({ "kind": "wait", "at": mouse_rel(&view, (view.rect.0, view.rect.1)), "ms": ms }));
             }
             let until = std::time::Instant::now() + Duration::from_secs_f64(secs);
-            while std::time::Instant::now() < until && !interrupted() {
+            let wrote = || crate::chat::mail_waits(chat);
+            while std::time::Instant::now() < until && !interrupted() && !wrote() {
                 std::thread::sleep(Duration::from_millis(100));
             }
             // Cut by Stop or a pause: said as such (run's Err arms), never "done".
             if interrupted() {
                 return Err("Stopped waiting.".into());
             }
-            Ok(json!({ "text": "Done waiting." }))
+            Ok(json!({ "text": if wrote() { "Stopped waiting: the user wrote to you." } else { "Done waiting." } }))
         }
         Action::Press { element } => {
             if let (Ok(view), Some(item)) = (view(), crate::computer_elements::listed(element)) {
@@ -4586,20 +4639,42 @@ mod tests {
         job().set_plan("c1", plan(&[("Try it in the browser", "in_progress")]));
         assert!(!screen_in_use(), "a plan alone is not the screen");
         let since = Instant::now();
-        assert_eq!(plain_wait(soon(150)), json!({ "text": "Done waiting." }));
+        assert_eq!(plain_wait(soon(150), "c1"), json!({ "text": "Done waiting." }));
         assert!(since.elapsed() >= Duration::from_millis(150));
         assert!(job().since.is_none() && !ENGAGED.load(Ordering::SeqCst), "nothing started");
         assert!(recap_value(&job(), false, now_ms()).is_none(), "no \"Used the computer\" under the answer");
         // The turn's end cuts it, and a pause meanwhile holds it as any call.
         STOPPED.store(true, Ordering::SeqCst);
         let since = Instant::now();
-        assert!(plain_wait(soon(10_000))["error"].as_str().unwrap().starts_with("Stopped waiting."));
+        assert!(plain_wait(soon(10_000), "c1")["error"].as_str().unwrap().starts_with("Stopped waiting."));
         assert!(since.elapsed() < Duration::from_secs(5));
         STOPPED.store(false, Ordering::SeqCst);
         PAUSED.store(true, Ordering::SeqCst);
         assert!(screen_in_use(), "paused: a wait is held as every call");
-        assert!(plain_wait(soon(10_000))["error"].as_str().unwrap().contains("Paused by the user"));
+        assert!(plain_wait(soon(10_000), "c1")["error"].as_str().unwrap().contains("Paused by the user"));
         PAUSED.store(false, Ordering::SeqCst);
+        // What the user writes cuts it too, and a call held by a pause: both bring their words.
+        assert!(crate::chat::queue_mid_turn("c1", "m1", "Not that one"));
+        let since = Instant::now();
+        assert_eq!(plain_wait(soon(10_000), "c1")["text"], "Stopped waiting: the user wrote to you.");
+        PAUSED.store(true, Ordering::SeqCst);
+        assert_eq!(hold(soon(10_000), "c1"), Held::Waited);
+        assert!(since.elapsed() < Duration::from_secs(5));
+        crate::chat::clear_mid_turn("c1");
+        // A device sees the screen only of the chat at work on it, a part's as its own, and never a paused one.
+        ENGAGED.store(true, Ordering::SeqCst);
+        assert_eq!(sight("c1"), Sight::Paused);
+        PAUSED.store(false, Ordering::SeqCst);
+        *VIEW.lock().unwrap() = Some(View::new(0, (0, 0, 1920, 1080)));
+        assert_eq!(sight("c1"), Sight::On((0, 0, 1920, 1080)));
+        assert_eq!(sight("c2"), Sight::Off);
+        job().shown = Some("c1#carries-out".into());
+        assert_eq!(sight("c1"), Sight::On((0, 0, 1920, 1080)));
+        STOPPED.store(true, Ordering::SeqCst);
+        assert_eq!(sight("c1"), Sight::Off);
+        STOPPED.store(false, Ordering::SeqCst);
+        ENGAGED.store(false, Ordering::SeqCst);
+        *VIEW.lock().unwrap() = None;
         // Once a call went through, a wait is part of the computer use again.
         job().since = Some(now_ms());
         assert!(screen_in_use());

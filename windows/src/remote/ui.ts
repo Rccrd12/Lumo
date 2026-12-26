@@ -37,6 +37,9 @@ export function bar(left: Node | null, middle: Node, right: Node | null): HTMLEl
   return h("header", { class: "rm-bar" }, left ?? h("span"), h("div", { class: "rm-bar-mid" }, middle), right ?? h("span"));
 }
 
+/** When a message the answer being written hasn't read will be: `next`, at its next step. */
+export const readWhen = (next: boolean) => (next ? t("At the next step") : t("Goes when this answer ends"));
+
 /** A row's text: its name, whose it is, and a line under it. */
 export function rowText(name: string, aside: string, line: string, mono = false): HTMLElement {
   return h("div", { class: "rm-t" },

@@ -11,6 +11,7 @@ import { State, isSessionTask, type AgentTask, type ApprovalInfo, type ChatMessa
 import { ASK_TITLES, CUT_TEXT, approvalOffer, askTitle, cutEnds } from "../core/approvals";
 import { oneLine, DOT_COLORS, type ChatDot } from "../core/chat-marks";
 import { isComputerTool } from "../core/computer";
+import { shownChat } from "../core/computer-use";
 import { loadChats, newChatId, onChatsStored, setChatModel, type SavedChat, type SavedTurn } from "../core/chats";
 import { lastTextStep } from "../core/diff";
 import { sessionAside } from "../core/pills";
@@ -18,7 +19,7 @@ import { planFinished, planProgress } from "../core/agent-plan";
 import { activeModel, apiCaps, effortFor, effortsFor, isApiProvider, providerDef, visibleProviders, PROVIDERS, type ProviderDef } from "../core/providers";
 import { groupByEffort, variantFor } from "../core/effort-groups";
 import { defaultOrchestrator, isOrchestratorRow, offersOrchestrator, orchestratorModel, orchestratorName } from "../core/orchestrator";
-import { stepOf, type RemoteChat, type RemoteEmail, type RemoteHome, type RemoteLevel, type RemoteLevels, type RemoteModel, type RemoteModels, type RemoteRequest, type RemoteTurn, type RemoteWhole, type RemoteWork } from "../core/remote";
+import { stepOf, type RemoteChat, type RemoteComputer, type RemoteEmail, type RemoteHome, type RemoteLevel, type RemoteLevels, type RemoteModel, type RemoteModels, type RemoteRequest, type RemoteTurn, type RemoteWhole, type RemoteWork } from "../core/remote";
 import { formatSize } from "../core/screen";
 import { TERMINAL_TEXT } from "../core/terminal";
 import { isWorkshopChat } from "../core/tools";
@@ -216,13 +217,21 @@ function turnOf(m: ChatMessage | SavedTurn): RemoteTurn {
   };
 }
 
+/** The work on the screen of the chat `id`, for the devices: only when one of them asked for it, and may. */
+function computerOf(id: string, device: boolean): RemoteComputer | null {
+  const c = State.computer;
+  if (!c || c.stopped || c.chat == null || shownChat(c.chat) !== id || !device || !State.settings.remoteComputer) return null;
+  return { agent: c.agent, color: c.color, paused: c.paused, steps: c.steps.map(({ text, status }) => ({ text, status })), says: c.explanation ?? "" };
+}
+
 function chat(id: string): RemoteChat | null {
   if (isWorkshopChat(id)) return null;
   const look = chatDoor?.look(id, chats);
   if (!look) return null;
   const turns = look.messages.slice(-MAX_TURNS).map(turnOf);
   if (look.problem) turns.push({ role: "assistant", text: look.problem, failed: true });
-  return { id, title: look.title || t("Chat"), model: modelOf(chatDoor!.settings(id)), turns, live: look.run, queued: look.queued };
+  const computer = computerOf(id, look.device);
+  return { id, title: look.title || t("Chat"), model: modelOf(chatDoor!.settings(id)), turns, live: look.run, queued: look.queued, ...(computer ? { computer } : {}) };
 }
 
 // ── What a device asks ────────────────────────────────────────────────────────
@@ -396,6 +405,8 @@ async function answerTo(island: Pick<Island, "answered">, what: string, body: Bo
       dropFile(word(body, "file"));
       return {};
     case "stop":
+      // The mouse is let go at once, whatever the answer was doing.
+      if (chat(id)?.computer) void Bridge.computerStop();
       chatDoor.stop(id);
       return {};
     case "model":

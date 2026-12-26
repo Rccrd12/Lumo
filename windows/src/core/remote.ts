@@ -4,6 +4,8 @@
 // Between the two is the server in remote/ (crate lumo-remote), which passes
 // them on as they are.
 
+import type { ComputerStep } from "./computer-use";
+
 /** What the page shows whole when it opens, then again each time it changes. */
 export interface RemoteHome {
   /** The requests waiting for the user, the one on the island's card first. */
@@ -148,13 +150,30 @@ export interface RemoteChat {
   turns: RemoteTurn[];
   /** The answer being written; null when none is. */
   live: RemoteLive | null;
-  /** The questions that wait for the answer being written to end. */
+  /** The messages the answer being written hasn't read. */
   queued: RemoteQueued[];
+  /** Asked from a device, it is using the computer. */
+  computer?: RemoteComputer;
+}
+
+/** The work on the PC's screen of a chat asked from a device, which sees it live (src/remote/screen.ts). */
+export interface RemoteComputer {
+  /** Who is at it, by name and colour. */
+  agent: string;
+  color: string;
+  /** Paused by who is at the PC: the screen is theirs meanwhile, and isn't shown. */
+  paused: boolean;
+  /** Its plan. */
+  steps: ComputerStep[];
+  /** What it says of its plan, or "". */
+  says: string;
 }
 
 export interface RemoteQueued {
   text: string;
   files?: RemoteFile[];
+  /** Read at the next step, without waiting for the answer to end. */
+  next?: boolean;
 }
 
 export interface RemoteLive {

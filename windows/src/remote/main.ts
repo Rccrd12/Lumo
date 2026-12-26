@@ -4,7 +4,8 @@
 // shows them and asks for them (link.ts).
 //
 // One view at a time on a narrow screen; on a wide one the home stays beside
-// the chat. The address says which: #/, #/new, #/chat/ID, #/request/ID.
+// the chat. The address says which: #/, #/new, #/chat/ID, #/request/ID, and
+// #/screen/ID, the chat with the PC's screen as big as the page.
 
 import "../styles/01-base.css";
 import "../styles/05-chat.css";
@@ -49,6 +50,7 @@ let light = "";
 /** Every view is written in the PC's language: another one, and they are made again. */
 function build() {
   if (words === language() && home) return;
+  chat?.rest?.();
   words = language();
   document.documentElement.lang = words;
   document.documentElement.dir = words === "ar" ? "rtl" : "ltr";
@@ -74,9 +76,10 @@ function draw() {
   document.body.classList.toggle("away", Now.phase === "away");
   const own = Now.home?.requests.length ?? 0;
   const works = Now.chat?.live != null || Now.home?.chats.some((c) => c.dot === "working") || (Now.home?.working.length ?? 0) > 0;
-  const shines = Now.phase === "away" ? LIGHT.away : route.name === "chat" ? (Now.chat?.live ? LIGHT.works : LIGHT.rest) : own ? LIGHT.asks : works ? LIGHT.works : LIGHT.rest;
+  const shines = Now.phase === "away" ? LIGHT.away : route.name === "chat" || route.name === "screen" ? (Now.chat?.live ? LIGHT.works : LIGHT.rest) : own ? LIGHT.asks : works ? LIGHT.works : LIGHT.rest;
   // Only when it changes: the whole page is styled again with it.
   if (light !== shines) app.style.setProperty("--light", (light = shines));
+  if (Now.phase === "connect" || (route.name !== "chat" && route.name !== "screen")) chat?.rest?.();
 
   if (Now.phase === "connect") {
     connect ??= buildConnect();
@@ -106,7 +109,7 @@ function moved(way: Way) {
   const route = here();
   const was = app.dataset.at;
   Now.draft = "";
-  look(route.name === "chat" ? route.id : null);
+  look(route.name === "chat" || route.name === "screen" ? route.id : null);
   if (way !== "still") closeAll();
   draw();
   if (was) follow(was, way);
@@ -125,6 +128,8 @@ function follow(was: string, way: Way) {
   const comes = [{ transform: `translateX(${to * 100}%)` }, { transform: "none" }];
   const leaves = [{ transform: "none" }, { transform: `translateX(${to * -100}%)` }];
   const home = (at: string) => at === "home";
+  // The screen grows where it is (remote.css).
+  if (was === "screen" || app.dataset.at === "screen") return;
   if (home(was) === home(app.dataset.at!)) {
     moving = [main.animate([{ transform: `translateX(${to * 44}px)`, opacity: 0 }, { transform: "none", opacity: 1 }], { ...EASE, duration: 260 })];
     return;

@@ -1995,8 +1995,34 @@ From there you can:
   session**, a plan, a question. An email waiting to be sent shows whole, with
   **Send** and **Discard**; to change it, use its card on the PC. The start of
   computer use can only be denied from a device, unless Settings allows it;
+- watch the PC while the AI you asked from there uses it, and steer it (below);
 - write with the PC off: the message waits on the device and goes when the PC
   is back.
+
+<img src="screenshots/other-devices-computer.png" width="900" alt="Lumo on a phone while the AI uses the PC: its screen live over the chat, as big as the page with a message to the AI, the plan, and the phone lying down">
+
+**The PC's screen, live.** With **Start using the computer** on (Settings →
+Other devices → What they may do, off by default), ask from the device for
+something that needs the PC: while the AI works, its screen is over the chat,
+live, with its mouse and its clicks.
+
+- A tap makes it as big as the page. With the phone upright it is near enough
+  to read and follows the mouse; drag it to look elsewhere, or use the button
+  on top for the whole screen. Lying down, it shows whole. One more tap hides
+  the buttons.
+- **Write while it works**: the AI reads your message before its next move, and
+  drops the one it was about to make. The message says when it was read.
+- **The plan** opens the steps, with the one under way. **Stop** lets go of the
+  mouse at once and ends the answer.
+- Paused with Esc at the PC, the screen is yours: the device sees a still,
+  blurred picture until you press Resume.
+
+Only the devices that have that chat open see the screen, only while the AI
+uses it for a question asked from a device, and only the monitor it works on.
+Lumo's own windows are in the picture, except for a moment at each screenshot
+the AI takes. The pictures go from the PC straight to the device and are kept
+nowhere. Up to 15 a second, each only what changed since the last: with a
+still screen, nothing goes.
 
 **Tailscale** is optional. At home the Wi-Fi is enough, but it is a plain http
 page, and browsers keep notifications, Face ID and pages that open offline for
@@ -2217,7 +2243,8 @@ ships in the app.
 
 The page of the other devices runs on its own too, with the real server over a
 made-up island: `npx vite build`, then `cargo run -p lumo-remote --example page`
-prints its address and the number to type.
+prints its address and the number to type. A message with "computer" in it uses a
+made-up screen, live.
 
 `npm run pack` leaves the files in `windows/release/`, the same names the release
 workflow publishes:
@@ -2337,7 +2364,7 @@ own window.
 - The only network requests Lumo makes are to the services you configure yourself, and to the sites of the images in chat answers: such an image is downloaded by Lumo at once (https and public addresses only, image files only, 8 MB at most), and the site sees your IP address and the image's full address, which the AI writes and could fill with words from your chat. The pictures an email links to (and its backgrounds), in the island's Email view, are downloaded the same way (an http one on https) only after a click on Load images (or at once, if you turn on Settings → Security → Email images always), and the sender's site then learns that you opened the email; the tracking pixels Lumo recognises are never downloaded. Settings → Security → Images from the web turns both off.
 - Screenshots are taken only when you ask, and shown to you before anything is sent. The names of the windows and documents you have open go with a chat question unless you turn it off in Settings → Security, where you also choose whether the AI may read your email and calendar.
 - Email and the calendar are only read unless you allow more in Settings → Security; then every email sent, moved or deleted waits for your click on its card. GitHub reaches the chat only once you turn it on there.
-- **Settings → Other devices** is off by default. On, this PC serves Lumo's page to the devices you connect, on your home network or through your own Tailscale: nothing goes through a server of Lumo's, there is none. A notification, if you turn them on, goes from your PC to the push service of the device's browser (Apple's, Google's, Mozilla's or Microsoft's), encrypted so that only your device reads it.
+- **Settings → Other devices** is off by default. On, this PC serves Lumo's page to the devices you connect, on your home network or through your own Tailscale: nothing goes through a server of Lumo's, there is none. The PC's screen is shown to a device only while the AI uses it for something asked from a device, with Start using the computer on (off by default). A notification, if you turn them on, goes from your PC to the push service of the device's browser (Apple's, Google's, Mozilla's or Microsoft's), encrypted so that only your device reads it.
 - The log and the weekly recap history stay on your machine.
 
 ## Limits and notes

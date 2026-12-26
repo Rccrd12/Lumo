@@ -15,6 +15,8 @@ import { bar, dot, eyes, icon, keyed, label, round, rowText, sheet, toast, whyOf
 export interface View {
   el: HTMLElement;
   sync(): void;
+  /** Another view has the page, until the next sync. */
+  rest?(): void;
 }
 
 /** "Today at 13:20", as a time today and a date before. */

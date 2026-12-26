@@ -25,13 +25,14 @@ use std::time::{Duration, Instant};
 
 use lumo_remote::devices::Devices;
 use lumo_remote::push::{self, Sender};
-use lumo_remote::server::{Asked, Watched, MAX_FILE};
+use lumo_remote::server::{Asked, Shown, Watched, MAX_FILE};
 use lumo_remote::{b64, now_ms, random, tailscale, App, Refusal, Rights, Server};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::oneshot;
 
+use crate::computer::Sight;
 use crate::i18n::t;
 use crate::island::WINDOW_LABEL;
 use crate::{files, log, platform, secrets};
@@ -74,6 +75,8 @@ type Reply = oneshot::Sender<Result<Value, String>>;
 static ASKED: Mutex<Option<HashMap<u64, Reply>>> = Mutex::new(None);
 /// The chats whose answer being written was asked from a device.
 static FROM_DEVICE: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+/// The chats on the open pages.
+static LOOKED_AT: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 fn server() -> Option<Arc<Server<Lumo>>> {
     lock(&RUNNING).as_ref().map(|r| r.server.clone())
@@ -175,6 +178,10 @@ impl App for Lumo {
         })
     }
 
+    fn screen<'a>(&'a self, chat: String, after: u64) -> Shown<'a> {
+        Box::pin(crate::computer_live::next(move || shows_screen(&self.handle, &chat), after))
+    }
+
     fn rights(&self) -> Rights {
         let shared = self.handle.state::<crate::Shared>();
         let s = lock(&shared.settings);
@@ -190,6 +197,7 @@ impl App for Lumo {
     }
 
     fn watched(&self, watched: Watched) {
+        lock(&LOOKED_AT).clone_from(&watched.chats);
         let _ = self.handle.emit_to(WINDOW_LABEL, "remote-watched", &watched);
         changed(&self.handle);
     }
@@ -314,11 +322,29 @@ pub fn note_question(chat: &str, from_device: bool) {
     }
 }
 
+/// Whether `chat`, or the chat its part of the work belongs to, was asked from a device.
+fn from_device(chat: &str) -> bool {
+    let chat = crate::computer_handoff::shown_chat(chat);
+    lock(&FROM_DEVICE).as_ref().is_some_and(|chats| chats.contains(chat))
+}
+
+fn may_use_computer(app: &AppHandle) -> bool {
+    lock(&app.state::<crate::Shared>().settings).remote_computer
+}
+
 /// Whether `chat`'s answer may not use the computer: it was asked from a
 /// device, and nobody may be in front of this PC (Settings → Other devices).
 pub fn keeps_off_computer(app: &AppHandle, chat: &str) -> bool {
-    let asked = lock(&FROM_DEVICE).as_ref().is_some_and(|chats| chats.contains(chat));
-    asked && !lock(&app.state::<crate::Shared>().settings).remote_computer
+    from_device(chat) && !may_use_computer(app)
+}
+
+/// What a page that shows `chat` may see of the screen: only while the AI it
+/// was asked from there works on it.
+fn shows_screen(app: &AppHandle, chat: &str) -> Sight {
+    if !from_device(chat) || !may_use_computer(app) || !lock(&LOOKED_AT).iter().any(|c| c == chat) {
+        return Sight::Off;
+    }
+    crate::computer::sight(chat)
 }
 
 // ── Notifications ─────────────────────────────────────────────────────────────

@@ -1,10 +1,10 @@
 // Where the page is: its address, and the way back.
 
-export type Route = { name: "home" | "new" } | { name: "chat" | "request"; id: string };
+export type Route = { name: "home" | "new" } | { name: "chat" | "screen" | "request"; id: string };
 
 export function routeOf(hash: string): Route {
   const [, name, id] = hash.split("/");
-  if ((name === "chat" || name === "request") && id) {
+  if ((name === "chat" || name === "screen" || name === "request") && id) {
     try {
       return { name, id: decodeURIComponent(id) };
     } catch {

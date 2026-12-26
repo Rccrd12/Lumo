@@ -26,11 +26,20 @@ globalThis.fetch = async (path, init = {}) => {
   const name = path.replace("/api/", "");
   const body = init.body ? JSON.parse(init.body) : undefined;
   asked.push([name, body]);
+  if (name.startsWith("screen")) return screens(new URL(name, "http://pc").searchParams, init.signal);
   const says = pc[name.split("?")[0]];
   if (!says) throw new TypeError("Failed to fetch");
   const [status, value] = typeof says === "function" ? says(body) : says;
   return { status, text: async () => JSON.stringify(value) };
 };
+/** The PC's pictures of its screen: each ask waits in `looks` for the test to answer it. */
+const looks = [];
+const screens = (query, signal) => new Promise((resolve, reject) => {
+  const say = (about, bytes = 1) => resolve({ ok: true, status: 200, headers: { get: () => JSON.stringify(about) }, blob: async () => ({ size: bytes, about }) });
+  signal.addEventListener("abort", () => reject(new Error("aborted")));
+  looks.push({ chat: query.get("chat"), after: Number(query.get("after")), signal, say });
+});
+globalThis.createImageBitmap = async (blob) => ({ of: blob.about.n, close() {} });
 const streams = [];
 globalThis.EventSource = class {
   constructor(url) {
@@ -54,6 +63,8 @@ const { look, newDraft, Now, onOpened, removeChat, send, start, takeBack } = awa
 const { heights } = await import("../src/remote/fit.ts");
 const { isRow, modelAt } = await import("../src/remote/models.ts");
 const { routeOf } = await import("../src/remote/route.ts");
+const { frames, nextAfter, taken } = await import("../src/remote/frames.ts");
+const { followed, placed } = await import("../src/remote/screen.ts");
 const { qrModules } = await import("../src/core/qr.ts");
 
 const flush = async () => {
@@ -244,9 +255,76 @@ test("the address says the view, whatever its id holds", () => {
   assert.deepEqual(routeOf(""), { name: "home" });
   assert.deepEqual(routeOf("#/new"), { name: "new" });
   assert.deepEqual(routeOf(`#/chat/${encodeURIComponent("a/b?c")}`), { name: "chat", id: "a/b?c" });
+  assert.deepEqual(routeOf("#/screen/c1"), { name: "screen", id: "c1" });
   assert.deepEqual(routeOf("#/request/r1"), { name: "request", id: "r1" });
   assert.deepEqual(routeOf("#/chat/%E0%A4%A"), { name: "home" });
   assert.deepEqual(routeOf("#/chat/"), { name: "home" });
+});
+
+// ── The PC's screen ───────────────────────────────────────────────────────────
+
+test("the next picture is asked for before the last has come, and each is drawn once and in order", async () => {
+  looks.length = 0;
+  const drawn = [];
+  const dark = [];
+  const live = frames({ shot: (shot, picture) => drawn.push([shot.n, picture?.of ?? null]), dark: (why) => dark.push(why) });
+  live.follow("c1");
+  // The first is the whole screen, alone.
+  assert.deepEqual(looks.map((l) => [l.chat, l.after]), [["c1", 0]]);
+  looks[0].say({ n: 100 });
+  await flush();
+  assert.deepEqual(looks.slice(1).map((l) => l.after), [100, 101]);
+  // The later one comes first: it is made over a picture the page hasn't.
+  looks[2].say({ n: 102 });
+  await flush();
+  assert.deepEqual(drawn, [[100, 100]]);
+  looks[1].say({ n: 101 });
+  await flush();
+  assert.deepEqual(drawn, [[100, 100], [101, 101], [102, 102]]);
+  assert.deepEqual(looks.slice(3).map((l) => l.after), [102, 103]);
+  // One that holds more than was asked for: what the other brings is there already.
+  looks[3].say({ n: 104 });
+  await flush();
+  looks[4].say({ n: 104 });
+  await flush();
+  // Only the mouse moved: no picture.
+  looks.at(-2).say({ n: 105 }, 0);
+  await flush();
+  assert.deepEqual(drawn.slice(3), [[104, 104], [105, null]]);
+
+  // Paused at the PC: a word, and nothing is drawn.
+  looks.at(-1).say({ state: "paused" }, 0);
+  await flush();
+  assert.deepEqual(dark, ["paused"]);
+  live.follow(null);
+  assert.ok(looks.filter((l) => l.after >= 105).some((l) => l.signal.aborted));
+  const asks = looks.length;
+  await flush();
+  assert.equal(looks.length, asks, "followed no more, nothing is asked");
+});
+
+test("a picture waits only for the ones before it", () => {
+  assert.equal(nextAfter(7, new Set()), 7);
+  assert.equal(nextAfter(7, new Set([7, 8])), 9);
+  const late = { after: 9, shot: { n: 10 } };
+  assert.equal(taken([late], 8), undefined);
+  assert.equal(taken([late], 9), late);
+  assert.equal(taken([late], 12), late, "too old by now, it is let go");
+});
+
+test("the screen shows whole, or near with the mouse in sight", () => {
+  const [size, phone] = [[1600, 900], [400, 700]];
+  assert.deepEqual(placed(size, phone, false, [0, 0]), { scale: 0.25, x: 0, y: 237.5 });
+  const near = placed(size, phone, true, [800, 450]);
+  assert.ok(Math.abs(near.scale * 900 - 700) < 1e-9, "as tall as the page");
+  assert.ok(Math.abs(near.x - (200 - 800 * near.scale)) < 1e-9, "its middle in the middle");
+  // Never past its sides.
+  assert.equal(placed(size, phone, true, [0, 0]).x, 0);
+  assert.ok(Math.abs(placed(size, phone, true, [1600, 900]).x - (400 - 1600 * near.scale)) < 1e-9);
+  // It stays where it is until the mouse goes far.
+  assert.deepEqual(followed([800, 450], [850, 450], phone, near.scale), [800, 450]);
+  const [x] = followed([800, 450], [1400, 450], phone, near.scale);
+  assert.ok(x > 1200 && x < 1400);
 });
 
 // ── The QR code ───────────────────────────────────────────────────────────────

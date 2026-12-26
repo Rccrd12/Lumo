@@ -3488,6 +3488,7 @@ export function buildPrompt(
     const run = runs.get(chat);
     if (!run || !items?.length) return;
     const ids = new Set(items.map((x) => x.id));
+    readMidTurn(chat, ids);
     const list = queued.get(chat);
     if (list) {
       const left = list.filter((x) => !ids.has(x.id));
@@ -4857,6 +4858,7 @@ export function buildPrompt(
         since: Date.now(),
         dots: false,
         stopping: false,
+        device: fromDevice.has(chatId),
         done,
       };
       // agy going on from the last answer says its model once: that answer's
@@ -4894,10 +4896,11 @@ export function buildPrompt(
       // agy's "/usage"), which would take it as its own words: it goes with
       // the next question.
       const ticked = byItself || command ? null : checklistsToTell(run.chatId, run.history);
-      const reply = await Bridge.chatSend(run.chatId, ticked?.text ? `${asked}\n\n${ticked.text}` : asked, context, screenContext, { provider: run.provider, model: run.model, effort: run.effort }, run.permissions, fromDevice.has(run.chatId));
+      const reply = await Bridge.chatSend(run.chatId, ticked?.text ? `${asked}\n\n${ticked.text}` : asked, context, screenContext, { provider: run.provider, model: run.model, effort: run.effort }, run.permissions, run.device === true);
       // Drop any queued items Rust confirmed as delivered mid-turn (guards against event ordering).
       if (reply.deliveredMidTurn?.length) {
         const doneIds = new Set(reply.deliveredMidTurn);
+        readMidTurn(run.chatId, doneIds);
         const list = queued.get(run.chatId);
         if (list) {
           const left = list.filter((x) => !doneIds.has(x.id));
@@ -5169,9 +5172,11 @@ export function buildPrompt(
   /**
    * Events with something for Claude to do, each with its chat and its line
    * (core/heard.ts, `queued` there until it goes), waiting for that chat to be free;
-   * and the questions typed on another device (`device`, no line), with their files.
+   * and the messages typed on another device (`device`, no line), with their files.
+   * One with a `mailId` is also in Rust's mid-turn queue: the answer being written
+   * reads it at its next step (chat-mid-turn), or it goes once that is over, as the others.
    */
-  const heard: { text: string; chatId: string; lineId: string; device?: boolean; files?: { name: string; path: string }[] }[] = [];
+  const heard: { text: string; chatId: string; lineId: string; device?: boolean; files?: { name: string; path: string }[]; mailId?: string }[] = [];
   /** Chats whose conversation Rust is loading for such a message (submitAway). */
   const loadingAway = new Set<string>();
   /**
@@ -5188,8 +5193,14 @@ export function buildPrompt(
     for (let i = heard.length - 1; i >= 0; i--) if (heard[i].chatId === chatId) discardWaiting(heard.splice(i, 1)[0].files?.map((f) => f.path) ?? []);
   }
 
+  /** The answer of `chatId` read these at a step: they wait no longer. */
+  function readMidTurn(chatId: string, ids: ReadonlySet<string>) {
+    for (let i = heard.length - 1; i >= 0; i--) if (heard[i].chatId === chatId && ids.has(heard[i].mailId ?? "")) heard.splice(i, 1);
+  }
+
   /** A message of `heard` goes to its chat now: its line no longer waits. */
-  function handOver(next: { chatId: string; lineId: string }) {
+  function handOver(next: { chatId: string; lineId: string; mailId?: string }) {
+    if (next.mailId) void Bridge.chatQueueTake(next.chatId, next.mailId);
     markSent(next.chatId, next.lineId);
   }
 
@@ -5279,9 +5290,14 @@ export function buildPrompt(
         run: run && !run.forgotten ? { text: shownSoFar(run.text), label: run.text === "" || run.dots ? runLabel(run) : "", stopping: run.stopping } : null,
         queued: [
           ...(hold?.waiting && hold.edit == null ? [{ text: hold.text }] : []),
-          ...(queued.get(chatId) ?? []).map((q) => ({ text: q.text })),
-          ...heard.filter((x) => x.device && x.chatId === chatId).map((x) => ({ text: x.text, ...(x.files?.length ? { files: x.files.map((f) => ({ name: f.name })) } : {}) })),
+          ...(queued.get(chatId) ?? []).map((q) => ({ text: q.text, ...(q.midTurn ? { next: true } : {}) })),
+          ...heard.filter((x) => x.device && x.chatId === chatId).map((x) => ({
+            text: x.text,
+            ...(x.files?.length ? { files: x.files.map((f) => ({ name: f.name })) } : {}),
+            ...(x.mailId ? { next: true } : {}),
+          })),
         ],
+        device: run ? run.device === true : fromDevice.has(chatId),
         // Failed while another chat was on screen: its message is no longer there, its mark is.
         problem: !run && marks[chatId]?.kind === "error" && !messages.some((m) => "failed" in m && m.failed) ? marks[chatId].text : "",
       };
@@ -5293,8 +5309,15 @@ export function buildPrompt(
       if (marks[chatId]?.kind === "unread") unmark(chatId);
     },
     send(chatId, text, files) {
+      // The answer being written reads it at its next step: after the ones that wait for its
+      // end, as files do, and never where it could start what the devices may not (the computer).
+      const run = runs.get(chatId);
+      const now = run && !run.stopping && !files.length && !text.startsWith("/") && (run.device || State.settings.remoteComputer)
+        && !heard.some((x) => x.chatId === chatId && !x.mailId);
+      const mailId = now ? `q-${nextQueueId++}` : undefined;
+      if (mailId) void Bridge.chatQueueAdd(chatId, mailId, text);
       fromDevice.add(chatId);
-      heard.push({ text, chatId, lineId: "", device: true, files });
+      heard.push({ text, chatId, lineId: "", device: true, files, mailId });
       // The tool workshop was left on the closed island: the chat it put aside comes back first.
       if (chatId === State.parkedChatId() && State.mode !== "expanded") {
         State.useSlot("chat");
