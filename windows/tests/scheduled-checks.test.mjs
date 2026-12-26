@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { installFakeDom } from "./fakedom.mjs";
 
 installFakeDom();
-const { cronValues, everyMinutes, nextRun } = await import("../src/core/cron.ts");
+const { cronValues, cronWeekdays, everyMinutes, nextRun } = await import("../src/core/cron.ts");
 const { scheduleText } = await import("../src/views/agents-card.ts");
 const { scheduledCheck, scheduledLine, withoutScheduledLines } = await import("../src/views/markdown.ts");
 
@@ -56,4 +56,22 @@ test("a check's answer starts with its own line, which Copy leaves out", () => {
   assert.equal(scheduledCheck("[[scheduled 25:07]]"), null);
   assert.equal(scheduledCheck("Il prossimo è alle [[scheduled 18:07]]"), null, "only alone on its line");
   assert.equal(withoutScheduledLines(`Prima.\n\n${line}\n\nNovità: 54 tok/s.`), "Prima.\n\nNovità: 54 tok/s.");
+});
+
+test("Sunday is 0 or 7, in a range too", () => {
+  assert.deepEqual(cronWeekdays("7"), [0]);
+  assert.deepEqual(cronWeekdays("5-7"), [0, 5, 6]);
+  assert.deepEqual(cronWeekdays("1-7"), [0, 1, 2, 3, 4, 5, 6]);
+  assert.deepEqual(cronWeekdays("1-7/2"), [0, 1, 3, 5]);
+  assert.deepEqual(cronWeekdays("*/7"), [0]);
+  // No Sunday nobody named.
+  assert.deepEqual(cronWeekdays("1-5"), [1, 2, 3, 4, 5]);
+  assert.deepEqual(cronWeekdays("1/2"), [1, 3, 5]);
+  assert.deepEqual(cronWeekdays("*"), [0, 1, 2, 3, 4, 5, 6]);
+  assert.equal(cronWeekdays("8"), null);
+  assert.equal(cronValues("7", 0, 6), null, "only a week has two numbers for a day");
+  // Saturday 5 December 2026, 10:00: at 9 on Fridays to Sundays, tomorrow.
+  const saturday = new Date(2026, 11, 5, 10, 0).getTime();
+  assert.equal(nextRun("0 9 * * 5-7", saturday), new Date(2026, 11, 6, 9, 0).getTime());
+  assert.equal(nextRun("0 9 * * */7", saturday), new Date(2026, 11, 6, 9, 0).getTime());
 });

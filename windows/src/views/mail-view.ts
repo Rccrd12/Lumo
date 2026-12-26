@@ -110,7 +110,8 @@ function frameDocument(html: string): { doc: string; images: string[]; trackers:
     if (anchor) el.setAttribute("data-lumo-anchor", anchor);
     // Backgrounds from the web: kept for Load images (the frame's CSP refuses them until then).
     const bg = el.getAttribute("background");
-    const back = backgroundUrl(bg, el.getAttribute("style") ?? "");
+    const empty = !el.firstElementChild && !el.textContent?.trim();
+    const back = backgroundUrl(bg, el.getAttribute("style") ?? "", empty ? { width: el.getAttribute("width"), height: el.getAttribute("height") } : null);
     if (back) {
       el.setAttribute("data-lumo-bg", back);
       images.push(back);
