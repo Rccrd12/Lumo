@@ -1984,9 +1984,10 @@ you turn it on.
 From there you can:
 
 - open the PC's chats or a new one, follow an answer as it is written, stop
-  it, and change the model and its effort. Hold a chat (or right-click it) to
-  rename or delete it, on the PC too. What you ask from a device goes on in the same chat
-  on the PC. The microphone and the slash commands are only on the PC for now;
+  it, and change the model and its effort. Hold a chat (or right-click it), or
+  tap its three dots once it is open, to rename or delete it, on the PC too.
+  The three dots beside the list turn on notifications and disconnect the
+  device. What you ask from a device goes on in the same chat on the PC. The microphone and the slash commands are only on the PC for now;
 - send photos and files with a message, ten at a time and up to 32 MB each,
   while the PC is on. They go in the chat's own folder on the PC; an iPhone's
   HEIC photo becomes a JPEG first, so any model can see it;

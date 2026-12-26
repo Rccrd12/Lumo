@@ -63,7 +63,8 @@ function build() {
     },
   });
   home.el.append(homeField.el);
-  chat = buildChat(back, openMenu, go);
+  // Deleted from its own page: back to the list, or a new one beside it.
+  chat = buildChat(back, () => (NARROW.matches ? back() : go("#/new")), go);
   connect = null;
   request = null;
   side.replaceChildren(home.el);

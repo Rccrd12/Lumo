@@ -8,8 +8,9 @@ import { copyButton, renderMarkdown } from "../views/markdown";
 import type { RemoteFile, RemoteLive, RemoteModel, RemoteTurn } from "../core/remote";
 import { N_, t } from "../i18n/i18n";
 import { ask, newDraft, Now, send, takeBack } from "./link";
-import { hero, type View } from "./home";
+import { hero, offerChoices, type View } from "./home";
 import { pickModel } from "./models";
+import { drop } from "./press";
 import { buildScreen } from "./screen";
 import { bar, dot, eyes, field, icon, keyed, readWhen, round, rowText, toast, whyOf } from "./ui";
 
@@ -54,11 +55,16 @@ function drawTurn(el: HTMLElement, turn: RemoteTurn) {
     ...(turn.text.trim() ? [h("div", { class: "rm-under" }, copyButton(turn.text, "rm-copy", 17))] : []));
 }
 
-export function buildChat(back: () => void, menu: () => void, go: (to: string) => void): View {
+/** `left`: the chat on the page was deleted from it. */
+export function buildChat(back: () => void, left: () => void, go: (to: string) => void): View {
   // The bar: the chat's name and who answers it, which a tap changes.
   const name = h("b");
   const model = h("button", { class: "rm-model", type: "button" });
   const backBtn = round(icon.back(), t("Back"), back, "rm-round rm-back");
+  const more = round(icon.more(), t("More"), () => {
+    if (Now.chatId) offerChoices(Now.chatId, (choices) => drop(more, choices), left);
+  });
+  more.setAttribute("aria-haspopup", "menu");
   const greeting = hero();
   const pieces = h("div", { class: "rm-pieces" });
   // The answer being written: its text, and the eyes with what it is doing.
@@ -187,6 +193,7 @@ export function buildChat(back: () => void, menu: () => void, go: (to: string) =
       asks = request.id;
       waits.replaceChildren(dot("#f5a524"), rowText(request.title, "", [request.tool, request.command].filter(Boolean).join(" · "), !request.email), h("span", { class: "rm-go", text: t("View") }));
     }
+    more.classList.toggle("none", !id || Now.gone);
     input.el.hidden = Now.gone;
     input.sync(Now.phase === "away" ? t("Write for later…") : isNew ? t("Ask me anything…") : works ? t("Write while it works…") : t("Go on…"), chat?.live && !works && Now.phase === "open" ? (chat.live.stopping ? "stopping" : "stop") : "");
     if (follows) scroll.scrollTop = scroll.scrollHeight;
@@ -194,7 +201,7 @@ export function buildChat(back: () => void, menu: () => void, go: (to: string) =
   }
 
   const el = h("section", { class: "rm-chat" },
-    bar(backBtn, h("div", { class: "rm-title" }, name, model), round(icon.more(), t("More"), menu)),
+    bar(backBtn, h("div", { class: "rm-title" }, name, model), more),
     watched.el, scroll, h("div", { class: "rm-end" }, toEnd), input.el);
   // On a computer a file is dropped anywhere on the chat.
   el.addEventListener("dragover", (e) => {

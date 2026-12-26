@@ -9,7 +9,7 @@ import type { RemoteChatRow, RemoteRequest, RemoteWork } from "../core/remote";
 import { N_, language, t, tn } from "../i18n/i18n";
 import { Keep, type Outgoing } from "./keep";
 import { ask, Now, removeChat, takeBack } from "./link";
-import { lift, press } from "./press";
+import { type Choice, lift, press } from "./press";
 import { bar, dot, eyes, icon, keyed, label, round, rowText, sheet, toast, whyOf } from "./ui";
 
 export interface View {
@@ -88,7 +88,7 @@ const WAITS = N_("Goes when the PC is back");
 /** A chat's name in a field, with the old one ready to be written over. */
 function rename(id: string) {
   const name = h("input", { type: "text", class: "rm-name-in", maxlength: String(NAME_CHARS), enterkeyhint: "done", autocomplete: "off", "aria-label": t("Name") }) as HTMLInputElement;
-  name.value = Now.home?.chats.find((c) => c.id === id)?.title ?? "";
+  name.value = Now.home?.chats.find((c) => c.id === id)?.title ?? (Now.chat?.id === id ? Now.chat.title : "");
   const yes = h("button", { type: "submit", class: "rm-bt yes", text: t("Rename") }) as HTMLButtonElement;
   const form = h("form", { class: "rm-name" }, name, yes);
   const { close } = sheet(t("Rename this chat"), form);
@@ -110,10 +110,10 @@ function rename(id: string) {
   name.select();
 }
 
-/** What holding a chat offers, the same as its row in Past chats on the PC. */
-function choices(el: HTMLElement, id: string, go: (to: string) => void) {
+/** What can be done to a chat, the same as its row in Past chats on the PC; `gone`: the one on the page was deleted. */
+export function offerChoices(id: string, show: (choices: Choice[]) => void, gone: () => void) {
   if (Now.phase !== "open") return toast(t("The PC doesn't answer."));
-  lift(el, [
+  show([
     { icon: ICONS.pencil, text: t("Rename"), run: () => rename(id) },
     {
       icon: ICONS.trash, text: t("chat|Delete"), sure: t("Tap again to delete"), bad: true,
@@ -121,7 +121,7 @@ function choices(el: HTMLElement, id: string, go: (to: string) => void) {
         const here = Now.chatId === id;
         try {
           await removeChat(id);
-          if (here) go("#/new");
+          if (here) gone();
         } catch (err) {
           toast(whyOf(err));
         }
@@ -175,7 +175,7 @@ export function buildHome(go: (to: string) => void, menu: () => void): View {
       ];
       keyed<Row>(list, rows, (r) => r.id, (r) => {
         const el = h("button", { class: "rm-line", type: "button" });
-        if (!("out" in r)) press(el, () => go(`#/chat/${encodeURIComponent(r.id)}`), () => choices(el, r.id, go));
+        if (!("out" in r)) press(el, () => go(`#/chat/${encodeURIComponent(r.id)}`), () => offerChoices(r.id, (choices) => lift(el, choices), () => go("#/new")));
         return el;
       }, (el, r) => {
         if ("out" in r) {

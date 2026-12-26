@@ -100,6 +100,7 @@ body {
   background: rgba(255, 255, 255, 0.08);
 }
 #lumo .rm-round:active { background: rgba(255, 255, 255, 0.16); }
+#lumo .rm-round.none { visibility: hidden; }
 .rm-title b {
   display: block;
   font: 600 17px/1.25 var(--rm-font);
@@ -686,6 +687,10 @@ button.rm-row:active { transform: scale(0.975); }
   -webkit-backdrop-filter: blur(16px);
   backdrop-filter: blur(16px);
 }
+/* The same under a button: the page stays in sight. */
+.rm-drop { display: block; background: rgba(0, 0, 0, 0.32); }
+.rm-drop .rm-choices { transform-origin: calc(100% - 22px) 0; }
+[dir="rtl"] .rm-drop .rm-choices { transform-origin: 22px 0; }
 .rm-lifted { position: absolute; pointer-events: none; animation: rm-lift 0.3s cubic-bezier(0.2, 0.9, 0.3, 1.25) both; }
 .rm-lifted > .rm-line { background: #232428; box-shadow: 0 14px 44px rgba(0, 0, 0, 0.6); }
 .rm-choices {
@@ -763,9 +768,8 @@ button.rm-row:active { transform: scale(0.975); }
   .rm-side .rm-hero { display: none; }
   .rm-side .rm-comp { display: none; }
   .rm-side .rm-lists { padding-top: 0; }
-  .rm-side .rm-bar { grid-template-columns: minmax(0, 1fr) 44px; padding-inline: 20px 16px; }
-  .rm-side .rm-bar > .rm-round:first-child { order: 2; }
-  .rm-side .rm-bar > .rm-round:last-child { display: none !important; }
+  .rm-side .rm-bar { grid-template-columns: minmax(0, 1fr) 44px 44px; gap: 8px; padding-inline: 20px 16px; }
+  .rm-side .rm-bar > .rm-bar-mid { order: -1; }
   .rm-side .rm-bar-mid { text-align: start; }
   .rm-brand { display: flex; align-items: center; gap: 14px; }
   .rm-bar .rm-brand > .rm-eyes { display: inline-flex; }

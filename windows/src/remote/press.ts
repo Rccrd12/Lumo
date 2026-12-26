@@ -58,14 +58,10 @@ export interface Choice {
   run: () => void;
 }
 
-/** `el` lifted off the page, over the rest of it, with `choices` beside it. */
-export function lift(el: HTMLElement, choices: Choice[]) {
-  const copy = el.cloneNode(true) as HTMLElement;
-  copy.classList.remove("pressed");
-  const place = h("div", { class: "rm-lifted", "aria-hidden": "true" }, copy);
-  copy.setAttribute("tabindex", "-1");
+/** `choices` as a menu in `layer`, which is over the page from now on. */
+function offer(layer: HTMLElement, choices: Choice[]): HTMLElement {
   const menu = h("div", { class: "rm-choices", role: "menu", tabindex: "-1" });
-  const layer = h("div", { class: "rm-over rm-lift" }, place, menu);
+  layer.append(menu);
   const close = over(layer);
   for (const c of choices) {
     const says = h("span", { text: c.text });
@@ -83,6 +79,28 @@ export function lift(el: HTMLElement, choices: Choice[]) {
     });
     menu.append(btn);
   }
+  return menu;
+}
+
+/** `choices` under the button `btn`, from its side of the page. */
+export function drop(btn: HTMLElement, choices: Choice[]) {
+  const layer = h("div", { class: "rm-over rm-drop" });
+  const menu = offer(layer, choices);
+  const page = layer.getBoundingClientRect();
+  const at = btn.getBoundingClientRect();
+  menu.style.top = `${at.bottom + GAP_PX - page.top}px`;
+  menu.style.insetInlineEnd = `${document.documentElement.dir === "rtl" ? at.left - page.left : page.right - at.right}px`;
+  menu.focus({ preventScroll: true });
+}
+
+/** `el` lifted off the page, over the rest of it, with `choices` beside it. */
+export function lift(el: HTMLElement, choices: Choice[]) {
+  const copy = el.cloneNode(true) as HTMLElement;
+  copy.classList.remove("pressed");
+  const place = h("div", { class: "rm-lifted", "aria-hidden": "true" }, copy);
+  copy.setAttribute("tabindex", "-1");
+  const layer = h("div", { class: "rm-over rm-lift" }, place);
+  const menu = offer(layer, choices);
   // Where the row was; the menu under it, or over it near the end of the page.
   const page = layer.getBoundingClientRect();
   const row = el.getBoundingClientRect();
