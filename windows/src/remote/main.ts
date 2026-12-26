@@ -229,7 +229,8 @@ function noKeys(bare: boolean) {
   if (bare && keys && IOS && !IPAD) {
     bared ??= setTimeout(() => {
       bared = undefined;
-      if (writes()) done();
+      // As it is now: a busy page hears late that the keyboard came.
+      if (room().bare) done();
     }, rose ? GONE_MS : RISES_MS);
   } else {
     clearTimeout(bared);
@@ -237,18 +238,22 @@ function noKeys(bare: boolean) {
   }
 }
 
+const room = () => heights({
+  iosApp: IOS && AS_APP,
+  window: { width: window.innerWidth, height: window.innerHeight },
+  screen: { width: screen.width, height: screen.height },
+  sight: sight?.height ?? 0,
+  writing: writes(),
+});
+
 function fit() {
-  const { whole, page, keyboard, bare } = heights({
-    iosApp: IOS && AS_APP,
-    window: { width: window.innerWidth, height: window.innerHeight },
-    screen: { width: screen.width, height: screen.height },
-    sight: sight?.height ?? 0,
-    writing: writes(),
-  });
+  const { whole, page, keyboard, bare } = room();
   root.style.height = `${whole}px`;
   app.style.height = `${page}px`;
   // Not "typing": the chat's own dots bounce under that name (06-markdown.css).
   root.classList.toggle("keys-up", keyboard);
+  // The field has the cursor and nothing to write with: a tap on it asks again (ui.ts).
+  root.classList.toggle("no-keys", bare);
   noKeys(bare);
   window.scrollTo(0, 0);
 }
@@ -269,6 +274,9 @@ for (const name of ["focusin", "focusout"]) document.addEventListener(name, () =
 let looks: ReturnType<typeof setInterval> | undefined;
 document.addEventListener("focusin", () => {
   rose = false;
+  // Asked again: the wait of the time before would take it away as it comes up.
+  clearTimeout(bared);
+  bared = undefined;
   if (!IOS || IPAD || !writes()) return;
   clearInterval(looks);
   looks = setInterval(() => (writes() ? fit() : clearInterval(looks)), 1000);

@@ -8,7 +8,6 @@ import { N_, t } from "../i18n/i18n";
 import { fromHere } from "./alone";
 import { IOS } from "./device";
 import { MAX_FILES, upload, type Coming } from "./files";
-import { RISES_MS } from "./fit";
 import type { SentFile } from "./keep";
 import { forget, Now, Refused, Unreached } from "./link";
 import { showPicture } from "./zoom";
@@ -117,6 +116,10 @@ interface Waiting {
 /** A tap: no longer, and no further, than this. */
 const TAP_MS = 500;
 const TAP_PX = 10;
+/** A thumb at the foot of the screen slides as it taps, and iOS hears no tap then. */
+const SLIDES_PX = 24;
+/** A finger back this soon after the keyboard was asked is the same one, not another try. */
+const AGAIN_MS = 500;
 
 /**
  * A finger anywhere in `el`, but on its buttons, writes in `area`. iOS opens
@@ -124,33 +127,37 @@ const TAP_PX = 10;
  * sometimes leaves the field the focus without it: a tap there says nothing.
  */
 function easyToOpen(el: HTMLElement, area: HTMLTextAreaElement) {
-  let from: { x: number; y: number; at: number } | null = null;
+  let from: { id: number; x: number; y: number; at: number } | null = null;
   let focused = 0;
   // The paperclip's own click on the hidden input comes by here too: taken for a tap on
   // the field, it gave it the cursor with no keyboard, and iOS's bar of arrows over it.
   const others = "button, .rm-att, [type=file]";
   area.addEventListener("focus", () => (focused = performance.now()));
   el.addEventListener("touchstart", (e) => {
-    const [one] = e.touches;
-    from = e.touches.length === 1 ? { x: one.clientX, y: one.clientY, at: e.timeStamp } : null;
+    // The hand that holds the phone may touch the screen too: only the fingers here count.
+    const here = [...e.touches].filter((one) => el.contains(one.target as Node));
+    const [one] = here;
+    from = here.length === 1 ? { id: one.identifier, x: one.clientX, y: one.clientY, at: e.timeStamp } : null;
   }, { passive: true });
   el.addEventListener("touchend", (e) => {
     const was = from;
-    const [one] = e.changedTouches;
+    const one = [...e.changedTouches].find((x) => x.identifier === was?.id);
+    if (!was || !one) return;
     from = null;
-    if (!was || e.timeStamp - was.at > TAP_MS || Math.hypot(one.clientX - was.x, one.clientY - was.y) > TAP_PX) return;
-    if ((e.target as Element).closest(others)) return;
+    const slid = Math.hypot(one.clientX - was.x, one.clientY - was.y);
+    const tap = e.timeStamp - was.at <= TAP_MS && slid <= TAP_PX;
+    if (slid > SLIDES_PX || (e.target as Element).closest(others)) return;
     if (document.activeElement === area) {
       // With the focus but no keyboard: asked again. The tap itself still says where to write.
-      const up = document.documentElement.classList.contains("keys-up");
-      if (!IOS || up || performance.now() - focused < RISES_MS) return;
+      if (!tap || !IOS || !document.documentElement.classList.contains("no-keys") || performance.now() - focused < AGAIN_MS) return;
       area.blur();
       area.focus();
       return;
     }
     // On words already there the tap says where to write among them.
-    if (e.target === area && area.value) return;
-    e.preventDefault();
+    if (tap && e.target === area && area.value) return;
+    // Held longer, iOS has something of its own to show: Paste.
+    if (tap) e.preventDefault();
     area.focus();
   });
   // A mouse, beside the field.
@@ -193,6 +200,8 @@ export function field(actions: { send: (text: string, files: SentFile[]) => void
     }
     // A file still on its way: the message leaves with all of it.
     btn.disabled = shows === "stop" ? stops === "stopping" : editing ? !text : (!text && !waiting.length) || waiting.some((w) => !w.sent);
+    // Nothing to send: a finger there, a good part of the field, wants to write (remote.css).
+    btn.classList.toggle("none", shows === "send" && !text && (editing != null || !waiting.length));
     row.hidden = !waiting.length || editing != null;
     clip.hidden = editing != null;
     again.hidden = editing == null;

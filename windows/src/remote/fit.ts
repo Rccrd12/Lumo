@@ -20,8 +20,8 @@ export interface Room {
 const KEYBOARD_PX = 75;
 /** No keyboard is lower than this; the bar with the arrows iOS puts over it is. */
 const KEYS_PX = 150;
-/** The keyboard takes less than this to come up. */
-export const RISES_MS = 1200;
+/** The keyboard takes less than this to come up, a slow one too. */
+export const RISES_MS = 2500;
 /** Gone for this long, the keyboard isn't just changing. */
 export const GONE_MS = 400;
 
