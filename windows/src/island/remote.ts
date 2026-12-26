@@ -214,13 +214,15 @@ function agentOf(task: AgentTask, state: RemoteAgent["state"]): RemoteAgent {
   const ends = state === "done" || state === "failed";
   const says = state === "failed" ? failureWords(task.failure)?.text ?? lastTextStep(task.steps) ?? ""
     : state === "done" && task.finalLine ? stepDetailAt(task, last)?.text ?? task.finalLine : "";
+  const times = task.stepTimes?.length === task.steps.length ? task.stepTimes : [];
   const steps = task.steps.flatMap((step, i): RemoteAgent["steps"] => {
     // Its last words are said whole on their own.
     if (state === "done" && i === last && step === task.finalLine) return [];
+    const at = times[i] ? { at: times[i] } : {};
     const diff = parseDiffStep(step);
-    if (diff) return [{ text: `${diff.filename} +${diff.added} −${diff.removed}` }];
+    if (diff) return [{ text: `${diff.filename} +${diff.added} −${diff.removed}`, ...at }];
     const more = stepDetailAt(task, i);
-    return [{ text: step, ...(more?.text && more.text !== step ? { more: more.text } : {}), ...(more?.code ? { code: more.code } : {}) }];
+    return [{ text: step, ...at, ...(more?.text && more.text !== step ? { more: more.text } : {}), ...(more?.code ? { code: more.code } : {}) }];
   });
   return {
     ...workRow(task),
@@ -230,6 +232,7 @@ function agentOf(task: AgentTask, state: RemoteAgent["state"]): RemoteAgent {
     state,
     plan: planShown(planOf(task)?.steps ?? []),
     steps,
+    before: Math.max(0, (task.stepSeq ?? last) - last),
     changes: changesOf(task.id, MAX_AGENT_CHANGES),
     says,
   };

@@ -2001,7 +2001,8 @@ From there you can:
   PC: the PC downloads them, by itself only from Wikimedia, from any other
   site when you tap **Load image**;
 - see the agents at work, those you started outside Lumo too: a tap opens one,
-  with its plan, the files it changed and what it did so far. Those that ended
+  with its plan, the files it changed and what it did so far, the newest step
+  on top and each with its time. Those that ended
   stay under **Finished** for a while, and one that ends while nobody is at the
   PC sends a notification;
 - open the **projects**: the coordinator and each thread, the plan, the

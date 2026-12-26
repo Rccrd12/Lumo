@@ -519,6 +519,14 @@ test("an agent started outside Lumo opens with what it did, and tells when it en
   assert.deepEqual(agent.steps.map((x) => x.text), ["Reading the notes", "Editing"]);
   assert.deepEqual(agent.changes, [{ name: "a.md", added: 5, removed: 1, created: true }]);
 
+  assert.equal(agent.before, 0);
+
+  // Each step says when it came, and past the last twenty how many there were before.
+  for (let i = 0; i < 30; i++) State.appendStep("integration_claude", `Step ${i}`);
+  const long = (await ask("snapshot", { chat: "agent:integration_claude" })).value.agent;
+  assert.deepEqual([long.steps.length, long.before, long.steps[0].text, long.steps[19].text], [20, 12, "Step 10", "Step 29"]);
+  assert.ok(long.steps.every((x) => Math.abs(Date.now() - x.at) < 5000));
+
   State.tasks = [session({ state: "finished", steps: ["Reading the notes", "Editing", "The notes are in order."], finalLine: "The notes are in order." })];
   State.notify();
   await new Promise((resolve) => setTimeout(resolve, 150));

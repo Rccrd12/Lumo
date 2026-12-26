@@ -46,8 +46,10 @@ export interface RemoteAgent extends RemoteWork {
   folder: string;
   state: "working" | "waiting" | "done" | "failed";
   plan: RemotePlan;
-  /** Its steps, the newest last. `more`: what a step's line cuts short. */
-  steps: { text: string; more?: string; code?: string }[];
+  /** Its steps, the newest last. `more`: what a step's line cuts short. `at`: when it came. */
+  steps: { text: string; more?: string; code?: string; at?: number }[];
+  /** How many steps came before those: the island keeps the last ones only. */
+  before: number;
   /** The files it changed, the newest first. */
   changes: RemoteChange[];
   /** Its last words, in Markdown, or what went wrong. */

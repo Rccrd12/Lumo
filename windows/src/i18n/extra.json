@@ -29993,6 +29993,76 @@
    "id": "Berhenti karena kesalahan",
    "it": "Fermo per un errore"
   },
+  "Now": {
+   "zh-Hans": "现在",
+   "hi": "अभी",
+   "es": "Ahora",
+   "ar": "الآن",
+   "fr": "Maintenant",
+   "bn": "এখন",
+   "pt-BR": "Agora",
+   "ru": "Сейчас",
+   "id": "Sekarang",
+   "it": "Adesso"
+  },
+  "steps|Start": {
+   "zh-Hans": "开始",
+   "hi": "शुरुआत",
+   "es": "Inicio",
+   "ar": "البداية",
+   "fr": "Début",
+   "bn": "শুরু",
+   "pt-BR": "Início",
+   "ru": "Начало",
+   "id": "Awal",
+   "it": "Inizio"
+  },
+  "{count} steps before these": {
+   "zh-Hans": {
+    "other": "在此之前还有 {count} 步"
+   },
+   "hi": {
+    "one": "इनसे पहले एक चरण",
+    "other": "इनसे पहले {count} चरण"
+   },
+   "es": {
+    "one": "Un paso antes de estos",
+    "other": "{count} pasos antes de estos"
+   },
+   "ar": {
+    "zero": "لا خطوات قبل هذه",
+    "one": "خطوة واحدة قبل هذه",
+    "two": "خطوتان قبل هذه",
+    "few": "{count} خطوات قبل هذه",
+    "many": "{count} خطوة قبل هذه",
+    "other": "{count} خطوة قبل هذه"
+   },
+   "fr": {
+    "one": "Une étape avant celles-ci",
+    "other": "{count} étapes avant celles-ci"
+   },
+   "bn": {
+    "one": "এগুলোর আগে একটি ধাপ",
+    "other": "এগুলোর আগে {count}টি ধাপ"
+   },
+   "pt-BR": {
+    "one": "Um passo antes destes",
+    "other": "{count} passos antes destes"
+   },
+   "ru": {
+    "one": "Ещё {count} шаг до этих",
+    "few": "Ещё {count} шага до этих",
+    "many": "Ещё {count} шагов до этих",
+    "other": "Ещё {count} шага до этих"
+   },
+   "id": {
+    "other": "{count} langkah sebelum ini"
+   },
+   "it": {
+    "one": "Un passo prima di questi",
+    "other": "{count} passi prima di questi"
+   }
+  },
   "Earlier steps": {
    "zh-Hans": "之前的步骤",
    "hi": "पहले के चरण",

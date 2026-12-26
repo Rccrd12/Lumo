@@ -46,6 +46,8 @@ export interface AgentTask {
    * resets `steps` on its own simply leaves no detail.
    */
   stepDetails?: (StepDetail | null)[];
+  /** When each step came (epoch ms, 0 when not known), aligned with `steps` and trusted as `stepDetails`. */
+  stepTimes?: number[];
   source: AgentSource;
   isIntegration: boolean;
   emote?: BotEmoteName | null;
@@ -1046,13 +1048,17 @@ class AppState {
     if (!t) return;
     const newest = t.stepSeq ?? t.steps.length - 1;
     const details = t.stepDetails?.length === t.steps.length ? t.stepDetails : t.steps.map(() => null);
+    const times = t.stepTimes?.length === t.steps.length ? t.stepTimes : t.steps.map(() => 0);
     t.steps.push(step);
     details.push(detail);
+    times.push(Date.now());
     if (t.steps.length > 20) {
       t.steps.shift();
       details.shift();
+      times.shift();
     }
     t.stepDetails = details;
+    t.stepTimes = times;
     t.stepIndex = t.steps.length - 1;
     t.stepSeq = newest + 1;
     this.notify();

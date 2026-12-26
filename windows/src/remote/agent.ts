@@ -5,7 +5,7 @@ import { h, svg } from "../views/dom";
 import { ICONS } from "../views/icons";
 import { renderAnswer } from "../views/context-card";
 import type { RemoteAgent, RemoteChange } from "../core/remote";
-import { N_, t, tc } from "../i18n/i18n";
+import { language, N_, t, tc, tn } from "../i18n/i18n";
 import { mute, type View, when } from "./home";
 import { Now } from "./link";
 import { bar, dot, eyes, icon, keyed, label, planList, round, rowText } from "./ui";
@@ -14,6 +14,9 @@ import { bar, dot, eyes, icon, keyed, label, planList, round, rowText } from "./
 const SHOWN = 30;
 
 const STATE: Record<RemoteAgent["state"], string> = { working: N_("At work"), waiting: N_("Waiting for you"), done: N_("Finished"), failed: N_("Stopped on an error") };
+
+/** "13:20": when a step came. */
+const clock = (at: number) => new Intl.DateTimeFormat(language(), { hour: "2-digit", minute: "2-digit" }).format(at);
 
 /** The files a session changed, with how much. */
 export const changeRows = (changes: readonly RemoteChange[]) => h("div", { class: "rm-list" }, ...changes.map((c) =>
@@ -53,14 +56,19 @@ export function buildAgent(back: () => void, go: (to: string) => void): View {
     sync();
   });
 
-  type Step = RemoteAgent["steps"][number] & { key: string; now: boolean };
+  /**
+   * A step, or an end of the line that joins them (`end`): how it stands, on
+   * top of the newest step, and where it began, under the oldest.
+   */
+  type Step = RemoteAgent["steps"][number] & { key: string; now?: boolean; end?: "top" | "bad" | "start" | "before" };
 
   /** One step: a tap opens what its line cuts short. */
   function drawStep(el: HTMLElement, s: Step) {
     const open = el.classList.contains("open");
-    el.className = `rm-step${s.now ? " now" : ""}${open ? " open" : ""}`;
+    el.className = `rm-step${s.now ? " now" : ""}${s.end ? ` end ${s.end}` : ""}${open ? " open" : ""}`;
     const longer = !!(s.more || s.code);
-    const line = h(longer ? "button" : "div", { class: "rm-step-line", ...(longer ? { type: "button", "aria-expanded": String(open) } : {}) }, h("i"), h("span", { text: s.text }), longer ? icon.down() : null);
+    const line = h(longer ? "button" : "div", { class: "rm-step-line", ...(longer ? { type: "button", "aria-expanded": String(open) } : {}) }, h("i"), h("span", { text: s.text }),
+      h("time", { text: s.now ? t("Now") : s.at ? clock(s.at) : "" }), longer ? icon.down() : null);
     if (longer) line.addEventListener("click", () => line.setAttribute("aria-expanded", String(el.classList.toggle("open"))));
     el.replaceChildren(line, ...(longer ? [h("div", { class: "rm-step-more" }, s.more ? h("p", { text: s.more }) : null, s.code ? h("div", { class: "rm-code", text: s.code }) : null)] : []));
   }
@@ -104,8 +112,13 @@ export function buildAgent(back: () => void, go: (to: string) => void): View {
     if (a?.says) renderAnswer(says, a.says);
     plan.replaceChildren(...(a?.plan.length ? [label(t("Its plan")), planList(a.plan)] : []));
     changes.replaceChildren(...(a?.changes.length ? [label(t("Files changed"), a.changes.length), changeRows(a.changes)] : []));
-    // The newest first: what it does now is what one looks for.
-    const list = (a?.steps ?? []).map((s, i, whole): Step => ({ ...s, key: String(i), now: a!.state === "working" && i === whole.length - 1 })).reverse();
+    // The newest first: what it does now is what one looks for. Its place in the whole session names a step.
+    const before = a?.before ?? 0;
+    const list = (a?.steps ?? []).map((s, i, whole): Step => ({ ...s, key: String(before + i), now: a!.state === "working" && i === whole.length - 1 })).reverse();
+    if (a && list.length) {
+      if (a.state !== "working") list.unshift({ key: "top", text: t(STATE[a.state]), end: a.state === "failed" ? "bad" : "top", ...(a.at ? { at: a.at } : {}) });
+      list.push(before ? { key: "before", text: tn("One step before these", "{count} steps before these", before), end: "before" } : { key: "start", text: tc(N_("steps|Start")), end: "start" });
+    }
     stepsLabel.replaceChildren(...(list.length ? [label(t("What it did"))] : []));
     keyed<Step>(steps, all ? list : list.slice(0, SHOWN), (s) => `${of} ${s.key}`, () => h("div"), drawStep);
     more.hidden = all || list.length <= SHOWN;
