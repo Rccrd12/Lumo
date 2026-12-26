@@ -67,14 +67,15 @@ export function turnBox(): HTMLElement {
   const el = h("div");
   press(el, () => {}, () => {
     const now = questions.get(el);
-    const words = el.querySelector<HTMLElement>(".rm-bub") ?? el.querySelector<HTMLElement>(".rm-files");
-    if (!now || !words) return;
+    // The photos and files that went with it too.
+    const parts = [...el.children].filter((c): c is HTMLElement => c.matches(".rm-files, .rm-bub"));
+    if (!now || !parts.length) return;
     const { s: { turn, last }, does } = now;
     const choices: Choice[] = [
       ...(turn.text.trim() ? [{ icon: ICONS.copy, filled: true, text: t("Copy"), run: () => void writeClipboard(turn.text) }] : []),
       ...(turn.id && Now.phase === "open" ? [{ icon: ICONS.pencil, text: t("Edit"), run: () => does.edit(turn, last) }] : []),
     ];
-    if (choices.length) lift(words, choices, "rm-of-bub", turn.at == null ? "" : sentAgo(turn.at));
+    if (choices.length) lift(parts, choices, "rm-of-bub", turn.at == null ? "" : sentAgo(turn.at));
   });
   return el;
 }

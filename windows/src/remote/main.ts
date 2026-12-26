@@ -23,7 +23,7 @@ import { fromHere } from "./alone";
 import { buildChat } from "./chat";
 import { buildConnect } from "./connect";
 import { AS_APP, IOS, IPAD, refreshNotifications, register } from "./device";
-import { heights, RISES_MS } from "./fit";
+import { GONE_MS, heights, RISES_MS } from "./fit";
 import { atWork, buildHome, type View } from "./home";
 import { Kept } from "./kept";
 import { asking, bytes, look, newDraft, Now, onBecame, onNow, onOpened, send, start } from "./link";
@@ -215,6 +215,8 @@ const writes = () => document.activeElement?.matches("#lumo :is(textarea, input:
 
 /** The keyboard was seen here: who writes with a real one keeps the cursor without it. */
 let keys = false;
+/** It came up for the field that has the cursor now. */
+let rose = false;
 let bared: ReturnType<typeof setTimeout> | undefined;
 
 /**
@@ -223,12 +225,12 @@ let bared: ReturnType<typeof setTimeout> | undefined;
  * field, and a tap there opens nothing. The cursor goes too.
  */
 function noKeys(bare: boolean) {
-  if (!bare) keys ||= writes();
+  if (!bare && writes()) keys = rose = true;
   if (bare && keys && IOS && !IPAD) {
     bared ??= setTimeout(() => {
       bared = undefined;
       if (writes()) done();
-    }, RISES_MS);
+    }, rose ? GONE_MS : RISES_MS);
   } else {
     clearTimeout(bared);
     bared = undefined;
@@ -263,6 +265,14 @@ for (const name of ["resize", "orientationchange", "pageshow", "focus"]) window.
 // Not at once: iOS takes the cursor away in the middle of a tap, and a page that
 // moved under the finger loses it.
 for (const name of ["focusin", "focusout"]) document.addEventListener(name, () => setTimeout(refit));
+// Not every time does iOS say that the keyboard went: with a cursor, it is looked at.
+let looks: ReturnType<typeof setInterval> | undefined;
+document.addEventListener("focusin", () => {
+  rose = false;
+  if (!IOS || IPAD || !writes()) return;
+  clearInterval(looks);
+  looks = setInterval(() => (writes() ? fit() : clearInterval(looks)), 1000);
+});
 document.addEventListener("visibilitychange", () => {
   // Another app's keyboard would be taken for the page's own.
   if (document.hidden && writes()) (document.activeElement as HTMLElement).blur();

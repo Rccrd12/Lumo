@@ -68,6 +68,7 @@ const { filling, followed, inside, placed } = await import("../src/remote/screen
 const { qrModules } = await import("../src/core/qr.ts");
 const { atWork } = await import("../src/remote/home.ts");
 const { cellsOf, fileAt, shownAs } = await import("../src/remote/made.ts");
+const { places } = await import("../src/remote/press.ts");
 const { around, held } = await import("../src/remote/zoom.ts");
 const { drawTimes, drawTurn } = await import("../src/remote/turns.ts");
 const { h } = await import("../src/views/dom.ts");
@@ -249,6 +250,20 @@ test("the page is as tall as the screen in an iPhone's app, and leaves room to t
   assert.equal(heights({ ...phone, window: { width: 320, height: 700 }, sight: 700 }).page, 700);
   // In a browser, its window.
   assert.equal(heights({ ...phone, iosApp: false, window: { width: 402, height: 700 }, sight: 700 }).page, 700);
+});
+
+test("the menu of what is held is never on it: under it, over it with no room there, and a long one is cut for it", () => {
+  const page = { top: 60, bottom: 800 };
+  const clear = ({ y, tall, menuAt, under }) => (under ? menuAt - (y + tall) : y - (menuAt + 150));
+  const near = places({ top: 200, height: 68 }, 150, page);
+  assert.ok(near.under && near.y === 200 && clear(near) > 8);
+  const low = places({ top: 700, height: 68 }, 150, page);
+  assert.ok(!low.under && low.y === 700 && clear(low) > 8);
+  // Room neither under nor over: it goes up as much as the menu needs.
+  const big = places({ top: 150, height: 560 }, 150, page);
+  assert.ok(big.under && big.tall === 560 && big.y < 150 && big.y >= 60 && clear(big) > 8 && big.menuAt + 150 <= 800);
+  const long = places({ top: -900, height: 2500 }, 150, page);
+  assert.ok(long.y === 60 && long.tall < 600 && clear(long) > 8 && long.menuAt + 150 <= 800.01);
 });
 
 test("a device disconnected on the PC keeps nothing", async () => {

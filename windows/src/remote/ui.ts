@@ -126,7 +126,9 @@ const TAP_PX = 10;
 function easyToOpen(el: HTMLElement, area: HTMLTextAreaElement) {
   let from: { x: number; y: number; at: number } | null = null;
   let focused = 0;
-  const others = "button, .rm-att";
+  // The paperclip's own click on the hidden input comes by here too: taken for a tap on
+  // the field, it gave it the cursor with no keyboard, and iOS's bar of arrows over it.
+  const others = "button, .rm-att, [type=file]";
   area.addEventListener("focus", () => (focused = performance.now()));
   el.addEventListener("touchstart", (e) => {
     const [one] = e.touches;
@@ -274,7 +276,7 @@ export function field(actions: { send: (text: string, files: SentFile[]) => void
   clip.addEventListener("click", () => {
     if (Now.phase !== "open" && !fromHere()) return toast(t(NEEDS_PC));
     // iOS gives the cursor back after its panel, without the keyboard.
-    if (TOUCH) area.blur();
+    noCursor();
     pick.click();
   });
   pick.addEventListener("change", () => {
@@ -361,8 +363,15 @@ export function over(layer: HTMLElement): () => void {
   return close;
 }
 
-/** A panel from below; `done`: the word of its button to close it, where a choice doesn't. */
+/** The keyboard goes: what opens now takes its place, and iOS would leave it over that. */
+export function noCursor() {
+  const at = document.activeElement;
+  if (TOUCH && at?.matches("textarea, input")) (at as HTMLElement).blur();
+}
+
+/** A panel from below; `done`: the word of its button to close it, where a choice doesn't. One with a field takes the cursor after this. */
 export function sheet(title: string, body: HTMLElement, done = ""): { close: () => void } {
+  noCursor();
   const finish = done ? h("button", { type: "button", class: "rm-done", text: done }) : null;
   const panel = h("div", { class: "rm-sheet", role: "dialog", "aria-label": title }, h("div", { class: "rm-sheet-grip" }), h("div", { class: "rm-sheet-top" }, h("h2", { text: title }), finish), body);
   const close = over(h("div", { class: "rm-over" }, panel));

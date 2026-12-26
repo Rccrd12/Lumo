@@ -22,6 +22,8 @@ const KEYBOARD_PX = 75;
 const KEYS_PX = 150;
 /** The keyboard takes less than this to come up. */
 export const RISES_MS = 1200;
+/** Gone for this long, the keyboard isn't just changing. */
+export const GONE_MS = 400;
 
 /** `whole`: without the keyboard; `page`: what is left over it. `bare`: a field has the cursor, and there are no keys to write with. */
 export function heights(room: Room): { whole: number; page: number; keyboard: boolean; bare: boolean } {

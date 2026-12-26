@@ -26,7 +26,7 @@ import { ICONS } from "../icons";
 import { N_, t } from "../../i18n/i18n";
 import { head, remember, RICH_STRINGS, type RichContext } from "./index";
 import "./steps.css";
-import { onResize } from "./resize";
+import { drawnAt, onResize } from "./resize";
 import { blankFences, scan } from "../scan";
 
 export const STEPS_STRINGS = {
@@ -311,7 +311,7 @@ export function renderSteps(steps: Steps, ctx: RichContext, key: string): HTMLEl
       // The current step in sight, in the middle when it can be: only the list scrolls, never the chat.
       const row = listed[at];
       if (row && box.scrollHeight > box.clientHeight) {
-        const offset = row.getBoundingClientRect().top - box.getBoundingClientRect().top;
+        const offset = (row.getBoundingClientRect().top - box.getBoundingClientRect().top) / drawnAt(box);
         box.scrollTop = Math.max(0, offset - (box.clientHeight - row.offsetHeight) / 2);
       }
     } else if (body.firstChild !== deck) {

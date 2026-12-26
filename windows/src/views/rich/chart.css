@@ -200,13 +200,13 @@
   white-space: nowrap;
 }
 
-/* The row under the pointer lit, the others dimmed. */
-.rc-bars:has(.rc-brow:hover) .rc-brow:not(:hover) .rc-brow-lane i {
+/* The row under the pointer, or touched, lit; the others dimmed. */
+.rc-bars:has(.rc-brow.on) .rc-brow:not(.on) .rc-brow-lane i {
   opacity: 0.35;
 }
 
-.rc-brow:hover .rc-brow-k,
-.rc-brow:hover .rc-brow-v {
+.rc-brow.on .rc-brow-k,
+.rc-brow.on .rc-brow-v {
   color: #fff;
   font-weight: 600;
 }
@@ -259,10 +259,12 @@
   border-radius: 8px;
 }
 
-/* The values under the pointer. */
+/* The values under the pointer: never wider than the card, the names give way. */
 .rc-chart-tip {
   position: absolute;
   z-index: 1;
+  box-sizing: border-box;
+  max-width: calc(100% - 8px);
   background: #1b1d21;
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 8px;
@@ -287,6 +289,11 @@
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+.rc-chart-tip :is(b, span > span) {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .rc-chart-tip em {

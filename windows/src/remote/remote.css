@@ -423,18 +423,18 @@ button.rm-row:active { transform: scale(0.975); }
   overflow: hidden;
 }
 .rm-files > .rm-pic { width: 84px; height: 84px; border-radius: 16px; overflow: hidden; background: #17181b; }
-.rm-pic img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.rm-pic :is(img, canvas) { display: block; width: 100%; height: 100%; object-fit: cover; }
 #lumo button:is(.rm-pic, .rm-files > *) { transition: transform 0.2s; }
 #lumo button:is(.rm-pic, .rm-files > *):active { transform: scale(0.95); }
 /* The only picture is seen better. */
-.rm-asked .rm-files > .rm-pic:only-child { width: 132px; height: 132px; border-radius: 18px; }
+:is(.rm-asked, .rm-lifted) .rm-files > .rm-pic:only-child { width: 132px; height: 132px; border-radius: 18px; }
 @media (hover: none) {
   /* Held, a question shows what can be done to it: its words are copied from there. */
   .rm-asked .rm-bub,
   .rm-asked .rm-bub * { user-select: none; -webkit-user-select: none; }
 }
-.rm-asked .rm-bub { transition: transform 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.2); transform-origin: 100% 50%; }
-.rm-asked.pressed .rm-bub { transform: scale(0.965); }
+.rm-asked :is(.rm-bub, .rm-files) { transition: transform 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.2); transform-origin: 100% 50%; }
+.rm-asked.pressed :is(.rm-bub, .rm-files) { transform: scale(0.965); }
 .rm-asked .rm-under { margin: -2px -8px -10px 0; }
 @media (hover: none) {
   .rm-mouse-only { display: none; }
@@ -1044,6 +1044,17 @@ button.rm-row:active { transform: scale(0.975); }
 /* A chart's name has the room of its kind, which the bars say already. */
 @media (max-width: 899px) {
   .rm-answer .rc-head:has(.rc-title) .rc-kind { display: none; }
+  /* Its name and its series whole: the name over them, as long as it is. */
+  .rm-answer .rc-chart .rc-head { flex-wrap: wrap; row-gap: 5px; }
+  .rm-answer .rc-chart .rc-sp { display: none; }
+  .rm-answer .rc-chart .rc-title { flex: 1 1 0; min-width: 0; white-space: normal; overflow-wrap: anywhere; line-height: 1.3; }
+  .rm-answer .rc-chart .rc-head:not(:has(.rc-title)) > .rc-kind { flex: 1 1 0; }
+  .rm-answer .rc-chart .rc-head:has(.rc-chart-legend, .rc-chart-unit) > .rc-title { flex-basis: calc(100% - 40px); }
+  .rm-answer .rc-chart .rc-head:has(.rc-chart-legend, .rc-chart-unit) > .md-copy { order: 1; }
+  .rm-answer .rc-chart :is(.rc-chart-legend, .rc-chart-unit) { order: 2; flex: 1 1 0; max-width: none; flex-wrap: wrap; row-gap: 3px; }
+  .rm-answer .rc-chart .rc-chart-view { order: 3; }
+  /* A finger along the lines reads them. */
+  .rm-answer .rc-lines { touch-action: pan-y; }
   /* A quiz's answers one under the other, and the button that goes on under why. */
   .rm-answer .rc-quiz-opts { grid-template-columns: minmax(0, 1fr); }
   .rm-answer .rc-opt { padding: 9px 10px; }
