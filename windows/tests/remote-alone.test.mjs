@@ -213,6 +213,19 @@ test("the device keeps every chat, the files it can read and the keys, and asks 
   assert.ok(Kept.lines.has("c1"));
 });
 
+test("left before the chats settled, the page takes them when it is back", async () => {
+  await meet();
+  open().say("home", home({ chats: rows.slice(1) }));
+  // Off screen when it is time to ask for them.
+  hidden = true;
+  await new Promise((resolve) => setTimeout(resolve, 1600));
+  hidden = false;
+  asked.length = 0;
+  pc.keep = [200, { ...keep(), chats: [{ id: "c1", was: "" }, { id: "c2", was: "later" }] }];
+  open().say("home", home());
+  await until(() => asked.some(([n]) => n === "keep?chat=c2"), "the one that changed");
+});
+
 test("with the PC off a question goes to Claude, with the chat, its files and Lumo's instructions", async () => {
   await meet();
   await until(async () => (await Shelf.keys("files")).length, "the file");

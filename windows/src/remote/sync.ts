@@ -203,19 +203,19 @@ async function meet(): Promise<void> {
 /** One copy at a time, and once more if something changed meanwhile. */
 function again(): Promise<void> {
   once = true;
-  going ??= (async () => {
-    try {
-      while (once && there()) {
-        once = false;
-        await copy();
-      }
-    } catch {
-      // The PC went away, or the device has no more room: what came stays, the rest comes next time.
-    } finally {
-      going = null;
+  // `finally` comes after `going` is set, even with nothing to do.
+  return (going ??= copies().finally(() => (going = null)));
+}
+
+async function copies(): Promise<void> {
+  try {
+    while (once && there()) {
+      once = false;
+      await copy();
     }
-  })();
-  return going;
+  } catch {
+    // The PC went away, or the device has no more room: what came stays, the rest comes next time.
+  }
 }
 
 async function leave() {
