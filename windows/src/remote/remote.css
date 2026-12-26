@@ -370,6 +370,7 @@ button.rm-row:active { transform: scale(0.975); }
 }
 .rm-field textarea::placeholder { color: #7d828b; }
 #lumo .rm-send {
+  position: relative;
   flex: none;
   width: 40px;
   height: 40px;
@@ -379,6 +380,8 @@ button.rm-row:active { transform: scale(0.975); }
   background: #f5f6f8;
   color: #0b0c0e;
 }
+/* A finger is bigger than it: beside it, up to the page's edge, is still on it. */
+.rm-send::after { content: ""; position: absolute; inset: -10px -20px -12px -8px; }
 #lumo .rm-send:disabled { background: #222327; color: #7d828b; cursor: default; }
 
 /* ── The chat ────────────────────────────────────────────────────────────── */
