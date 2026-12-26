@@ -1,0 +1,18 @@
+[package]
+name = "lumo-remote"
+description = "Lumo from your other devices: the small web server a phone, a tablet or another computer connects to, testable on any system"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# Every crate here is already in the app's tree (tauri, reqwest and rustls
+# bring them): nothing new is compiled.
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+tokio = { version = "1", features = ["net", "io-util", "sync", "time", "rt"] }
+# An HTTP request's head, read by the parser hyper uses.
+httparse = "1"
+# The devices' file, the notifications' encryption and the passkeys' signatures.
+ring = { version = "0.17", default-features = false, features = ["alloc"] }

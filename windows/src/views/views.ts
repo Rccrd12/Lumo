@@ -17,10 +17,11 @@ import {
   refreshAntigravityPlanUsage,
 } from "./usage";
 import { buildDiffCard } from "./diff";
-import { lastTextStep, toOneLine } from "../core/diff";
-import { approvalKey, approvalKeysAnswer, approvalOffer, armApprovalKeys, cutEnds } from "../core/approvals";
+import { lastTextStep } from "../core/diff";
+import { failureWords } from "../core/failure";
+import { CUT_TEXT, approvalKey, approvalKeysAnswer, approvalOffer, armApprovalKeys, cutEnds } from "../core/approvals";
 import { formatSize } from "../core/screen";
-import type { TerminalAsk } from "../core/terminal";
+import { TERMINAL_TEXT, type TerminalAsk } from "../core/terminal";
 import { Bridge, type Decision } from "../core/bridge";
 import { buildRecap } from "./recap";
 import { buildWardrobe } from "./wardrobe";
@@ -676,33 +677,6 @@ function planWords(button: HTMLElement, words: string): HTMLElement {
 /** Under the buttons of a card whose Allow is kept for the rest of the chat. */
 const REMEMBERED_TEXT = N_("In Auto, Allow counts for the rest of the chat");
 
-/**
- * A request too long to reach the island whole (`cut`): the card shows its
- * beginning and its end, and says so. Arguments the relay couldn't read
- * (`unread`): no Allow at all.
- */
-const CUT_TEXT = {
-  note: N_("Too long to show here whole: its beginning and its end."),
-  noteSize: N_("Too long to show here whole: its beginning and its end, not the {hidden} in between ({size} in all)."),
-  unread: N_("Lumo can't read these arguments, so it can't allow them."),
-  elsewhere: N_("Reply in its own window"),
-  gap: N_("{hidden} not shown"),
-  gapAny: N_("The middle is not shown"),
-};
-
-/** A local model's command on its card (terminal.rs): who asks, and where and how it runs. */
-const TERMINAL_TEXT = {
-  wants: N_("wants to use the terminal"),
-  tool: N_("Terminal"),
-  folder: N_("Only the chat's folder"),
-  offline: N_("No internet"),
-  online: N_("Wants the internet: for this command only"),
-  limit: N_("At most {time}"),
-  sandbox: N_("Windows sandbox"),
-  chatAllow: N_("Allow for this chat"),
-  chatAllowHint: N_("This chat's next commands run without asking, until Lumo closes; one that wants the internet still asks"),
-};
-
 /** A command's time limit, in the words of the card: seconds, or whole minutes. */
 function terminalLimit(seconds: number): string {
   return seconds < 60 || seconds % 60 ? t("{seconds} s", { seconds }) : t("{minutes} min", { minutes: seconds / 60 });
@@ -1126,36 +1100,9 @@ function buildQuestion(actions: ViewActions): ViewHost {
 
 // ── Error ─────────────────────────────────────────────────────────────────────
 
-/** Claude Code's StopFailure `error`, said plainly (code.claude.com/docs/en/hooks). */
-const FAILURE_TEXT: Record<string, string> = {
-  rate_limit: N_("Usage limit reached"),
-  overloaded: N_("Claude's servers are overloaded"),
-  authentication_failed: N_("Sign-in failed"),
-  oauth_org_not_allowed: N_("Sign-in failed"),
-  cloud_credential_error: N_("Sign-in failed"),
-  account_on_hold: N_("The account is on hold"),
-  billing_error: N_("A billing problem on the account"),
-  invalid_request: N_("The request was refused"),
-  model_not_found: N_("Model not found"),
-  server_error: N_("Server error"),
-  max_output_tokens: N_("The answer hit its length limit"),
-};
-
 const ERROR_TEXT = {
   lastStep: N_("Last step: {step}"),
 };
-
-/**
- * Why a turn stopped, for the error card: Claude Code's reason in words, with
- * its code beside it; else what it said about it; else what the agent sent.
- */
-export function failureWords(failure: { code: string; details: string } | null | undefined): { text: string; code: string } | null {
-  if (!failure) return null;
-  const known = FAILURE_TEXT[failure.code];
-  if (known) return { text: t(known), code: failure.code };
-  const text = failure.details || toOneLine(failure.code);
-  return text ? { text, code: "" } : null;
-}
 
 /** The error card has a second line, the last step in grey, under the reason (layout.ts errorCardHeight). */
 export function errorHasLastStep(task: AgentTask | null): boolean {

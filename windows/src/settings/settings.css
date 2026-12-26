@@ -1513,6 +1513,136 @@ html.look-new:has(body.embedded)::-webkit-scrollbar-corner {
   padding-left: 18px;
 }
 
+/* ── Other devices (sections/devices.ts) ────────────────────────────────── */
+
+/* What hides together stays spaced as the section's own rows. */
+.devices-rest,
+.devices-part {
+  display: contents;
+}
+
+.devices-section [hidden] {
+  display: none;
+}
+
+.device-side,
+.device-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.device-side {
+  gap: 14px;
+}
+
+.device-state {
+  font: 500 12.5px var(--font);
+  color: #c6cad1;
+}
+
+.device-state i {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.device-pair {
+  display: flex;
+  gap: 22px;
+  align-items: center;
+  padding: 4px 0 8px;
+}
+
+.device-qr {
+  flex: none;
+  width: 168px;
+  height: 168px;
+  padding: 10px;
+  border-radius: 14px;
+  background: #fff;
+}
+
+.device-qr svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.device-pair ol {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+}
+
+.device-pair li {
+  counter-increment: step;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding-inline-start: 32px;
+}
+
+.device-pair li::before {
+  content: counter(step);
+  position: absolute;
+  inset-inline-start: 0;
+  top: 0;
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  background: #24262b;
+  color: #d6d9de;
+  font: 600 11.5px/21px var(--font);
+  text-align: center;
+}
+
+.device-pair b {
+  font: 600 13px var(--font);
+  color: var(--ink-2);
+}
+
+.device-pair li > span {
+  font: 400 12.5px var(--font);
+  color: var(--dim);
+}
+
+.device-pair code {
+  color: #c9cdd4;
+}
+
+.device-pair select {
+  max-width: 100%;
+  margin-top: 3px;
+}
+
+.device-pair .device-digits {
+  display: flex;
+  gap: 10px;
+  margin: 3px 0 1px;
+  direction: ltr;
+  user-select: text;
+}
+
+.device-digits i {
+  font: 600 25px var(--font);
+  letter-spacing: 5px;
+  color: #ffe2a8;
+  font-variant-numeric: tabular-nums;
+}
+
+.device-pair button {
+  margin-top: 5px;
+}
+
 /* ── The search (search.ts, main.ts markPages) ─────────────────────────────
    The words found, the sections best first, how many settings each section of
    the list has among them, and where each section found lives. */

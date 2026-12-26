@@ -81,7 +81,8 @@ export default defineConfig({
   },
   envPrefix: ["VITE_", "TAURI_ENV_"],
   build: {
-    target: "chrome110",
+    // safari16.4: Lumo's page on other devices (remote.html), its notifications need no older one.
+    target: ["chrome110", "safari16.4"],
     minify: "esbuild",
     sourcemap: false,
     emptyOutDir: true,
@@ -90,6 +91,7 @@ export default defineConfig({
         island: resolve(__dirname, "index.html"),
         settings: resolve(__dirname, "settings.html"),
         computer: resolve(__dirname, "computer.html"),
+        remote: resolve(__dirname, "remote.html"),
       },
     },
   },

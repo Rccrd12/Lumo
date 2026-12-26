@@ -1,0 +1,448 @@
+// The page on another device (src/remote/): its link with the PC, the
+// messages that wait for it, what it keeps, its addresses, and the QR code
+// Settings shows for it.
+
+import { after, beforeEach, test } from "node:test";
+import assert from "node:assert/strict";
+import { installFakeDom } from "./fakedom.mjs";
+
+installFakeDom();
+const mem = new Map();
+globalThis.localStorage = new Proxy({
+  getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+  setItem: (k, v) => mem.set(k, String(v)),
+  removeItem: (k) => mem.delete(k),
+}, { ownKeys: () => [...mem.keys()], getOwnPropertyDescriptor: () => ({ enumerable: true, configurable: true }) });
+globalThis.window ??= globalThis;
+globalThis.matchMedia ??= () => ({ matches: false, addEventListener() {} });
+window.addEventListener ??= () => {};
+document.addEventListener ??= () => {};
+Object.defineProperty(document, "hidden", { value: false, configurable: true });
+
+/** What the PC answers, by path; missing: it doesn't answer at all. */
+let pc = {};
+const asked = [];
+globalThis.fetch = async (path, init = {}) => {
+  const name = path.replace("/api/", "");
+  const body = init.body ? JSON.parse(init.body) : undefined;
+  asked.push([name, body]);
+  if (name.startsWith("screen")) return screens(new URL(name, "http://pc").searchParams, init.signal);
+  const says = pc[name.split("?")[0]];
+  if (!says) throw new TypeError("Failed to fetch");
+  const [status, value] = typeof says === "function" ? says(body) : says;
+  return { status, text: async () => JSON.stringify(value) };
+};
+/** The PC's pictures of its screen: each ask waits in `looks` for the test to answer it. */
+const looks = [];
+const screens = (query, signal) => new Promise((resolve, reject) => {
+  const say = (about, bytes = 1) => resolve({ ok: true, status: 200, headers: { get: () => JSON.stringify(about) }, blob: async () => ({ size: bytes, about }) });
+  signal.addEventListener("abort", () => reject(new Error("aborted")));
+  looks.push({ chat: query.get("chat"), after: Number(query.get("after")), signal, say });
+});
+globalThis.createImageBitmap = async (blob) => ({ of: blob.about.n, close() {} });
+const streams = [];
+globalThis.EventSource = class {
+  constructor(url) {
+    this.url = url;
+    this.on = {};
+    streams.push(this);
+  }
+  addEventListener(name, fn) {
+    this.on[name] = fn;
+  }
+  close() {
+    this.closed = true;
+  }
+  say(name, data) {
+    this.on[name]({ data: JSON.stringify(data) });
+  }
+};
+
+const { Keep } = await import("../src/remote/keep.ts");
+const { disconnected, look, newDraft, Now, onOpened, removeChat, send, start, takeBack } = await import("../src/remote/link.ts");
+const { heights } = await import("../src/remote/fit.ts");
+const { isRow, modelAt } = await import("../src/remote/models.ts");
+const { routeOf } = await import("../src/remote/route.ts");
+const { frames, nextAfter, taken } = await import("../src/remote/frames.ts");
+const { filling, followed, inside, placed } = await import("../src/remote/screen.ts");
+const { qrModules } = await import("../src/core/qr.ts");
+const { atWork } = await import("../src/remote/home.ts");
+const { cellsOf, fileAt, shownAs } = await import("../src/remote/made.ts");
+const { places } = await import("../src/remote/press.ts");
+const { around, held } = await import("../src/remote/zoom.ts");
+const { drawTimes, drawTurn } = await import("../src/remote/turns.ts");
+const { h } = await import("../src/views/dom.ts");
+
+const flush = async () => {
+  for (let i = 0; i < 10; i++) await new Promise((resolve) => setImmediate(resolve));
+};
+const model = { provider: "claude", model: "m", name: "M", color: "#fff" };
+const home = (extra = {}) => ({ requests: [], working: [], ended: [], projects: [], chats: [], model, ...extra });
+const chat = (extra = {}) => ({ id: "c1", title: "Bills", model, turns: [], live: null, queued: [], ...extra });
+const hello = (extra = {}) => [200, { paired: true, secure: true, lang: "en", user: "Ada", pc: "PC", answers: true, ...extra }];
+const open = () => streams.findLast((s) => !s.closed);
+const messages = () => asked.filter(([name]) => name === "send").map(([, body]) => body);
+
+const opened = [];
+onOpened((m, id) => opened.push([m.text, id]));
+
+// The link it leaves open would be waited for.
+after(disconnected);
+
+beforeEach(async () => {
+  mem.clear();
+  pc = { hello: hello() };
+  look(null);
+  Object.assign(Now, { phase: "opening", home: null, chat: null, outbox: [], draft: "" });
+  await start();
+  open().say("whole", { home: home(), chat: null });
+  asked.length = 0;
+  opened.length = 0;
+});
+
+test("the page opens on the home, then on a chat", async () => {
+  assert.equal(Now.phase, "open");
+  look("c1");
+  assert.equal(open().url, "/api/events?chat=c1");
+  open().say("whole", { home: home(), chat: chat() });
+  assert.equal(Now.chat.title, "Bills");
+  assert.equal(streams.filter((s) => !s.closed).length, 1);
+});
+
+test("an answer is written on, and a missed piece asks for the whole again", () => {
+  look("c1");
+  open().say("whole", { home: home(), chat: chat({ live: { text: "So", label: "", stopping: false } }) });
+  open().say("live", { chat: "c1", at: 2, add: " far", label: "", stopping: false });
+  assert.equal(Now.chat.live.text, "So far");
+  const before = open();
+  before.say("live", { chat: "c1", at: 40, add: "!", label: "", stopping: false });
+  assert.equal(before.closed, true);
+  assert.notEqual(open(), before);
+});
+
+test("a message waits for the PC and goes once, with the same key", async () => {
+  send("c1", "How much?");
+  await flush();
+  assert.equal(messages().length, 1);
+  assert.deepEqual(Keep.outbox().map((m) => m.text), ["How much?"]);
+
+  pc.send = [200, { chat: "c1" }];
+  open().say("whole", { home: home(), chat: null });
+  await flush();
+  assert.equal(messages().length, 2);
+  assert.equal(messages()[0].key, messages()[1].key);
+  assert.deepEqual(Keep.outbox(), []);
+});
+
+test("what is written in a new chat before the PC has it stays together", async () => {
+  Now.phase = "away";
+  const draft = newDraft();
+  send(null, "First", draft, model);
+  send(null, "Second", draft);
+  Now.draft = "";
+  send(null, "Another chat", newDraft());
+  let next = 0;
+  pc.send = (body) => [200, { chat: body.chat ?? `new${++next}` }];
+  open().say("whole", { home: home(), chat: null });
+  await flush();
+  assert.deepEqual(messages().map((m) => [m.text, m.chat ?? null, m.model ?? null]), [["First", null, "m"], ["Second", "new1", null], ["Another chat", null, null]]);
+  assert.deepEqual(opened, [["First", "new1"], ["Another chat", "new2"]]);
+});
+
+test("a message the PC refuses says why, and can be taken back", async () => {
+  pc.send = [409, { error: "said", text: "This chat is no longer there." }];
+  send("c1", "Hello?");
+  await flush();
+  assert.equal(Now.outbox[0].why, "This chat is no longer there.");
+  takeBack(Now.outbox[0].key);
+  assert.deepEqual([Now.outbox, Keep.outbox()], [[], []]);
+});
+
+test("a message takes its files along, and gives them up when it is taken back", async () => {
+  const photo = { file: "f1", name: "cat.jpg" };
+  pc.send = [409, { error: "said", text: "The PC no longer has this file. Attach it again." }];
+  pc.discard = [200, {}];
+  send("c1", "", undefined, undefined, [photo]);
+  await flush();
+  assert.deepEqual(messages().map((m) => [m.text, m.files]), [["", ["f1"]]]);
+  assert.deepEqual(Keep.outbox()[0].files, [photo]);
+  takeBack(Now.outbox[0].key);
+  await flush();
+  assert.deepEqual(asked.filter(([name]) => name === "discard").map(([, body]) => body), [{ file: "f1" }]);
+});
+
+test("a sent message shows until its chat has it", async () => {
+  look("c1");
+  open().say("whole", { home: home(), chat: chat() });
+  pc.send = [200, { chat: "c1" }];
+  send("c1", "How much?");
+  await flush();
+  assert.equal(Now.outbox.length, 1);
+  open().say("chat", chat({ turns: [{ role: "user", text: "How much?" }] }));
+  assert.equal(Now.outbox.length, 0);
+});
+
+test("a chat opened over HTTPS is kept to read with the PC off, over the home Wi-Fi none is", async () => {
+  look("c1");
+  open().say("whole", { home: home(), chat: chat({ turns: [{ role: "user", text: "Hi" }] }) });
+  assert.deepEqual(Keep.chats().map((c) => c.id), ["c1"]);
+  open().say("chat", null);
+  assert.deepEqual(Keep.chats(), []);
+
+  mem.clear();
+  look(null);
+  pc.hello = hello({ secure: false });
+  await start();
+  look("c1");
+  open().say("whole", { home: home(), chat: chat() });
+  assert.deepEqual([Keep.chats(), Keep.home()], [[], null]);
+});
+
+test("a chat deleted from here goes with what is kept of it and what was still to send in it", async () => {
+  const row = (id) => ({ id, title: id, at: 1, color: "#fff", line: "", dot: null });
+  look("c1");
+  open().say("whole", { home: home({ chats: [row("c1"), row("c2")] }), chat: chat() });
+  pc = {};
+  send("c1", "Later", undefined, undefined, [{ file: "f1", name: "a.png" }]);
+  send("c2", "Later too");
+  await flush();
+  // The PC says no, or nothing: it stays.
+  await assert.rejects(removeChat("c1"));
+  assert.equal(Now.home.chats.length, 2);
+  pc.delete = pc.discard = [200, {}];
+  await removeChat("c1");
+  assert.deepEqual([Now.home.chats.map((c) => c.id), Now.outbox.map((m) => m.chat), Keep.chats()], [["c2"], ["c2"], []]);
+  assert.deepEqual(asked.filter(([name]) => name === "discard").map(([, body]) => body), [{ file: "f1" }]);
+});
+
+test("a new chat goes with the effort picked for it", async () => {
+  pc.send = [200, { chat: "c9" }];
+  send(null, "Hi", newDraft(), { provider: "claude", model: "opus", effort: "max" });
+  await flush();
+  assert.deepEqual(messages().map((m) => [m.provider, m.model, m.effort]), [["claude", "opus", "max"]]);
+});
+
+test("another model keeps the effort where it has it, and Antigravity's efforts are models", () => {
+  const p = { id: "p", name: "P", color: "#fff" };
+  const level = (id, model) => ({ id, name: id || "Auto", ...(model ? { model } : {}) });
+  const opus = { id: "opus", name: "Opus", levels: [level(""), level("high")] };
+  assert.deepEqual(modelAt(p, opus, "high"), { provider: "p", model: "opus", name: "Opus", color: "#fff", effort: "high", effortName: "high" });
+  assert.equal(modelAt(p, opus, "max").effort, "");
+  const argon = { id: "argon-medium", name: "Argon", levels: [level("low", "argon-low"), level("medium", "argon-medium")] };
+  assert.equal(modelAt(p, argon, "low").model, "argon-low");
+  assert.deepEqual([modelAt(p, argon, "").model, modelAt(p, argon, "").effort], ["argon-medium", "medium"]);
+  assert.ok(isRow(argon, "argon-low") && !isRow(argon, "argon"));
+});
+
+test("the page is as tall as the screen in an iPhone's app, and leaves room to the keyboard only while one writes", () => {
+  const phone = { iosApp: true, window: { width: 402, height: 812 }, screen: { width: 402, height: 874 }, sight: 812, writing: false };
+  assert.deepEqual(heights(phone), { whole: 874, page: 874, keyboard: false, bare: false });
+  // Back from another app, whose keyboard iOS still counts.
+  assert.equal(heights({ ...phone, sight: 546 }).page, 874);
+  assert.deepEqual(heights({ ...phone, sight: 478, writing: true }), { whole: 874, page: 478, keyboard: true, bare: false });
+  // The cursor in the field, the keyboard not up yet.
+  assert.equal(heights({ ...phone, writing: true }).page, 874);
+  // Only the bar with the arrows is left over the field: nothing to write with.
+  assert.equal(heights({ ...phone, writing: true }).bare, true);
+  assert.equal(heights({ ...phone, sight: 764, writing: true }).bare, true);
+  // Lying down iOS says the same screen; beside another app only its window counts.
+  assert.equal(heights({ ...phone, window: { width: 874, height: 402 }, sight: 402 }).page, 402);
+  assert.equal(heights({ ...phone, window: { width: 320, height: 700 }, sight: 700 }).page, 700);
+  // In a browser, its window.
+  assert.equal(heights({ ...phone, iosApp: false, window: { width: 402, height: 700 }, sight: 700 }).page, 700);
+});
+
+test("the menu of what is held is never on it: under it, over it with no room there, and a long one is cut for it", () => {
+  const page = { top: 60, bottom: 800 };
+  const clear = ({ y, tall, menuAt, under }) => (under ? menuAt - (y + tall) : y - (menuAt + 150));
+  const near = places({ top: 200, height: 68 }, 150, page);
+  assert.ok(near.under && near.y === 200 && clear(near) > 8);
+  const low = places({ top: 700, height: 68 }, 150, page);
+  assert.ok(!low.under && low.y === 700 && clear(low) > 8);
+  // Room neither under nor over: it goes up as much as the menu needs.
+  const big = places({ top: 150, height: 560 }, 150, page);
+  assert.ok(big.under && big.tall === 560 && big.y < 150 && big.y >= 60 && clear(big) > 8 && big.menuAt + 150 <= 800);
+  const long = places({ top: -900, height: 2500 }, 150, page);
+  assert.ok(long.y === 60 && long.tall < 600 && clear(long) > 8 && long.menuAt + 150 <= 800.01);
+});
+
+test("a device disconnected on the PC keeps nothing", async () => {
+  look("c1");
+  open().say("whole", { home: home(), chat: chat() });
+  pc.send = [401, { error: "device" }];
+  send("c1", "How much?");
+  await flush();
+  assert.equal(Now.phase, "connect");
+  assert.deepEqual([...mem.keys()], []);
+  assert.equal(open(), undefined);
+});
+
+test("the address says the view, whatever its id holds", () => {
+  assert.deepEqual(routeOf(""), { name: "home" });
+  assert.deepEqual(routeOf("#/new"), { name: "new" });
+  assert.deepEqual(routeOf(`#/chat/${encodeURIComponent("a/b?c")}`), { name: "chat", id: "a/b?c" });
+  assert.deepEqual(routeOf("#/screen/c1"), { name: "screen", id: "c1" });
+  assert.deepEqual(routeOf("#/request/r1"), { name: "request", id: "r1" });
+  assert.deepEqual(routeOf(`#/agent/${encodeURIComponent("integration_claude:s/1")}`), { name: "agent", id: "integration_claude:s/1" });
+  assert.deepEqual(routeOf(fileAt("orch-o1-m-t1", "ab12")), { name: "file", id: "orch-o1-m-t1", file: "ab12" });
+  assert.deepEqual(routeOf("#/file/c1"), { name: "home" });
+  assert.deepEqual(routeOf("#/chat/%E0%A4%A"), { name: "home" });
+  assert.deepEqual(routeOf("#/chat/"), { name: "home" });
+});
+
+// ── The home, the files, the messages ─────────────────────────────────────────
+
+test("who is at work is the agents, the projects and the chats being answered, each with where a tap goes", () => {
+  const work = (id) => ({ id, name: id, aside: "", color: "#fff", line: "", count: "" });
+  const row = (id, dot) => ({ id, title: id, color: "#fff", line: "", count: "1/2", dot, at: 0 });
+  assert.deepEqual(atWork(null), []);
+  const now = atWork(home({ working: [work("a/1")], ended: [work("a2")], projects: [row("orch-1-m-coordinator", "working"), row("orch-2-m-coordinator", "waiting")], chats: [row("c1", "working"), row("c2", "unread")] }));
+  assert.deepEqual(now.map((w) => [w.name, w.to]), [["a/1", "#/agent/a%2F1"], ["orch-1-m-coordinator", "#/chat/orch-1-m-coordinator"], ["c1", "#/chat/c1"]]);
+});
+
+test("a file opens as what it is, or only to be saved", () => {
+  assert.deepEqual(["a.PNG", "notes.md", "bills.csv", "script.py", "Makefile", "report.pdf", "x.exe"].map((name) => shownAs(name, 1000)), ["picture", "markdown", "table", "text", "text", "", ""]);
+  // Too big to be read here.
+  assert.equal(shownAs("log.txt", 50 * 1024 * 1024), "");
+  assert.equal(shownAs("photo.jpg", 5 * 1024 * 1024), "picture");
+});
+
+test("a table reads as its program wrote it", () => {
+  assert.deepEqual(cellsOf('a,b\r\n"1,5","say ""hi""\nthere"\r\n'), [["a", "b"], ["1,5", 'say "hi"\nthere']]);
+  assert.deepEqual(cellsOf("a;b\n1,5;2"), [["a", "b"], ["1,5", "2"]]);
+  assert.deepEqual(cellsOf("a\tb\n1\t"), [["a", "b"], ["1", ""]]);
+  assert.deepEqual(cellsOf("a\nb\nc", 2), [["a"], ["b"]]);
+  assert.deepEqual(cellsOf(""), []);
+});
+
+test("a picture made bigger stays under the fingers and never past its sides", () => {
+  const room = { width: 400, height: 800 };
+  assert.deepEqual(held({ x: 900, y: -900 }, 2, room), { x: 200, y: -400 });
+  const [x, y] = [held({ x: 50, y: 50 }, 1, room).x, held({ x: 50, y: 50 }, 1, room).y].map(Math.abs);
+  assert.deepEqual([x, y], [0, 0]);
+  // The middle stays the middle; a point at the side comes to it.
+  assert.deepEqual(around({ x: 0, y: 0 }, { x: 0, y: 0 }, 1, 3), { x: 0, y: 0 });
+  assert.deepEqual(around({ x: 0, y: 0 }, { x: 100, y: 0 }, 1, 2), { x: -100, y: 0 });
+});
+
+test("an answer says how long ago it came, and says it again as time goes by", () => {
+  const does = { go() {}, async again() {}, edit() {} };
+  const el = h("div");
+  const at = Date.now() - 5 * 60_000;
+  drawTurn(el, { chat: "c1", turn: { role: "assistant", text: "€636.", at }, last: false, bare: false }, does);
+  const when = el.querySelector(".rm-when");
+  assert.equal(when.textContent, "5 min ago");
+  when.textContent = "now";
+  when.dateTime = when.getAttribute("datetime");
+  drawTimes(el);
+  assert.equal(when.textContent, "5 min ago");
+  // One of before the times were kept.
+  drawTurn(el, { chat: "c1", turn: { role: "assistant", text: "€636." }, last: false, bare: false }, does);
+  assert.equal(el.querySelector(".rm-when"), null);
+});
+
+// ── The PC's screen ───────────────────────────────────────────────────────────
+
+test("the next picture is asked for before the last has come, and each is drawn once and in order", async () => {
+  looks.length = 0;
+  const drawn = [];
+  const dark = [];
+  const live = frames({ shot: (shot, picture) => drawn.push([shot.n, picture?.of ?? null]), dark: (why) => dark.push(why) });
+  live.follow("c1");
+  // The first is the whole screen, alone.
+  assert.deepEqual(looks.map((l) => [l.chat, l.after]), [["c1", 0]]);
+  looks[0].say({ n: 100 });
+  await flush();
+  assert.deepEqual(looks.slice(1).map((l) => l.after), [100, 101]);
+  // The later one comes first: it is made over a picture the page hasn't.
+  looks[2].say({ n: 102 });
+  await flush();
+  assert.deepEqual(drawn, [[100, 100]]);
+  looks[1].say({ n: 101 });
+  await flush();
+  assert.deepEqual(drawn, [[100, 100], [101, 101], [102, 102]]);
+  assert.deepEqual(looks.slice(3).map((l) => l.after), [102, 103]);
+  // One that holds more than was asked for: what the other brings is there already.
+  looks[3].say({ n: 104 });
+  await flush();
+  looks[4].say({ n: 104 });
+  await flush();
+  // Only the mouse moved: no picture.
+  looks.at(-2).say({ n: 105 }, 0);
+  await flush();
+  assert.deepEqual(drawn.slice(3), [[104, 104], [105, null]]);
+
+  // Paused at the PC: a word, and nothing is drawn.
+  looks.at(-1).say({ state: "paused" }, 0);
+  await flush();
+  assert.deepEqual(dark, ["paused"]);
+  live.follow(null);
+  assert.ok(looks.filter((l) => l.after >= 105).some((l) => l.signal.aborted));
+  const asks = looks.length;
+  await flush();
+  assert.equal(looks.length, asks, "followed no more, nothing is asked");
+});
+
+test("a picture waits only for the ones before it", () => {
+  assert.equal(nextAfter(7, new Set()), 7);
+  assert.equal(nextAfter(7, new Set([7, 8])), 9);
+  const late = { after: 9, shot: { n: 10 } };
+  assert.equal(taken([late], 8), undefined);
+  assert.equal(taken([late], 9), late);
+  assert.equal(taken([late], 12), late, "too old by now, it is let go");
+});
+
+test("the screen shows whole, or nearer with the mouse in sight", () => {
+  const [size, phone] = [[1600, 900], [400, 700]];
+  assert.deepEqual(placed(size, phone, 1, [0, 0]), { scale: 0.25, x: 0, y: 237.5 });
+  const full = filling(size, phone);
+  const near = placed(size, phone, full, [800, 450]);
+  assert.ok(Math.abs(near.scale * 900 - 700) < 1e-9, "as tall as the page");
+  assert.ok(Math.abs(near.x - (200 - 800 * near.scale)) < 1e-9, "its middle in the middle");
+  // Never past its sides.
+  assert.equal(placed(size, phone, full, [0, 0]).x, 0);
+  assert.deepEqual(inside([0, 0], size, phone, near.scale), [200 / near.scale, 450]);
+  assert.deepEqual(inside([0, 0], size, phone, 0.25), [800, 450], "whole, only its middle");
+  assert.equal(filling(size, [1600, 900]), 1.9, "a room of its shape: nearer all the same");
+  assert.ok(Math.abs(placed(size, phone, full, [1600, 900]).x - (400 - 1600 * near.scale)) < 1e-9);
+  // It stays where it is until the mouse goes far.
+  assert.deepEqual(followed([800, 450], [850, 450], phone, near.scale), [800, 450]);
+  const [x] = followed([800, 450], [1400, 450], phone, near.scale);
+  assert.ok(x > 1200 && x < 1400);
+});
+
+// ── The QR code ───────────────────────────────────────────────────────────────
+
+/** Reads a small code back (one block of data: versions 1 to 3), as a camera's program does. */
+function readQr(m) {
+  const n = m.length;
+  const version = (n - 17) / 4;
+  let format = 0;
+  for (let i = 0; i < 15; i++) format |= (i < 6 ? m[i][8] : i === 6 ? m[7][8] : i === 7 ? m[8][8] : i === 8 ? m[8][7] : m[8][14 - i]) << i;
+  const mask = ((format ^ 0x5412) >> 10) & 7;
+  const flips = [(x, y) => (x + y) % 2, (_, y) => y % 2, (x) => x % 3, (x, y) => (x + y) % 3, (x, y) => (Math.floor(y / 2) + Math.floor(x / 3)) % 2,
+    (x, y) => ((x * y) % 2) + ((x * y) % 3), (x, y) => (((x * y) % 2) + ((x * y) % 3)) % 2, (x, y) => (((x + y) % 2) + ((x * y) % 3)) % 2][mask];
+  const taken = (x, y) => (x < 9 && y < 9) || (x >= n - 8 && y < 9) || (x < 9 && y >= n - 8) || x === 6 || y === 6
+    || (version > 1 && x >= n - 9 && x <= n - 5 && y >= n - 9 && y <= n - 5);
+  const bits = [];
+  for (let right = n - 1, up = true; right > 0; right -= 2, up = !up) {
+    if (right === 6) right--;
+    for (let k = 0; k < n; k++) {
+      const y = up ? n - 1 - k : k;
+      for (const x of [right, right - 1]) if (!taken(x, y)) bits.push(m[y][x] ^ (flips(x, y) === 0 ? 1 : 0));
+    }
+  }
+  const number = (at, len) => bits.slice(at, at + len).reduce((a, b) => a * 2 + b, 0);
+  assert.equal(number(0, 4), 4);
+  return new TextDecoder().decode(Uint8Array.from({ length: number(4, 8) }, (_, i) => number(12 + i * 8, 8)));
+}
+
+test("the QR code reads back as the address", () => {
+  for (const address of ["http://10.0.0.7:4870/", "http://192.168.1.20:4870/", "https://pc.tail1a2b.ts.net/", "http://192.168.100.120:4870/#è"]) {
+    const m = qrModules(address);
+    assert.equal(readQr(m), address);
+    // The three corners a camera looks for.
+    for (const [x, y] of [[0, 0], [m.length - 7, 0], [0, m.length - 7]]) assert.equal(m[y].slice(x, x + 7).join(""), "1111111");
+  }
+  assert.equal(qrModules("x".repeat(400)), null);
+});

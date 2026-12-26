@@ -46,6 +46,8 @@ export interface AgentTask {
    * resets `steps` on its own simply leaves no detail.
    */
   stepDetails?: (StepDetail | null)[];
+  /** When each step came (epoch ms, 0 when not known), aligned with `steps` and trusted as `stepDetails`. */
+  stepTimes?: number[];
   source: AgentSource;
   isIntegration: boolean;
   emote?: BotEmoteName | null;
@@ -446,6 +448,22 @@ export interface Settings {
   localTerminalNetwork: "ask" | "never";
   /** The most a command may take, in seconds: 30, 120 or 600. */
   localTerminalTimeout: number;
+  /** Settings → Other devices: their page is served by this PC (remote.rs). Off until the user turns it on. */
+  remoteOn: boolean;
+  /** The port that page is on. */
+  remotePort: number;
+  /** The devices may answer permission requests and questions. */
+  remoteAnswer: boolean;
+  /** Allow from a device only after its Face ID, fingerprint or Windows Hello. */
+  remoteConfirm: boolean;
+  /** A message sent from a device may use the computer. */
+  remoteComputer: boolean;
+  /** While the devices may come in, this PC on mains stays awake. */
+  remoteAwake: boolean;
+  /** The devices keep the chats and ask Claude or Google by themselves while this PC is off. Off until the user turns it on. */
+  remoteAlone: boolean;
+  /** The keys for that open on a device only after its Face ID, fingerprint or Windows Hello. */
+  remoteAloneConfirm: boolean;
   /** A local model's chat compacts itself before a question once its context is over 80 % (settings.rs). */
   chatAutoCompact: boolean;
   /** A local model's answer shows the tokens it made and how many a second, on a line under it (settings.rs). */
@@ -637,6 +655,14 @@ export const DEFAULT_SETTINGS: Settings = {
   localTerminal: false,
   localTerminalNetwork: "ask",
   localTerminalTimeout: 120,
+  remoteOn: false,
+  remotePort: 4870,
+  remoteAnswer: true,
+  remoteConfirm: false,
+  remoteComputer: false,
+  remoteAwake: true,
+  remoteAlone: false,
+  remoteAloneConfirm: false,
   chatAutoCompact: true,
   chatTokenSpeed: true,
   localToolRounds: 100,
@@ -955,6 +981,11 @@ class AppState {
     return this.parkedChats[this.chatSlot === "chat" ? "forge" : "chat"] ?? null;
   }
 
+  /** That chat was deleted: its slot starts a new one when it is back. */
+  dropParked(chatId: string) {
+    if (this.parkedChatId() === chatId) delete this.parkedChats[this.chatSlot === "chat" ? "forge" : "chat"];
+  }
+
   /** The workshop's chat, on screen or put aside; null before it was ever opened. */
   workshopChat(): { chatId: string; chatHistory: ChatMessage[] } | null {
     if (this.chatSlot === "forge") return { chatId: this.chatId, chatHistory: this.chatHistory };
@@ -1017,13 +1048,17 @@ class AppState {
     if (!t) return;
     const newest = t.stepSeq ?? t.steps.length - 1;
     const details = t.stepDetails?.length === t.steps.length ? t.stepDetails : t.steps.map(() => null);
+    const times = t.stepTimes?.length === t.steps.length ? t.stepTimes : t.steps.map(() => 0);
     t.steps.push(step);
     details.push(detail);
+    times.push(Date.now());
     if (t.steps.length > 20) {
       t.steps.shift();
       details.shift();
+      times.shift();
     }
     t.stepDetails = details;
+    t.stepTimes = times;
     t.stepIndex = t.steps.length - 1;
     t.stepSeq = newest + 1;
     this.notify();

@@ -830,6 +830,25 @@ struct MidTurnState {
     shown: String,
     split: usize,
     delivered: Vec<DeliveredMail>,
+    /// When its turn under way began (epoch ms).
+    began: u64,
+    /// The messages delivered in this turn, each with the chats that read it: its own,
+    /// or the parts of its work on the screen (computer_handoff.rs).
+    read: Vec<(QueuedMail, Vec<String>)>,
+}
+
+impl MidTurnState {
+    /// What `reader`, at work since `began`, has not read yet of what was delivered: read now.
+    fn unread(&mut self, reader: &str, began: u64) -> Vec<QueuedMail> {
+        let mut items = Vec::new();
+        for (mail, by) in &mut self.read {
+            if mail.at >= began && !by.iter().any(|r| r == reader) {
+                by.push(reader.to_string());
+                items.push(mail.clone());
+            }
+        }
+        items
+    }
 }
 
 static MID_TURN: Mutex<Option<HashMap<String, MidTurnState>>> = Mutex::new(None);
@@ -857,13 +876,32 @@ pub fn queue_mid_turn(chat_id: &str, id: &str, text: &str) -> bool {
     if chat_id.is_empty() || id.is_empty() || text.is_empty() || crate::orchestra::is_member_chat(chat_id) {
         return false;
     }
-    with_mid_turn(|map| {
+    let queued = with_mid_turn(|map| {
         let state = map.entry(chat_id.to_string()).or_default();
         if state.pending.iter().any(|m| m.id == id) {
             return false;
         }
         state.pending.push(QueuedMail { id: id.to_string(), text: text.to_string(), at: now_ms() });
         true
+    });
+    if queued {
+        // A call on the screen held by a pause brings it now.
+        crate::computer::wake();
+    }
+    queued
+}
+
+/// Whether a message of the user waits for the agent of `chat_id` (a part's
+/// chat counts as the one it works for): it is read before anything more is
+/// done on the screen (computer.rs).
+pub(crate) fn mail_waits(chat_id: &str) -> bool {
+    let chat = crate::computer_handoff::shown_chat(chat_id);
+    if chat.is_empty() || crate::orchestra::is_member_chat(chat) {
+        return false;
+    }
+    with_mid_turn(|map| {
+        let began = map.get(chat_id).map_or(0, |s| s.began);
+        map.get(chat).is_some_and(|s| !s.pending.is_empty() || s.read.iter().any(|(m, by)| m.at >= began && !by.iter().any(|r| r == chat_id)))
     })
 }
 
@@ -903,6 +941,8 @@ fn begin_mid_turn(chat_id: &str) {
         state.shown.clear();
         state.split = 0;
         state.delivered.clear();
+        state.read.clear();
+        state.began = now_ms();
     });
 }
 
@@ -917,6 +957,7 @@ fn finish_mid_turn(chat_id: &str) -> (Vec<DeliveredMail>, String) {
         let split = char_boundary_at_or_before(&state.shown, state.split);
         let committed = state.shown[..split].trim().to_string();
         let delivered = std::mem::take(&mut state.delivered);
+        state.read.clear();
         state.shown.clear();
         state.split = 0;
         if state.pending.is_empty() {
@@ -964,6 +1005,11 @@ pub(crate) fn peek_mid_turn(chat_id: &str) -> Vec<QueuedMail> {
 /// Marks the given `ids` as delivered mid-turn for `chat_id`, consolidates any
 /// pre-step assistant text, and notifies the island (`chat-mid-turn`).
 pub(crate) fn confirm_mid_turn(app: &AppHandle, chat_id: &str, ids: &[String]) -> Vec<QueuedMail> {
+    deliver_mid_turn(app, chat_id, chat_id, ids)
+}
+
+/// `confirm_mid_turn`, read by the chat `reader`: `chat_id` itself, or a part of its work on the screen.
+fn deliver_mid_turn(app: &AppHandle, chat_id: &str, reader: &str, ids: &[String]) -> Vec<QueuedMail> {
     if chat_id.is_empty() || ids.is_empty() || crate::orchestra::is_member_chat(chat_id) {
         return Vec::new();
     }
@@ -985,6 +1031,7 @@ pub(crate) fn confirm_mid_turn(app: &AppHandle, chat_id: &str, ids: &[String]) -
         let prefix = state.shown[split..].trim().to_string();
         state.split = state.shown.len();
         state.delivered.push(DeliveredMail { prefix: prefix.clone(), items: items.clone() });
+        state.read.extend(items.iter().map(|m| (m.clone(), vec![reader.to_string()])));
         Some((prefix, items))
     });
     let Some((prefix, items)) = taken else { return Vec::new() };
@@ -996,17 +1043,22 @@ pub(crate) fn confirm_mid_turn(app: &AppHandle, chat_id: &str, ids: &[String]) -
 /// Drains pending mid-turn messages for a normal chat at the end of a tool step,
 /// emits `chat-mid-turn` to move them into the log in chronological order, and
 /// returns the `<lumo-messages>` block for the model (or empty string if none).
+/// A part of the chat's work on the screen reads them as the chat would, and
+/// whoever else was at work on it then (the chat itself, which waits for the
+/// part, or the part) reads them at its own next step.
 pub fn step_mail(app: &AppHandle, chat_id: &str) -> String {
-    if chat_id.is_empty() || crate::orchestra::is_member_chat(chat_id) {
+    let chat = crate::computer_handoff::shown_chat(chat_id);
+    if chat.is_empty() || crate::orchestra::is_member_chat(chat) {
         return String::new();
     }
-    let ids: Vec<String> = with_mid_turn(|map| {
-        map.get(chat_id).map(|s| s.pending.iter().map(|m| m.id.clone()).collect()).unwrap_or_default()
+    let (mut items, ids) = with_mid_turn(|map| {
+        let began = map.get(chat_id).map_or(0, |s| s.began);
+        let Some(state) = map.get_mut(chat) else { return Default::default() };
+        (state.unread(chat_id, began), state.pending.iter().map(|m| m.id.clone()).collect::<Vec<String>>())
     });
-    if ids.is_empty() {
-        return String::new();
+    if !ids.is_empty() {
+        items.extend(deliver_mid_turn(app, chat, chat_id, &ids));
     }
-    let items = confirm_mid_turn(app, chat_id, &ids);
     if items.is_empty() { String::new() } else { format_mid_turn(&items) }
 }
 
@@ -1491,6 +1543,13 @@ Lumo may tell you which windows and documents are open on the user's computer, a
         if timer_tool { timer_tool_note!() } else { timer_note!() },
         concat!(math_note!(), rich_note!(), files_note!())
     ) + &language_note()
+}
+
+/// Lumo's instructions on another device while this PC is off (remote.rs):
+/// the AI there reads what the user sends and searches the web, nothing more.
+pub fn system_prompt_away() -> String {
+    system_prompt(true, false)
+        + " Right now the user writes from another device and their computer is off: you can read what they attach and search the web, but not open, make or change anything on the computer, nor set timers. When they ask for that, say it can be done once the computer is on."
 }
 
 /// The window context line, as ClaudeService.chat() writes it.
@@ -2112,6 +2171,14 @@ pub struct Compacted {
     /// None for the others, and before the chat's first answer since Lumo started.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next: Option<u64>,
+}
+
+/// The models a key opens at `provider`: the one made for the user's other devices (remote.rs).
+pub async fn models_of_key(provider: &str, key: &str) -> Result<Vec<ModelInfo>, String> {
+    match openai_compat::provider(provider) {
+        Some(p) => openai_compat::models(p, key).await,
+        None => claude::models(key).await,
+    }
 }
 
 pub async fn models(settings: &Settings, provider: &str) -> Result<Vec<ModelInfo>, String> {
@@ -3148,6 +3215,25 @@ mod tests {
         assert_eq!(strip_committed_prefix("Checking styles...\n\nApplying 12px radius.", "Checking styles..."), "Applying 12px radius.");
         assert_eq!(strip_committed_prefix("Applying 12px radius.", "Checking styles..."), "Applying 12px radius.");
         assert_eq!(strip_committed_prefix("Para 1\n\nPara 2\n\nPara 3", "Para 1\n\nPara 2"), "Para 3");
+    }
+
+    #[test]
+    fn everyone_at_work_for_a_chat_reads_its_message_once() {
+        let id = "test-mid-turn-parts";
+        let part = "test-mid-turn-parts#carries-out";
+        begin_mid_turn(id);
+        assert!(!mail_waits(id) && !mail_waits(part));
+        assert!(queue_mid_turn(id, "m1", "Not that window"));
+        assert!(mail_waits(id) && mail_waits(part), "a part's message is its chat's");
+        clear_mid_turn(id);
+        finish_mid_turn(id);
+
+        let mail = |at| QueuedMail { id: "m1".into(), text: "Not that window".into(), at };
+        let mut state = MidTurnState { read: vec![(mail(50), vec![part.into()])], ..Default::default() };
+        assert!(state.unread(part, 10).is_empty(), "it read it already");
+        assert_eq!(state.unread(id, 0).len(), 1, "the chat that waits on the part reads it too");
+        assert!(state.unread(id, 0).is_empty(), "once");
+        assert!(state.unread("test-mid-turn-parts#plans", 60).is_empty(), "a part begun later starts from a plan that knows");
     }
 
     #[test]
