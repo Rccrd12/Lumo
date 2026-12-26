@@ -52,11 +52,12 @@ beforeEach(() => {
 });
 
 // hooks.ts keeps timer handles between events: the 107 s approval timeout, and
-// one 5.2 s return to idle per pill that has stopped. Letting every timer fire
-// before the reset clears them all; otherwise the next test would cancel a timer
-// that belongs to a mock clock that no longer exists.
+// one 5.2 s return to idle per pill that has stopped, and the 30 minutes of
+// silence of a pill at work. Letting every timer fire before the reset clears them
+// all (runAll stops at the last one added, not at the latest); otherwise the next
+// test would cancel a timer that belongs to a mock clock that no longer exists.
 afterEach(() => {
-  mock.timers.runAll();
+  mock.timers.tick(2 * 3_600_000);
   mock.timers.reset();
 });
 
@@ -1753,4 +1754,54 @@ test("a session of the Claude app shows who wrote to it and what its tools do, n
   desk({ hook_event_name: "UserPromptSubmit", prompt: '<task-notification>\n<status>completed</status>\n<summary>Background command "cd /c/Users/me/scripts; cat setup5.log | tail -40" completed (exit code 0)</summary>\n</task-notification>' });
   assert.equal(task(D).steps.at(-1), "Background task finished · cat setup5.log | tail -40");
   assert.ok(task(D).steps.every((s) => !s.includes("<") && !s.includes("mcp__")));
+});
+
+// ── A pill left at work ───────────────────────────────────────────────────────
+
+test("a tool's event that comes after its turn's Stop doesn't leave the pill at work for good", () => {
+  mock.timers.reset();
+  mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
+  hook({ hook_event_name: "UserPromptSubmit", session_id: "a", prompt: "go" });
+  hook({ hook_event_name: "Stop", session_id: "a" });
+  hook({ hook_event_name: "PostToolUse", session_id: "a", tool_name: "Read" });
+  // It may be a turn that goes on (a Stop hook sent it back to work)…
+  seconds(29 * 60);
+  assert.equal(task().state, "working");
+  // …but nothing more was heard, as long as a session is waited for.
+  seconds(60);
+  assert.equal(task().state, "idle");
+  assert.deepEqual(liveSessions.live(CLAUDE), []);
+});
+
+test("a session closed without a word takes its pill to rest, one still heard from keeps it", () => {
+  mock.timers.reset();
+  mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
+  hook({ hook_event_name: "PreToolUse", session_id: "a", tool_name: "Bash", tool_input: { command: "npm test" } });
+  hook({ hook_event_name: "PreToolUse", session_id: "g", lumo_agent: "gemini", tool_name: "shell" });
+  seconds(20 * 60);
+  hook({ hook_event_name: "PostToolUse", session_id: "a", tool_name: "Bash" });
+  seconds(20 * 60);
+  assert.equal(task().state, "working", "heard 20 minutes ago");
+  assert.equal(task("agent_gemini"), undefined, "silent for half an hour: the agent's pill goes, as after its Stop");
+  seconds(10 * 60);
+  assert.equal(task().state, "idle");
+});
+
+test("a pill waiting for the user isn't put to rest by the silence", () => {
+  hook({ hook_event_name: "PreToolUse", session_id: "a", tool_name: "Bash", tool_input: { command: "npm test" } });
+  hook({ hook_event_name: "Notification", session_id: "a", message: "Shall I continue?" });
+  seconds(60 * 60);
+  assert.equal(task().state, "question");
+});
+
+test("a session that fails leaves the pill to the one still at work, and says so in a step", () => {
+  hook({ hook_event_name: "PreToolUse", session_id: "a", tool_name: "Bash", tool_input: { command: "npm test" } });
+  hook({ hook_event_name: "StopFailure", session_id: "b", error: "rate_limit", error_details: "429 too many" });
+  assert.equal(task().state, "working");
+  assert.equal(task().failure ?? null, null);
+  assert.equal(task().steps.at(-1), "⚠ failed");
+  assert.equal(task().stepDetails.at(-1).text, "429 too many");
+  // Alone, the failure is the pill's.
+  hook({ hook_event_name: "StopFailure", session_id: "a", error: "overloaded" });
+  assert.equal(task().state, "error");
 });

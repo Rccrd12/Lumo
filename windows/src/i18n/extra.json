@@ -25999,6 +25999,18 @@
    "id": "File ini tidak disalin dari komputer: tidak ada tempat untuk mengembalikannya.",
    "it": "Questo file non è stato copiato dal computer: non c'è un file originale da sovrascrivere."
   },
+  "The file changed in the meantime. These are the differences now.": {
+   "zh-Hans": "文件在此期间已更改。以下是现在的差异。",
+   "hi": "इस बीच फ़ाइल बदल गई। अब के अंतर ये हैं।",
+   "es": "El archivo ha cambiado mientras tanto. Estas son las diferencias ahora.",
+   "ar": "تغيّر الملف في هذه الأثناء. هذه هي الاختلافات الآن.",
+   "fr": "Le fichier a changé entre-temps. Voici les différences actuelles.",
+   "bn": "এর মধ্যে ফাইলটি বদলে গেছে। এখনকার পার্থক্যগুলো এই।",
+   "pt-BR": "O arquivo mudou nesse meio-tempo. Estas são as diferenças agora.",
+   "ru": "За это время файл изменился. Вот различия на данный момент.",
+   "id": "File berubah sementara itu. Inilah perbedaannya sekarang.",
+   "it": "Nel frattempo il file è cambiato. Queste sono le differenze di adesso."
+  },
   "This copy isn't text: its changes can't be shown.": {
    "zh-Hans": "此副本不是文本文件：无法显示更改。",
    "hi": "यह कॉपी टेक्स्ट नहीं है: इसके बदलाव नहीं दिखाए जा सकते।",

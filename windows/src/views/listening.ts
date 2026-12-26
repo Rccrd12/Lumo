@@ -641,7 +641,20 @@ export function buildListeningPanel(opts: {
     return null;
   }
 
+  /** A click on Start still at work: a second one (or Enter) would start the same watch twice. */
+  let starting = false;
+
   async function start() {
+    if (starting) return;
+    starting = true;
+    try {
+      await startWatch();
+    } finally {
+      starting = false;
+    }
+  }
+
+  async function startWatch() {
     const task = taskInput.value.trim();
     // A change keeps the chat the watch answers to, and takes the old one's
     // place: Rust keeps its id (a webhook keeps its address) when it can.

@@ -591,34 +591,43 @@ export function timerLeft(ms: number): string {
   return hh > 0 ? `${hh}:${pad(mm)}:${pad(ss)}` : `${mm}:${pad(ss)}`;
 }
 
-/** Reads what a person (or Gemini) typed for a timer: "5m", "1h30", "90s", "10". */
+/** Reads what a person (or Gemini) typed for a timer: "5m", "1h30", "90s", "10". null for no time at all ("0"). */
 export function parseDuration(raw: string): number | null {
   const s = raw.trim().toLowerCase().replace(/\s+/g, "");
   if (!s) return null;
-  if (/^\d+(\.\d+)?$/.test(s)) return Math.round(parseFloat(s) * 60_000);
+  if (/^\d+(\.\d+)?$/.test(s)) return Math.round(parseFloat(s) * 60_000) || null;
   const clock = /^(\d+):(\d{1,2})(?::(\d{1,2}))?$/.exec(s);
   if (clock) {
     const [a, b, c] = [clock[1], clock[2], clock[3]].map((x) => (x == null ? null : parseInt(x, 10)));
-    return c == null ? ((a ?? 0) * 60 + (b ?? 0)) * 1000 : ((a ?? 0) * 3600 + (b ?? 0) * 60 + c) * 1000;
+    return (c == null ? ((a ?? 0) * 60 + (b ?? 0)) * 1000 : ((a ?? 0) * 3600 + (b ?? 0) * 60 + c) * 1000) || null;
   }
   const re = /(\d+(?:\.\d+)?)(hours?|hrs|hr|h|ore|ora|minutes?|minuti|mins|min|m|secondi|seconds?|secs|sec|s)?/g;
   let total = 0;
   let matched = "";
-  let unitless: number | null = null;
+  // What a number with no unit is: minutes, then one step under the last unit said.
+  let next = 60_000;
   let m: RegExpExecArray | null;
   while ((m = re.exec(s))) {
     if (!m[0]) break;
     matched += m[0];
     const n = parseFloat(m[1]);
     const unit = m[2] ?? "";
-    if (unit.startsWith("h") || unit.startsWith("or")) total += n * 3_600_000;
-    else if (unit.startsWith("s")) total += n * 1000;
-    else if (unit) total += n * 60_000;
-    // "1h30": what follows the hours is minutes.
-    else unitless = n;
+    if (unit.startsWith("h") || unit.startsWith("or")) {
+      total += n * 3_600_000;
+      next = 60_000;
+    } else if (unit.startsWith("s")) {
+      total += n * 1000;
+      next = 0;
+    } else if (unit) {
+      total += n * 60_000;
+      next = 1000;
+    } else {
+      // "1h30": what follows the hours is minutes; "20m30", the minutes, seconds; the seconds, nothing.
+      if (!next) return null;
+      total += n * next;
+    }
   }
   if (matched !== s) return null;
-  if (unitless != null) total += unitless * (total >= 3_600_000 ? 60_000 : total > 0 ? 1000 : 60_000);
   return total > 0 ? Math.round(total) : null;
 }
 

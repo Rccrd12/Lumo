@@ -178,6 +178,12 @@ test("an email's background waits for Load images: its attribute, or the url() o
   assert.equal(backgroundUrl(null, "color:#fff; background: #123 url(\"http://img.example/b.jpg\") no-repeat"), "https://img.example/b.jpg");
   assert.equal(backgroundUrl(null, "background:url(//cdn.example/c.png)"), "https://cdn.example/c.png");
   assert.equal(backgroundUrl(null, "background-color:#fff"), null);
+  // The background of a pixel is a pixel; an element with something in it grows with it.
+  const pixel = "https://img.example/t.png";
+  assert.equal(backgroundUrl(pixel, "", { width: "1", height: "1" }), null);
+  assert.equal(backgroundUrl(null, `width:1px;height:1px;background:url(${pixel})`, { width: null, height: null }), null);
+  assert.equal(backgroundUrl(pixel, "", { width: "600", height: "1" }), pixel);
+  assert.equal(backgroundUrl(pixel, "width:1px;height:1px"), pixel, "with words in it");
   // Bug 118: a tracker's address as a background is never downloaded either.
   const tracker = "https://x.us1.list-manage.com/track/open.php?u=1&id=2";
   assert.equal(backgroundUrl(tracker, ""), null);
@@ -212,4 +218,20 @@ test("past the images Load images asks for, how many are left out is said", () =
   assert.equal(imagesLeftOut(["https://a/1.png", "https://a/1.png", "http://a/2.png"]), 0);
   const many = Array.from({ length: MAX_EMAIL_IMAGES + 7 }, (_, i) => `https://a/${i}.png`);
   assert.equal(imagesLeftOut([...many, many[0]]), 7);
+});
+
+test("a tracking pixel is one however its size or its address is written", () => {
+  const img = "https://img.shop.example/t.png";
+  for (const [w, h, style] of [
+    ["01", "01", ""], ["1pt", "1pt", ""], ["1.", ".5", ""], [null, null, "width:01px;height:01px"], [null, null, "width:1pt; height:1pt"],
+    [null, null, "width:0.1em;height:.1em"], [null, null, "HEIGHT : 1PX !important;WIDTH:0"], [null, null, "width:0px;height:10px"], [null, "10", "width:0"],
+  ]) assert.equal(trackingPixel(img, w, h, style), true, JSON.stringify([w, h, style]));
+  for (const [w, h, style] of [
+    ["1%", "1%", ""], ["100%", "1", ""], ["10", "010", ""], [null, null, "width:2em;height:1em"], [null, null, "width:1vw;height:1vw"],
+    [null, null, "width:100%;height:auto"], [null, null, "min-width:0;min-height:0"], [null, null, "display:none;width:0px;max-height:0px"], [null, null, "width:.5in;height:1cm"],
+  ]) assert.equal(trackingPixel(img, w, h, style), false, JSON.stringify([w, h, style]));
+  // The address is read as its server reads it.
+  assert.equal(trackingPixel("https://news.example/%6Fpen.gif", null, null, ""), true);
+  assert.equal(trackingPixel("https://news.example/track%2Fopen.php?u=1", null, null, ""), true);
+  assert.equal(trackingPixel("https://news.example/100%/hero.jpg", null, null, ""), false);
 });

@@ -258,7 +258,7 @@ function open(btn: HTMLElement, role: Role, changed: (models?: ModelInfo[]) => v
   observer?.observe(effort);
   // Placed again when the page scrolls, not when its own list does.
   const scrolled = (e: Event) => { if (!menu.contains(e.target as Node)) place(); };
-  const outside = (e: Event) => { if (!menu.contains(e.target as Node) && e.target !== btn) close(); };
+  const outside = (e: Event) => { if (!menu.contains(e.target as Node) && !btn.contains(e.target as Node)) close(); };
   const esc = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
   const close = () => {
     shown = false;

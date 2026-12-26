@@ -785,11 +785,37 @@ impl Workspace {
         self.manifest().into_iter().find(|e| e.copy == key).map(|e| (e, rel.to_path_buf()))
     }
 
-    /// The copy over its original, after the user's click.
-    fn put_back(&self, copy: &Path) -> Result<(), String> {
+    /// The copy against its original, as the user is shown them; None for a
+    /// file with no original.
+    fn diff(&self, copy: &Path) -> Result<Option<Diff>, String> {
+        let Some((entry, _)) = self.entry_of(copy) else { return Ok(None) };
+        let was = std::fs::read(&entry.original).ok();
+        let now = std::fs::read(copy).map_err(|e| e.to_string())?;
+        let seen = seen_mark(was.as_deref(), &now);
+        let before = was.and_then(|b| String::from_utf8(b).ok()).unwrap_or_default();
+        let after = String::from_utf8(now).map_err(|_| crate::i18n::t("This copy isn't text: its changes can't be shown."))?;
+        let (lines, numbers) = diff_numbered(&before, &after);
+        let mut text: String = after.chars().take(DIFF_TEXT).collect();
+        if text.len() < after.len() {
+            text.push('…');
+        }
+        let mut was: String = before.chars().take(DIFF_TEXT).collect();
+        if was.len() < before.len() {
+            was.push('…');
+        }
+        Ok(Some(Diff { original: entry.original, lines, numbers, before_lines: before.lines().count(), after_lines: after.lines().count(), text, before: was, seen }))
+    }
+
+    /// The copy over its original, after the user's click. `seen` is the mark
+    /// of the differences they clicked under: with either file changed since,
+    /// nothing is written, and they look at them again first.
+    fn put_back(&self, copy: &Path, seen: &str) -> Result<(), String> {
         let (entry, _) = self.entry_of(copy).ok_or_else(|| crate::i18n::t("This file wasn't copied from the computer: there's nowhere to put it back."))?;
         let original = Path::new(&entry.original);
         let bytes = std::fs::read(copy).map_err(|e| e.to_string())?;
+        if seen_mark(std::fs::read(original).ok().as_deref(), &bytes) != seen {
+            return Err(crate::i18n::t(CHANGED_SINCE));
+        }
         if let Some(parent) = original.parent().filter(|_| !original.exists()) {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
@@ -812,26 +838,14 @@ impl Workspace {
 /// None for a file the model made: there is no original to show it against.
 #[tauri::command(async)]
 pub fn workspace_diff(chat: String, path: String) -> Result<Option<Diff>, String> {
-    let ws = Workspace::new(dir(&chat));
-    let Some((entry, _)) = ws.entry_of(Path::new(&path)) else { return Ok(None) };
-    let before = std::fs::read_to_string(&entry.original).unwrap_or_default();
-    let after = std::fs::read_to_string(&path).map_err(|_| crate::i18n::t("This copy isn't text: its changes can't be shown."))?;
-    let (lines, numbers) = diff_numbered(&before, &after);
-    let mut text: String = after.chars().take(DIFF_TEXT).collect();
-    if text.len() < after.len() {
-        text.push('…');
-    }
-    let mut was: String = before.chars().take(DIFF_TEXT).collect();
-    if was.len() < before.len() {
-        was.push('…');
-    }
-    Ok(Some(Diff { original: entry.original, lines, numbers, before_lines: before.lines().count(), after_lines: after.lines().count(), text, before: was }))
+    Workspace::new(dir(&chat)).diff(Path::new(&path))
 }
 
-/// Writes the copy over its original, after the user's click.
+/// Writes the copy over its original, after the user's click on the
+/// differences marked `seen`.
 #[tauri::command(async)]
-pub fn workspace_put_back(chat: String, path: String) -> Result<(), String> {
-    Workspace::new(dir(&chat)).put_back(Path::new(&path))
+pub fn workspace_put_back(chat: String, path: String, seen: String) -> Result<(), String> {
+    Workspace::new(dir(&chat)).put_back(Path::new(&path), &seen)
 }
 
 /// The chat is deleted, or left Past chats (`reason` "left"): its folder too.
@@ -867,6 +881,17 @@ pub struct Diff {
     /// what is shown when the copy is rewritten.
     pub text: String,
     pub before: String,
+    /// Which original and which copy these are (`seen_mark`), given back with the click.
+    pub seen: String,
+}
+
+/// Said instead of writing over an original that isn't the one shown.
+const CHANGED_SINCE: &str = crate::i18n::n_("The file changed in the meantime. These are the differences now.");
+
+/// The mark of an original (None when it is gone) and of its copy, as they
+/// are now: another one means the user hasn't seen these.
+fn seen_mark(original: Option<&[u8]>, copy: &[u8]) -> String {
+    format!("{}-{:x}", original.map_or_else(|| "gone".to_string(), |b| format!("{:x}", fnv(b))), fnv(copy))
 }
 
 /// The most lines compared line by line; past it, the whole of each is shown.
@@ -1009,14 +1034,51 @@ mod tests {
 
         // Written over the original, with nothing left beside it.
         let copy = ws.dir.join("notes.txt");
-        ws.put_back(&copy).unwrap();
+        ws.put_back(&copy, &ws.diff(&copy).unwrap().unwrap().seen).unwrap();
         assert_eq!(std::fs::read_dir(&computer).unwrap().filter_map(Result::ok).filter(|e| e.file_name().to_string_lossy().contains(".bak")).count(), 0);
         assert_eq!(std::fs::read_to_string(computer.join("notes.txt")).unwrap(), "uno\nDUE\ntre\n");
         assert_eq!(ws.changes().len(), 1, "back in place, no longer a change");
-        assert!(ws.put_back(&ws.dir.join("out/summary.md")).is_err());
+        assert!(ws.put_back(&ws.dir.join("out/summary.md"), "").is_err());
 
         assert!(ws.run(DELETE, &json!({ "path": "proj" })).is_ok());
         assert!(!ws.dir.join("proj").exists());
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_copy_goes_back_only_over_the_original_the_user_was_shown() {
+        let base = temp("put-back-seen");
+        let computer = base.join("computer");
+        std::fs::create_dir_all(&computer).unwrap();
+        let notes = computer.join("notes.txt");
+        std::fs::write(&notes, "uno\ndue\n").unwrap();
+        let ws = Workspace::new(base.join("ws"));
+        ws.run(COPY, &json!({ "path": notes.to_string_lossy() })).unwrap();
+        let copy = ws.dir.join("notes.txt");
+        std::fs::write(&copy, "uno\nDUE\n").unwrap();
+        let shown = ws.diff(&copy).unwrap().unwrap();
+
+        // The user went on writing in their file: it stays as they left it.
+        std::fs::write(&notes, "uno\ndue\ntre\n").unwrap();
+        assert_eq!(ws.put_back(&copy, &shown.seen).unwrap_err(), crate::i18n::t(CHANGED_SINCE));
+        assert_eq!(std::fs::read_to_string(&notes).unwrap(), "uno\ndue\ntre\n");
+
+        // The model changed the copy after the user looked: not written either.
+        let shown = ws.diff(&copy).unwrap().unwrap();
+        assert!(shown.lines.contains(&"-tre".to_string()));
+        std::fs::write(&copy, "altro\n").unwrap();
+        assert!(ws.put_back(&copy, &shown.seen).is_err());
+
+        // Seen as they are now, it goes.
+        let shown = ws.diff(&copy).unwrap().unwrap();
+        ws.put_back(&copy, &shown.seen).unwrap();
+        assert_eq!(std::fs::read_to_string(&notes).unwrap(), "altro\n");
+
+        // An original deleted since the copy was made comes back when the user saw it was gone.
+        std::fs::remove_file(&notes).unwrap();
+        assert!(ws.put_back(&copy, &shown.seen).is_err());
+        ws.put_back(&copy, &ws.diff(&copy).unwrap().unwrap().seen).unwrap();
+        assert!(notes.exists());
         let _ = std::fs::remove_dir_all(base);
     }
 
@@ -1223,7 +1285,7 @@ mod tests {
         let file = ws.dir.join("note.txt");
         std::fs::write(&file, "hi\n").unwrap();
         assert_eq!(
-            ws.put_back(&file).unwrap_err(),
+            ws.put_back(&file, "").unwrap_err(),
             crate::i18n::t("This file wasn't copied from the computer: there's nowhere to put it back."),
         );
         // Nothing to show it against: no line under its card.

@@ -208,3 +208,19 @@ test("Esc in the field cancels it: nothing sent, the keyboard back, the agent st
   assert.equal(sent("computer_ask").length, asks, "nothing sent");
   assert.equal(sent("computer_resume").length, resumes, "Esc never resumes");
 });
+
+test("a pause that ends while the island shows something else takes the keyboard from nobody", () => {
+  open();
+  State.computer = state({ paused: true });
+  computerShowing();
+  const { host, el } = view();
+  host.sync();
+  one(el, ".cu-ask").fire("click");
+  // On the chat now, writing: the plan goes on behind it.
+  State.view = "prompt";
+  const before = sent("focus_window").length;
+  State.computer = state({ paused: false });
+  host.sync();
+  assert.equal(sent("focus_window").length, before);
+  assert.ok(!shown(one(el, ".cu-field")), "the field is closed all the same");
+});

@@ -751,8 +751,13 @@ function copyChanges(chat: string, file: ReplyFile, card: HTMLElement): HTMLElem
   return detail;
 }
 
-async function showDiff(copy: { chat: string; path: string }, detail: HTMLElement, card: HTMLElement) {
+/** What a copy's card says of its changes: taken off when they are read again. */
+const copyCounts = new WeakMap<HTMLElement, HTMLElement>();
+
+/** `said`: why the differences are shown again, over them. */
+async function showDiff(copy: { chat: string; path: string }, detail: HTMLElement, card: HTMLElement, said = "") {
   clear(detail);
+  copyCounts.get(card)?.remove();
   let diff: CopyDiff | null;
   try {
     diff = await Bridge.workspaceDiff(copy.chat, copy.path);
@@ -781,8 +786,10 @@ async function showDiff(copy: { chat: string; path: string }, detail: HTMLElemen
     : found.length === 1 ? t(COPY_STRINGS.line, { n: found[0].at }) : t(COPY_STRINGS.places, { count: found.length });
   const line = card.querySelector(".attach-detail");
   if (line && !card.classList.contains("missing")) {
-    line.append(` · ${where} · `, h("span", { class: "reply-copy-count" },
+    const count = h("span", {}, ` · ${where} · `, h("span", { class: "reply-copy-count" },
       h("span", { class: "plus", text: `+${added}` }), " ", h("span", { class: "minus", text: `−${removed}` })));
+    copyCounts.set(card, count);
+    line.append(count);
   }
 
   const body = h("div", { class: "reply-copy-body" });
@@ -803,13 +810,17 @@ async function showDiff(copy: { chat: string; path: string }, detail: HTMLElemen
   const confirm = h("button", { class: "reply-copy-btn primary", text: t(COPY_STRINGS.confirm) });
   confirm.addEventListener("click", async () => {
     try {
-      await Bridge.workspacePutBack(copy.chat, copy.path);
+      await Bridge.workspacePutBack(copy.chat, copy.path, diff.seen);
       clear(detail);
       detail.append(h("div", { class: "reply-copy-note", text: t(COPY_STRINGS.done) }));
     } catch (err) {
-      detail.append(h("div", { class: "reply-copy-note", text: String(err) }));
+      const now = await Bridge.workspaceDiff(copy.chat, copy.path).catch(() => null);
+      // Either file changed since they were drawn: they are drawn again, to be looked at first.
+      if (now && now.seen !== diff.seen) void showDiff(copy, detail, card, String(err));
+      else detail.append(h("div", { class: "reply-copy-note", text: String(err) }));
     }
   });
+  if (said) detail.append(h("div", { class: "reply-copy-note", text: said }));
   if (tabs.length) detail.append(h("div", { class: "reply-copy-row" }, ...tabs.map(([b]) => b)));
   // Where the click writes, in full: the manifest says it, the user sees it.
   detail.append(

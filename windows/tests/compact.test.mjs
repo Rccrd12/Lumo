@@ -128,6 +128,14 @@ test("timers read what people say", () => {
   assert.equal(parseDuration("5secondi"), 5_000);
   assert.equal(parseDuration("5 secondi"), 5_000);
   assert.equal(parseDuration("2 minuti"), 120_000);
+  // A number with no unit is one step under the last unit said.
+  assert.equal(parseDuration("1h20m30"), 4_830_000);
+  assert.equal(parseDuration("20m30"), 1_230_000);
+  assert.equal(parseDuration("90m30"), 5_430_000);
+  assert.equal(parseDuration("0.5h15"), 2_700_000);
+  assert.equal(parseDuration("30s5"), null);
+  // No time at all is no timer.
+  for (const none of ["0", "0:00", "0m", "0:00:00"]) assert.equal(parseDuration(none), null, none);
   assert.equal(parseDuration("soon"), null);
   assert.equal(parseDuration(""), null);
   assert.equal(timerLeft(65_000), "1:05");
