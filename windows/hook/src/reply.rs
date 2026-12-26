@@ -125,6 +125,30 @@ fn agy_tool(tool: &str) -> String {
     tool.rsplit(':').next().unwrap_or(tool).trim().to_ascii_lowercase()
 }
 
+/// An Antigravity file tool whose arguments don't say, in a way Lumo can
+/// read, where it reads or writes: none at all, or some that came as text
+/// Lumo can't parse (`unread`, normalize.rs `lumo_input_unread`) though agy
+/// may. reads_outside and writes_outside would find no path in them, so it
+/// is a card.
+pub fn hides_its_path(tool: &str, input: Option<&Value>, unread: bool) -> bool {
+    let tool = agy_tool(tool);
+    (AGY_READS.contains(&tool.as_str()) || AGY_WRITES.contains(&tool.as_str())) && (unread || input.and_then(Value::as_object).is_none_or(Map::is_empty))
+}
+
+/// The paths a file tool's `input` names, one or a list of them, under the
+/// keys that have one of `words` in them.
+fn paths_in<'a>(input: &'a Map<String, Value>, words: &'a [&str]) -> impl Iterator<Item = &'a str> {
+    input
+        .iter()
+        .filter(move |(key, _)| words.iter().any(|w| key.to_ascii_lowercase().contains(w)))
+        .flat_map(|(_, value)| match value {
+            Value::String(s) => vec![s.as_str()],
+            Value::Array(items) => items.iter().filter_map(Value::as_str).collect(),
+            _ => Vec::new(),
+        })
+        .filter(|path| !path.trim().is_empty())
+}
+
 /// An Antigravity tool that reads (`view_file`, `list_dir`, `grep_search`…)
 /// a file or folder outside the run's workspace (`workspaces`), or one that
 /// holds keys or passwords wherever it is. agy reads anything without asking
@@ -141,35 +165,26 @@ pub fn reads_outside(tool: &str, input: Option<&Value>, workspaces: &[String]) -
     }
     let Some(input) = input.and_then(Value::as_object) else { return false };
     let roots: Vec<String> = workspaces.iter().map(|w| norm_path(w)).filter(|w| !w.is_empty()).collect();
-    input
-        .iter()
-        .filter(|(key, _)| ["file", "path", "dir", "target"].iter().any(|w| key.to_ascii_lowercase().contains(w)))
-        .flat_map(|(_, value)| match value {
-            Value::String(s) => vec![s.as_str()],
-            Value::Array(items) => items.iter().filter_map(Value::as_str).collect(),
-            _ => Vec::new(),
-        })
-        .filter(|path| !path.trim().is_empty())
-        .any(|path| {
-            let p = norm_path(path);
-            // A %-escape too, before agy's own folder is trusted: an encoded `..`
-            // (`.gemini/antigravity/..%2f..%2fwindows`) climbs out of it once decoded.
-            if p.split('/').any(|part| part == "..") || holds_secrets(&p) || p.contains('%') {
-                return true;
-            }
-            if agy_own(&p) {
-                return false;
-            }
-            // The home folder or a variable the tool may expand: it can't be
-            // placed for sure, as for a write.
-            if p.starts_with(['~', '$']) {
-                return true;
-            }
-            // A network path (`\\server\share`, `\\?\UNC\…`, `\\.\…`) is
-            // absolute: only a card lets Windows reach that server.
-            let absolute = p.starts_with('/') || p.as_bytes().get(1) == Some(&b':');
-            absolute && !roots.iter().any(|r| p == *r || p.starts_with(&format!("{r}/")))
-        })
+    paths_in(input, &["file", "path", "dir", "target"]).any(|path| {
+        let p = norm_path(path);
+        // A %-escape too, before agy's own folder is trusted: an encoded `..`
+        // (`.gemini/antigravity/..%2f..%2fwindows`) climbs out of it once decoded.
+        if p.split('/').any(|part| part == "..") || holds_secrets(&p) || p.contains('%') {
+            return true;
+        }
+        if agy_own(&p) {
+            return false;
+        }
+        // The home folder or a variable the tool may expand: it can't be
+        // placed for sure, as for a write.
+        if p.starts_with(['~', '$']) {
+            return true;
+        }
+        // A network path (`\\server\share`, `\\?\UNC\…`, `\\.\…`) is
+        // absolute: only a card lets Windows reach that server.
+        let absolute = p.starts_with('/') || p.as_bytes().get(1) == Some(&b':');
+        absolute && !roots.iter().any(|r| p == *r || p.starts_with(&format!("{r}/")))
+    })
 }
 
 /// Antigravity's own folder (its plans, its brain), as norm_path writes it:
@@ -239,25 +254,20 @@ pub fn writes_outside(tool: &str, input: Option<&Value>, workspaces: &[String]) 
     }
     let Some(input) = input.and_then(Value::as_object) else { return false };
     let roots: Vec<String> = workspaces.iter().map(|w| norm_path(w)).filter(|w| !w.is_empty()).collect();
-    input
-        .iter()
-        .filter(|(key, _)| ["file", "path", "target", "dest"].iter().any(|w| key.to_ascii_lowercase().contains(w)))
-        .filter_map(|(_, value)| value.as_str())
-        .filter(|path| !path.trim().is_empty())
-        .any(|path| {
-            let p = norm_path(path);
-            if p.split('/').any(|part| part == "..") {
-                return true;
-            }
-            // Not relative to the workspace once expanded: `~/…`, `$HOME/…`,
-            // `${env:…}`, `%USERPROFILE%\…` (and `%3A`, a `file://` address's colon).
-            if p.starts_with(['~', '$']) || p.contains('%') {
-                return true;
-            }
-            // A relative path is the workspace's own.
-            let absolute = p.starts_with('/') || p.as_bytes().get(1) == Some(&b':');
-            absolute && !roots.iter().any(|r| p == *r || p.starts_with(&format!("{r}/")))
-        })
+    paths_in(input, &["file", "path", "target", "dest"]).any(|path| {
+        let p = norm_path(path);
+        if p.split('/').any(|part| part == "..") {
+            return true;
+        }
+        // Not relative to the workspace once expanded: `~/…`, `$HOME/…`,
+        // `${env:…}`, `%USERPROFILE%\…` (and `%3A`, a `file://` address's colon).
+        if p.starts_with(['~', '$']) || p.contains('%') {
+            return true;
+        }
+        // A relative path is the workspace's own.
+        let absolute = p.starts_with('/') || p.as_bytes().get(1) == Some(&b':');
+        absolute && !roots.iter().any(|r| p == *r || p.starts_with(&format!("{r}/")))
+    })
 }
 
 /// A path to compare: forward slashes, lower case (Windows), no `file://`, no trailing slash.
@@ -776,6 +786,15 @@ mod tests {
         assert!(w("write_to_file", json!({"TargetFile": "C:\\Users\\me\\Lumo\\..\\x.txt"})), "leaves it");
         assert!(w("write_to_file", json!({"TargetFile": "C:\\Users\\me\\Lumo2\\x.txt"})), "a sibling is not inside");
         assert!(!w("view_file", json!({"AbsolutePath": "C:\\Users\\Public\\a.pdf"})), "not a write");
+        assert!(w("write_to_file", json!({"TargetFiles": ["notes/a.md", "C:\\Users\\Public\\x.txt"]})), "one of a list");
+        // Arguments that don't say where, for Lumo: a card.
+        let path = json!({"AbsolutePath": "C:\\Users\\me\\Lumo\\a.md"});
+        for tool in ["view_file", "default_api:list_dir", "write_to_file"] {
+            assert!(hides_its_path(tool, None, false) && hides_its_path(tool, Some(&json!({})), false), "{tool}");
+            assert!(hides_its_path(tool, Some(&json!({"arguments": "{\\"})), true), "{tool}");
+            assert!(!hides_its_path(tool, Some(&path), false), "{tool}");
+        }
+        assert!(!hides_its_path("task_boundary", None, false), "not a file tool");
         let r = |tool: &str, input: Value| reads_outside(tool, Some(&input), &ws);
         assert!(!r("view_file", json!({"AbsolutePath": "C:\\Users\\me\\Lumo\\notes.md"})), "the workspace's own");
         assert!(!r("view_file", json!({"AbsolutePath": "c:/users/me/appdata/local/com.rccrd12.lumo/inbox/a.pdf"})), "a dropped file");
