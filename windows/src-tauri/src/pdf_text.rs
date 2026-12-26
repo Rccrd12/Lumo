@@ -18,6 +18,9 @@ const MAX_DOC: usize = 64 * 1024 * 1024;
 /// headers may point every object at the start of one big stream, and then
 /// each would be read again in full and kept: memory with no end.
 const MAX_PACKED: usize = 16 * 1024 * 1024;
+/// The most filters one stream goes through. Sound files use one, two at
+/// times: a longer chain only has the same bytes inflated again and again.
+const MAX_FILTERS: usize = 8;
 
 /// The text of the PDF at `path`, at most `limit` characters; None when
 /// there is none to read.
@@ -51,6 +54,7 @@ fn text_of(file: &[u8], limit: usize) -> Option<String> {
         return None;
     }
     let mut out = String::new();
+    let mut written = 0;
     let mut fonts: HashMap<u32, Font> = HashMap::new();
     for (page, resources) in doc.pages() {
         let names = font_names(&doc, resources.as_ref(), &mut fonts);
@@ -66,15 +70,20 @@ fn text_of(file: &[u8], limit: usize) -> Option<String> {
                 content.push(b'\n');
             }
         }
-        let page_text = page_text(&content, &names, &fonts);
+        let page_text = page_text(&content, &names, &fonts, limit - written, doc.left.get());
+        // Its text is charged as the streams are: many pages that share one
+        // stream, each writing far more than it holds, still come to an end.
+        doc.left.set(doc.left.get().saturating_sub(page_text.len()));
         let page_text = page_text.trim();
         if !page_text.is_empty() {
             if !out.is_empty() {
                 out.push_str("\n\n");
+                written += 2;
             }
             out.push_str(page_text);
+            written += page_text.chars().count();
         }
-        if out.chars().count() >= limit {
+        if written >= limit {
             break;
         }
     }
@@ -496,7 +505,7 @@ impl Doc {
             Some(other) => vec![other],
         };
         let left = self.left.get();
-        if left == 0 || raw.len() > left {
+        if left == 0 || raw.len() > left || filters.len() > MAX_FILTERS {
             return None;
         }
         let mut data = raw.clone();
@@ -631,8 +640,8 @@ fn font_names(doc: &Doc, resources: Option<&Dict>, fonts: &mut HashMap<u32, Font
                 // Each entry is charged to the document's budget, as the memory it
                 // takes: fonts that all name the same small CMap don't each get
                 // a million entries for free.
-                let map = parse_cmap(&cmap, doc.left.get() / CMAP_ENTRY_BYTES);
-                doc.left.set(doc.left.get().saturating_sub(map.len() * CMAP_ENTRY_BYTES));
+                let (map, taken) = parse_cmap(&cmap, doc.left.get());
+                doc.left.set(doc.left.get().saturating_sub(taken));
                 map
             })
             .unwrap_or_default();
@@ -645,22 +654,51 @@ fn code_of(bytes: &[u8]) -> u32 {
     bytes.iter().take(4).fold(0, |v, b| v << 8 | u32::from(*b))
 }
 
-fn utf16(bytes: &[u8]) -> String {
-    let units: Vec<u16> = bytes.chunks(2).map(|p| u16::from(p[0]) << 8 | u16::from(*p.get(1).unwrap_or(&0))).collect();
-    String::from_utf16_lossy(&units)
+/// A CMap's UTF-16 text for one code, `MAX_CODE_UNITS` at most.
+fn units(bytes: &[u8]) -> Vec<u16> {
+    bytes.chunks(2).take(MAX_CODE_UNITS).map(|p| u16::from(p[0]) << 8 | u16::from(*p.get(1).unwrap_or(&0))).collect()
 }
 
 /// At most this many entries are read from one ToUnicode CMap, all its
 /// ranges together (two-byte codes are 65,536 at most).
 const MAX_CMAP_ENTRIES: usize = 1 << 20;
-/// About what one entry of a parsed CMap takes in memory, charged to `MAX_DOC`.
+/// About what one entry of a parsed CMap takes in memory, its text aside,
+/// charged to `MAX_DOC` with that text.
 const CMAP_ENTRY_BYTES: usize = 64;
+/// The most UTF-16 units one code stands for: a letter, a ligature, a few
+/// more at most. A range repeats its text for each of its codes, and a page
+/// for each time it writes one.
+const MAX_CODE_UNITS: usize = 32;
+
+/// The entries of a CMap as they are read, within a budget of `left` bytes.
+struct CMap {
+    map: HashMap<u32, String>,
+    left: usize,
+}
+
+impl CMap {
+    /// Keeps `code` as `units`; false when there is no room for it.
+    fn add(&mut self, code: u32, units: &[u16]) -> bool {
+        let text = String::from_utf16_lossy(units);
+        let cost = CMAP_ENTRY_BYTES + text.len();
+        if cost > self.left || self.map.len() >= MAX_CMAP_ENTRIES {
+            return false;
+        }
+        self.left -= cost;
+        self.map.insert(code, text);
+        true
+    }
+}
 
 /// A ToUnicode CMap's `bfchar` and `bfrange` entries, `MAX_CMAP_ENTRIES` at
-/// most, and at most `most`.
-fn parse_cmap(cmap: &[u8], most: usize) -> HashMap<u32, String> {
-    let mut map = HashMap::new();
-    let mut left = MAX_CMAP_ENTRIES.min(most);
+/// most and `budget` bytes at most, and the bytes they take.
+fn parse_cmap(cmap: &[u8], budget: usize) -> (HashMap<u32, String>, usize) {
+    let mut out = CMap { map: HashMap::new(), left: budget };
+    read_cmap(cmap, &mut out);
+    (out.map, budget - out.left)
+}
+
+fn read_cmap(cmap: &[u8], out: &mut CMap) {
     let mut lx = Lexer::new(cmap, 0);
     let mut operands: Vec<Obj> = Vec::new();
     while let Some(tok) = lx.next() {
@@ -670,11 +708,9 @@ fn parse_cmap(cmap: &[u8], most: usize) -> HashMap<u32, String> {
                     b"endbfchar" => {
                         for pair in operands.chunks(2) {
                             if let [Obj::Str(src), Obj::Str(dst)] = pair {
-                                if left == 0 {
-                                    return map;
+                                if !out.add(code_of(src), &units(dst)) {
+                                    return;
                                 }
-                                left -= 1;
-                                map.insert(code_of(src), utf16(dst));
                             }
                         }
                     }
@@ -687,13 +723,11 @@ fn parse_cmap(cmap: &[u8], most: usize) -> HashMap<u32, String> {
                             }
                             match dst {
                                 Obj::Str(first) => {
-                                    let mut units: Vec<u16> = first.chunks(2).map(|p| u16::from(p[0]) << 8 | u16::from(*p.get(1).unwrap_or(&0))).collect();
+                                    let mut units = units(first);
                                     for code in lo..=hi {
-                                        if left == 0 {
-                                            return map;
+                                        if !out.add(code, &units) {
+                                            return;
                                         }
-                                        left -= 1;
-                                        map.insert(code, String::from_utf16_lossy(&units));
                                         if let Some(last) = units.last_mut() {
                                             *last = last.wrapping_add(1);
                                         }
@@ -702,11 +736,9 @@ fn parse_cmap(cmap: &[u8], most: usize) -> HashMap<u32, String> {
                                 Obj::Arr(each) => {
                                     for (code, s) in (lo..=hi).zip(each) {
                                         if let Obj::Str(s) = s {
-                                            if left == 0 {
-                                                return map;
+                                            if !out.add(code, &units(s)) {
+                                                return;
                                             }
-                                            left -= 1;
-                                            map.insert(code, utf16(s));
                                         }
                                     }
                                 }
@@ -721,7 +753,6 @@ fn parse_cmap(cmap: &[u8], most: usize) -> HashMap<u32, String> {
             other => operands.push(other),
         }
     }
-    map
 }
 
 /// Windows-1252 (WinAnsi), what a simple font's codes mostly are.
@@ -736,24 +767,44 @@ fn win_ansi(b: u8) -> Option<char> {
     }
 }
 
-fn decode(font: Option<&Font>, bytes: &[u8], out: &mut String) {
-    match font {
-        Some(f) if f.wide => {
-            for pair in bytes.chunks(2) {
-                if let Some(s) = f.unicode.get(&code_of(pair)) {
-                    out.push_str(s);
+/// How much more of a page's text is wanted.
+struct Room {
+    /// Characters, white space aside: what a page is cut at is counted once
+    /// its blank lines and the spaces around its lines are gone.
+    chars: usize,
+    /// Bytes, white space and all.
+    bytes: usize,
+}
+
+impl Room {
+    fn none(&self) -> bool {
+        self.chars == 0 || self.bytes == 0
+    }
+
+    fn write(&mut self, s: &str, out: &mut String) {
+        self.chars = self.chars.saturating_sub(s.chars().filter(|c| !c.is_whitespace()).count());
+        self.bytes = self.bytes.saturating_sub(s.len());
+        out.push_str(s);
+    }
+}
+
+/// What `bytes` write in `font`, added to `out` while there is `room`.
+fn decode(font: Option<&Font>, bytes: &[u8], out: &mut String, room: &mut Room) {
+    let mut ansi = [0u8; 4];
+    let wide = font.is_some_and(|f| f.wide);
+    for code in bytes.chunks(if wide { 2 } else { 1 }) {
+        if room.none() {
+            return;
+        }
+        match font.and_then(|f| f.unicode.get(&code_of(code))) {
+            Some(s) => room.write(s, out),
+            None if wide => {}
+            None => {
+                if let Some(c) = win_ansi(code[0]) {
+                    room.write(c.encode_utf8(&mut ansi), out);
                 }
             }
         }
-        Some(f) if !f.unicode.is_empty() => {
-            for b in bytes {
-                match f.unicode.get(&u32::from(*b)) {
-                    Some(s) => out.push_str(s),
-                    None => out.extend(win_ansi(*b)),
-                }
-            }
-        }
-        _ => out.extend(bytes.iter().filter_map(|b| win_ansi(*b))),
     }
 }
 
@@ -761,8 +812,10 @@ fn decode(font: Option<&Font>, bytes: &[u8], out: &mut String) {
 
 /// What a page's content stream writes: its text operators followed, a line
 /// where the text moves down, a space where a new piece of text starts on the line.
-fn page_text(content: &[u8], names: &HashMap<Vec<u8>, u32>, fonts: &HashMap<u32, Font>) -> String {
+/// It stops once it has `limit` characters, or about `most` bytes.
+fn page_text(content: &[u8], names: &HashMap<Vec<u8>, u32>, fonts: &HashMap<u32, Font>, limit: usize, most: usize) -> String {
     let mut out = String::new();
+    let mut room = Room { chars: limit, bytes: most };
     let mut lx = Lexer::new(content, 0);
     let mut operands: Vec<Obj> = Vec::new();
     let mut font: Option<&Font> = None;
@@ -781,6 +834,9 @@ fn page_text(content: &[u8], names: &HashMap<Vec<u8>, u32>, fonts: &HashMap<u32,
         }
     };
     while let Some(tok) = lx.next() {
+        if room.none() {
+            break;
+        }
         let Obj::Op(op) = tok else {
             operands.push(tok);
             if operands.len() > 4096 {
@@ -798,20 +854,20 @@ fn page_text(content: &[u8], names: &HashMap<Vec<u8>, u32>, fonts: &HashMap<u32,
             }
             b"Tj" => {
                 if let Some(Obj::Str(s)) = operands.last() {
-                    decode(font, s, &mut out);
+                    decode(font, s, &mut out, &mut room);
                 }
             }
             b"'" | b"\"" => {
                 newline(&mut out);
                 if let Some(Obj::Str(s)) = operands.last() {
-                    decode(font, s, &mut out);
+                    decode(font, s, &mut out, &mut room);
                 }
             }
             b"TJ" => {
                 if let Some(Obj::Arr(items)) = operands.first() {
                     for item in items {
                         match item {
-                            Obj::Str(s) => decode(font, s, &mut out),
+                            Obj::Str(s) => decode(font, s, &mut out, &mut room),
                             // A wide gap: words apart.
                             Obj::Num(n) if *n < -200.0 => space(&mut out),
                             _ => {}
@@ -963,8 +1019,13 @@ fn inflate(data: &[u8], out: &mut Vec<u8>, max: usize) -> Option<()> {
                 bits.count = 0;
                 let p = bits.pos;
                 let len = usize::from(*data.get(p)?) | usize::from(*data.get(p + 1)?) << 8;
+                // The length is written twice, the second time with its bits flipped.
+                let check = usize::from(*data.get(p + 2)?) | usize::from(*data.get(p + 3)?) << 8;
+                if len ^ check != 0xFFFF {
+                    return None;
+                }
                 let block = data.get(p + 4..p + 4 + len)?;
-                out.extend_from_slice(block);
+                out.extend_from_slice(&block[..len.min(max.saturating_sub(out.len()))]);
                 bits.pos = p + 4 + len;
             }
             1 => {
@@ -1200,7 +1261,7 @@ mod tests {
 
     #[test]
     fn a_cmap_reads_its_chars_and_ranges() {
-        let map = parse_cmap(b"1 beginbfchar <03> <0041> endbfchar 1 beginbfrange <10> <12> <0061> <20> <21> [<0058> <0059>] endbfrange", MAX_CMAP_ENTRIES);
+        let map = parse_cmap(b"1 beginbfchar <03> <0041> endbfchar 1 beginbfrange <10> <12> <0061> <20> <21> [<0058> <0059>] endbfrange", MAX_DOC).0;
         assert_eq!(map.get(&3).map(String::as_str), Some("A"));
         assert_eq!(map.get(&0x12).map(String::as_str), Some("c"));
         assert_eq!(map.get(&0x21).map(String::as_str), Some("Y"));
@@ -1214,10 +1275,84 @@ mod tests {
             many.extend_from_slice(format!("<{high:04X}0000> <{high:04X}FFFF> <0041> ").as_bytes());
         }
         many.extend_from_slice(b"endbfrange");
-        let map = parse_cmap(&many, MAX_CMAP_ENTRIES);
+        let (map, taken) = parse_cmap(&many, usize::MAX);
         assert_eq!(map.len(), MAX_CMAP_ENTRIES);
         assert_eq!(map.get(&0).map(String::as_str), Some("A"));
-        assert_eq!(parse_cmap(&many, 10).len(), 10);
+        assert!(taken >= MAX_CMAP_ENTRIES * (CMAP_ENTRY_BYTES + 1), "{taken}");
+        assert_eq!(parse_cmap(&many, 10 * (CMAP_ENTRY_BYTES + 1)).0.len(), 10);
+    }
+
+    #[test]
+    fn a_long_text_for_one_code_is_cut_and_charged() {
+        // One text of a thousand letters, repeated for each code of the range.
+        let range = format!("beginbfrange <0000> <FFFF> <{}> endbfrange", "0041".repeat(1000));
+        let (map, taken) = parse_cmap(range.as_bytes(), MAX_DOC);
+        assert_eq!(map.get(&0), Some(&"A".repeat(MAX_CODE_UNITS)));
+        let held: usize = map.values().map(String::len).sum();
+        assert!(held < taken && taken <= MAX_DOC, "{held} {taken}");
+        // A ligature, or a letter with its accents, is whole.
+        let map = parse_cmap(b"beginbfchar <01> <006600660069> <02> <D83DDE00> endbfchar", MAX_DOC).0;
+        assert_eq!((map.get(&1).map(String::as_str), map.get(&2).map(String::as_str)), (Some("ffi"), Some("😀")));
+    }
+
+    /// A PDF of `pages` pages that share one content stream and one font
+    /// (Type1, its ToUnicode `cmap`).
+    fn shared(pages: usize, content: &[u8], cmap: &str) -> Vec<u8> {
+        let kids: String = (0..pages).map(|n| format!("{} 0 R ", n + 10)).collect();
+        let mut objects = vec![
+            (1, b"<< /Type /Catalog /Pages 2 0 R >>".to_vec()),
+            (2, format!("<< /Type /Pages /Kids [{kids}] /Count {pages} /Resources << /Font << /F1 4 0 R >> >> >>").into_bytes()),
+            (4, b"<< /Type /Font /Subtype /Type1 /ToUnicode 6 0 R >>".to_vec()),
+            (5, stream("", content)),
+            (6, stream("", cmap.as_bytes())),
+        ];
+        objects.extend((0..pages).map(|n| (n as u32 + 10, b"<< /Type /Page /Parent 2 0 R /Contents 5 0 R >>".to_vec())));
+        pdf(&objects)
+    }
+
+    #[test]
+    fn a_page_is_read_only_as_far_as_the_text_that_is_wanted() {
+        let long = format!("beginbfchar <41> <{}> endbfchar", "0042".repeat(MAX_CODE_UNITS));
+        let content = format!("BT /F1 12 Tf ({}) Tj ET", "A".repeat(10_000));
+        let doc = Doc::read(&shared(1, content.as_bytes(), &long));
+        let mut fonts = HashMap::new();
+        let names = font_names(&doc, doc.get(2).dict().and_then(|d| d.get(b"Resources".as_slice())).and_then(Obj::dict), &mut fonts);
+        assert!(page_text(content.as_bytes(), &names, &fonts, 10, MAX_DOC).len() <= 10 + MAX_CODE_UNITS);
+        assert!(page_text(content.as_bytes(), &names, &fonts, usize::MAX, 1000).len() <= 1000 + MAX_CODE_UNITS);
+        // Asked for more than there is, a page is whole; the spaces that are
+        // trimmed don't count as text read.
+        let spaced = format!("BT /F1 12 Tf ({}one) Tj 0 -12 Td (two  ) Tj ET", " ".repeat(500));
+        let file = shared(2, spaced.as_bytes(), "");
+        assert_eq!(text_of(&file, 10_000).unwrap(), "one\ntwo\n\none\ntwo");
+        assert_eq!(text_of(&file, 7).unwrap(), "one\ntwo");
+        assert_eq!(text_of(&file, 10).unwrap(), "one\ntwo\n\no");
+    }
+
+    #[test]
+    fn pages_that_share_one_stream_stay_within_the_documents_budget() {
+        // 2,000 pages, each writing 3 MB out of the same 100 KB: 6 GB in all.
+        let long = format!("beginbfchar <41> <{}> endbfchar", "0042".repeat(MAX_CODE_UNITS));
+        let content = format!("BT /F1 12 Tf ({}) Tj ET", "A".repeat(100_000));
+        let text = text_of(&shared(2_000, content.as_bytes(), &long), usize::MAX).unwrap();
+        assert!(text.len() <= MAX_DOC + 100_000, "{}", text.len());
+    }
+
+    #[test]
+    fn a_long_chain_of_filters_or_a_wrong_stored_length_gives_nothing() {
+        let stored = |data: &[u8]| {
+            let len = data.len() as u16;
+            [&[0x78, 0x01, 0x01][..], &len.to_le_bytes(), &(!len).to_le_bytes(), data].concat()
+        };
+        let nested = |times: usize| {
+            let data = (0..times).fold(b"BT (Hello) Tj ET".to_vec(), |data, _| stored(&data));
+            Doc::read(&pdf(&[(5, stream(&format!("/Filter [{}]", "/FlateDecode ".repeat(times)), &data))])).stream(5)
+        };
+        assert_eq!(nested(2).unwrap(), b"BT (Hello) Tj ET");
+        assert_eq!(nested(MAX_FILTERS + 1), None);
+        let mut wrong = stored(b"Hello");
+        wrong[5] ^= 1;
+        assert!(inflate_zlib(&wrong, MAX_STREAM).is_empty());
+        assert_eq!(inflate_zlib(&stored(b"Hello"), 3), b"Hel");
     }
 
     #[test]
