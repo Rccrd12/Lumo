@@ -305,7 +305,7 @@ button.rm-row:active { transform: scale(0.975); }
 .rm-write { display: flex; align-items: flex-end; gap: 6px; min-height: 40px; }
 #lumo .rm-clip { flex: none; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; color: #a3a8b1; }
 #lumo .rm-clip:active { background: rgba(255, 255, 255, 0.1); }
-.rm-atts { display: flex; gap: 8px; padding: 5px 5px 11px; overflow: auto hidden; scrollbar-width: none; }
+.rm-atts { display: flex; align-items: flex-end; gap: 8px; padding: 5px 5px 11px; overflow: auto hidden; scrollbar-width: none; }
 .rm-atts::-webkit-scrollbar { display: none; }
 .rm-att {
   position: relative;
@@ -322,7 +322,7 @@ button.rm-row:active { transform: scale(0.975); }
   font: 400 14.5px/1.3 var(--rm-font);
 }
 .rm-att span { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
-.rm-att.pic { width: 64px; padding: 0; }
+.rm-att.pic { width: 72px; height: 72px; padding: 0; }
 .rm-att.pic span { display: none; }
 .rm-att img { width: 100%; height: 100%; object-fit: cover; opacity: 0.45; transition: opacity 0.2s; }
 .rm-att.there img { opacity: 1; }
@@ -350,8 +350,8 @@ button.rm-row:active { transform: scale(0.975); }
 #lumo .rm-again-x { flex: none; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; color: #a3a8b1; }
 #lumo .rm-again-x:active { background: rgba(255, 255, 255, 0.1); }
 .rm-again:not([hidden]) ~ .rm-write { padding-inline-start: 12px; }
-/* A finger's worth of room around it. */
-#lumo .rm-att-x::after { content: ""; position: absolute; inset: -6px -6px -14px -14px; }
+/* A finger's worth of room around it, short of the middle: a tap there opens the picture. */
+#lumo .rm-att-x::after { content: ""; position: absolute; inset-block: -5px -8px; inset-inline: -8px -5px; }
 .rm-field textarea {
   flex: 1;
   min-width: 0;
@@ -474,7 +474,7 @@ button.rm-row:active { transform: scale(0.975); }
 .rm-picture { display: block; width: 100%; height: 100%; object-fit: contain; -webkit-user-drag: none; will-change: transform; }
 .rm-picture.glide { transition: transform 0.26s cubic-bezier(0.2, 0.8, 0.2, 1); }
 .rm-table { overflow: auto hidden; border-radius: 14px; border: 1.5px solid #26282d; background: #131417; }
-.rm-table table { border-collapse: collapse; min-width: 100%; font: 400 14.5px/1.4 var(--rm-font); color: var(--ink-2); user-select: text; -webkit-user-select: text; }
+.rm-table table { border-collapse: collapse; width: max-content; min-width: 100%; font: 400 14.5px/1.4 var(--rm-font); color: var(--ink-2); user-select: text; -webkit-user-select: text; }
 .rm-table :is(th, td) { padding: 9px 13px; text-align: start; vertical-align: top; max-width: 260px; overflow-wrap: break-word; min-width: 60px; }
 .rm-table th { font-weight: 600; color: var(--ink); white-space: nowrap; background: rgba(255, 255, 255, 0.04); }
 .rm-table tr + tr td,
@@ -546,6 +546,7 @@ button.rm-row:active { transform: scale(0.975); }
 .rm-choose .rm-options.busy { pointer-events: none; }
 .rm-choose .rm-options.busy .rm-option:not(.on),
 .rm-choose:not(.open) .rm-option:not(.on) { opacity: 0.5; }
+#lumo .rm-choose .rm-option.on b { color: var(--ink); }
 .rm-choose .rm-option em { margin-inline-start: 8px; padding: 2px 8px; border-radius: 8px; font: 500 13px var(--rm-font); color: #f0b14a; background: rgba(245, 165, 36, 0.14); white-space: nowrap; }
 .rm-choose .rm-note { margin-top: 12px; }
 .rm-locked { flex: none; padding: 14px 30px max(20px, var(--rm-bottom)); font: 400 15px/1.4 var(--rm-font); color: #8e939c; text-align: center; text-wrap: balance; }

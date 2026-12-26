@@ -71,7 +71,7 @@ export function turnBox(): HTMLElement {
     if (!now || !words) return;
     const { s: { turn, last }, does } = now;
     const choices: Choice[] = [
-      ...(turn.text.trim() ? [{ icon: ICONS.copy, text: t("Copy"), run: () => void writeClipboard(turn.text) }] : []),
+      ...(turn.text.trim() ? [{ icon: ICONS.copy, filled: true, text: t("Copy"), run: () => void writeClipboard(turn.text) }] : []),
       ...(turn.id && Now.phase === "open" ? [{ icon: ICONS.pencil, text: t("Edit"), run: () => does.edit(turn, last) }] : []),
     ];
     if (choices.length) lift(words, choices, "rm-of-bub", turn.at == null ? "" : sentAgo(turn.at));

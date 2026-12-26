@@ -51,6 +51,8 @@ export function press(el: HTMLElement, tap: () => void, hold: () => void) {
 
 export interface Choice {
   icon: string;
+  /** The icon is a shape, not a line. */
+  filled?: boolean;
   text: string;
   /** Asked again on the button itself before it is done. */
   sure?: string;
@@ -65,7 +67,7 @@ function offer(layer: HTMLElement, choices: Choice[], note = ""): HTMLElement {
   const close = over(layer);
   for (const c of choices) {
     const says = h("span", { text: c.text });
-    const btn = h("button", { type: "button", class: c.bad ? "bad" : "", role: "menuitem" }, says, svg(c.icon, 19, { stroke: 1.7 }));
+    const btn = h("button", { type: "button", class: c.bad ? "bad" : "", role: "menuitem" }, says, svg(c.icon, 19, c.filled ? {} : { stroke: 1.7 }));
     let asked = !c.sure;
     btn.addEventListener("click", () => {
       if (!asked) {

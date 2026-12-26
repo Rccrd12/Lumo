@@ -260,7 +260,9 @@ function refit() {
 }
 for (const name of ["resize", "scroll"]) sight?.addEventListener(name, fit);
 for (const name of ["resize", "orientationchange", "pageshow", "focus"]) window.addEventListener(name, refit);
-for (const name of ["focusin", "focusout"]) document.addEventListener(name, refit);
+// Not at once: iOS takes the cursor away in the middle of a tap, and a page that
+// moved under the finger loses it.
+for (const name of ["focusin", "focusout"]) document.addEventListener(name, () => setTimeout(refit));
 document.addEventListener("visibilitychange", () => {
   // Another app's keyboard would be taken for the page's own.
   if (document.hidden && writes()) (document.activeElement as HTMLElement).blur();
@@ -270,7 +272,15 @@ document.addEventListener("visibilitychange", () => {
 // A tap beside the field closes the keyboard, as in any app: iOS leaves it up. A finger
 // that scrolls doesn't, nor one on a button until it is pressed: the page would move under it.
 const WRITING = ".rm-comp, .rm-find-in, .rm-name";
+const FIELD = "textarea, input";
 let touched: { x: number; y: number; at: number } | null = null;
+let finger = false;
+document.addEventListener("pointerdown", (e) => (finger = e.pointerType !== "mouse"), true);
+// Nor does iOS close it as a finger lands on a button: Send and Rename went unheard,
+// their button gone from under the finger with the keyboard.
+document.addEventListener("mousedown", (e) => {
+  if (finger && writes() && !(e.target as Element).closest(FIELD)) e.preventDefault();
+});
 const done = () => (document.activeElement as HTMLElement).blur();
 document.addEventListener("touchstart", (e) => {
   const [one] = e.touches;

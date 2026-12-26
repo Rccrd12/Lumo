@@ -1987,7 +1987,26 @@ From there you can:
   it, and change the model and its effort. Hold a chat (or right-click it), or
   tap its three dots once it is open, to rename or delete it, on the PC too.
   The three dots beside the list turn on notifications and disconnect the
-  device. What you ask from a device goes on in the same chat on the PC. The microphone and the slash commands are only on the PC for now;
+  device. The magnifier over the list looks for words in every chat. What you
+  ask from a device goes on in the same chat on the PC. The microphone and the
+  slash commands are only on the PC for now;
+- hold one of your messages to **Copy** or **Edit** it, and ask the last
+  question again with the arrow under its answer. An edited message goes in
+  place of the one it was, and what came after it goes, as on the PC;
+- see the plan an AI follows to answer: its step is over the chat, and a tap
+  opens them all;
+- open and save the files an answer made or changed, from the cards under it
+  (below), and the photos and files you sent;
+- see the pictures an answer brings from the web, on the same terms as on the
+  PC: the PC downloads them, by itself only from Wikimedia, from any other
+  site when you tap **Load image**;
+- see the agents at work, those you started outside Lumo too: a tap opens one,
+  with its plan, the files it changed and what it did so far. Those that ended
+  stay under **Finished** for a while, and one that ends while nobody is at the
+  PC sends a notification;
+- open the **projects**: the coordinator and each thread, the plan, the
+  messages between them, and their questions, which a tap on an option
+  answers. A project is made and deleted on the PC;
 - send photos and files with a message, ten at a time and up to 32 MB each,
   while the PC is on. They go in the chat's own folder on the PC; an iPhone's
   HEIC photo becomes a JPEG first, so any model can see it;
@@ -2001,6 +2020,17 @@ From there you can:
   is back, or the device asks the AI by itself (**With the PC off**, below).
 
 <img src="screenshots/other-devices-computer.png" width="900" alt="Lumo on a phone while the AI uses the PC: its screen live over the chat, as big as the page with a message to the AI, the plan, and the phone lying down">
+
+<img src="screenshots/other-devices-work.png" width="900" alt="Lumo on a phone: the files an answer made, an agent with its plan and what it did, a project's coordinator with its question">
+
+**The files.** A tap on a card opens the file on the device: a picture (two
+fingers make it bigger), Markdown, a table, code or text. Anything else is only
+saved. **Save** puts it on the device, with **Save or share** on an iPhone.
+The files stay on the PC: a device asks for one by a name Lumo gave it, only
+for the files of a chat it can open, and never learns where on the PC they are.
+It keeps a copy only with **Chat with the PC off** on (below).
+A saved one comes from an address that works for ten minutes and only for that
+file.
 
 **The PC's screen, live.** With **Start using the computer** on (Settings →
 Other devices → What they may do, off by default), ask from the device for
@@ -2033,7 +2063,7 @@ only your own devices can open (`tailscale serve`; Lumo never uses Funnel,
 which would put it on the internet). Then Lumo also works away from home,
 sends notifications (a request that still waits after 20 seconds with somebody
 at the PC, or at once with nobody there; the answer to what you asked from a
-device), and keeps the last chats you opened to read with the PC off. On an
+device; an agent that ended with nobody at the PC), and keeps the last chats you opened to read with the PC off. On an
 iPhone notifications need iOS 16.4 and the icon on the Home screen.
 
 **Who gets in.** Only addresses of your home network and of Tailscale are
@@ -2059,8 +2089,8 @@ on without the PC:
    ones for this, with a spending limit of their own: you pay what the devices
    ask by use, and you can delete these keys without touching the PC's.
 2. Open Lumo on the device with the PC on. Every chat comes there with its
-   photos, PDFs and text files (500 MB at most, the newest chats first), and
-   from then on only what changed.
+   files, those the answers made too (up to 32 MB each and 500 MB in all, the
+   newest chats first), and from then on only what changed.
 
 With the PC off the home says so and everything still opens. A chat with a
 Claude or Google model by API goes on from the device. One whose model runs on
