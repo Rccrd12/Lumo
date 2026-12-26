@@ -380,6 +380,13 @@ test("a chat is renamed and deleted from a device as from Past chats", async () 
   assert.equal((await ask("rename", { chat: first.chat, title: "  Bills \n 2026 " })).error, null);
   assert.deepEqual([loadChats().find((c) => c.id === first.chat).title, loadChats().find((c) => c.id === first.chat).named], ["Bills 2026", "user"]);
   assert.equal((await ask("rename", { chat: first.chat, title: "\n" })).error, "Write a name first.");
+  // The devices see the new name at once, and it stays with the next answer.
+  const seen = async () => { const { home, chat } = (await ask("snapshot", { chat: first.chat })).value; return [home.chats.find((c) => c.id === first.chat).title, chat.title]; };
+  assert.deepEqual(await seen(), ["Bills 2026", "Bills 2026"]);
+  await ask("send", { chat: first.chat, text: "Three" });
+  assert.deepEqual(await seen(), ["Bills 2026", "Bills 2026"]);
+  for (let i = 0; i < 10; i++) await flush();
+  assert.deepEqual(await seen(), ["Bills 2026", "Bills 2026"]);
 
   assert.equal((await ask("delete", { chat: first.chat })).error, null);
   assert.deepEqual(loadChats().map((c) => c.id), [second.chat]);
