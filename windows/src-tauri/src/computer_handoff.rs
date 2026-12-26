@@ -222,6 +222,37 @@ fn running() -> std::sync::MutexGuard<'static, Option<HashMap<String, Arc<Chat>>
     RUNNING.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// A part's place in RUNNING, taken for as long as this lives: a call dropped
+/// halfway (the chat stopped, the hook gone) leaves it too, and stops the
+/// part's own chat.
+struct Place {
+    id: String,
+    chat: Arc<Chat>,
+}
+
+impl Place {
+    /// The place of the part whose chat is `id`; None while one is at work there.
+    fn take(id: &str) -> Option<Place> {
+        let mut running = running();
+        let parts = running.get_or_insert_with(HashMap::new);
+        if parts.contains_key(id) {
+            return None;
+        }
+        let chat = Arc::new(Chat::new(id));
+        parts.insert(id.to_string(), chat.clone());
+        Some(Place { id: id.to_string(), chat })
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        if let Some(parts) = running().as_mut() {
+            parts.remove(&self.id);
+        }
+        self.chat.stop();
+    }
+}
+
 /// The chat `chat`'s Stop: its parts at work stop with it.
 pub fn stop(chat: &str) {
     let parts: Vec<Arc<Chat>> =
@@ -271,18 +302,14 @@ async fn run(app: &AppHandle, parent: &str, part: Part, query: String) -> Result
         .into());
     };
     let id = format!("{parent}{}", part.suffix());
-    if running().as_ref().is_some_and(|m| m.contains_key(&id)) {
+    let Some(place) = Place::take(&id) else {
         return Err("That model is already at work on this job: wait for its answer.".into());
-    }
-    let chat = Arc::new(Chat::new(&id));
-    running().get_or_insert_with(HashMap::new).insert(id.clone(), chat.clone());
+    };
     let base = app.state::<crate::Shared>().settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let mut settings = crate::chat::with_pick(base, Some(&pick.provider), Some(&pick.model), Some(&pick.effort));
     settings.chat_computer_use = true;
-    let reply = crate::chat::send_boxed(app.clone(), chat, settings, query).await;
-    if let Some(m) = running().as_mut() {
-        m.remove(&id);
-    }
+    let reply = crate::chat::send_boxed(app.clone(), place.chat.clone(), settings, query).await;
+    drop(place);
     let reply = reply?;
     let text = reply.text.trim().to_string();
     if reply.stopped {
@@ -373,6 +400,26 @@ mod tests {
         assert_eq!(part_of("c1"), None);
         assert_eq!(shown_chat("c1#carries-out"), "c1");
         assert_eq!(shown_chat("c1"), "c1");
+    }
+
+    #[test]
+    fn a_part_dropped_halfway_leaves_its_place_and_stops() {
+        let id = "handoff-dropped#carries-out";
+        let place = Place::take(id).unwrap();
+        assert!(Place::take(id).is_none(), "one at a time");
+        let chat = place.chat.clone();
+        assert!(!chat.stopper().is_stopped());
+        // The call that waits for the part's answer, dropped as Stop does.
+        let mut call = Box::pin(async move {
+            let _place = place;
+            std::future::pending::<()>().await;
+        });
+        let waker = std::task::Waker::noop();
+        assert!(std::future::Future::poll(call.as_mut(), &mut std::task::Context::from_waker(waker)).is_pending());
+        assert!(Place::take(id).is_none(), "still at work");
+        drop(call);
+        assert!(chat.stopper().is_stopped());
+        assert!(Place::take(id).is_some(), "the next job can take it");
     }
 
     #[test]
