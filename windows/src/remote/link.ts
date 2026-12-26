@@ -5,7 +5,8 @@
 // the PC then sends notifications instead. Lost, it is opened again by itself.
 
 import { resolveLanguage, setLanguage, systemLanguages, t, N_ } from "../i18n/i18n";
-import { afterStep, type RemoteChat, type RemoteHome, type RemoteModel, type RemoteStep, type RemoteWhole } from "../core/remote";
+import { afterStep, agentPlace, type RemoteAgent, type RemoteChat, type RemoteHome, type RemoteModel, type RemoteStep, type RemoteWhole } from "../core/remote";
+import { State } from "../core/state";
 import { HERE, Keep, ownName, type Outgoing, type SentFile } from "./keep";
 
 export interface Hello {
@@ -26,6 +27,8 @@ export interface Hello {
   pc?: string;
   user?: string;
   version?: string;
+  /** Settings → Security → Images from the web. */
+  images?: boolean;
 }
 
 /** "connect": this device isn't connected yet; "away": the PC doesn't answer. */
@@ -43,6 +46,10 @@ export const Now = {
   chat: null as RemoteChat | null,
   /** The PC says that chat isn't there. */
   gone: false,
+  /** The agent on screen, with no chat; null as above. */
+  agentId: null as string | null,
+  agent: null as RemoteAgent | null,
+  agentGone: false,
   outbox: Keep.outbox(),
   /** The new chat being written, "" until its first message (keep.ts Outgoing.draft). */
   draft: "",
@@ -103,22 +110,53 @@ const REFUSED: Record<string, string> = {
 /** The PC didn't answer at all: it is off, asleep or out of reach. */
 export class Unreached extends Error {}
 
+const POST = (body: unknown): RequestInit => (body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
 export async function ask<T>(path: string, body?: unknown, limit = 20_000): Promise<T> {
   const over = new AbortController();
   const timer = setTimeout(() => over.abort(), limit);
   let answer: Response;
   try {
-    answer = await fetch(`/api/${path}`, {
-      signal: over.signal,
-      cache: "no-store",
-      ...(body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
-    });
+    answer = await fetch(`/api/${path}`, { signal: over.signal, cache: "no-store", ...POST(body) });
   } catch {
     throw new Unreached();
   } finally {
     clearTimeout(timer);
   }
   return answered<T>(answer.status, await answer.text().catch(() => ""));
+}
+
+/** This long without a byte, what was coming is lost. */
+const STALLED_MS = 25_000;
+
+/** The bytes of a file or a picture. `progress` hears how many came; `stop` gives up. */
+export async function bytes(path: string, body?: unknown, progress?: (came: number) => void, stop?: AbortSignal): Promise<Blob> {
+  const over = new AbortController();
+  const end = () => over.abort();
+  stop?.addEventListener("abort", end);
+  let timer = setTimeout(end, STALLED_MS);
+  try {
+    const answer = await fetch(`/api/${path}`, { signal: over.signal, cache: "no-store", ...POST(body) });
+    if (!answer.ok) answered(answer.status, await answer.text());
+    const parts: Uint8Array<ArrayBuffer>[] = [];
+    let came = 0;
+    const from = answer.body!.getReader();
+    for (;;) {
+      const { done, value } = await from.read();
+      if (done) break;
+      parts.push(value as Uint8Array<ArrayBuffer>);
+      came += value.length;
+      progress?.(came);
+      clearTimeout(timer);
+      timer = setTimeout(end, STALLED_MS);
+    }
+    return new Blob(parts, { type: answer.headers.get("Content-Type") ?? "" });
+  } catch (err) {
+    throw err instanceof Refused ? err : new Unreached();
+  } finally {
+    clearTimeout(timer);
+    stop?.removeEventListener("abort", end);
+  }
 }
 
 /** What the PC said, or why it refused. */
@@ -145,6 +183,7 @@ export function disconnected() {
   Now.phase = "connect";
   Now.home = null;
   Now.chat = null;
+  Now.agent = null;
   Now.outbox = [];
   if (Now.hello) Now.hello = { paired: false, secure: Now.hello.secure, lang: Now.hello.lang };
   told();
@@ -208,7 +247,8 @@ function read<T>(e: Event): T {
 function open() {
   close();
   const id = Now.chatId;
-  const stream = new EventSource(`/api/events${id ? `?chat=${encodeURIComponent(id)}` : ""}`);
+  const place = id ?? (Now.agentId && agentPlace(Now.agentId));
+  const stream = new EventSource(`/api/events${place ? `?chat=${encodeURIComponent(place)}` : ""}`);
   source = stream;
   const on = <T>(name: string, fn: (said: T) => void) =>
     stream.addEventListener(name, (e) => {
@@ -223,6 +263,7 @@ function open() {
     Now.starting = false;
     takeHome(whole.home);
     if (id) takeChat(whole.chat);
+    else if (place) takeAgent(whole.agent ?? null);
     told();
     void (alone?.back() ?? Promise.resolve()).then(flush);
   });
@@ -237,6 +278,10 @@ function open() {
   });
   on<RemoteChat | null>("chat", (chat) => {
     takeChat(chat);
+    told();
+  });
+  on<RemoteAgent | null>("agent", (agent) => {
+    takeAgent(agent);
     told();
   });
   on<RemoteStep>("live", (step) => {
@@ -257,8 +302,17 @@ function takeHome(home: RemoteHome) {
   alone?.changed(home);
   Keep.setSeen(Date.now());
   if (Now.hello?.secure) Keep.setHome(home);
+  const waiting = asking(home);
   const badge = navigator as Navigator & { setAppBadge?: (n: number) => Promise<void>; clearAppBadge?: () => Promise<void> };
-  void (home.requests.length ? badge.setAppBadge?.(home.requests.length) : badge.clearAppBadge?.())?.catch(() => {});
+  void (waiting ? badge.setAppBadge?.(waiting) : badge.clearAppBadge?.())?.catch(() => {});
+}
+
+/** How many wait for the user: the requests, and the projects with a question. */
+export const asking = (home: RemoteHome | null) => (home ? home.requests.length + home.projects.filter((p) => p.dot === "waiting").length : 0);
+
+function takeAgent(agent: RemoteAgent | null) {
+  Now.agent = agent;
+  Now.agentGone = !agent;
 }
 
 function takeChat(chat: RemoteChat | null) {
@@ -279,7 +333,7 @@ function takeChat(chat: RemoteChat | null) {
 export async function start() {
   clearTimeout(retry);
   const known = Keep.known();
-  if (known && !Now.hello) speak(known.lang);
+  if (known && !Now.hello) settled(known);
   const early = setTimeout(() => {
     if (alone?.ready() && !document.hidden) goAway();
   }, EARLY_MS);
@@ -293,7 +347,7 @@ export async function start() {
   } finally {
     clearTimeout(early);
   }
-  speak(hello.lang);
+  settled(hello);
   Now.hello = hello;
   if (!hello.paired) {
     clearTimeout(grace);
@@ -303,25 +357,26 @@ export async function start() {
       Keep.clear();
       alone?.leave();
     }
-    Object.assign(Now, { phase: "connect", home: null, chat: null, outbox: [] });
+    Object.assign(Now, { phase: "connect", home: null, chat: null, agent: null, outbox: [] });
     told();
     return;
   }
-  Keep.setKnown({ user: hello.user ?? "", pc: hello.pc ?? "", lang: hello.lang ?? "" });
+  Keep.setKnown({ user: hello.user ?? "", pc: hello.pc ?? "", lang: hello.lang ?? "", images: hello.images });
   // The page may have gone off screen meanwhile.
   if (!document.hidden) open();
   told();
 }
 
-function speak(lang: string | undefined) {
+/** The PC's language and its images from the web are the page's. */
+function settled({ lang, images }: Pick<Hello, "lang" | "images">) {
   setLanguage(resolveLanguage(lang, systemLanguages()));
+  State.settings.webImages = images === true;
 }
 
-/** The chat on screen is `id` now (null: none). */
-export function look(id: string | null) {
-  if (id === Now.chatId) return;
-  Now.chatId = id;
-  Now.gone = false;
+/** The chat on screen is `id` now, or the agent `agent` (null: none). */
+export function look(id: string | null, agent: string | null = null) {
+  if (id === Now.chatId && agent === Now.agentId) return;
+  Object.assign(Now, { chatId: id, gone: false, agentId: agent, agent: null, agentGone: false });
   // As it was last seen, until the PC says.
   Now.chat = id ? alone?.shown(id) ?? Keep.chats().find((c) => c.id === id) ?? null : null;
   if (Now.hello?.paired && !document.hidden) open();

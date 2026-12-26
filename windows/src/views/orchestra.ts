@@ -40,7 +40,8 @@ import { durationText } from "../core/chat-agents";
 import { Sound } from "../core/sound";
 import { State, type OrchestraPick } from "../core/state";
 import { language, t, tn } from "../i18n/i18n";
-import { THINKING, TIMED, activityLabel, activitySince, bubble, compactMark, sentAgo, speedLine, speedText, timedLabel, typingDots } from "./chat-messages";
+import { THINKING, TIMED, activityLabel, activitySince, bubble, compactMark, speedLine, speedText, timedLabel, typingDots } from "./chat-messages";
+import { sentAgo } from "../core/chat-dates";
 import type { ChatMessage, TokenSpeed } from "../core/state";
 import { withReplyFile, type ReplyFileKind } from "../core/file-names";
 import { MAX_COMMANDS, type RanCommand } from "../core/terminal";
@@ -184,7 +185,7 @@ const RETURN_LINE = "M19 6v5a3 3 0 0 1-3 3H6M10 10l-4 4 4 4";
 const QUIET = "[quiet]";
 
 /** The coordinator's answer is, or begins to be, its word for nothing to say. */
-function quietText(m: OrchestraMember, text: string): boolean {
+export function quietText(m: OrchestraMember, text: string): boolean {
   if (m.id !== COORDINATOR) return false;
   const said = text.trim();
   return said.startsWith(QUIET) || (said.length > 0 && QUIET.startsWith(said));
@@ -244,8 +245,21 @@ export interface OrchestraHooks {
   unqueued?: (text: string) => void;
 }
 
+/**
+ * The member's message Retry and Edit work on: its last from the user,
+ * while only its answers and Lumo's lines came after (orchestra.rs rewind
+ * says the rest: the coordinator already reading its answer).
+ */
+export function retryable(m: OrchestraMember): string | null {
+  if (m.state === "working") return null;
+  const at = m.messages.map((x) => x.kind === "user" && x.note !== "answer" && x.delivered !== "queued").lastIndexOf(true);
+  if (at < 0) return null;
+  const after = m.messages.slice(at + 1);
+  return after.every((x) => x.kind === "assistant" || (x.kind === "note" && x.from === "lumo")) ? m.messages[at].id : null;
+}
+
 /** An answer's words without the lines it wrote for Lumo (a timer, what to listen for). */
-function cleanAnswer(text: string): string {
+export function cleanAnswer(text: string): string {
   return takeListens(takeTimers(text).text).text;
 }
 
@@ -318,19 +332,6 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
   const compactAsked = new Set<string>();
   /** The message being edited, in the field: which member's, which. */
   let editing: { member: string; message: string } | null = null;
-
-  /**
-   * The member's message Retry and Edit work on: its last from the user,
-   * while only its answers and Lumo's lines came after (orchestra.rs rewind
-   * says the rest: the coordinator already reading its answer).
-   */
-  function retryable(m: OrchestraMember): string | null {
-    if (m.state === "working") return null;
-    const at = m.messages.map((x) => x.kind === "user" && x.note !== "answer" && x.delivered !== "queued").lastIndexOf(true);
-    if (at < 0) return null;
-    const after = m.messages.slice(at + 1);
-    return after.every((x) => x.kind === "assistant" || (x.kind === "note" && x.from === "lumo")) ? m.messages[at].id : null;
-  }
 
   function retry(m: OrchestraMember, message: string, text?: string) {
     if (!snap) return;

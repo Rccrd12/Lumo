@@ -5,8 +5,9 @@
 // it goes on by itself with the chats it keeps (sync.ts, alone.ts).
 //
 // One view at a time on a narrow screen; on a wide one the home stays beside
-// the chat. The address says which: #/, #/new, #/chat/ID, #/request/ID, and
-// #/screen/ID, the chat with the PC's screen as big as the page.
+// the chat. The address says which: #/, #/new, #/chat/ID, #/request/ID,
+// #/agent/ID, #/file/CHAT/ID, a file of that chat, and #/screen/ID, the chat
+// with the PC's screen as big as the page.
 
 import "../styles/01-base.css";
 import "../styles/05-chat.css";
@@ -15,19 +16,22 @@ import "../styles/16-context-card.css";
 import "./remote.css";
 
 import { h } from "../views/dom";
+import { imagesFrom, webImagesOn } from "../views/rich/image";
 import { language, t } from "../i18n/i18n";
+import { buildAgent } from "./agent";
 import { fromHere } from "./alone";
 import { buildChat } from "./chat";
 import { buildConnect } from "./connect";
-import { AS_APP, IOS, refreshNotifications, register } from "./device";
-import { heights } from "./fit";
-import { buildHome, type View } from "./home";
-import { look, newDraft, Now, onBecame, onNow, onOpened, send, start } from "./link";
+import { AS_APP, IOS, IPAD, refreshNotifications, register } from "./device";
+import { heights, RISES_MS } from "./fit";
+import { atWork, buildHome, type View } from "./home";
 import { Kept } from "./kept";
+import { asking, bytes, look, newDraft, Now, onBecame, onNow, onOpened, send, start } from "./link";
 import { buildLock } from "./lock";
+import { buildFile } from "./made";
 import { openMenu } from "./menu";
 import { buildRequest } from "./request";
-import { back, become, go, here, onMoved, type Way } from "./route";
+import { back, become, go, here, onMoved, type Route, type Way } from "./route";
 import { beginAlone } from "./sync";
 import { closeAll, eyes, field } from "./ui";
 import { Vault } from "./vault";
@@ -50,17 +54,23 @@ let homeField: ReturnType<typeof field> | null = null;
 let chat: View | null = null;
 let connect: View | null = null;
 let lock: View | null = null;
-let request: { id: string; view: View } | null = null;
+let agent: View | null = null;
+/** A request or a file, by its address: made for it, and gone with it. */
+let single: { at: string; view: View } | null = null;
 let words = "";
 let light = "";
 
-/** Every view is written in the PC's language: another one, and they are made again. */
+// This page asks no other site for a picture: the PC downloads it (web_image.rs).
+imagesFrom(async (url, asked) => (await bytes("picture", { url, asked })).arrayBuffer());
+
+/** Every view is written in the PC's language, with its images from the web or without: another one, and they are made again. */
 function build() {
-  if (words === language() && home) return;
+  const now = `${language()} ${webImagesOn()}`;
+  if (words === now && home) return;
   chat?.rest?.();
-  words = language();
-  document.documentElement.lang = words;
-  document.documentElement.dir = words === "ar" ? "rtl" : "ltr";
+  words = now;
+  document.documentElement.lang = language();
+  document.documentElement.dir = language() === "ar" ? "rtl" : "ltr";
   home = buildHome(go, openMenu);
   // On a narrow screen the field is on the home too: what is sent there opens a new chat.
   homeField = field({
@@ -72,21 +82,40 @@ function build() {
   home.el.append(homeField.el);
   // Deleted from its own page: back to the list, or a new one beside it.
   chat = buildChat(back, () => (NARROW.matches ? back() : go("#/new")), go);
+  agent = buildAgent(back, go);
   connect = lock = null;
-  request = null;
+  leave();
   side.replaceChildren(home.el);
+}
+
+function leave() {
+  single?.view.rest?.();
+  single = null;
+}
+
+/** The view of the address `route`, made the first time it is asked. */
+function one(route: Extract<Route, { name: "request" | "file" }>): View {
+  if (single?.at !== location.hash) {
+    leave();
+    single = { at: location.hash, view: route.name === "file" ? buildFile(route.id, route.file, back) : buildRequest(route.id, back, openMenu, go) };
+  }
+  return single.view;
 }
 
 function draw() {
   build();
   const route = here();
   const locked = Now.phase === "away" && Vault.state() === "locked";
+  const away = Now.phase === "away" && !fromHere();
   app.dataset.at = Now.phase === "connect" || locked ? "connect" : route.name;
-  document.body.classList.toggle("away", Now.phase === "away" && !fromHere());
-  const own = Now.home?.requests.length ?? 0;
+  document.body.classList.toggle("away", away);
   // With the PC away, only what is written here.
-  const works = Now.phase === "away" ? [...Kept.owns.values()].some((o) => o.writing) : Now.chat?.live != null || Now.home?.chats.some((c) => c.dot === "working") || (Now.home?.working.length ?? 0) > 0;
-  const shines = Now.phase === "away" && !fromHere() ? LIGHT.away : route.name === "chat" || route.name === "screen" ? (Now.chat?.live ? LIGHT.works : LIGHT.rest) : own && Now.phase !== "away" ? LIGHT.asks : works ? LIGHT.works : LIGHT.rest;
+  const own = Now.phase === "away" ? 0 : asking(Now.home);
+  const works = Now.phase === "away" ? [...Kept.owns.values()].some((o) => o.writing) : Now.chat?.live != null || atWork(Now.home).length > 0;
+  const mine = route.name === "agent" ? (Now.agent?.state === "waiting" ? LIGHT.asks : Now.agent?.state === "working" ? LIGHT.works : LIGHT.rest)
+    : route.name === "file" ? LIGHT.rest
+    : route.name === "chat" || route.name === "screen" ? (Now.chat?.live ? LIGHT.works : LIGHT.rest) : "";
+  const shines = away ? LIGHT.away : mine ? mine : own ? LIGHT.asks : works ? LIGHT.works : LIGHT.rest;
   // Only when it changes: the whole page is styled again with it.
   if (light !== shines) app.style.setProperty("--light", (light = shines));
   if (Now.phase === "connect" || (route.name !== "chat" && route.name !== "screen")) chat?.rest?.();
@@ -108,15 +137,11 @@ function draw() {
     return;
   }
   home!.sync();
-  homeField!.sync(Now.phase === "away" && !fromHere() ? t("Write for later…") : t("Ask me anything…"), "");
-  if (route.name !== "request") request = null;
+  homeField!.sync(away ? t("Write for later…") : t("Ask me anything…"), "");
+  if (route.name !== "request" && route.name !== "file") leave();
   // On a narrow screen the view one comes back from stays as it was: it is seen leaving.
   if (route.name === "home" && NARROW.matches && main.firstElementChild) return;
-  let view: View;
-  if (route.name === "request") {
-    if (request?.id !== route.id) request = { id: route.id, view: buildRequest(route.id, back, openMenu) };
-    view = request.view;
-  } else view = chat!;
+  const view = route.name === "request" || route.name === "file" ? one(route) : route.name === "agent" ? agent! : chat!;
   if (main.firstElementChild !== view.el) main.replaceChildren(view.el);
   view.sync();
 }
@@ -125,7 +150,7 @@ function moved(way: Way) {
   const route = here();
   const was = app.dataset.at;
   Now.draft = "";
-  look(route.name === "chat" || route.name === "screen" ? route.id : null);
+  look(route.name === "chat" || route.name === "screen" || route.name === "file" ? route.id : null, route.name === "agent" ? route.id : null);
   if (way !== "still") closeAll();
   draw();
   if (was) follow(was, way);
@@ -188,8 +213,30 @@ const sight = window.visualViewport;
 const root = document.documentElement;
 const writes = () => document.activeElement?.matches("#lumo :is(textarea, input:not([type=file]))") === true;
 
+/** The keyboard was seen here: who writes with a real one keeps the cursor without it. */
+let keys = false;
+let bared: ReturnType<typeof setTimeout> | undefined;
+
+/**
+ * iOS now and then takes the keyboard away and leaves the field its cursor,
+ * back from the photos or another app: the bar with the arrows stays over the
+ * field, and a tap there opens nothing. The cursor goes too.
+ */
+function noKeys(bare: boolean) {
+  if (!bare) keys ||= writes();
+  if (bare && keys && IOS && !IPAD) {
+    bared ??= setTimeout(() => {
+      bared = undefined;
+      if (writes()) done();
+    }, RISES_MS);
+  } else {
+    clearTimeout(bared);
+    bared = undefined;
+  }
+}
+
 function fit() {
-  const { whole, page, keyboard } = heights({
+  const { whole, page, keyboard, bare } = heights({
     iosApp: IOS && AS_APP,
     window: { width: window.innerWidth, height: window.innerHeight },
     screen: { width: screen.width, height: screen.height },
@@ -198,7 +245,9 @@ function fit() {
   });
   root.style.height = `${whole}px`;
   app.style.height = `${page}px`;
-  root.classList.toggle("typing", keyboard);
+  // Not "typing": the chat's own dots bounce under that name (06-markdown.css).
+  root.classList.toggle("keys-up", keyboard);
+  noKeys(bare);
   window.scrollTo(0, 0);
 }
 
@@ -216,6 +265,28 @@ document.addEventListener("visibilitychange", () => {
   // Another app's keyboard would be taken for the page's own.
   if (document.hidden && writes()) (document.activeElement as HTMLElement).blur();
   refit();
+});
+
+// A tap beside the field closes the keyboard, as in any app: iOS leaves it up. A finger
+// that scrolls doesn't, nor one on a button until it is pressed: the page would move under it.
+const WRITING = ".rm-comp, .rm-find-in, .rm-name";
+let touched: { x: number; y: number; at: number } | null = null;
+const done = () => (document.activeElement as HTMLElement).blur();
+document.addEventListener("touchstart", (e) => {
+  const [one] = e.touches;
+  touched = e.touches.length === 1 && writes() ? { x: one.clientX, y: one.clientY, at: e.timeStamp } : null;
+}, { passive: true });
+document.addEventListener("touchend", (e) => {
+  const from = touched;
+  const [one] = e.changedTouches;
+  touched = null;
+  if (!from || !writes() || e.timeStamp - from.at > 500 || Math.hypot(one.clientX - from.x, one.clientY - from.y) > 10) return;
+  if (!(e.target as Element).closest(`${WRITING}, button, a, input`)) done();
+}, { passive: true });
+document.addEventListener("click", (e) => {
+  const on = e.target as Element;
+  // What it opened may have a field of its own by now.
+  if (writes() && on.closest("button, a") && !on.closest(`${WRITING}, .rm-over`) && !document.activeElement!.closest(".rm-over, .rm-find")) done();
 });
 
 // An app is not zoomed: iOS asks it here too, not only in remote.html.

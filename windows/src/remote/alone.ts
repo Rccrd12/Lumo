@@ -11,17 +11,11 @@ import type { KeptChat, KeptTurn, RemoteModel } from "../core/remote";
 import { N_, t } from "../i18n/i18n";
 import { answer, Declined, forgetAt, type Piece, type Said } from "./direct";
 import { HERE, ownName, type Outgoing, type SentFile } from "./keep";
-import { Kept, type Own, type OwnTurn } from "./kept";
+import { fileKey, Kept, type Own, type OwnTurn, type Stored } from "./kept";
 import { Now } from "./link";
 import { forAi, thumb } from "./pictures";
 import { Shelf } from "./shelf";
 import { Vault } from "./vault";
-
-/** What Shelf holds of a file. */
-export interface Stored {
-  name: string;
-  bytes: ArrayBuffer;
-}
 
 const NO_NET = N_("The connection keeps breaking. Try again when it is steady.");
 const WAITS_NET = N_("Waiting for the connection…");
@@ -302,7 +296,7 @@ const summed = (summary: string): Turn[] => [
 interface Turn {
   role: "user" | "assistant";
   text: string;
-  /** `key`: its place in Shelf. */
+  /** `key`: its place in Shelf, "" for one that was gone from the PC too. */
   files: { name: string; key: string }[];
 }
 
@@ -315,7 +309,7 @@ export function turnsOf(id: string, chat: KeptChat | null, own: Pick<Own, "from"
     ...kept.slice(compact?.upto ?? 0).filter((turn) => !turn.failed).map((turn: KeptTurn) => ({
       role: turn.role,
       text: turn.kept ?? [turn.text, ...(turn.files ?? []).flatMap((f) => (f.text ? [`${f.name}:\n${f.text}`] : []))].join("\n\n"),
-      files: (turn.files ?? []).flatMap((f) => (f.id ? [{ name: f.name, key: fileKey(id, f.id, f.name) }] : [])),
+      files: (turn.files ?? []).flatMap((f) => (f.text ? [] : [{ name: f.name, key: f.id ? fileKey(id, f.id, f.name) : "" }])),
     })),
     ...own.turns.map((turn) => ({ role: turn.role, text: turn.text, files: (turn.files ?? []).map((f) => ({ name: f.name, key: f.file })) })),
   ];
@@ -330,9 +324,6 @@ export function turnsOf(id: string, chat: KeptChat | null, own: Pick<Own, "from"
   return out;
 }
 
-/** Where a file of a chat from the PC is in Shelf. */
-export const fileKey = (chat: string, file: string, name: string) => `${chat}/${file}/${name}`;
-
 async function saidIn(own: Own): Promise<Said[]> {
   const turns = turnsOf(own.id, await Kept.whole(own.id), own);
   let room = MOST_BYTES[own.on.provider] ?? MOST;
@@ -343,7 +334,7 @@ async function saidIn(own: Own): Promise<Said[]> {
     const not: string[] = [];
     for (const f of turn.files) {
       const type = typeOf(f.name);
-      const had = type ? await Shelf.get<Stored>("files", f.key) : undefined;
+      const had = type && f.key ? await Shelf.get<Stored>("files", f.key) : undefined;
       const fit = had && (type!.startsWith("image/") ? await forAi(had.bytes, type!) : { bytes: had.bytes, type: type! });
       if (fit && fit.bytes.byteLength <= room) {
         room -= fit.bytes.byteLength;
@@ -371,7 +362,7 @@ export async function keepFile(name: string, file: Blob): Promise<SentFile> {
   const small = type.startsWith("image/") ? await thumb(file) : "";
   const at = `${HERE}${ownName()}`;
   await Shelf.change(["files", at, { name: called, bytes } satisfies Stored]);
-  return { file: at, name: called, ...(small && small.length <= MAX_THUMB ? { thumb: small } : {}) };
+  return { file: at, name: called, size: bytes.byteLength, ...(small && small.length <= MAX_THUMB ? { thumb: small } : {}) };
 }
 
 // ── The screen stays on while an answer comes ─────────────────────────────────

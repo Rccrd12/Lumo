@@ -2,9 +2,9 @@
 // the PC gave it (sync.ts), and beside it what was asked and answered here
 // (alone.ts), until the PC has it too.
 
-import type { KeptChat, KeptFile, KeptProvider, RemoteChat, RemoteChatRow, RemoteModel, RemoteTurn } from "../core/remote";
+import type { KeptChat, KeptProvider, RemoteChat, RemoteChatRow, RemoteModel, RemoteTurn } from "../core/remote";
 import { N_, t } from "../i18n/i18n";
-import type { SentFile } from "./keep";
+import { HERE, type SentFile } from "./keep";
 import { became, Now, told } from "./link";
 import { Shelf } from "./shelf";
 import { Vault } from "./vault";
@@ -18,9 +18,18 @@ export interface Line {
   was: string;
   turns: number;
   model: RemoteModel;
-  /** The files this device can read, by the PC's name for each. */
-  files: { id: string; name: string }[];
+  /** Its files, each once, by the PC's name for it; `at`: when it last changed in the chat. */
+  files: { id: string; name: string; size: number; at: number }[];
 }
+
+/** What Shelf holds of a file. */
+export interface Stored {
+  name: string;
+  bytes: ArrayBuffer;
+}
+
+/** Where a file of a chat is in Shelf: one that was picked here has its place already. */
+export const fileKey = (chat: string, file: string, name: string) => (file.startsWith(HERE) ? file : `${chat}/${file}/${name}`);
 
 export interface OwnTurn {
   role: "user" | "assistant";
@@ -100,9 +109,10 @@ export const Kept = {
   },
 
   /** A chat as the PC has it now. */
-  async take(chat: KeptChat, was: string, readable: (f: KeptFile) => boolean): Promise<void> {
-    const files = chat.turns.flatMap((turn) => turn.files ?? []).filter(readable).map((f) => ({ id: f.id!, name: f.name }));
-    const line: Line = { id: chat.id, title: chat.title, at: chat.at, was, turns: chat.turns.length, model: chat.model, files };
+  async take(chat: KeptChat, was: string): Promise<void> {
+    const files = new Map<string, Line["files"][number]>();
+    for (const turn of chat.turns) for (const { id, name, size } of [...(turn.files ?? []), ...(turn.made ?? [])]) if (id && size != null) files.set(id, { id, name, size, at: turn.at ?? 0 });
+    const line: Line = { id: chat.id, title: chat.title, at: chat.at, was, turns: chat.turns.length, model: chat.model, files: [...files.values()] };
     await Shelf.change(["chats", chat.id, chat], ["index", chat.id, line]);
     lines.set(chat.id, line);
     wholes.delete(chat.id);
@@ -147,6 +157,19 @@ export const Kept = {
   /** The model that answers `id`, as this device has it; null: it doesn't have the chat. */
   model: (id: string): RemoteModel | null => owns.get(id)?.on ?? lines.get(id)?.model ?? null,
 
+  /** The file `f` of the chat `chat`, when it is here. */
+  file: (chat: string, f: { id: string; name: string }) => Shelf.get<Stored>("files", fileKey(chat, f.id, f.name)),
+
+  /** Every chat here with its words, to look for some in them. */
+  async said(): Promise<Pick<RemoteChat, "id" | "title" | "turns">[]> {
+    const all = new Map((await Shelf.all<KeptChat>("chats")).map((c): [string, Pick<RemoteChat, "id" | "title" | "turns">] => [c.id, c]));
+    for (const { id, title, turns } of owns.values()) {
+      const before = all.get(id);
+      all.set(id, { id, title: before?.title ?? title, turns: [...(before?.turns ?? []), ...turns.map(({ role, text }) => ({ role, text }))] });
+    }
+    return [...all.values()];
+  },
+
   /** `own` changed: kept, and drawn if it is on screen. */
   async save(own: Own): Promise<void> {
     owns.set(own.id, own);
@@ -168,8 +191,10 @@ export const Kept = {
     const mine = wholes.get(id);
     const base: RemoteChat | null = pc ?? (mine ? { id, title: mine.title, model: mine.model, turns: mine.turns, live: null, queued: [] } : null);
     if (!own) return base && { ...base, turns: base.turns.slice(-MAX_TURNS) };
-    const said: RemoteTurn[] = own.turns.map(({ files, role, text, stopped }) => ({
-      role, text, ...(files?.length ? { files: files.map(({ name, thumb }) => ({ name, ...(thumb ? { thumb } : {}) })) } : {}), ...(stopped ? { stopped } : {}),
+    const said: RemoteTurn[] = own.turns.map(({ files, role, text, at, stopped }) => ({
+      role, text, at,
+      ...(files?.length ? { files: files.map(({ file, name, thumb, size }) => ({ name, ...(thumb ? { thumb } : {}), ...(size != null ? { id: file, size } : {}) })) } : {}),
+      ...(stopped ? { stopped } : {}),
     }));
     // The PC said it before it answered that it took them.
     const last = base?.turns[base.turns.length - 1];
@@ -177,11 +202,12 @@ export const Kept = {
     if (pc && end && last?.role === end.role && last.text === end.text) said.length = 0;
     if (own.failed) said.push({ role: "assistant", text: own.failed, failed: true });
     return {
+      ...base,
       id,
       title: base?.title ?? own.title,
       model: own.on,
       turns: [...(base?.turns ?? []), ...said].slice(-MAX_TURNS),
-      live: own.writing ? { text: own.writing.text, label: doing.get(id) ?? t("Thinking…"), stopping: false } : null,
+      live: own.writing ? { text: own.writing.text, label: doing.get(id) ?? t("Thinking…"), stopping: false } : base?.live ?? null,
       queued: [...(base?.queued ?? []), ...own.queued.map((q) => ({ text: q.text, ...(q.files ? { files: q.files.map(({ name }) => ({ name })) } : {}) }))],
     };
   },

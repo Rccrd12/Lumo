@@ -121,12 +121,12 @@ const opus = { provider: "anthropic", model: "claude-opus-5-6", name: "Claude Op
 const qwen = { provider: "mantissa", model: "qwen", name: "Qwen", color: "#FB7185" };
 const chats = {
   c1: { id: "c1", title: "Bills", at: 100, model: opus, turns: [
-    { role: "user", text: "How much?", kept: "File: C:\\bills.csv\n\nHow much?", files: [{ name: "bills.csv", id: "0.0" }, { name: "notes.docx", id: "0.1" }] },
-    { role: "assistant", text: "€636." }] },
+    { role: "user", text: "How much?", kept: "File: bills.csv\n\nHow much?", at: 80, files: [{ name: "bills.csv", id: "f1", size: 17 }, { id: "f5", name: "notes.docx", size: 17 }, { name: "gone.pdf" }] },
+    { role: "assistant", text: "€636.", at: 100, made: [{ id: "f2", name: "chart.png", kind: "created", size: 17 }, { id: "f3", name: "film.mp4", kind: "created", size: 90_000_000 }, { id: "f4", name: "lost.txt", kind: "edited", size: null }] }] },
   c2: { id: "c2", title: "Calculus", at: 90, model: qwen, turns: [{ role: "user", text: "Hi" }, { role: "assistant", text: "Hello" }] },
 };
 const rows = Object.values(chats).map((c) => ({ id: c.id, title: c.title, at: c.at, color: c.model.color, line: c.model.name, dot: null }));
-const home = (extra = {}) => ({ requests: [], working: [], chats: rows, model: opus, ...extra });
+const home = (extra = {}) => ({ requests: [], working: [], ended: [], projects: [], chats: rows, model: opus, ...extra });
 const open = () => streams.findLast((s) => !s.closed);
 const keep = () => ({
   chats: Object.values(chats).map((c) => ({ id: c.id, was: `${c.at}` })), keys: { anthropic: "sk-a", google: "g-a" }, system: "Be Lumo.", confirm: false,
@@ -137,7 +137,7 @@ const keep = () => ({
 const on = (extra = {}) => ({
   hello: [200, { paired: true, secure: true, alone: true, lang: "en", user: "Ada", pc: "PC", answers: true }],
   keep: [200, keep()], "keep?chat=c1": [200, chats.c1], "keep?chat=c2": [200, chats.c2],
-  kept: [200, enc.encode("Month;Cost\nJan;71").buffer], ...extra,
+  made: [200, enc.encode("Month;Cost\nJan;71").buffer], ...extra,
 });
 const posts = (name) => asked.filter(([n]) => n === name).map(([, body]) => body);
 const lastAsk = () => toAi.findLast((a) => a.method === "POST");
@@ -193,9 +193,13 @@ beforeEach(async () => {
 
 test("the device keeps every chat, the files it can read and the keys, and asks again only for what changed", async () => {
   await meet();
-  assert.deepEqual([...Kept.lines.values()].map((l) => [l.id, l.turns, l.files]), [["c1", 2, [{ id: "0.0", name: "bills.csv" }]], ["c2", 2, []]]);
-  await until(async () => (await Shelf.keys("files")).length, "the file");
-  assert.deepEqual(asked.filter(([n]) => n.startsWith("kept")).map(([n]) => n), ["kept?chat=c1&file=0.0"]);
+  assert.deepEqual([...Kept.lines.values()].map((l) => [l.id, l.turns, l.files]), [["c1", 2, [
+    { id: "f1", name: "bills.csv", size: 17, at: 80 }, { id: "f5", name: "notes.docx", size: 17, at: 80 }, { id: "f2", name: "chart.png", size: 17, at: 100 }, { id: "f3", name: "film.mp4", size: 90_000_000, at: 100 }]], ["c2", 2, []]]);
+  await until(() => asked.filter(([n]) => n.startsWith("made")).length === 3, "the files");
+  await settle(5);
+  // Those the answers made too, but not one too big for a phone.
+  assert.deepEqual(asked.filter(([n]) => n.startsWith("made")).map(([n]) => n), ["made?chat=c1&file=f1", "made?chat=c1&file=f5", "made?chat=c1&file=f2"]);
+  assert.deepEqual((await Shelf.keys("files")).sort(), ["c1/f1/bills.csv", "c1/f2/chart.png", "c1/f5/notes.docx"]);
   assert.equal(Vault.state(), "open");
   // The keys aren't written as they are.
   assert.ok(!JSON.stringify([...mem]).includes("sk-a"));
@@ -225,7 +229,7 @@ test("with the PC off a question goes to Claude, with the chat, its files and Lu
   assert.equal(headers["x-api-key"], "sk-a");
   assert.match(body.system[0].text, /^Be Lumo\. Today is /);
   assert.deepEqual(body.messages.map((m) => [m.role, m.content.map((c) => c.text)]), [
-    ["user", ["File: bills.csv\n\nMonth;Cost\nJan;71", "File: C:\\bills.csv\n\nHow much?\n\n[Attached but not readable while the computer is off: notes.docx]"]],
+    ["user", ["File: bills.csv\n\nMonth;Cost\nJan;71", "File: bills.csv\n\nHow much?\n\n[Attached but not readable while the computer is off: notes.docx, gone.pdf]"]],
     ["assistant", ["€636."]], ["user", ["And with another plan?"]]]);
   assert.equal(Now.chat.turns[3].text, "About sixty euros.");
   assert.equal(asked.filter(([n]) => n === "send").length, 0);
@@ -494,4 +498,34 @@ test("with Face ID on, the keys open only with the passkey, and new ones still c
   await Vault.put({ keys: { anthropic: "three" }, system: "s" }, false);
   await Vault.load();
   assert.equal(Vault.secrets().keys.anthropic, "three");
+});
+
+test("with the PC off its chats are looked through whole, and a file opens as it was kept", async () => {
+  await meet();
+  await until(async () => (await Shelf.keys("files")).length === 3, "the files");
+  await off();
+  look("c1");
+  await until(() => Now.chat?.turns.length === 2, "the chat");
+  // The same names as with the PC on, and nothing to ask again with.
+  assert.deepEqual(Now.chat.turns[1].made.map((f) => f.id), ["f2", "f3", "f4"]);
+  assert.ok(Now.chat.turns.every((turn) => turn.id === undefined));
+  assert.equal(new TextDecoder().decode((await Kept.file("c1", { id: "f1", name: "bills.csv" })).bytes), "Month;Cost\nJan;71");
+  assert.equal(await Kept.file("c1", { id: "f3", name: "film.mp4" }), undefined);
+  ai = [stream(claude("Sixty euros."))];
+  send("c1", "And gas?");
+  await until(() => Kept.owns.get("c1")?.turns.length === 2, "the answer");
+  assert.deepEqual((await Kept.said()).find((c) => c.id === "c1").turns.map((turn) => turn.text), ["How much?", "€636.", "And gas?", "Sixty euros."]);
+});
+
+test("a file made again comes again, and only it", async () => {
+  await meet();
+  await until(async () => (await Shelf.keys("files")).length === 3, "the files");
+  asked.length = 0;
+  const [first, last] = chats.c1.turns;
+  pc["keep?chat=c1"] = [200, { ...chats.c1, at: 120, turns: [first, last, { role: "user", text: "Again", at: 110 }, { role: "assistant", text: "Done.", at: 120, made: [last.made[0]] }] }];
+  pc.keep = [200, { ...keep(), chats: [{ id: "c1", was: "120" }, { id: "c2", was: "90" }] }];
+  open().say("home", home({ chats: rows.slice(1) }));
+  await until(() => asked.some(([n]) => n.startsWith("made")), "the file");
+  await settle(5);
+  assert.deepEqual(asked.filter(([n]) => n.startsWith("made")).map(([n]) => n), ["made?chat=c1&file=f2"]);
 });

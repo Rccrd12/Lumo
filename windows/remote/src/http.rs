@@ -3,6 +3,8 @@
 // and a time limit. A request this server doesn't expect is refused rather
 // than guessed at.
 
+use std::fs::File;
+use std::io::Read;
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -260,9 +262,56 @@ pub async fn write<S: AsyncWrite + Unpin>(stream: &mut S, response: &Response, o
         stream.flush().await?;
         stream.shutdown().await
     };
-    // A chat's file goes to a phone on a slow network too.
+    // A long chat goes to a phone on a slow network too.
     let within = PATIENCE * 4 + Duration::from_secs(response.body.len() as u64 / SLOWEST);
     tokio::time::timeout(within, send).await.unwrap_or_else(|_| Err(std::io::ErrorKind::TimedOut.into()))
+}
+
+/// As much of a file as is read, and held, at once.
+const PIECE: usize = 256 * 1024;
+
+/// Sends an answer whose body is the first `size` bytes of `file`, a piece at a time:
+/// a file of any size takes the room of one piece.
+pub async fn write_file<S: AsyncWrite + Unpin>(stream: &mut S, response: &Response, mut file: File, size: u64, only_head: bool) -> std::io::Result<()> {
+    let mut head = Some(head(response.status, &response.headers, usize::try_from(size).ok(), "").into_bytes());
+    let mut left = if only_head { 0 } else { size };
+    loop {
+        let piece = match head.take() {
+            Some(head) => head,
+            None if left == 0 => break,
+            None => {
+                let most = left.min(PIECE as u64) as usize;
+                let read = tokio::task::spawn_blocking(move || {
+                    let mut piece = vec![0u8; most];
+                    let n = file.read(&mut piece)?;
+                    piece.truncate(n);
+                    Ok::<_, std::io::Error>((file, piece))
+                });
+                let (back, piece) = read.await.map_err(std::io::Error::other)??;
+                // Shorter than it was: the connection closes before the length said, and the browser knows it isn't whole.
+                if piece.is_empty() {
+                    return Err(std::io::ErrorKind::UnexpectedEof.into());
+                }
+                file = back;
+                left -= piece.len() as u64;
+                piece
+            }
+        };
+        tokio::time::timeout(PATIENCE * 2, stream.write_all(&piece)).await.unwrap_or_else(|_| Err(std::io::ErrorKind::TimedOut.into()))?;
+    }
+    stream.flush().await?;
+    stream.shutdown().await
+}
+
+/// The header that has a browser save an answer under `name`.
+pub fn saved_as(name: &str) -> String {
+    let plain: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ' ') { c } else { '_' }).collect();
+    format!("attachment; filename=\"{plain}\"; filename*=UTF-8''{}", escape(name))
+}
+
+/// `text` with everything but plain letters, digits and `-._~` as %xx.
+pub fn escape(text: &str) -> String {
+    text.bytes().map(|b| if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
 /// Waits for a caller refused before its request was all read to have its
@@ -347,6 +396,30 @@ mod tests {
         assert_eq!(read_all(&format!("POST / HTTP/1.1\r\nHost: a\r\nContent-Length: {}\r\n\r\n", MAX_BODY + 1)).unwrap_err(), Unread::Bad(413));
         assert_eq!(read_all("POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 9\r\n\r\nshort").unwrap_err(), Unread::Gone);
         assert_eq!(read_all("GET / HT").unwrap_err(), Unread::Gone);
+    }
+
+    #[test]
+    fn a_file_goes_whole_and_one_cut_meanwhile_is_not_taken_for_whole() {
+        let path = std::env::temp_dir().join(format!("lumo-http-{}", std::process::id()));
+        let bytes: Vec<u8> = (0..PIECE + 7).map(|i| i as u8).collect();
+        std::fs::write(&path, &bytes).unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+        let send = |size: u64| {
+            let mut out = Vec::new();
+            let sent = rt.block_on(write_file(&mut out, &Response::new(200, "application/octet-stream", Vec::new()), File::open(&path).unwrap(), size, false));
+            (sent.is_ok(), out)
+        };
+        let (whole, out) = send(bytes.len() as u64);
+        assert!(whole && out.ends_with(&bytes));
+        assert!(String::from_utf8_lossy(&out[..400]).contains(&format!("Content-Length: {}\r\n", bytes.len())));
+        assert!(!send(bytes.len() as u64 + 1).0);
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn a_file_is_saved_under_its_own_name() {
+        assert_eq!(saved_as("Bolletta à.pdf"), "attachment; filename=\"Bolletta _.pdf\"; filename*=UTF-8''Bolletta%20%C3%A0.pdf");
+        assert_eq!(saved_as("a\"\r\n.txt"), "attachment; filename=\"a___.txt\"; filename*=UTF-8''a%22%0D%0A.txt");
     }
 
     #[test]

@@ -3,11 +3,15 @@
 
 import { h, svg } from "../views/dom";
 import { ICONS } from "../views/icons";
+import type { RemotePlan } from "../core/remote";
 import { N_, t } from "../i18n/i18n";
 import { fromHere } from "./alone";
+import { IOS } from "./device";
 import { MAX_FILES, upload, type Coming } from "./files";
+import { RISES_MS } from "./fit";
 import type { SentFile } from "./keep";
 import { forget, Now, Refused, Unreached } from "./link";
+import { showPicture } from "./zoom";
 
 /** Lumo's eyes: open, small beside an answer, or closed when the PC is away. */
 export function eyes(kind: "" | "small" | "shut" = ""): HTMLElement {
@@ -27,6 +31,7 @@ export const icon = {
   plus: () => svg(ICONS.plus, 20),
   more: () => svg(ICONS.ellipsis, 22),
   down: () => svg(ICONS.chevronDown, 11, { stroke: 2.6 }),
+  next: () => svg(ICONS.chevronRight, 15, { stroke: 2.2 }),
   check: () => svg(ICONS.check, 18, { stroke: 2.2 }),
   clock: () => svg(ICONS.clock, 15, { stroke: 1.8 }),
   copy: () => svg(ICONS.copy, 17),
@@ -50,6 +55,11 @@ export function rowText(name: string, aside: string, line: string, mono = false)
 
 export function label(text: string, count = 0): HTMLElement {
   return h("h3", { class: "rm-label" }, h("span", { text }), count ? h("s", { text: String(count) }) : null);
+}
+
+/** A plan's steps, each with how it stands. */
+export function planList(steps: RemotePlan): HTMLElement {
+  return h("ol", { class: "rm-steps" }, ...steps.map((s) => h("li", { class: s.status }, h("i", {}, s.status === "done" ? svg(ICONS.check, 13, { stroke: 3 }) : null), h("span", { text: s.text }))));
 }
 
 /** What each list shows now, by key: an item drawn again only when it changes. */
@@ -86,6 +96,10 @@ export interface Field {
   put(text: string): void;
   /** Files dropped on the page go with the next message. */
   take(files: Iterable<File>): void;
+  /** `text` is written again: what is sent next goes to `send` in place of a new message. `note` says what it does. */
+  edit(text: string, note: string, send: (text: string) => void): void;
+  /** Back to a new message, with what was being written before. */
+  leave(): void;
   focus(): void;
 }
 
@@ -100,6 +114,49 @@ interface Waiting {
   sent?: SentFile;
 }
 
+/** A tap: no longer, and no further, than this. */
+const TAP_MS = 500;
+const TAP_PX = 10;
+
+/**
+ * A finger anywhere in `el`, but on its buttons, writes in `area`. iOS opens
+ * the keyboard only for a tap right on the field, a thin line here, and
+ * sometimes leaves the field the focus without it: a tap there says nothing.
+ */
+function easyToOpen(el: HTMLElement, area: HTMLTextAreaElement) {
+  let from: { x: number; y: number; at: number } | null = null;
+  let focused = 0;
+  const others = "button, .rm-att";
+  area.addEventListener("focus", () => (focused = performance.now()));
+  el.addEventListener("touchstart", (e) => {
+    const [one] = e.touches;
+    from = e.touches.length === 1 ? { x: one.clientX, y: one.clientY, at: e.timeStamp } : null;
+  }, { passive: true });
+  el.addEventListener("touchend", (e) => {
+    const was = from;
+    const [one] = e.changedTouches;
+    from = null;
+    if (!was || e.timeStamp - was.at > TAP_MS || Math.hypot(one.clientX - was.x, one.clientY - was.y) > TAP_PX) return;
+    if ((e.target as Element).closest(others)) return;
+    if (document.activeElement === area) {
+      // With the focus but no keyboard: asked again. The tap itself still says where to write.
+      const up = document.documentElement.classList.contains("keys-up");
+      if (!IOS || up || performance.now() - focused < RISES_MS) return;
+      area.blur();
+      area.focus();
+      return;
+    }
+    // On words already there the tap says where to write among them.
+    if (e.target === area && area.value) return;
+    e.preventDefault();
+    area.focus();
+  });
+  // A mouse, beside the field.
+  el.addEventListener("click", (e) => {
+    if (e.target !== area && !(e.target as Element).closest(others)) area.focus();
+  });
+}
+
 const NEEDS_PC = N_("Files go only while the PC answers.");
 const NOT_THERE = N_("{name} didn't arrive. Try again.");
 
@@ -110,8 +167,14 @@ export function field(actions: { send: (text: string, files: SentFile[]) => void
   const clip = h("button", { type: "button", class: "rm-clip", "aria-label": t("Attach files"), title: t("Attach files") }, svg(ICONS.paperclip, 21, { stroke: 1.8 })) as HTMLButtonElement;
   const row = h("div", { class: "rm-atts" });
   row.hidden = true;
-  const box = h("div", { class: "rm-field" }, row, h("div", { class: "rm-write" }, clip, pick, area, btn));
+  const editNote = h("small");
+  const again = h("div", { class: "rm-again" }, svg(ICONS.pencil, 17, { stroke: 1.8 }), h("span", {}, h("b", { text: t("Edit your message") }), editNote),
+    h("button", { type: "button", class: "rm-again-x", "aria-label": t("Cancel"), title: t("Cancel"), onclick: () => leave() }, svg(ICONS.xmark, 13)));
+  again.hidden = true;
+  const box = h("div", { class: "rm-field" }, again, row, h("div", { class: "rm-write" }, clip, pick, area, btn));
   const waiting: Waiting[] = [];
+  /** The message being written again, and what was in the field before it. */
+  let editing: { send: (text: string) => void; before: string } | null = null;
   let stops = "";
   let shown = "";
   const grow = () => {
@@ -120,20 +183,28 @@ export function field(actions: { send: (text: string, files: SentFile[]) => void
   };
   const draw = () => {
     const text = area.value.trim();
-    const shows = stops && !text && !waiting.length ? "stop" : "send";
+    const shows = stops && !text && !waiting.length && !editing ? "stop" : "send";
     if (shows !== shown) {
       shown = shows;
       btn.replaceChildren(svg(shows === "stop" ? ICONS.stop : ICONS.arrowUp, 20));
       btn.setAttribute("aria-label", t(shows === "stop" ? "Stop" : "Send"));
     }
     // A file still on its way: the message leaves with all of it.
-    btn.disabled = shows === "stop" ? stops === "stopping" : (!text && !waiting.length) || waiting.some((w) => !w.sent);
-    row.hidden = !waiting.length;
+    btn.disabled = shows === "stop" ? stops === "stopping" : editing ? !text : (!text && !waiting.length) || waiting.some((w) => !w.sent);
+    row.hidden = !waiting.length || editing != null;
+    clip.hidden = editing != null;
+    again.hidden = editing == null;
     box.classList.toggle("on", stops !== "");
   };
   const go = () => {
     if (btn.disabled) return;
     const text = area.value.trim();
+    if (editing) {
+      const { send } = editing;
+      leave();
+      send(text);
+      return;
+    }
     if (text || waiting.length) {
       area.value = "";
       grow();
@@ -142,6 +213,17 @@ export function field(actions: { send: (text: string, files: SentFile[]) => void
       actions.send(text, files);
     } else if (stops === "stop") actions.stop?.();
     draw();
+  };
+  const put = (text: string) => {
+    area.value = text;
+    grow();
+    draw();
+  };
+  const leave = () => {
+    if (!editing) return;
+    const { before } = editing;
+    editing = null;
+    put(before);
   };
   const off = (w: Waiting) => {
     const at = waiting.indexOf(w);
@@ -154,6 +236,7 @@ export function field(actions: { send: (text: string, files: SentFile[]) => void
     const all = [...files];
     if (!all.length) return;
     if (Now.phase !== "open" && !fromHere()) return toast(t(NEEDS_PC));
+    leave();
     if (waiting.length + all.length > MAX_FILES) toast(t("At most {count} files", { count: MAX_FILES }));
     for (const file of all.slice(0, MAX_FILES - waiting.length)) {
       const picture = file.type.startsWith("image/") ? URL.createObjectURL(file) : "";
@@ -165,6 +248,7 @@ export function field(actions: { send: (text: string, files: SentFile[]) => void
         // One the browser can't draw is shown by its name.
         img.onerror = () => (img.remove(), el.classList.remove("pic"));
         img.onload = () => URL.revokeObjectURL(picture);
+        img.addEventListener("click", () => showPicture(file, file.name));
       }
       const w: Waiting = { el, coming: upload(file, (part) => (bar.style.width = `${Math.round(part * 100)}%`)) };
       drop.addEventListener("click", () => {
@@ -187,7 +271,12 @@ export function field(actions: { send: (text: string, files: SentFile[]) => void
     }
     draw();
   };
-  clip.addEventListener("click", () => (Now.phase === "open" || fromHere() ? pick.click() : toast(t(NEEDS_PC))));
+  clip.addEventListener("click", () => {
+    if (Now.phase !== "open" && !fromHere()) return toast(t(NEEDS_PC));
+    // iOS gives the cursor back after its panel, without the keyboard.
+    if (TOUCH) area.blur();
+    pick.click();
+  });
   pick.addEventListener("change", () => {
     take(pick.files ?? []);
     pick.value = "";
@@ -203,13 +292,16 @@ export function field(actions: { send: (text: string, files: SentFile[]) => void
   btn.addEventListener("click", go);
   area.addEventListener("input", () => (grow(), draw()));
   area.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") leave();
     if (e.key !== "Enter" || e.shiftKey || e.isComposing || TOUCH) return;
     e.preventDefault();
     go();
   });
   draw();
+  const el = h("div", { class: "rm-comp" }, box);
+  easyToOpen(el, area);
   return {
-    el: h("div", { class: "rm-comp" }, box),
+    el,
     sync(words, stop) {
       if (area.placeholder !== words) {
         area.placeholder = words;
@@ -218,12 +310,16 @@ export function field(actions: { send: (text: string, files: SentFile[]) => void
       stops = stop;
       draw();
     },
-    put(text) {
-      area.value = text;
-      grow();
-      draw();
-    },
+    put,
     take,
+    edit(text, note, send) {
+      editing = { send, before: editing?.before ?? area.value };
+      editNote.textContent = note;
+      put(text);
+      area.focus();
+      area.setSelectionRange(text.length, text.length);
+    },
+    leave,
     focus: () => area.focus(),
   };
 }

@@ -58,9 +58,9 @@ export interface Choice {
   run: () => void;
 }
 
-/** `choices` as a menu in `layer`, which is over the page from now on. */
-function offer(layer: HTMLElement, choices: Choice[]): HTMLElement {
-  const menu = h("div", { class: "rm-choices", role: "menu", tabindex: "-1" });
+/** `choices` as a menu in `layer`, which is over the page from now on. `note`: a line over them. */
+function offer(layer: HTMLElement, choices: Choice[], note = ""): HTMLElement {
+  const menu = h("div", { class: "rm-choices", role: "menu", tabindex: "-1" }, note ? h("small", { text: note }) : null);
   layer.append(menu);
   const close = over(layer);
   for (const c of choices) {
@@ -93,25 +93,32 @@ export function drop(btn: HTMLElement, choices: Choice[]) {
   menu.focus({ preventScroll: true });
 }
 
-/** `el` lifted off the page, over the rest of it, with `choices` beside it. */
-export function lift(el: HTMLElement, choices: Choice[]) {
+/** `el` lifted off the page, over the rest of it, with `choices` beside it, `note` over them. `cls`: what it is, for its look. */
+export function lift(el: HTMLElement, choices: Choice[], cls = "", note = "") {
   const copy = el.cloneNode(true) as HTMLElement;
   copy.classList.remove("pressed");
   const place = h("div", { class: "rm-lifted", "aria-hidden": "true" }, copy);
   copy.setAttribute("tabindex", "-1");
-  const layer = h("div", { class: "rm-over rm-lift" }, place);
-  const menu = offer(layer, choices);
+  const layer = h("div", { class: `rm-over rm-lift ${cls}` }, place);
+  const menu = offer(layer, choices, note);
   // Where the row was; the menu under it, or over it near the end of the page.
   const page = layer.getBoundingClientRect();
   const row = el.getBoundingClientRect();
   const style = getComputedStyle(layer);
   const top = page.top + parseFloat(style.paddingTop);
   const bottom = page.bottom - parseFloat(style.paddingBottom);
-  const y = Math.max(top, Math.min(row.top, bottom - row.height));
-  const under = y + row.height + GAP_PX + menu.offsetHeight <= bottom;
-  Object.assign(place.style, { top: `${y - page.top}px`, left: `${row.left - page.left}px`, width: `${row.width}px` });
-  menu.style.top = `${(under ? y + row.height + GAP_PX : y - GAP_PX - menu.offsetHeight) - page.top}px`;
-  menu.style.insetInlineStart = `${document.documentElement.dir === "rtl" ? page.right - row.right : row.left - page.left}px`;
+  // A long message shows its first lines: the menu has to be in sight with it.
+  const tall = Math.min(row.height, bottom - top - GAP_PX - menu.offsetHeight);
+  place.classList.toggle("cut", tall < row.height);
+  const y = Math.max(top, Math.min(row.top, bottom - tall));
+  const under = y + tall + GAP_PX + menu.offsetHeight <= bottom;
+  Object.assign(place.style, { top: `${y - page.top}px`, left: `${row.left - page.left}px`, width: `${row.width}px`, height: `${tall}px` });
+  menu.style.top = `${(under ? y + tall + GAP_PX : y - GAP_PX - menu.offsetHeight) - page.top}px`;
+  // Along the side the row is nearer to.
+  const [before, after] = [row.left - page.left, page.right - row.right];
+  const [start, end] = document.documentElement.dir === "rtl" ? [after, before] : [before, after];
+  if (start > end + 1) menu.style.insetInlineEnd = `${end}px`;
+  else menu.style.insetInlineStart = `${start}px`;
   menu.classList.toggle("above", !under);
   menu.focus({ preventScroll: true });
 }

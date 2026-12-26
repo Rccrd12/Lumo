@@ -10,7 +10,7 @@ use tokio::net::{TcpListener, TcpStream};
 
 use crate::devices::Devices;
 use crate::passkey::tests::Authenticator;
-use crate::server::{App, Asked, Bytes, Frame, Refusal, Rights, Server, Shown, Watched};
+use crate::server::{App, Asked, Frame, Given, Made, Refusal, Rights, Server, Shown, Watched};
 
 #[derive(Default)]
 struct Fake {
@@ -40,11 +40,24 @@ impl App for Fake {
     fn screen<'a>(&'a self, chat: String, after: u64) -> Shown<'a> {
         Box::pin(async move { Frame { about: json!({ "n": after + 1, "chat": chat }), picture: vec![0xFF, 0xD8, 0, 13, 10, 13, 10, 0xD9] } })
     }
-    fn kept<'a>(&'a self, chat: String, file: String) -> Bytes<'a> {
-        Box::pin(async move { if file == "0.0" { Ok(chat.into_bytes()) } else { Err(Refusal::Said("Gone".into())) } })
-    }
     fn alone(&self) -> Value {
         json!({ "keys": { "anthropic": "sk-devices" }, "system": "Be Lumo" })
+    }
+    fn made<'a>(&'a self, chat: String, file: String) -> Given<'a, Made> {
+        Box::pin(async move {
+            self.asked.lock().unwrap().push(("made".into(), json!({ "chat": chat, "file": file })));
+            let name = match file.as_str() {
+                "plot" => "plot.png",
+                "page" => "conti di casa.html",
+                _ => return Err(Refusal::Said("Gone".into())),
+            };
+            let path = std::env::temp_dir().join(format!("lumo-made-{}-{file}", std::process::id()));
+            std::fs::write(&path, b"<script>0123456789").unwrap();
+            Ok(Made { name: name.into(), size: 18, file: std::fs::File::open(path).unwrap() })
+        })
+    }
+    fn picture<'a>(&'a self, url: String, asked: bool) -> Given<'a, Vec<u8>> {
+        Box::pin(async move { if asked { Ok(url.into_bytes()) } else { Err(Refusal::Said("Tap first".into())) } })
     }
     fn rights(&self) -> Rights {
         *self.rights.lock().unwrap()
@@ -127,6 +140,77 @@ impl Run {
 }
 
 #[test]
+fn an_answers_file_goes_only_to_a_connected_device_and_never_as_a_page() {
+    live(async {
+        let run = Run::start().await;
+        assert_eq!(run.get("/api/made?chat=c1&file=page", "").await.0, 401);
+        assert_eq!(run.post("/api/saving", "", json!({ "chat": "c1", "file": "page" })).await.0, 401);
+        assert!(run.asked().is_empty(), "nothing is looked for before the device is known");
+        let cookie = run.pair("Phone", "").await;
+        let (status, head, body) = run.get("/api/made?chat=c1&file=page", &cookie).await;
+        assert_eq!((status, body.as_str()), (200, "<script>0123456789"));
+        assert!(head.contains("\r\nContent-Type: application/octet-stream\r\n") && head.contains("nosniff") && head.contains("\r\nContent-Length: 18\r\n"), "{head}");
+        assert!(run.get("/api/made?chat=c1&file=plot", &cookie).await.1.contains("\r\nContent-Type: image/png\r\n"));
+        assert_eq!(run.get("/api/made?chat=c1&file=x", &cookie).await.0, 409);
+        assert_eq!(run.get("/api/made?chat=c1", &cookie).await.0, 400);
+    });
+}
+
+#[test]
+fn a_file_is_saved_from_an_address_only_its_device_was_told() {
+    live(async {
+        let run = Run::start().await;
+        let cookie = run.pair("Phone", "").await;
+        assert_eq!(run.post("/api/saving", &cookie, json!({ "chat": "c1", "file": "x" })).await.0, 409);
+        let (status, _, said) = run.post("/api/saving", &cookie, json!({ "chat": "c1", "file": "page" })).await;
+        let to = said["to"].as_str().unwrap().to_string();
+        assert_eq!(status, 200);
+        assert!(to.starts_with("/save/") && to.ends_with("/conti%20di%20casa.html"), "{to}");
+        // What saves it may not have the page's cookie.
+        let (status, head, body) = run.get(&to, "").await;
+        assert_eq!((status, body.as_str()), (200, "<script>0123456789"));
+        assert!(head.contains("\r\nContent-Disposition: attachment; filename=\"conti di casa.html\";") && head.contains("application/octet-stream"), "{head}");
+        let key = to.split('/').nth(2).unwrap();
+        assert_eq!(run.get(&format!("/save/{}/a.html", &key[1..]), "").await.0, 404);
+        assert_eq!(run.get("/save/", "").await.0, 404);
+        // The device disconnected: its addresses go with it.
+        let id = run.server.devices(|d| d.list()[0].id.clone());
+        run.server.forget(&id);
+        assert_eq!(run.get(&to, "").await.0, 404);
+    });
+}
+
+#[test]
+fn a_picture_from_the_web_comes_through_the_pc() {
+    live(async {
+        let run = Run::start().await;
+        let ask = |asked: bool| json!({ "url": "https://example.com/a.png", "asked": asked });
+        assert_eq!(run.post("/api/picture", "", ask(true)).await.0, 401);
+        let cookie = run.pair("Phone", "").await;
+        assert_eq!(run.post("/api/picture", &cookie, ask(true)).await.0, 200);
+        let (status, _, said) = run.post("/api/picture", &cookie, ask(false)).await;
+        assert_eq!((status, &said["text"]), (409, &json!("Tap first")));
+        assert_eq!(run.post("/api/picture", &cookie, json!({ "url": "a".repeat(5000) })).await.0, 400);
+    });
+}
+
+#[test]
+fn a_question_is_asked_again_and_a_projects_one_answered_only_where_the_devices_may() {
+    live(async {
+        let run = Run::start().await;
+        let cookie = run.pair("Phone", "").await;
+        assert_eq!(run.post("/api/again", &cookie, json!({ "chat": "c1" })).await.0, 400);
+        assert_eq!(run.post("/api/again", &cookie, json!({ "chat": "c1", "turn": "2", "text": "Better" })).await.2["did"], "again");
+        assert_eq!(run.post("/api/search", &cookie, json!({ "text": "bills" })).await.2["did"], "search");
+        let pick = json!({ "chat": "orch-a-m-t1", "turn": "m4", "choice": 1 });
+        assert_eq!(run.post("/api/choose", &cookie, pick.clone()).await.2["did"], "choose");
+        run.server.app.rights.lock().unwrap().answer = false;
+        assert_eq!(run.post("/api/choose", &cookie, pick).await.0, 403);
+        assert_eq!(run.asked().len(), 3);
+    });
+}
+
+#[test]
 fn the_screen_goes_only_to_a_connected_device() {
     live(async {
         let run = Run::start().await;
@@ -193,7 +277,7 @@ fn a_chat_is_renamed_and_deleted_only_by_its_name() {
         assert_eq!(run.asked(), [
             ("rename".to_string(), json!({ "chat": "c1", "title": "Bills" })),
             ("delete".to_string(), json!({ "chat": "c1" })),
-            ("models".to_string(), json!({ "provider": "mantissa", "model": "qwen4/35b" })),
+            ("models".to_string(), json!({ "provider": "mantissa", "model": "qwen4/35b", "chat": null })),
         ]);
     });
 }
@@ -427,7 +511,7 @@ fn a_device_keeps_the_chats_only_when_the_user_said_so_and_over_https() {
         let origin = "Origin: https://pc.tail1.ts.net\r\n";
         let merge = json!({ "chat": "c1", "as": "c2", "from": null, "turns": [{ "role": "user", "text": "Hi" }], "more": 1 });
         // Off, as it is until the user turns it on: neither the keys nor the chats, and the page asks nobody but this PC.
-        for path in ["/api/keep", "/api/keep?chat=c1", "/api/kept?chat=c1&file=0.0"] {
+        for path in ["/api/keep", "/api/keep?chat=c1"] {
             assert_eq!(run.get(path, &far).await.0, 404, "{path}");
         }
         assert!(!run.get("/", SERVED).await.1.contains("anthropic"));
@@ -435,7 +519,7 @@ fn a_device_keeps_the_chats_only_when_the_user_said_so_and_over_https() {
 
         run.server.app.rights.lock().unwrap().alone = true;
         // Over the home's plain HTTP somebody else on it could read the keys: never there.
-        for path in ["/api/keep", "/api/kept?chat=c1&file=0.0"] {
+        for path in ["/api/keep", "/api/keep?chat=c1"] {
             assert_eq!(run.get(path, &near).await.0, 404, "{path}");
         }
         assert_eq!(run.post("/api/merge", &near, merge.clone()).await.0, 404);
@@ -450,9 +534,6 @@ fn a_device_keeps_the_chats_only_when_the_user_said_so_and_over_https() {
         assert_eq!(said, json!({ "did": "keep", "keys": { "anthropic": "sk-devices" }, "system": "Be Lumo" }));
         // One chat comes without the keys.
         assert_eq!(serde_json::from_str::<Value>(&run.get("/api/keep?chat=c1", &far).await.2).unwrap(), json!({ "did": "keep" }));
-        assert_eq!(run.get("/api/kept?chat=c1&file=0.0", &far).await.2, "c1");
-        assert_eq!(run.get("/api/kept?chat=c1&file=9.9", &far).await.0, 409);
-        assert_eq!(run.get("/api/kept?chat=c1", &far).await.0, 400);
         run.asked();
         assert_eq!(run.post("/api/merge", &format!("{origin}{far}"), json!({ "chat": "c1", "turns": [] })).await.0, 400);
         assert_eq!(run.post("/api/merge", &far, merge).await.0, 200);

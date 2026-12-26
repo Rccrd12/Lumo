@@ -111,7 +111,7 @@ import { PREVIEW_STRINGS, SCREEN_STRINGS, withSelection, emptyScreen, filePrevie
 import { MAX_PASTE_BYTES, PASTE_STRINGS, pasteAction, pastedFiles, pastedName } from "../core/paste";
 import { closePicture } from "./picture";
 import type { ViewHost } from "./views";
-import { N_, language, t, tl, tn } from "../i18n/i18n";
+import { N_, language, t, tc, tl, tn } from "../i18n/i18n";
 import { LIVE_STRINGS } from "../live/strings";
 import { COMPACT_TEXT, compactNews, compactNotice, compactTimer, parseDuration, takeTimers } from "../core/compact";
 import { LISTEN_COLOR, LISTEN_STRINGS, activeWatches, answersInChat, firedTitle, listenMessage, listeningLine, takeListens, untilText, watchColor, watchLabel, type ListenAsk, type ListenFired, type ListenWatch } from "../core/listen";
@@ -128,13 +128,14 @@ import { AGY, CHAT_FILE_KINDS, COMPUTER_ICON, PICTURE_FILE, attachGroup, attachR
 import { splitFix } from "./chat-fix";
 import { orchestratorName, parseOrchestrator } from "../core/orchestrator";
 import { cliModelName } from "../core/model-names";
-import { FIRST_ACTIVITY_MS, MODEL_CHECK_WAIT_MS, PEEK_EVERY_MS, PLAN_ASK_GUARD_MS, TABS_WAIT_MS, THINKING, TIMED, WARNING_COLOR, activityLabel, activitySince, bubble, chatSpeaker, compactMark, checklistsToTell, checklistsTold, conversationTurn, drawAnswer, drawReply, failedParts, firstActivity, islandActivityLabel, messageOf, newMessageId, noteChecklists, noteChip, noticeAway, refreshTimes, runSpeaker, savedTurns, sendFromCard, sentAgo, sentBadges, sentTimes, setSendFromCard, setSentTimes, settle, smallPicture, speedLine, speedText, timedLabel, typingDots, uploadedChip, type Run } from "./chat-messages";
+import { FIRST_ACTIVITY_MS, MODEL_CHECK_WAIT_MS, PEEK_EVERY_MS, PLAN_ASK_GUARD_MS, TABS_WAIT_MS, THINKING, TIMED, WARNING_COLOR, activityLabel, activitySince, bubble, chatSpeaker, compactMark, checklistsToTell, checklistsTold, conversationTurn, drawAnswer, drawReply, failedParts, firstActivity, islandActivityLabel, messageOf, newMessageId, noteChecklists, noteChip, noticeAway, refreshTimes, runSpeaker, savedTurns, sendFromCard, sentBadges, sentTimes, setSendFromCard, setSentTimes, settle, smallPicture, speedLine, speedText, timedLabel, typingDots, uploadedChip, type Run } from "./chat-messages";
+import { sentAgo } from "../core/chat-dates";
 import { buildPicker, readyProviders } from "./chat-models";
-import { lendChats } from "./chat-door";
+import { lendChats, type AgainRefused } from "./chat-door";
 import { shownSoFar } from "./chat-messages";
 import { buildOrchestra } from "./orchestra";
 import { Orchestra, type OrchestraAttached } from "../core/orchestra-bridge";
-import { AUTO_COMPACT_PCT, COMPACT_ICON, COMPACT_STRINGS, FILLED_ICONS, HOLD_TEXT, MAX_LISTEN_ASKS, RESTART_ON_EDIT, SANDBOX_TEXT, STRINGS, effortLabel, modeText, tc } from "./chat-strings";
+import { AUTO_COMPACT_PCT, COMPACT_ICON, COMPACT_STRINGS, FILLED_ICONS, HOLD_TEXT, MAX_LISTEN_ASKS, RESTART_ON_EDIT, SANDBOX_TEXT, STRINGS, effortLabel, modeText } from "./chat-strings";
 
 // ── Usage ring ────────────────────────────────────────────────────────────────
 
@@ -181,8 +182,9 @@ function usageRingSvg(): { el: SVGSVGElement; set(pct: number | null, color: str
 // What the rest of Lumo and the tests ask of views/chat.ts, wherever it lives now.
 export {
   SETTLE_MS, activityLabel, activitySince, chatSpeaker, conversationTurn, failedParts, firstActivity, inWorkspace, islandActivityLabel,
-  plainQuestion, sentAgo, settle, timedLabel, warningWords,
+  plainQuestion, settle, timedLabel, warningWords,
 } from "./chat-messages";
+export { sentAgo } from "../core/chat-dates";
 export { fileDetail } from "./chat-attach";
 
 /** Within this of the end the log is at its end, and stuck to it. */
@@ -1582,32 +1584,38 @@ export function buildPrompt(
     const at = State.chatHistory.findIndex((m) => m.id === id);
     if (at < 0) return;
     const kept = State.chatHistory.slice(0, at);
-    // Keep strictly complete (user, assistant) turn pairs in Rust (always even).
-    const keep = kept.reduce((n, m) => (m.role === "assistant" && m.turn != null ? Math.max(n, m.turn + 1) : n), 0);
     const file = State.droppedFile;
     // The file went with the edited question: it goes again with it. One that
     // went with a later question leaves the context with it.
     if (file?.sent && file.sentWith === id) file.sent = false;
     State.chatHistory = kept;
     State.chatSession = null;
-    setChatCli(State.chatId, null);
-    // The cards of the dropped messages (a quiz's answers) are not the next answer's.
-    forgetCardsFrom(State.chatId, kept.filter((m) => !m.failed).length);
-    // So are the agents the dropped answers started: the next answer's start a card of their own.
-    rewindAgents(agentStore, State.chatId, kept.filter((m) => m.role === "assistant" && !m.failed).length);
-    // An agent quoted over the field may have gone with them: the quote goes too.
-    askFor.delete(State.chatId);
+    const dropped = dropAfter(State.chatId, kept);
     drawAsk();
     renderedCount = -1;
-    // The files of the dropped turns leave the chat's files, and Rust forgets them too.
-    rewindChatFiles(State.chatId, keep);
     presenceAsked = "";
     drawChatFiles();
-    if (State.chatId) chatRewound(State.chatId);
+    await dropped;
+  }
+
+  /** What the turns after `kept` left goes with them, here and in Rust, in the chat `chatId`, on screen or not. */
+  async function dropAfter(chatId: string, kept: readonly ChatMessage[]) {
+    // Keep strictly complete (user, assistant) turn pairs in Rust (always even).
+    const keep = kept.reduce((n, m) => (m.role === "assistant" && m.turn != null ? Math.max(n, m.turn + 1) : n), 0);
+    setChatCli(chatId, null);
+    // The cards of the dropped messages (a quiz's answers) are not the next answer's.
+    forgetCardsFrom(chatId, kept.filter((m) => !m.failed).length);
+    // So are the agents the dropped answers started: the next answer's start a card of their own.
+    rewindAgents(agentStore, chatId, kept.filter((m) => m.role === "assistant" && !m.failed).length);
+    // An agent quoted over the field may have gone with them: the quote goes too.
+    askFor.delete(chatId);
+    // The files of the dropped turns leave the chat's files, and Rust forgets them too.
+    rewindChatFiles(chatId, keep);
+    if (chatId) chatRewound(chatId);
     // A summary of turns the edit dropped goes too, as Rust forgets it (chat.rs rewind).
-    const summed = compactOf(State.chatId);
-    if (summed && keep < summed.upto) setCompact(State.chatId, null);
-    await Bridge.chatRewind(State.chatId, keep);
+    const summed = compactOf(chatId);
+    if (summed && keep < summed.upto) setCompact(chatId, null);
+    await Bridge.chatRewind(chatId, keep);
   }
 
   /** The small pictures of the screenshots and picture files that went with a question, made once it went. */
@@ -2155,9 +2163,12 @@ export function buildPrompt(
   /** The paths of what went with message `id` and the questions after it. */
   function sentPathsFrom(id: number): string[] {
     const at = State.chatHistory.findIndex((m) => m.id === id);
-    if (at < 0) return [];
-    return State.chatHistory.slice(at).flatMap((m) => (m.role === "user" ? (m.sent ?? []).flatMap((i) => (i.path ? [i.path] : [])) : []));
+    return at < 0 ? [] : pathsSent(State.chatHistory.slice(at));
   }
+
+  /** The paths of what went with these questions. */
+  const pathsSent = (messages: readonly ChatMessage[]): string[] =>
+    messages.flatMap((m) => (m.role === "user" ? (m.sent ?? []).flatMap((i) => (i.path ? [i.path] : [])) : []));
 
   /** When Lumo starts: the past chats' copies still in the inbox move into their folders, then the inbox keeps only what a field or a chat names. */
   async function settleInbox() {
@@ -4554,8 +4565,9 @@ export function buildPrompt(
    * (submitAway): its conversation, already loaded in Rust.
    * `given`: the files that go with `auto`, waiting in the inbox (another
    * device's, Settings → Other devices); what waits here stays here.
+   * `carried`: what else went with a question a device asks again.
    */
-  async function submit(auto?: string, queuedText?: string, away?: { chatId: string; history: ChatMessage[]; session: string | null }, queuedQuote?: AskQuote, given: { name: string; path: string }[] = []) {
+  async function submit(auto?: string, queuedText?: string, away?: { chatId: string; history: ChatMessage[]; session: string | null }, queuedQuote?: AskQuote, given: { name: string; path: string }[] = [], carried: PendingScreen = emptyScreen()) {
     // A project on screen: what is typed goes to the member it shows.
     if (orchestra.inProject() && auto == null && queuedText == null && away == null) {
       const typed = input.value.trim();
@@ -4631,7 +4643,7 @@ export function buildPrompt(
     // Typed at this PC: somebody is in front of it again.
     if (typed) fromDevice.delete(State.chatId);
     // Nothing written: what is attached goes by itself (a photo, a file).
-    if ((!query && !given.length && (byItself || away != null || !attachmentsWaiting())) || preparing) return;
+    if ((!query && !given.length && !screenWaits(carried) && (byItself || away != null || !attachmentsWaiting())) || preparing) return;
     // "/timer 10m pasta": a timer on the closed island, nothing sent to the AI.
     const timer = byItself ? null : /^\/timer\s+(\S+)\s*(.*)$/i.exec(query);
     const timerMs = timer ? parseDuration(timer[1]) : null;
@@ -4745,7 +4757,7 @@ export function buildPrompt(
 
       // What the screen button added goes once, then the chip goes.
       const waiting = screen;
-      const shared = byItself ? emptyScreen() : await withAuto(waiting);
+      const shared = byItself ? carried : await withAuto(waiting);
       if (!byItself && (shared.folders?.length ?? 0) > 0) await attachNamed(shared.folders ?? [], query);
       // A chat's model that may be retired is checked first: just opened, or not on screen.
       if (away || modelChecks.has(askedIn)) await modelChecked(askedIn);
@@ -5273,6 +5285,70 @@ export function buildPrompt(
    */
   const fromDevice = new Set<string>();
 
+  /**
+   * Retry or Edit of the question at `at` from another device, in a chat on
+   * screen or not: it and what follows go, and it is asked again with what
+   * went with it. What is written and attached here stays as it is.
+   */
+  async function askAgain(chatId: string, at: number, was: string, text: string | null): Promise<AgainRefused | null> {
+    const busy = () => preparing || runs.has(chatId) || loadingAway.has(chatId) || heard.some((x) => x.chatId === chatId) || (chatId === State.chatId && editing != null);
+    if (busy()) return "busy";
+    // Put aside by the tool workshop: back first, unless it is on screen.
+    if (chatId === State.parkedChatId()) {
+      if (State.mode === "expanded") return "busy";
+      State.useSlot("chat");
+      slotChanged();
+    }
+    const saved = chatId === State.chatId ? null : loadChats().find((c) => c.id === chatId);
+    const history = chatId === State.chatId ? State.chatHistory : (saved?.turns ?? []).map((turn, i) => messageOf(turn, i));
+    const question = history[at];
+    if (question?.role !== "user" || question.content !== was) return "changed";
+    if (agentsAnEditStops(chatId)) return "agents";
+    const items = question.sent ?? [];
+    const paths = pathsSent([question]);
+    const present = paths.length ? await Bridge.chatFilesPresent(paths).catch(() => null) : null;
+    const { files, screen: carried } = restored(comingBack(items, question.again, (path) => present?.[paths.indexOf(path)] !== false).back, question.again);
+    if (busy()) return "busy";
+
+    // Loaded in Rust beside the one on screen, as for a message of Lumo's own (submitAway).
+    if (saved && chatId !== State.chatId) {
+      restoreAgents(agentStore, chatId, saved.turns, saved.provider);
+      loadingAway.add(chatId);
+      try {
+        await Bridge.chatLoad(chatId, history.map(conversationTurn), saved.session ?? null, compactOf(chatId), cliOf(chatId));
+      } finally {
+        loadingAway.delete(chatId);
+      }
+      if (busy()) return "busy";
+    }
+    const here = chatId === State.chatId;
+    const now = here ? State.chatHistory : history;
+    // Opened or gone on meanwhile.
+    if (now[at]?.role !== "user" || now[at].content !== was) return "changed";
+    const kept = now.slice(0, at);
+    const still = [...files.map((f) => f.path), ...carried.shots.map((x) => x.path), ...pathsSent(kept)];
+    const gone = pathsSent(now.slice(at)).filter((p) => !still.some((q) => samePath(p, q)));
+    preparing = true;
+    try {
+      if (here) {
+        // The file that went with it goes with it again, not back in the field here.
+        const file = State.droppedFile;
+        const sent = file?.sent;
+        const rewound = rewindTo(now[at].id);
+        if (file) file.sent = sent;
+        await rewound;
+      } else await dropAfter(chatId, kept);
+    } finally {
+      preparing = false;
+    }
+    if (gone.length) void Bridge.chatFilesForget(chatId, gone);
+    fromDevice.add(chatId);
+    const again = text ?? was;
+    if (chatId === State.chatId) void submit(again, undefined, undefined, undefined, files, carried);
+    else void submit(again, undefined, { chatId, history: kept, session: null }, undefined, files, carried);
+    return null;
+  }
+
   // What the page of another device shows of the chats, and does in them (island/remote.ts).
   lendChats({
     look(chatId, chats) {
@@ -5327,6 +5403,18 @@ export function buildPrompt(
       // Something else was being prepared: a moment later.
       if (preparing) window.setTimeout(() => runHeard(), 2000);
     },
+    again: askAgain,
+    async attach(chatId, files) {
+      const given = files.map((f) => ({ ...f }));
+      await toChatFolder(chatId, given, []);
+      noteSentCopies(chatId, given.map((f) => f.path));
+      const went = sentItems(emptyScreen(), given, fileDetail);
+      await addThumbs(went, []);
+      for (const f of given) addChatFile(chatId, "attached", f.path, f.name, Date.now());
+      const [first, ...more] = given;
+      return { context: first ? { kind: "file", name: first.name, path: first.path } : null, screen: screenPayload(emptyScreen(), more), sent: went };
+    },
+    projectOnScreen: () => orchestra.snapshot?.id ?? null,
     stop: stopAnswer,
     setModel(chatId, provider, model, picked) {
       const effort = chatEffortOf({ ...State.settings, chatProvider: provider as ProviderId, chatEffort: picked ?? chatModelOf(chatId)?.effort ?? State.settings.chatEffort });

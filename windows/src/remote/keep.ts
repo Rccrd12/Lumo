@@ -19,8 +19,9 @@ export const HERE = "here:";
 export interface SentFile {
   file: string;
   name: string;
-  /** A small picture of it (a data URL), for one that is here. */
+  /** A small picture of it (a data URL) and its bytes, for one that is here. */
   thumb?: string;
+  size?: number;
 }
 
 /** A message on its way to the PC. */
@@ -53,6 +54,8 @@ export interface Known {
   user: string;
   pc: string;
   lang: string;
+  /** Images from the web are on. */
+  images?: boolean;
 }
 
 /** A name nothing else has. */
@@ -79,7 +82,11 @@ function write(name: string, value: unknown) {
 export const Keep = {
   known: () => read<Known | null>("known", null),
   setKnown: (known: Known) => write("known", known),
-  home: () => read<RemoteHome | null>("home", null),
+  /** One an older page kept has fewer lists. */
+  home: () => {
+    const home = read<RemoteHome | null>("home", null);
+    return home && { ...home, ended: home.ended ?? [], projects: home.projects ?? [] };
+  },
   setHome: (home: RemoteHome) => write("home", home),
   /** When the PC last answered (epoch ms). */
   seen: () => read<number>("seen", 0),

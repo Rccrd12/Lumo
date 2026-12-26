@@ -2044,6 +2044,7 @@ pub fn run() {
             chat_files::chat_file_reveal,
             chat_files::chat_file_preview,
             chat_files::chat_files_present,
+            chat_files::chat_file_sizes,
             chat_files::chat_file_find,
             chat_files::chat_file_open_with,
             chat_files::chat_file_copy,

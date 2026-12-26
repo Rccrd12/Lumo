@@ -32,8 +32,10 @@ const { buildPrompt } = await import("../src/views/chat.ts");
 const { DEFAULT_SETTINGS, State } = await import("../src/core/state.ts");
 const { loadChats, saveChat, setCompact } = await import("../src/core/chats.ts");
 const { alreadyIn, joinChat } = await import("../src/core/chat-merge.ts");
-const { afterStep, stepOf } = await import("../src/core/remote.ts");
+const { afterStep, madeId, stepOf } = await import("../src/core/remote.ts");
+const { planKey } = await import("../src/core/agent-plan.ts");
 const { pickedAnswers, registerRemote, remoteRequest } = await import("../src/island/remote.ts");
+const { forgetProjects } = await import("../src/island/remote-projects.ts");
 
 /** The AI at work on the PC's screen (`computer-state`). */
 const computer = { engaged: true, paused: false, stopped: false, agent: "Claude", color: "#d97757", steps: [], since: 0 };
@@ -78,6 +80,9 @@ beforeEach(() => {
   State.pendingApproval = null;
   State.approvalQueue = [];
   State.computer = null;
+  State.plans = [];
+  State.sessionDiffs.clear();
+  forgetProjects();
   State.startChat();
   view.sync();
   emit("remote-watched", { pages: 0, chats: [] });
@@ -395,6 +400,166 @@ test("the chat on the PC's screen, deleted from a device, gives way to a new one
   assert.deepEqual([State.chatHistory, loadChats()], [[], []]);
 });
 
+// ── Its files, its plan, and asking again ─────────────────────────────────────
+
+/** A chat put in Past chats as it is. */
+const keep = (id, turns) => {
+  saveChat({ id, title: "Bills", updatedAt: 5, turns, provider: "claude-code", model: "" });
+  State.notify();
+};
+const sentFile = (label, path) => ({ kind: "file", label, detail: "", title: path ?? label, key: path ?? label, ...(path ? { path } : {}) });
+
+test("the files of an answer and of a question reach the page by a name that says nothing of where they are", async () => {
+  answers.chat_file_sizes = ({ paths }) => paths.map((p) => (p.endsWith("gone.txt") ? null : 2048));
+  keep("c1", [
+    { role: "user", content: "Add these up", at: 1000, sent: [sentFile("bills.csv", "C:\\in\\bills.csv"), sentFile("old.csv")] },
+    { role: "assistant", content: "Done.", at: 2000, files: [{ path: "C:\\work\\report.md", kind: "created" }, { path: "C:\\work\\gone.txt", kind: "edited" }] },
+  ]);
+  const { chat } = (await ask("snapshot", { chat: "c1" })).value;
+  assert.deepEqual(chat.turns[1].made, [
+    { id: madeId("C:\\work\\report.md"), name: "report.md", kind: "created", size: 2048 },
+    { id: madeId("C:\\work\\gone.txt"), name: "gone.txt", kind: "edited", size: null },
+  ]);
+  assert.deepEqual(chat.turns[0].files, [{ name: "bills.csv", id: madeId("C:\\in\\bills.csv"), size: 2048 }, { name: "old.csv" }]);
+  assert.deepEqual(chat.turns.map((x) => x.at), [1000, 2000]);
+  assert.ok(!JSON.stringify(chat).includes("work"), "no path leaves the PC");
+
+  // Only remote.rs hears the path, and only of a file of that chat.
+  assert.deepEqual((await ask("made", { chat: "c1", file: madeId("C:\\work\\report.md") })).value, { path: "C:\\work\\report.md" });
+  assert.deepEqual((await ask("made", { chat: "c1", file: madeId("C:\\in\\bills.csv") })).value, { path: "C:\\in\\bills.csv" });
+  assert.equal((await ask("made", { chat: "c1", file: madeId("C:\\Windows\\win.ini") })).error, "This file is no longer on the PC.");
+  assert.ok((await ask("made", { chat: "other", file: madeId("C:\\work\\report.md") })).error);
+});
+
+test("a file's name for the devices is the same however its path is written", () => {
+  assert.equal(madeId("C:/Work/Report.md"), madeId("c:\\work\\report.md"));
+  assert.notEqual(madeId("C:\\work\\a.md"), madeId("C:\\work\\b.md"));
+  assert.match(madeId("C:\\work\\a.md"), /^[a-z0-9]+$/);
+});
+
+test("a chat shows the plan its AI follows, and not another's", async () => {
+  keep("c1", [{ role: "user", content: "Add these up" }, { role: "assistant", content: "Done." }]);
+  keep("c2", [{ role: "user", content: "Hi" }, { role: "assistant", content: "Hello." }]);
+  const plan = (key, steps) => ({ key, pillId: "chat", agent: "Claude Code", color: "#fff", project: "Chat", steps, createdAt: 1, updatedAt: 1 });
+  State.plans = [
+    plan(planKey("integration_claude", "s1"), [{ text: "A terminal's", status: "active" }]),
+    plan(planKey("chat", "c1"), [{ text: "Read", status: "done" }, { text: "Skip", status: "skipped" }, { text: "Add", status: "active" }]),
+  ];
+  assert.deepEqual((await ask("snapshot", { chat: "c1" })).value.chat.plan, [{ text: "Read", status: "done" }, { text: "Skip", status: "done" }, { text: "Add", status: "active" }]);
+  assert.equal("plan" in (await ask("snapshot", { chat: "c2" })).value.chat, false);
+
+  // A step done is told to the page that has the chat.
+  watch("c1");
+  await ask("snapshot", { chat: "c1" });
+  await rest();
+  State.plans = [plan(planKey("chat", "c1"), [{ text: "Read", status: "done" }, { text: "Add", status: "done" }])];
+  State.notify();
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  assert.deepEqual(told("chat").at(-1).plan.map((x) => x.status), ["done", "done"]);
+});
+
+test("a question is asked again as it was or in new words, and what followed it goes", async () => {
+  answers.chat_send = { text: "Now with the fees." };
+  keep("c1", [
+    { role: "user", content: "How much?" }, { role: "assistant", content: "€636." },
+    { role: "user", content: "And the fees?" }, { role: "assistant", content: "€40." },
+  ]);
+  const { chat } = (await ask("snapshot", { chat: "c1" })).value;
+  assert.deepEqual(chat.turns.map((x) => x.id), ["0", undefined, "2", "2"]);
+
+  // The chat is no longer as the page shows it: nothing goes.
+  assert.equal((await ask("again", { chat: "c1", turn: "2", was: "Something else", text: "x" })).error, "This chat went on meanwhile. Look at it again.");
+  assert.ok((await ask("again", { chat: "c1", turn: "9", was: "How much?" })).error);
+  assert.ok((await ask("again", { chat: "c1", turn: "0", was: "How much?", text: "  " })).error);
+  assert.equal(sent("chat_send").length, 0);
+
+  assert.equal((await ask("again", { chat: "c1", turn: "2", was: "And the fees?" })).error, null);
+  await rest();
+  assert.equal(sent("chat_send").at(-1).query, "And the fees?");
+  assert.deepEqual(loadChats().find((c) => c.id === "c1").turns.map((x) => x.content), ["How much?", "€636.", "And the fees?", "Now with the fees."]);
+
+  assert.equal((await ask("again", { chat: "c1", turn: "0", was: "How much?", text: "How much in 2025?" })).error, null);
+  await rest();
+  assert.deepEqual(loadChats().find((c) => c.id === "c1").turns.map((x) => x.content), ["How much in 2025?", "Now with the fees."]);
+});
+
+test("a search says where the words are, in the chats only", async () => {
+  keep("c1", [{ role: "user", content: "How much?" }, { role: "assistant", content: "The electricity was €636." }]);
+  keep("c2", [{ role: "user", content: "Hi" }, { role: "assistant", content: "Hello." }]);
+  const { hits } = (await ask("search", { text: "ELECTRICITY" })).value;
+  assert.deepEqual(hits.map((x) => [x.id, x.line.slice(...x.match).toLowerCase()]), [["c1", "electricity"]]);
+  assert.deepEqual((await ask("search", { text: "forge" })).value.hits, []);
+});
+
+// ── The agents ────────────────────────────────────────────────────────────────
+
+const session = (extra = {}) => ({ id: "integration_claude", name: "Claude Desktop", color: "#d97757", state: "working", steps: ["Reading the notes", "Editing"], sessionId: "s1", sessionCwd: "C:\\dev\\notes", source: "claudeCode", ...extra });
+
+test("an agent started outside Lumo opens with what it did, and tells when it ends", async () => {
+  State.tasks = [session()];
+  State.sessionDiffs.set("integration_claude", [{ id: "d1", path: "C:\\dev\\notes\\a.md", added: 3, removed: 1, isNewFile: true }, { id: "d2", path: "C:\\dev\\notes\\a.md", added: 2, removed: 0 }]);
+  State.notify();
+  const { home, agent } = (await ask("snapshot", { chat: "agent:integration_claude" })).value;
+  assert.deepEqual(home.working.map((w) => w.id), ["integration_claude"]);
+  assert.equal(agent.state, "working");
+  assert.deepEqual(agent.steps.map((x) => x.text), ["Reading the notes", "Editing"]);
+  assert.deepEqual(agent.changes, [{ name: "a.md", added: 5, removed: 1, created: true }]);
+
+  State.tasks = [session({ state: "finished", steps: ["Reading the notes", "Editing", "The notes are in order."], finalLine: "The notes are in order." })];
+  State.notify();
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  const [{ notice }] = sent("remote_notify");
+  assert.deepEqual([notice.to, notice.body, notice.awayOnly], ["#/agent/integration_claude", "The notes are in order.", true]);
+  // The island lets go of it: the page still opens it.
+  State.tasks = [];
+  State.notify();
+  const after = (await ask("snapshot", { chat: "agent:integration_claude" })).value;
+  assert.deepEqual([after.home.working.length, after.home.ended.map((w) => w.id), after.agent.state, after.agent.says], [0, ["integration_claude"], "done", "The notes are in order."]);
+  assert.equal((await ask("snapshot", { chat: "agent:other" })).value.agent, null);
+});
+
+// ── The projects ──────────────────────────────────────────────────────────────
+
+const CLAUDE = { provider: "claude-code", model: "claude-opus-5-6", effort: "high" };
+const member = (id, title, state, messages, extra = {}) => ({ id, chat: `orch-o1-m-${id}`, title, task: "", pick: CLAUDE, state, activity: null, plan: [], queued: 0, messages, ...extra });
+const project = () => ({
+  id: "o1", title: "Leases", created: 1, updated: 2, icon: "", color: "", goal: "", folder: "", resume: true, threadPick: CLAUDE, locks: [],
+  plan: [{ step: "Read them", status: "completed" }, { step: "Compare them", status: "in_progress" }],
+  coordinator: member("coordinator", "Coordinator", "idle", [
+    { id: "m1", at: 1000, kind: "user", from: "user", text: "Compare the leases" },
+    { id: "m2", at: 2000, kind: "assistant", from: "coordinator", text: "Here is the plan.", answer: { files: [{ path: "C:\\p\\plan.md", kind: "created" }] } },
+    { id: "m3", at: 3000, kind: "note", from: "t1", text: "Main St", note: "started" },
+    { id: "k1", at: 4000, kind: "card", from: "coordinator", text: "", card: { question: "Which one?", options: [{ label: "Main St", consequence: "Cheaper." }, { label: "Elm St", consequence: "Closer." }], recommended: 0 } },
+  ]),
+  threads: [member("t1", "Main St", "working", [{ id: "a1", at: 1, kind: "relay", from: "coordinator", text: "Read main-st.pdf." }])],
+});
+
+test("a project opens on the page with its chats, its plan and its question, which a tap answers", async () => {
+  answers.orchestra_list = [{ id: "o1", title: "Leases", icon: "", color: "", goal: "", updated: 2, state: "waiting", working: 1, asking: "coordinator", planDone: 1, planTotal: 2, coordinator: CLAUDE, thread: CLAUDE }];
+  answers.orchestra_open = project();
+  answers.chat_file_sizes = ({ paths }) => paths.map(() => 100);
+  const id = "orch-o1-m-coordinator";
+  const { home, chat } = (await ask("snapshot", { chat: id })).value;
+  assert.deepEqual(home.projects.map((p) => [p.id, p.title, p.count, p.dot]), [[id, "Leases", "1/2", "waiting"]]);
+  assert.deepEqual(chat.project.members.map((m) => [m.chat, m.state]), [[id, "waiting"], ["orch-o1-m-t1", "working"]]);
+  assert.deepEqual(chat.project.plan, [{ text: "Read them", status: "done" }, { text: "Compare them", status: "active" }]);
+  assert.deepEqual(chat.turns.map((x) => x.role), ["user", "assistant", "note", "card"]);
+  assert.equal(chat.turns[1].made[0].name, "plan.md");
+  assert.equal(chat.turns[1].at, 2000);
+  assert.deepEqual((await ask("made", { chat: id, file: chat.turns[1].made[0].id })).value, { path: "C:\\p\\plan.md" });
+
+  assert.equal((await ask("choose", { chat: id, turn: "k1", choice: 1 })).error, null);
+  assert.deepEqual(sent("orchestra_answer"), [{ id: "o1", member: "coordinator", message: "k1", choice: 1, fromDevice: true }]);
+  assert.ok((await ask("choose", { chat: id, turn: "k1", choice: 7 })).error);
+  assert.ok((await ask("choose", { chat: id, turn: "nope", choice: 0 })).error);
+  // What is written there goes to that member, as asked from a device.
+  assert.equal((await ask("send", { chat: "orch-o1-m-t1", text: "And the deposit?", key: "p1" })).error, null);
+  assert.deepEqual(sent("orchestra_send").map((x) => [x.to, x.text, x.fromDevice]), [["t1", "And the deposit?", true]]);
+  // A project is deleted only on the PC.
+  assert.equal((await ask("delete", { chat: id })).error, "Answer this one on the PC.");
+  assert.equal(sent("orchestra_delete").length, 0);
+});
+
 // ── What goes out ─────────────────────────────────────────────────────────────
 
 test("a request is notified once, and taken back when it is answered", () => {
@@ -453,16 +618,20 @@ const texts = (id) => loadChats().find((c) => c.id === id)?.turns.map((x) => x.c
 test("a device is told which chats to keep, then each one whole, and never where its files are", async () => {
   answers.secret_present = ({ key }) => key === "remote-anthropic-key";
   answers.remote_models = [{ id: "claude-opus-5-6", label: "Claude Opus 5.6", reasoning: ["high"] }];
-  saveChat(past({ id: "k1" }));
+  answers.chat_file_sizes = ({ paths }) => paths.map((p) => ({ "C:\\bills.csv": 20, "C:\\chart.png": 9 })[p] ?? null);
+  const [asked, said] = past().turns;
+  saveChat(past({ id: "k1", turns: [asked, { ...said, files: [{ path: "C:\\chart.png", kind: "created" }, { path: "C:\\gone.txt", kind: "edited" }] }] }));
   setCompact("k1", { upto: 2, summary: "Bills." });
   const { value } = await ask("keep");
   assert.deepEqual(value.chats.map((c) => c.id), ["k1"]);
   assert.deepEqual(value.providers.map((p) => [p.id, p.models.map((m) => m.id)]), [["anthropic", ["claude-opus-5-6"]]]);
   const { was } = value.chats[0];
   const whole = (await ask("keep", { chat: "k1" })).value;
-  assert.deepEqual([whole.at, whole.turns.length, whole.turns[0].files, whole.compact], [100, 2, [{ name: "bills.csv", id: "0.0" }], { upto: 2, summary: "Bills." }]);
-  assert.equal((await ask("kept", { chat: "k1", file: "0.0" })).value.path, "C:\\bills.csv");
-  for (const file of ["0.1", "1.0", "C:\\Users\\me\\secret.txt", ""]) assert.ok((await ask("kept", { chat: "k1", file })).error, file);
+  assert.deepEqual([whole.at, whole.turns.length, whole.turns[0].files, whole.compact], [100, 2, [{ name: "bills.csv", id: madeId("C:\\bills.csv"), size: 20 }], { upto: 2, summary: "Bills." }]);
+  assert.deepEqual(whole.turns[1].made.map((f) => [f.name, f.size]), [["chart.png", 9], ["gone.txt", null]]);
+  assert.equal(whole.turns[0].kept, "File: bills.csv\n\nHow much?");
+  assert.ok(!JSON.stringify(whole).includes("C:"));
+  assert.equal((await ask("made", { chat: "k1", file: madeId("C:\\bills.csv") })).value.path, "C:\\bills.csv");
   await ask("rename", { chat: "k1", title: "Light" });
   assert.notEqual((await ask("keep")).value.chats[0].was, was);
 });

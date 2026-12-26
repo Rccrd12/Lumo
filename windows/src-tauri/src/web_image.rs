@@ -68,26 +68,29 @@ fn loads_at_once(raw: &str) -> bool {
 /// user clicked Load image for it, which any other site than AUTO_HOSTS needs.
 #[tauri::command]
 pub async fn web_image(url: String, asked: Option<bool>) -> Result<tauri::ipc::Response, String> {
+    picture(&url, asked == Some(true)).await.map(tauri::ipc::Response::new)
+}
+
+/// The same for the page on the user's other devices (remote.rs), which asks
+/// no site itself: this PC downloads it, by the same rules.
+pub async fn picture(url: &str, asked: bool) -> Result<Vec<u8>, String> {
     if !crate::settings::load().web_images {
         return Err("Images from the web are turned off in Settings.".into());
     }
-    if asked != Some(true) && !loads_at_once(&url) {
+    if !asked && !loads_at_once(url) {
         return Err("Images from this site load only when you click Load image.".into());
     }
     let fetch = async {
         // From Wikimedia, its own smaller copy first; the original when there
         // is none (a picture narrower than THUMB_PX has no bigger copy).
-        if let Some(thumb) = wikimedia_thumb(&url) {
+        if let Some(thumb) = wikimedia_thumb(url) {
             if let Ok(bytes) = download(&thumb).await {
                 return Ok(bytes);
             }
         }
-        download(&url).await
+        download(url).await
     };
-    let bytes = tokio::time::timeout(TIMEOUT, fetch)
-        .await
-        .map_err(|_| "The image took too long.".to_string())??;
-    Ok(tauri::ipc::Response::new(bytes))
+    tokio::time::timeout(TIMEOUT, fetch).await.map_err(|_| "The image took too long.".to_string())?
 }
 
 /// The address of Wikimedia's own copy of a picture, THUMB_PX wide, for an

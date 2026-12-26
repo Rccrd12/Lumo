@@ -3,18 +3,19 @@
 // here goes to the PC first, then the PC's chats, their files and the keys
 // come here, only what changed.
 
-import type { KeptChat, KeptFile, RemoteHome, RemoteKeep, RemoteMerge, RemoteModel } from "../core/remote";
+import type { KeptChat, RemoteHome, RemoteKeep, RemoteMerge, RemoteModel } from "../core/remote";
 import { N_, t } from "../i18n/i18n";
-import { answers, fileKey, fromHere, inPlaceOf, modelOf, onEnded, quit, resume, say, typeOf, type Stored } from "./alone";
+import { answers, fromHere, inPlaceOf, modelOf, onEnded, quit, resume, say } from "./alone";
 import { HERE, ownName, type Outgoing, type SentFile } from "./keep";
-import { Kept, type Own, type OwnTurn } from "./kept";
+import { fileKey, Kept, type Own, type OwnTurn, type Stored } from "./kept";
 import { ask, flush, lend, Now, queue, Refused, takeWaiting, told } from "./link";
 import { Shelf } from "./shelf";
 import { toast } from "./ui";
 import { Vault } from "./vault";
 
-/** The files kept here, at most, the newest chats' first. */
+/** The files kept here, at most, the newest chats' first; a bigger one stays on the PC. */
 const MOST_BYTES = 500_000_000;
+const MOST_ONE = 32 * 1024 * 1024;
 /** The chats change several times in a row: asked for once they settle. */
 const SETTLES_MS = 1500;
 /** Each of them may be a long one, on a slow network. */
@@ -114,7 +115,7 @@ async function copy() {
     if (!was || Kept.lines.get(id)?.was === was || Kept.owns.has(id)) continue;
     if (!there()) return;
     try {
-      await Kept.take(await ask<KeptChat>(`keep?chat=${encodeURIComponent(id)}`, undefined, PATIENCE_MS), was, readable);
+      await Kept.take(await ask<KeptChat>(`keep?chat=${encodeURIComponent(id)}`, undefined, PATIENCE_MS), was);
     } catch (err) {
       // Deleted, or being answered since the list was made.
       if (!(err instanceof Refused) || err.code !== "said") throw err;
@@ -126,25 +127,25 @@ async function copy() {
   if (first) await openAgain();
 }
 
-const readable = (f: KeptFile) => f.id != null && typeOf(f.name) != null;
-
 async function copyFiles() {
-  const sizes = (await Shelf.get<Record<string, number>>("facts", "sizes")) ?? {};
-  const want = [...Kept.lines.values()].sort((a, b) => b.at - a.at).flatMap((l) => l.files.map((f) => ({ chat: l.id, ...f, key: fileKey(l.id, f.id, f.name) })));
+  /** Those that came: their bytes, and when each had last changed in its chat. */
+  const sizes = (await Shelf.get<Record<string, [bytes: number, at: number]>>("facts", "sizes")) ?? {};
+  const want = [...Kept.lines.values()].sort((a, b) => b.at - a.at).flatMap((l) => l.files.filter((f) => f.size <= MOST_ONE).map((f) => ({ chat: l.id, ...f, key: fileKey(l.id, f.id, f.name) })));
   const wanted = new Set(want.map((f) => f.key));
   const old = Object.keys(sizes).filter((k) => !wanted.has(k));
   for (const k of old) delete sizes[k];
   if (old.length) await Shelf.change(["facts", "sizes", sizes], ...old.map((k): ["files", string] => ["files", k]));
-  let room = MOST_BYTES - Object.values(sizes).reduce((a, b) => a + b, 0);
+  let room = MOST_BYTES - Object.values(sizes).reduce((all, [n]) => all + n, 0);
   for (const f of want) {
-    if (f.key in sizes) continue;
+    if (sizes[f.key]?.[1] === f.at) continue;
     if (room <= 0 || !there()) return;
-    const answer = await fetch(`/api/kept?chat=${encodeURIComponent(f.chat)}&file=${encodeURIComponent(f.id)}`, { cache: "no-store" });
+    const answer = await fetch(`/api/made?chat=${encodeURIComponent(f.chat)}&file=${encodeURIComponent(f.id)}`, { cache: "no-store" });
     if (answer.status >= 500 || answer.status === 404 || answer.status === 401) return;
     // The PC no longer has it: not asked for again.
     const bytes = answer.ok ? await answer.arrayBuffer() : null;
-    sizes[f.key] = bytes?.byteLength ?? 0;
-    room -= sizes[f.key];
+    const [had] = sizes[f.key] ?? [0];
+    sizes[f.key] = [bytes?.byteLength ?? had, f.at];
+    room += had - sizes[f.key][0];
     await Shelf.change(["facts", "sizes", sizes], ...(bytes ? [["files", f.key, { name: f.name, bytes } satisfies Stored] as ["files", string, Stored]] : []));
   }
 }

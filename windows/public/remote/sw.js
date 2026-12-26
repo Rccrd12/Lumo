@@ -66,7 +66,10 @@ async function file(request) {
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== "GET" || url.origin !== self.location.origin) return;
-  if (e.request.mode === "navigate") e.respondWith(page(e.request));
+  if (e.request.mode === "navigate") {
+    // Not a file being saved (/save/…): the browser takes that one itself.
+    if (url.pathname === "/") e.respondWith(page(e.request));
+  }
   // A built file's name changes with what is in it: the kept one is always right.
   else if (url.pathname.startsWith("/assets/") || url.pathname.startsWith("/icons/")) e.respondWith(file(e.request));
 });

@@ -5,6 +5,7 @@
 import type { ChatDot } from "../core/chat-marks";
 import type { SavedChat, SavedTurn } from "../core/chats";
 import type { RemoteLive, RemoteQueued } from "../core/remote";
+import type { OrchestraAttached } from "../core/orchestra-bridge";
 import type { ChatMessage, Settings } from "../core/state";
 
 /** A chat as it is now. */
@@ -21,6 +22,9 @@ export interface ChatLook {
   problem: string;
 }
 
+/** Why a question is not asked again: something else goes on in its chat, its agents would be stopped, or the chat is no longer as the device shows it. */
+export type AgainRefused = "busy" | "agents" | "changed";
+
 /** `chats`: Past chats, read once by the caller. */
 export interface ChatDoor {
   look(chatId: string, chats: () => SavedChat[]): ChatLook | null;
@@ -33,6 +37,15 @@ export interface ChatDoor {
   seen(chatId: string): void;
   /** `files`: Lumo's copies of what goes with it, waiting in the inbox (files.rs); with them the text may be empty. */
   send(chatId: string, text: string, files: { name: string; path: string }[]): void;
+  /**
+   * The question at `at` of the chat's messages, `was` its text, is asked
+   * again as it went (`text` null) or in new words: what followed it goes.
+   */
+  again(chatId: string, at: number, was: string, text: string | null): Promise<AgainRefused | null>;
+  /** The files of a message to a project's member, whose chat is `chatId`: into its folder, as its turn takes them. */
+  attach(chatId: string, files: { name: string; path: string }[]): Promise<OrchestraAttached>;
+  /** The project open on this PC, whose answers' files the chat view keeps itself. */
+  projectOnScreen(): string | null;
   stop(chatId: string): void;
   /** `effort` left out: the one the chat has. */
   setModel(chatId: string, provider: string, model: string, effort?: string): void;
