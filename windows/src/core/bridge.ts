@@ -371,7 +371,7 @@ export const Bridge = {
   remoteReply: (id: number, value: unknown, error?: string) =>
     call<void>("remote_reply", { id, value: value ?? null, error: error ?? null }),
   /** What changed, for the open pages; with `chat`, for those that look at it. */
-  remotePublish: (name: "home" | "chat" | "live", value: unknown, chat?: string) =>
+  remotePublish: (name: "home" | "chat" | "live" | "agent", value: unknown, chat?: string) =>
     call<void>("remote_publish", { name, value, chat: chat ?? null }),
   /** A notification for the devices whose page isn't open. */
   remoteNotify: (notice: RemoteNotice) => call<void>("remote_notify", { notice }),
@@ -669,6 +669,8 @@ export const Bridge = {
   chatFilesForget: (chat: string, paths: string[]) => call<number>("chat_files_forget", { chat, paths }),
   /** Which of a chat's files are still where they were. */
   chatFilesPresent: (paths: string[]) => call<boolean[]>("chat_files_present", { paths }),
+  /** How big each of a chat's files is, in bytes; null for one no longer there. */
+  chatFileSizes: (paths: string[]) => call<(number | null)[]>("chat_file_sizes", { paths }),
   /**
    * Ctrl+V in the chat: what the page got from the clipboard (an image, a
    * file), sent raw and written into the inbox like a drop.
@@ -1401,6 +1403,8 @@ export interface RemoteNotice {
   waiting: number;
   /** Whoever is at this PC sees it here first: the devices hear of it only if it still waits. */
   hereFirst: boolean;
+  /** Whoever is at this PC has seen it: the devices hear of it only when nobody is. */
+  awayOnly?: boolean;
 }
 
 /** The other devices, as Settings shows them (remote.rs). */

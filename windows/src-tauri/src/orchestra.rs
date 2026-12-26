@@ -2844,6 +2844,12 @@ pub fn orchestra_set_pick(app: AppHandle, id: String, member: String, pick: Pick
     with(Some(&app), &id, |o| o.set_pick(&member, pick).map(|_| o.snapshot())).ok_or_else(not_found)?
 }
 
+/// Who has the project at work from now on: whoever is at this PC, or one of
+/// the user's other devices (remote.rs keeps its members off the computer then).
+fn asked_from(id: &str, device: Option<bool>) {
+    crate::remote::note_question(&format!("{PREFIX}{id}"), device == Some(true));
+}
+
 #[tauri::command]
 pub fn orchestra_open(app: AppHandle, id: String) -> Result<Value, String> {
     let (snapshot, paused, unread) = with(None, &id, |o| {
@@ -2879,7 +2885,9 @@ pub fn orchestra_send(
     screen: Option<ScreenContext>,
     sent: Option<Vec<Value>>,
     asked: Option<String>,
+    from_device: Option<bool>,
 ) -> Result<(), String> {
+    asked_from(&id, from_device);
     let wakes = with(Some(&app), &id, |o| {
         if o.agy_led() && to != COORDINATOR {
             return Err(crate::i18n::t("It carries out its plan: to change it, write to the coordinator."));
@@ -2935,7 +2943,8 @@ pub fn orchestra_unqueue(app: AppHandle, id: String, member: String, message: St
 /// Retry (`text` None) or Edit of a member's last message (Orchestra::rewind):
 /// its chat goes back to before it, and it goes again with what it brought.
 #[tauri::command]
-pub fn orchestra_retry(app: AppHandle, id: String, member: String, message: String, text: Option<String>) -> Result<(), String> {
+pub fn orchestra_retry(app: AppHandle, id: String, member: String, message: String, text: Option<String>, from_device: Option<bool>) -> Result<(), String> {
+    asked_from(&id, from_device);
     let wakes = with(Some(&app), &id, |o| {
         let (said, sent, keep) = o.rewind(&member, &message, text.as_deref())?;
         let (chat, attached) = {
@@ -3019,7 +3028,8 @@ pub fn orchestra_keep_answer(app: AppHandle, id: String, member: String, message
 }
 
 #[tauri::command]
-pub fn orchestra_answer(app: AppHandle, id: String, member: String, message: String, choice: usize) -> Result<(), String> {
+pub fn orchestra_answer(app: AppHandle, id: String, member: String, message: String, choice: usize, from_device: Option<bool>) -> Result<(), String> {
+    asked_from(&id, from_device);
     let wakes = with(Some(&app), &id, |o| o.answer(&member, &message, choice)).ok_or_else(not_found)??;
     if wakes {
         wake(&app, &id, &member);

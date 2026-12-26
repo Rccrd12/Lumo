@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 
 use lumo_remote::devices::Devices;
 use lumo_remote::push::{self, Sender};
-use lumo_remote::server::{Asked, Shown, Watched, MAX_FILE};
+use lumo_remote::server::{Asked, Given, Made, Shown, Watched, MAX_FILE};
 use lumo_remote::{b64, now_ms, random, tailscale, App, Refusal, Rights, Server};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -35,7 +35,7 @@ use tokio::sync::oneshot;
 use crate::computer::Sight;
 use crate::i18n::t;
 use crate::island::WINDOW_LABEL;
-use crate::{files, log, platform, secrets};
+use crate::{chat_files, files, log, orchestra, platform, secrets, web_image};
 
 /// The key the list of devices is sealed with, and the one notifications are signed with.
 pub const LIST_KEY: &str = "remote-devices-key";
@@ -182,6 +182,24 @@ impl App for Lumo {
         Box::pin(crate::computer_live::next(move || shows_screen(&self.handle, &chat), after))
     }
 
+    fn made<'a>(&'a self, chat: String, file: String) -> Given<'a, Made> {
+        Box::pin(async move {
+            // The island knows which file it is; where it is on this PC stays between the two.
+            let told = self.ask("made", json!({ "chat": chat, "file": file })).await?;
+            let path = told["path"].as_str().unwrap_or_default().to_string();
+            let opened = tauri::async_runtime::spawn_blocking(move || {
+                let file = chat_files::for_device(&path)?;
+                let name = std::path::Path::new(&path).file_name()?.to_string_lossy().into_owned();
+                Some(Made { name, size: file.metadata().ok()?.len(), file })
+            });
+            opened.await.ok().flatten().ok_or_else(|| Refusal::Said(t("This file is no longer on the PC.")))
+        })
+    }
+
+    fn picture<'a>(&'a self, url: String, asked: bool) -> Given<'a, Vec<u8>> {
+        Box::pin(async move { web_image::picture(&url, asked).await.map_err(Refusal::Said) })
+    }
+
     fn rights(&self) -> Rights {
         let shared = self.handle.state::<crate::Shared>();
         let s = lock(&shared.settings);
@@ -189,7 +207,8 @@ impl App for Lumo {
     }
 
     fn about(&self) -> Value {
-        json!({ "pc": pc_name(), "user": platform::first_name(), "lang": crate::i18n::current(), "version": env!("CARGO_PKG_VERSION") })
+        let images = lock(&self.handle.state::<crate::Shared>().settings).web_images;
+        json!({ "pc": pc_name(), "user": platform::first_name(), "lang": crate::i18n::current(), "version": env!("CARGO_PKG_VERSION"), "images": images })
     }
 
     fn push_key(&self) -> Option<String> {
@@ -301,7 +320,7 @@ pub fn remote_reply(id: u64, value: Option<Value>, error: Option<String>) {
 #[tauri::command]
 pub fn remote_publish(name: String, value: Value, chat: Option<String>) {
     // The names the page knows: nothing else becomes an event of the stream.
-    if !matches!(name.as_str(), "home" | "chat" | "live") {
+    if !matches!(name.as_str(), "home" | "chat" | "live" | "agent") {
         return;
     }
     if let Some(server) = server() {
@@ -311,7 +330,9 @@ pub fn remote_publish(name: String, value: Value, chat: Option<String>) {
 
 // ── Computer use ──────────────────────────────────────────────────────────────
 
-/// The answer about to be written in `chat` was asked from a device, or not (lib.rs chat_send).
+/// The answer about to be written in `chat` was asked from a device, or not
+/// (lib.rs chat_send). A project (orchestra.rs) is one chat: whoever wrote to
+/// it last has all its members at work.
 pub fn note_question(chat: &str, from_device: bool) {
     let mut chats = lock(&FROM_DEVICE);
     let chats = chats.get_or_insert_default();
@@ -324,8 +345,8 @@ pub fn note_question(chat: &str, from_device: bool) {
 
 /// Whether `chat`, or the chat its part of the work belongs to, was asked from a device.
 fn from_device(chat: &str) -> bool {
-    let chat = crate::computer_handoff::shown_chat(chat);
-    lock(&FROM_DEVICE).as_ref().is_some_and(|chats| chats.contains(chat))
+    let chat = orchestra::shared_folder(crate::computer_handoff::shown_chat(chat));
+    lock(&FROM_DEVICE).as_ref().is_some_and(|chats| chats.contains(&chat))
 }
 
 fn may_use_computer(app: &AppHandle) -> bool {
@@ -363,6 +384,9 @@ pub struct Notice {
     waiting: u32,
     /// Somebody at this PC sees it here first: the devices hear of it only if it still waits.
     here_first: bool,
+    /// Somebody at this PC has seen it: the devices hear of it only when nobody is.
+    #[serde(default)]
+    away_only: bool,
 }
 
 /// The notices that wait for whoever is at this PC, by tag, and which one it is.
@@ -371,7 +395,11 @@ static HELD: Mutex<Option<HashMap<String, u64>>> = Mutex::new(None);
 #[tauri::command]
 pub fn remote_notify(notice: Notice) {
     let Some(server) = server().filter(|s| s.devices(|d| d.list().iter().any(|d| d.push.is_some()))) else { return };
-    let wait = notice.here_first && platform::idle_ms() < AWAY_AFTER_MS && !platform::screen_locked();
+    let here = platform::idle_ms() < AWAY_AFTER_MS && !platform::screen_locked();
+    if notice.away_only && here {
+        return;
+    }
+    let wait = notice.here_first && here;
     let turn = NEXT.fetch_add(1, Ordering::Relaxed);
     lock(&HELD).get_or_insert_default().insert(notice.tag.clone(), turn);
     tauri::async_runtime::spawn(async move {
@@ -647,8 +675,13 @@ mod tests {
     #[test]
     fn a_question_from_a_device_is_the_chats_last_one() {
         note_question("chat-remote-test", true);
-        assert!(lock(&FROM_DEVICE).as_ref().unwrap().contains("chat-remote-test"));
+        assert!(from_device("chat-remote-test") && from_device("chat-remote-test#plans"));
         note_question("chat-remote-test", false);
-        assert!(!lock(&FROM_DEVICE).as_ref().unwrap().contains("chat-remote-test"));
+        assert!(!from_device("chat-remote-test"));
+        // A project asked from a device: whichever member works on it.
+        note_question("orch-remote-test", true);
+        assert!(from_device("orch-remote-test-m-coordinator") && from_device("orch-remote-test-m-t1#carries-out"));
+        note_question("orch-remote-test", false);
+        assert!(!from_device("orch-remote-test-m-t1"));
     }
 }

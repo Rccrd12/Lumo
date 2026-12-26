@@ -7,37 +7,51 @@
 // notifications, and those only while the switch is on.
 
 import { Bridge, onEvent, type Decision } from "../core/bridge";
-import { State, isSessionTask, type AgentTask, type ApprovalInfo, type ChatMessage, type OutgoingEmail, type Settings } from "../core/state";
+import { State, isSessionTask, stepDetailAt, type AgentTask, type ApprovalInfo, type ChatMessage, type OutgoingEmail, type Settings } from "../core/state";
 import { ASK_TITLES, CUT_TEXT, approvalOffer, askTitle, cutEnds } from "../core/approvals";
 import { oneLine, DOT_COLORS, type ChatDot } from "../core/chat-marks";
 import { isComputerTool } from "../core/computer";
 import { shownChat } from "../core/computer-use";
-import { loadChats, newChatId, onChatsStored, setChatModel, type SavedChat, type SavedTurn } from "../core/chats";
-import { lastTextStep } from "../core/diff";
+import { isProjectChat } from "../core/chat-files";
+import { loadChats, newChatId, onChatsStored, searchChats, setChatModel, type SavedChat, type SavedTurn } from "../core/chats";
+import { COMPACT_TEXT } from "../core/compact";
+import { lastTextStep, parseDiffStep } from "../core/diff";
+import { failureWords } from "../core/failure";
+import { baseName, type ReplyFile } from "../core/file-names";
 import { sessionAside } from "../core/pills";
 import { planFinished, planProgress } from "../core/agent-plan";
 import { activeModel, apiCaps, effortFor, effortsFor, isApiProvider, providerDef, visibleProviders, PROVIDERS, type ProviderDef } from "../core/providers";
 import { groupByEffort, variantFor } from "../core/effort-groups";
 import { defaultOrchestrator, isOrchestratorRow, offersOrchestrator, orchestratorModel, orchestratorName } from "../core/orchestrator";
-import { stepOf, type RemoteChat, type RemoteComputer, type RemoteEmail, type RemoteHome, type RemoteLevel, type RemoteLevels, type RemoteModel, type RemoteModels, type RemoteRequest, type RemoteTurn, type RemoteWhole, type RemoteWork } from "../core/remote";
+import { agentAt, madeId, stepOf, type RemoteAgent, type RemoteChange, type RemoteChat, type RemoteComputer, type RemoteEmail, type RemoteHits, type RemoteHome, type RemoteLevel, type RemoteLevels, type RemoteMade, type RemoteModel, type RemoteModels, type RemoteRequest, type RemoteTurn, type RemoteWhole, type RemoteWork } from "../core/remote";
 import { formatSize } from "../core/screen";
 import { TERMINAL_TEXT } from "../core/terminal";
 import { isWorkshopChat } from "../core/tools";
 import { atWork } from "../views/home";
 import { AGY } from "../views/chat-attach";
-import { chatDoor } from "../views/chat-door";
+import { chatDoor, type AgainRefused } from "../views/chat-door";
 import { failedParts, warningWords } from "../views/chat-messages";
 import { effortLabel } from "../views/chat-strings";
 import { N_, t } from "../i18n/i18n";
 import { answerQueued } from "./hooks";
 import type { Island } from "./island";
+import {
+  type AnswerFile, askMemberAgain, chooseFor, followProjects, keepProjects, openProject, projectAnswer, projectChat, projectFiles, projectProviders, projectRows, projectTitle, readProjects,
+  renameProject, sendToMember, setMemberModel, stopMember,
+} from "./remote-projects";
 
 /** How often an answer being written goes to the pages, at most. */
 const EVERY_MS = 120;
 /** A chat's messages sent to a page, at most: the newest. */
 const MAX_TURNS = 80;
-/** The changed files shown under a request, at most. */
+/** The changed files shown under a request, at most, and of an agent opened. */
 const MAX_CHANGES = 6;
+const MAX_AGENT_CHANGES = 40;
+/** The agents that ended stay on the home for this long, this many at most. */
+const ENDED_MS = 12 * 3_600_000;
+const MAX_ENDED = 8;
+/** A turn that ended says its last words a moment later (hooks.ts Stop). */
+const LAST_WORDS_MS = 80;
 /** The files that came from the devices and wait for their message, at most: past it the oldest goes. */
 const MAX_WAITING_FILES = 40;
 
@@ -54,7 +68,13 @@ const TEXT = {
   failed: N_("The answer didn't come."),
   answering: N_("Answering"),
   waiting: N_("Waiting for you"),
+  agentFailed: N_("{name} stopped on an error"),
+  busy: N_("This chat is busy on the PC. Try again in a moment."),
+  agents: N_("Its agents are still at work. Wait for them, or stop them on the PC."),
+  changed: N_("This chat went on meanwhile. Look at it again."),
+  noMade: N_("This file is no longer on the PC."),
 };
+const AGAIN: Record<AgainRefused, string> = { busy: TEXT.busy, agents: TEXT.agents, changed: TEXT.changed };
 
 // ── What the pages show ───────────────────────────────────────────────────────
 
@@ -111,7 +131,7 @@ export function remoteRequest(req: ApprovalInfo, title: (chatId: string) => stri
     title: req.email ? t(ASK_TITLES.email) : req.plan?.length ? t(ASK_TITLES.plan) : computer ? t(ASK_TITLES.computer)
       : terminal ? t(ASK_TITLES.command) : req.questions?.[0]?.question ?? t(askTitle(req.tool)),
     folder: !req.fromChat ? task?.sessionCwd ?? "" : "",
-    changes: req.fromChat ? [] : changesOf(req.pillId),
+    changes: req.fromChat ? [] : changesOf(req.pillId, MAX_CHANGES),
     tool: terminal && tool ? t(TERMINAL_TEXT.tool) : tool,
     command: req.questions || req.plan?.length ? "" : req.email ? req.email.subject || req.email.to.join(", ") : ends?.head ?? whole,
     tail: ends?.tail ?? "",
@@ -140,8 +160,8 @@ const emailOf = (m: OutgoingEmail): RemoteEmail => ({
 });
 
 /** The files a session changed, each once, the newest first. */
-function changesOf(pillId: string): RemoteRequest["changes"] {
-  const files = new Map<string, RemoteRequest["changes"][number]>();
+function changesOf(pillId: string, most: number): RemoteChange[] {
+  const files = new Map<string, RemoteChange>();
   for (const d of State.sessionDiffs.get(pillId) ?? []) {
     const was = files.get(d.path);
     files.delete(d.path);
@@ -152,7 +172,7 @@ function changesOf(pillId: string): RemoteRequest["changes"] {
       ...(was?.created || d.isNewFile ? { created: true } : {}),
     });
   }
-  return [...files.values()].reverse().slice(0, MAX_CHANGES);
+  return [...files.values()].reverse().slice(0, most);
 }
 
 /** What to say next to a session's name. */
@@ -161,9 +181,12 @@ function asideOf(task: AgentTask, name: string): string {
   return aside === name ? (task.name === name ? "" : task.name) : aside;
 }
 
+const planOf = (task: AgentTask) => State.plans.find((p) => p.pillId === task.id && p.steps.length > 0);
+
 function workRow(task: AgentTask): RemoteWork {
   const name = task.sessionTitle || task.name;
-  const plan = State.plans.find((p) => p.pillId === task.id && p.steps.length > 0 && !planFinished(p.steps));
+  const found = planOf(task);
+  const plan = found && !planFinished(found.steps) ? found : undefined;
   const place = plan ? planProgress(plan.steps) : null;
   return {
     id: task.id,
@@ -173,6 +196,107 @@ function workRow(task: AgentTask): RemoteWork {
     line: lastTextStep(task.steps) ?? t("Working"),
     count: place ? `${place.done}/${place.total}` : "",
   };
+}
+
+// ── The agents ────────────────────────────────────────────────────────────────
+
+/** A session opened on a page: all it did, as far as the island has it. */
+function agentOf(task: AgentTask, state: RemoteAgent["state"]): RemoteAgent {
+  const last = task.steps.length - 1;
+  const ends = state === "done" || state === "failed";
+  const says = state === "failed" ? failureWords(task.failure)?.text ?? lastTextStep(task.steps) ?? ""
+    : state === "done" && task.finalLine ? stepDetailAt(task, last)?.text ?? task.finalLine : "";
+  const steps = task.steps.flatMap((step, i): RemoteAgent["steps"] => {
+    // Its last words are said whole on their own.
+    if (state === "done" && i === last && step === task.finalLine) return [];
+    const diff = parseDiffStep(step);
+    if (diff) return [{ text: `${diff.filename} +${diff.added} −${diff.removed}` }];
+    const more = stepDetailAt(task, i);
+    return [{ text: step, ...(more?.text && more.text !== step ? { more: more.text } : {}), ...(more?.code ? { code: more.code } : {}) }];
+  });
+  return {
+    ...workRow(task),
+    ...(ends ? { line: oneLine(says) || t(state === "done" ? COMPACT_TEXT.finished : TEXT.agentFailed, { helper: task.name, name: task.name }), at: Date.now(), count: "" } : {}),
+    ...(state === "failed" ? { failed: true } : {}),
+    folder: task.sessionCwd ?? "",
+    state,
+    plan: (planOf(task)?.steps ?? []).map((s) => ({ text: s.text, status: s.status === "skipped" ? "done" : s.status })),
+    steps,
+    changes: changesOf(task.id, MAX_AGENT_CHANGES),
+    says,
+  };
+}
+
+/** The sessions that ended, as they were then: the island lets go of them seconds later. */
+const ended = new Map<string, RemoteAgent>();
+/** The sessions at work when last looked at. */
+const working = new Set<string>();
+
+/** Follows the sessions from one state to the next, for those that end. */
+function agents() {
+  for (const task of State.tasks) {
+    if (!isSessionTask(task) || task.background) continue;
+    if (atWork(task)) {
+      working.add(task.id);
+      ended.delete(task.id);
+    } else if (working.delete(task.id) && task.state !== "idle") setTimeout(() => agentEnded(task.id), LAST_WORDS_MS);
+  }
+}
+
+function agentEnded(id: string) {
+  const task = State.tasks.find((x) => x.id === id);
+  if (!task || atWork(task)) return;
+  const failed = task.state === "error";
+  const agent = agentOf(task, failed ? "failed" : "done");
+  ended.delete(id);
+  ended.set(id, agent);
+  while (ended.size > MAX_ENDED) ended.delete(ended.keys().next().value!);
+  changed();
+  if (State.paused) return;
+  void Bridge.remoteNotify({
+    tag: `agent-${id}`,
+    title: failed ? t(TEXT.agentFailed, { name: agent.name }) : t(COMPACT_TEXT.finished, { helper: agent.name }),
+    body: oneLine(agent.says),
+    to: `#/agent/${encodeURIComponent(id)}`,
+    waiting: waiting().length,
+    hereFirst: false,
+    awayOnly: true,
+  });
+}
+
+function agent(id: string): RemoteAgent | null {
+  const task = State.tasks.find((x) => x.id === id && isSessionTask(x));
+  if (task && atWork(task)) return agentOf(task, waiting().some((r) => !r.fromChat && r.pillId === id) ? "waiting" : "working");
+  return ended.get(id) ?? null;
+}
+
+const endedRows = (): RemoteWork[] => [...ended.values()].reverse().filter((a) => Date.now() - a.at! < ENDED_MS)
+  .map(({ id, name, aside, color, line, count, at, failed }) => ({ id, name, aside, color, line, count, at, ...(failed ? { failed } : {}) }));
+
+// ── The files of the answers ──────────────────────────────────────────────────
+
+/** How big each file is, by its path; null: no longer there. */
+const sizes = new Map<string, number | null>();
+/** The files whose size was asked, by answer: one that changes a file again has it asked again. */
+const measured = new Set<string>();
+const measureKey = (f: AnswerFile) => `${f.at} ${f.path}`;
+
+/** The files of the answers of the chat `id`, where they are on this PC: never said to a device. */
+function filesIn(id: string): AnswerFile[] {
+  if (isProjectChat(id)) return projectFiles(id);
+  if (isWorkshopChat(id)) return [];
+  return chatDoor?.look(id, chats)?.messages.flatMap((m) => (m.files ?? []).map((f) => ({ path: f.path, at: m.at ?? 0 }))) ?? [];
+}
+
+const made = (files: readonly ReplyFile[]): RemoteMade[] =>
+  files.map((f) => ({ id: madeId(f.path), name: baseName(f.path), kind: f.kind, size: sizes.get(f.path) ?? null }));
+
+async function measure(files: readonly AnswerFile[]) {
+  if (!files.length) return;
+  for (const f of files) measured.add(measureKey(f));
+  const paths = [...new Set(files.map((f) => f.path))];
+  const found = await Bridge.chatFileSizes(paths);
+  paths.forEach((path, i) => sizes.set(path, found?.[i] ?? null));
 }
 
 const DOT_LINES: Record<ChatDot["kind"], string> = {
@@ -186,8 +310,10 @@ function home(): RemoteHome {
   const requests = waiting();
   const asking = new Set(requests.filter((r) => !r.fromChat).map((r) => r.pillId));
   return {
-    requests: requests.map((r) => remoteRequest(r, (id) => chats().find((c) => c.id === id)?.title ?? null)),
+    requests: requests.map((r) => remoteRequest(r, titleOf)),
     working: State.tasks.filter((x) => isSessionTask(x) && atWork(x) && !asking.has(x.id)).map(workRow),
+    ended: endedRows(),
+    projects: projectRows(),
     chats: chats().filter((c) => !isWorkshopChat(c.id)).map((c) => {
       const dot = chatDoor?.dot(c.id, chats) ?? null;
       const p = PROVIDERS.find((x) => x.id === c.provider);
@@ -205,12 +331,16 @@ function home(): RemoteHome {
   };
 }
 
+const titleOf = (id: string) => (isProjectChat(id) ? projectTitle(id) : chats().find((c) => c.id === id)?.title ?? null);
+
 function turnOf(m: ChatMessage | SavedTurn): RemoteTurn {
   const now = m as ChatMessage;
+  const files = made(m.files ?? []);
   return {
     role: m.role,
     text: now.failed ? failedParts(m.content)[0] : m.content,
     ...(m.sent?.length ? { files: m.sent.map((f) => ({ name: f.label, ...(f.thumb ? { thumb: f.thumb } : {}) })) } : {}),
+    ...(files.length ? { made: files } : {}),
     ...(now.stopped ? { stopped: true } : {}),
     ...(now.failed ? { failed: true } : {}),
     ...(m.warning ? { warning: warningWords(m.warning).line } : {}),
@@ -226,9 +356,21 @@ function computerOf(id: string, device: boolean): RemoteComputer | null {
 
 function chat(id: string): RemoteChat | null {
   if (isWorkshopChat(id)) return null;
+  if (isProjectChat(id)) return projectChat(id, MAX_TURNS);
   const look = chatDoor?.look(id, chats);
   if (!look) return null;
-  const turns = look.messages.slice(-MAX_TURNS).map(turnOf);
+  const first = Math.max(0, look.messages.length - MAX_TURNS);
+  const turns = look.messages.slice(first).map(turnOf);
+  // A question is asked again by its place in the chat, once nothing is being written.
+  if (!look.run && !look.queued.length) {
+    let question = "";
+    turns.forEach((turn, i) => {
+      if (turn.role === "user") turn.id = question = String(first + i);
+    });
+    // Under the last answer, Retry is of the question it answers.
+    const end = turns[turns.length - 1];
+    if (question && end.role === "assistant" && !look.problem) end.id = question;
+  }
   if (look.problem) turns.push({ role: "assistant", text: look.problem, failed: true });
   const computer = computerOf(id, look.device);
   return { id, title: look.title || t("Chat"), model: modelOf(chatDoor!.settings(id)), turns, live: look.run, queued: look.queued, ...(computer ? { computer } : {}) };
@@ -308,7 +450,8 @@ async function models(body: Body): Promise<unknown> {
   const listed = await Bridge.chatProviders();
   const ready = Array.isArray(listed) ? new Set(listed) : null;
   const id = word(body, "provider");
-  if (!id) return { providers: visibleProviders(State.settings, ready).map((p) => ({ id: p.id, name: t(p.name), color: p.accent })) };
+  const of = word(body, "chat");
+  if (!id) return { providers: (isProjectChat(of) ? projectProviders(of, ready) : visibleProviders(State.settings, ready)).map((p) => ({ id: p.id, name: t(p.name), color: p.accent })) };
   const p = providerDef(id);
   const model = word(body, "model");
   if (model) {
@@ -372,16 +515,52 @@ async function answerTo(island: Pick<Island, "answered">, what: string, body: Bo
   const id = word(body, "chat");
   switch (what) {
     case "snapshot": {
-      if (id) chatDoor.seen(id);
+      const looks = agentAt(id);
+      await Promise.all([readProjects(), openProject(id)]);
+      if (id && looks == null) {
+        chatDoor.seen(id);
+        // As its files are now: one may have gone since.
+        await measure(filesIn(id));
+      }
       // The pages already open get what they miss first: from here on they and this one are told the same.
       if (watched.pages) publish();
-      const whole: RemoteWhole = { home: home(), chat: id ? chat(id) : null };
-      if (id) sent.set(id, { rest: whole.chat ? restOf(whole.chat) : "", text: whole.chat?.live?.text ?? "" });
+      const whole: RemoteWhole = { home: home(), chat: id && looks == null ? chat(id) : null, ...(looks != null ? { agent: agent(looks) } : {}) };
+      if (looks != null) sent.set(id, { rest: JSON.stringify(whole.agent), text: "" });
+      else if (id) sent.set(id, { rest: whole.chat ? restOf(whole.chat) : "", text: whole.chat?.live?.text ?? "" });
       return whole;
     }
+    case "search": {
+      const said: RemoteHits = { hits: searchChats(chats().filter((c) => !isWorkshopChat(c.id)), word(body, "text")).map((hit) => ({ id: hit.chat.id, line: hit.snippet, match: hit.match })) };
+      return said;
+    }
+    // Only for remote.rs, which reads the file: the path stays on this PC.
+    case "made": {
+      await openProject(id);
+      const path = filesIn(id).find((f) => madeId(f.path) === body.file)?.path;
+      if (!path) throw t(TEXT.noMade);
+      return { path };
+    }
+    case "again": {
+      const text = typeof body.text === "string" ? body.text.trim() : null;
+      if (text === "") throw t(TEXT.changed);
+      void Bridge.log(`${text == null ? "retry" : "edit"} in chat ${id} (another device)`);
+      if (isProjectChat(id)) {
+        if (!(await askMemberAgain(id, word(body, "turn"), text))) throw t(TEXT.noChat);
+      } else {
+        const why = await chatDoor.again(id, Number(word(body, "turn")), word(body, "was"), text);
+        if (why) throw t(AGAIN[why]);
+      }
+      asked.add(id);
+      changed();
+      return {};
+    }
+    case "choose":
+      if (!(await chooseFor(id, word(body, "turn"), Number(body.choice)))) throw t(TEXT.gone);
+      asked.add(id);
+      return {};
     case "send": {
       const to = id || newChatId();
-      if (isWorkshopChat(to) || (id && !asked.has(id) && !chatDoor.look(id, chats))) throw t(TEXT.noChat);
+      if (isWorkshopChat(to) || (id && !isProjectChat(id) && !asked.has(id) && !chatDoor.look(id, chats))) throw t(TEXT.noChat);
       // A new chat starts on the model picked there.
       if (!id && word(body, "provider") && word(body, "model")) setChatModel(to, word(body, "provider"), word(body, "model"), word(body, "provider") === AGY ? undefined : effortIn(body));
       // Sent again because its answer got lost on the way: it went already.
@@ -395,7 +574,9 @@ async function answerTo(island: Pick<Island, "answered">, what: string, body: Bo
       if (key) went.set(key, to);
       if (went.size > 200) went.delete(went.keys().next().value!);
       asked.add(to);
-      chatDoor.send(to, word(body, "text").trim(), taken);
+      if (isProjectChat(to)) {
+        if (!(await sendToMember(to, word(body, "text").trim(), taken))) throw t(TEXT.noChat);
+      } else chatDoor.send(to, word(body, "text").trim(), taken);
       return { chat: to };
     }
     // Only remote.rs says this one, once the file is in the inbox.
@@ -407,14 +588,23 @@ async function answerTo(island: Pick<Island, "answered">, what: string, body: Bo
     case "stop":
       // The mouse is let go at once, whatever the answer was doing.
       if (chat(id)?.computer) void Bridge.computerStop();
-      chatDoor.stop(id);
+      if (isProjectChat(id)) await stopMember(id);
+      else chatDoor.stop(id);
       return {};
     case "model":
-      chatDoor.setModel(id, word(body, "provider"), word(body, "model"), effortIn(body));
+      if (isProjectChat(id)) await setMemberModel(id, { provider: word(body, "provider"), model: word(body, "model"), effort: effortIn(body) ?? "" });
+      else chatDoor.setModel(id, word(body, "provider"), word(body, "model"), effortIn(body));
       changed();
       return {};
     case "rename":
     case "delete": {
+      if (isProjectChat(id)) {
+        // A project is deleted only on the PC, with all its threads in sight.
+        if (what === "delete") throw t(TEXT.onPc);
+        if (!word(body, "title").trim()) throw t(TEXT.noName);
+        if (!(await renameProject(id, word(body, "title").trim()))) throw t(TEXT.noChat);
+        return {};
+      }
       if (isWorkshopChat(id) || !chatDoor.look(id, chats)) throw t(TEXT.noChat);
       void Bridge.log(`${what} chat ${id} (another device)`);
       if (what === "rename") {
@@ -463,6 +653,20 @@ function publish() {
     // A chat just opened there: its page gets it whole (`snapshot`) first.
     const before = sent.get(id);
     if (!before) continue;
+    const looks = agentAt(id);
+    if (looks != null) {
+      const now = agent(looks);
+      const rest = JSON.stringify(now);
+      if (rest !== before.rest) void Bridge.remotePublish("agent", now, id);
+      before.rest = rest;
+      continue;
+    }
+    // An answer just made files: how big they are is asked first.
+    const fresh = filesIn(id).filter((f) => !measured.has(measureKey(f)));
+    if (fresh.length) {
+      void measure(fresh).then(changed);
+      continue;
+    }
     const c = chat(id);
     if (!c) {
       // Deleted here.
@@ -510,6 +714,25 @@ const asked = new Set<string>();
 /** Those being answered now. */
 const answering = new Set<string>();
 
+/** Where the answer a device waits for in the chat `id` stands; `end`: what it came to, null with nothing to tell. */
+function standing(id: string): { title: string; busy: boolean; waits: boolean; end: string | null } | null {
+  if (isProjectChat(id)) {
+    const p = projectAnswer(id);
+    return p && { title: p.title, busy: p.busy, waits: false, end: oneLine(p.said) };
+  }
+  const look = chatDoor?.look(id, chats);
+  if (!look) return null;
+  const last = look.messages[look.messages.length - 1] as ChatMessage | undefined;
+  // Stopped by the user: nothing to tell.
+  const over = !last?.stopped && (last?.role === "assistant" || look.problem !== "");
+  return {
+    title: look.title || t("Chat"),
+    busy: look.run != null,
+    waits: look.queued.length > 0,
+    end: !over ? null : look.problem || last?.failed ? t(TEXT.failed) : oneLine(last?.content ?? ""),
+  };
+}
+
 function notices() {
   if (!State.settings.remoteOn) return;
   const requests = waiting();
@@ -521,7 +744,7 @@ function notices() {
   for (const req of requests) {
     if (told.has(req.requestId)) continue;
     told.add(req.requestId);
-    const shown = remoteRequest(req, (id) => chats().find((c) => c.id === id)?.title ?? null);
+    const shown = remoteRequest(req, titleOf);
     const words = shown.questions.length ? TEXT.asksQuestion : shown.plan.length ? TEXT.asksPlan : TEXT.asksPermission;
     void Bridge.remoteNotify({
       tag: req.requestId,
@@ -532,22 +755,22 @@ function notices() {
       hereFirst: true,
     });
   }
+  agents();
   if (!asked.size) return;
   for (const id of asked) {
-    const look = chatDoor?.look(id, chats);
-    if (look?.run || look?.queued.length) {
-      if (look.run) answering.add(id);
+    const now = standing(id);
+    if (now?.busy) {
+      answering.add(id);
       continue;
     }
-    if (!answering.delete(id)) continue;
+    // Waiting for its turn: nothing of it is written yet.
+    if (now?.waits || !answering.delete(id)) continue;
     asked.delete(id);
-    const end = look?.messages[look.messages.length - 1] as ChatMessage | undefined;
-    // Stopped by the user: nothing to tell.
-    if (!look || end?.stopped || (end?.role !== "assistant" && !look.problem)) continue;
+    if (now?.end == null) continue;
     void Bridge.remoteNotify({
       tag: `chat-${id}`,
-      title: look.title || t("Chat"),
-      body: look.problem || end?.failed ? t(TEXT.failed) : oneLine(end?.content ?? "") || t(TEXT.answered),
+      title: now.title,
+      body: now.end || t(TEXT.answered),
       to: `#/chat/${encodeURIComponent(id)}`,
       waiting: requests.length,
       hereFirst: false,
@@ -571,6 +794,7 @@ export function registerRemote(island: Pick<Island, "answered">) {
     for (const id of sent.keys()) if (!now.chats.includes(id)) (sent.delete(id), labels.delete(id));
     if (!now.pages) sentHome = "";
     if (!needed()) kept = null;
+    keepProjects([...now.chats, ...asked]);
   });
   onChatsStored((list) => {
     kept = needed() ? [...list] : null;
@@ -579,5 +803,14 @@ export function registerRemote(island: Pick<Island, "answered">) {
   State.subscribe(changed);
   // The text of an answer in a chat that is not on screen changes nothing else here.
   void onEvent("chat-delta", changed);
+  followProjects({
+    changed,
+    model: (provider, model, effort) => modelOf({ ...State.settings, chatProvider: provider as Settings["chatProvider"], chatModels: { ...State.settings.chatModels, [provider]: model }, chatEffort: effort, ...(provider === "anthropic" ? { model } : {}) }),
+    made,
+    asks(tag, open, who, question, to) {
+      if (!open) return void Bridge.remoteSettled(tag);
+      void Bridge.remoteNotify({ tag, title: t(TEXT.asksQuestion, { name: who }), body: oneLine(question), to: `#/chat/${encodeURIComponent(to)}`, waiting: waiting().length, hereFirst: true });
+    },
+  });
   void Bridge.remoteReady();
 }
