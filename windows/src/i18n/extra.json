@@ -26323,6 +26323,18 @@
    "id": "Setelah obrolan dihapus",
    "it": "Dopo che elimini una chat"
   },
+  "The backups stay where they were: {path} couldn't be copied ({error}).": {
+   "zh-Hans": "备份仍在原处：无法复制 {path}（{error}）。",
+   "hi": "बैकअप अपनी जगह पर ही हैं: {path} कॉपी नहीं हो सका ({error})।",
+   "es": "Las copias de seguridad siguen donde estaban: no se pudo copiar {path} ({error}).",
+   "ar": "بقيت النسخ الاحتياطية في مكانها: تعذّر نسخ {path} ({error}).",
+   "fr": "Les sauvegardes restent où elles étaient : impossible de copier {path} ({error}).",
+   "bn": "ব্যাকআপ আগের জায়গাতেই আছে: {path} কপি করা যায়নি ({error})।",
+   "pt-BR": "Os backups continuam onde estavam: não foi possível copiar {path} ({error}).",
+   "ru": "Резервные копии остались на прежнем месте: не удалось скопировать {path} ({error}).",
+   "id": "Cadangan tetap di tempatnya: {path} tidak bisa disalin ({error}).",
+   "it": "I backup restano dov'erano: non è stato possibile copiare {path} ({error})."
+  },
   "How long a deleted chat's backup is kept before it goes to the Recycle Bin.": {
    "zh-Hans": "已删除聊天的备份在移到回收站前保留多久。",
    "hi": "हटाई गई चैट का बैकअप रीसायकल बिन में जाने से पहले कितने समय रखा जाए।",

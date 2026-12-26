@@ -1190,7 +1190,8 @@ build with the switch off talks to agy like this:
   (what streams right then may still be its earlier work), shown under the
   chat's last answer as soon as it is written, the subagent going on with
   its work after it. If
-  agy refuses a message, the rows stop offering Ask. A subagent's call of Lumo's `update_plan` goes
+  agy takes no such messages at all, the rows stop offering Ask; one that just
+  fails says why, and the next can go. A subagent's call of Lumo's `update_plan` goes
   through without a card too, as long as no other MCP server agy knows has a
   tool of that name. A subagent asks in a
   session of its own: its request is a card like the chat's, never a refusal
@@ -1543,7 +1544,8 @@ leaves the chat's folder never leaves the backup. On the same drive a file of
 the backup is a hard link to the chat's own: it takes no room, a change made in
 the file in place is in both at once, and deleting the file or the chat's whole
 folder leaves the backup's. Moved to another drive with **Change…**, the files
-are copied, in a folder NTFS compresses. A deleted chat's backup goes to the
+are copied, in a folder NTFS compresses; if one can't be, all of them stay where
+they were and Settings says which. A deleted chat's backup goes to the
 Recycle Bin after 7, 30 or 90 days, or never. **Chat backups** lists only the
 chats with something to give back: **Restore** puts back the files their folder
 lost (never over one that is there) and a chat no longer in Past chats.

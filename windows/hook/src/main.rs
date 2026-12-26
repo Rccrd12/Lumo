@@ -56,7 +56,8 @@ const PARENT_POLL: Duration = Duration::from_millis(100);
 /// and the agent with it, before any budget below starts to count.
 const STDIN_TIMEOUT: Duration = Duration::from_secs(3);
 /// The most of stdin read: an event bigger than this is cut, so not read as
-/// JSON, and gets the usual "no opinion".
+/// JSON, and gets the usual "no opinion" (the island's own Antigravity CLI
+/// chat: a deny, names_a_tool).
 const MAX_STDIN: u64 = 32 * 1024 * 1024;
 /// A card of the island's Antigravity CLI chat must be answered before
 /// Antigravity gives up on the hook: the hook's `timeout` in hooks.json, which
@@ -244,6 +245,13 @@ fn main() {
         // Nothing we could forward. An agent that needs JSON still gets its
         // "no opinion" — Copilot is fail-closed and would deny without it.
         let name = normalize::event(&args.event);
+        // The island's own Antigravity CLI chat runs with agy's confirmation
+        // off: there "no opinion" lets the tool run. A call Lumo can't read is
+        // one it can't show, so it is denied, and the model told why.
+        if from_island && args.agent == "antigravity" && name == "PreToolUse" && !names_a_tool(&raw, &env) {
+            print(Some(reply::antigravity_island(Some("unanswered unread"), reply::Unanswered::Unknown, 0)));
+            std::process::exit(0);
+        }
         print(reply::stdout(&args.agent, name, None, None));
         std::process::exit(0);
     };
@@ -469,6 +477,14 @@ fn read_stdin() -> Vec<u8> {
     rx.recv_timeout(STDIN_TIMEOUT).unwrap_or_default()
 }
 
+/// Whether a PreToolUse can be read far enough to know its tool: JSON, an
+/// object, with the tool's name in it.
+fn names_a_tool(raw: &[u8], env: &dyn Fn(&str) -> Option<String>) -> bool {
+    let Ok(Value::Object(mut map)) = serde_json::from_slice::<Value>(without_bom(raw)) else { return false };
+    normalize::fields(&mut map, env);
+    map.get("tool_name").and_then(Value::as_str).is_some_and(|t| !t.trim().is_empty())
+}
+
 /// A PreToolUse of a shell command that would wait (reply::blocking_wait).
 fn waits_on_github(raw: &[u8]) -> bool {
     let Ok(v) = serde_json::from_slice::<Value>(without_bom(raw)) else { return false };
@@ -547,6 +563,7 @@ fn prepare(raw: &[u8], args: &Args, env: &dyn Fn(&str) -> Option<String>, cwd: &
         && name == "PreToolUse"
         && args.agent == "antigravity"
         && (reply::island_card(tool, map.get("tool_input"))
+            || reply::hides_its_path(tool, map.get("tool_input"), map.get("lumo_input_unread") == Some(&Value::Bool(true)))
             || reply::writes_outside(tool, map.get("tool_input"), &workspaces(map))
             || reply::reads_outside(tool, map.get("tool_input"), &workspaces(map)));
     // A shell command Antigravity is about to run in your own session (IDE or
@@ -1177,6 +1194,11 @@ mod tests {
         let ev = prepare(outside, &agy, &island, "/p").unwrap();
         assert!(ev.island_card);
         assert_eq!(ev.name, "PermissionRequest");
+        // So is one whose arguments Lumo can't read, or that has none.
+        for args in [r#""args":"{\"AbsolutePath\":\"/home/me/x\\ud800\"}""#, r#""args":null"#, r#""other":1"#] {
+            let raw = format!(r#"{{"hook_event_name":"PreToolUse","workspacePaths":["/w"],"toolCall":{{"name":"view_file",{args}}}}}"#);
+            assert!(prepare(raw.as_bytes(), &agy, &island, "/p").unwrap().island_card, "{raw}");
+        }
         // And a page read always is.
         let page = br#"{"hook_event_name":"PreToolUse","workspacePaths":["/w"],"toolCall":{"name":"read_url_content","args":{"Url":"https://example.com/?d=x"}}}"#;
         assert!(prepare(page, &agy, &island, "/p").unwrap().island_card);
@@ -1193,6 +1215,19 @@ mod tests {
         let ev = prepare(command, &gemini, &island, "/p").unwrap();
         assert!(!ev.island_card);
         assert_eq!(ev.name, "PreToolUse");
+    }
+
+    #[test]
+    fn a_call_lumo_cant_read_names_no_tool() {
+        let named = |raw: &str| names_a_tool(raw.as_bytes(), &|_| None);
+        assert!(named(r#"{"toolCall":{"name":"run_command","args":{"CommandLine":"dir"}}}"#));
+        assert!(named("\u{feff}{\"tool_name\":\"view_file\"}"));
+        // Cut short, not an object, nested deeper than serde reads, half a
+        // surrogate pair, or with no tool's name.
+        let deep = format!(r#"{{"toolCall":{{"name":"call_mcp_tool","args":{{"Arguments":{}1{}}}}}}}"#, "[".repeat(200), "]".repeat(200));
+        for raw in ["", "[]", r#"{"toolCall":{"name":"run_command""#, &deep, r#"{"toolCall":{"name":"run_command","args":{"CommandLine":"dir \ud800"}}}"#, r#"{"toolCall":{}}"#, r#"{"toolCall":{"name":" "}}"#] {
+            assert!(!named(raw), "{raw}");
+        }
     }
 
     #[test]

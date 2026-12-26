@@ -7,6 +7,7 @@
 // them. None picked: the chat's own model.
 
 import { Bridge, type ModelInfo } from "../core/bridge";
+import { modelLists } from "../core/model-lists";
 import { apiCaps, effortsFor, isCliProvider, providerDef, visibleProviders, type ProviderDef } from "../core/providers";
 import { shortModel } from "../core/orchestra-picks";
 import type { OrchestraPick } from "../core/state";
@@ -62,28 +63,25 @@ export function takesPart(id: string): boolean {
   return id !== "antigravity-cli" && providerDef(id).id === id;
 }
 
-/** The providers set up on this computer, asked once while the page is open. */
-let ready: Promise<ProviderDef[]> | null = null;
+/**
+ * The providers set up on this computer, asked each time a menu opens: this
+ * page is only hidden when Settings closes, and a key may have been added since.
+ */
 function providers(): Promise<ProviderDef[]> {
-  ready ??= Bridge.chatProviders().then(
+  return Bridge.chatProviders().then(
     (ids) => visibleProviders(settings, Array.isArray(ids) ? new Set(ids) : null).filter((p) => takesPart(p.id)),
     () => visibleProviders(settings, null).filter((p) => takesPart(p.id)),
   );
-  return ready;
 }
 
-/** Each provider's models, asked once while the page is open. */
-const listed = new Map<string, Promise<ModelInfo[]>>();
-function models(provider: string): Promise<ModelInfo[]> {
-  let got = listed.get(provider);
-  if (!got) {
-    got = Bridge.chatModels(provider).then(
-      (m) => (Array.isArray(m) && m.length ? m : provider === CLAUDE_CODE ? KNOWN : []).filter((x) => x.id !== "default"),
-      () => (provider === CLAUDE_CODE ? KNOWN : []),
-    );
-    listed.set(provider, got);
-  }
-  return got;
+const listed = modelLists(async (provider) => {
+  const m = await Bridge.chatModels(provider);
+  return Array.isArray(m) ? m : [];
+});
+/** `provider`'s models; Claude Code's known ones while it lists none. */
+async function models(provider: string): Promise<ModelInfo[]> {
+  const m = await listed(provider).catch(() => []);
+  return (m.length || provider !== CLAUDE_CODE ? m : KNOWN).filter((x) => x.id !== "default");
 }
 
 /** The name `pick` shows: its model's label, or what does it instead. */
@@ -111,7 +109,8 @@ async function levelsOf(pick: OrchestraPick): Promise<string[]> {
     levels = [];
   }
   if (levels.length && levels[0] !== "") levels = ["", ...levels];
-  levelsKnown.set(key, levels);
+  // None may only mean its provider didn't answer: asked again the next time.
+  if (levels.length) levelsKnown.set(key, levels);
   return levels;
 }
 

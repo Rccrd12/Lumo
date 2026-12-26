@@ -1618,12 +1618,13 @@ fn live_for(spec: &TurnSpec, key: &str) -> Result<Live, String> {
 // answer is the first message it writes after the user's text: it goes on
 // with its work after that, and its transcript says which it is (what
 // streams for its session right then may be what it was writing before). agy cancels the session and the ones it started
-// (`kill_background_tasks`); it can wake it again later. Once agy refuses a
-// message, the rows stop offering Ask (until Lumo starts again).
+// (`kill_background_tasks`); it can wake it again later. Once agy says it has
+// no such request (`refuses_for_good`), the rows stop offering Ask (until Lumo
+// starts again); any other error is that message's own.
 
 /// The ids of what the rows send: far from a turn's own.
 static SIDE_ID: AtomicU64 = AtomicU64::new(1 << 40);
-/// agy did not take a row's message: the rows offer Ask no more.
+/// agy takes no row's message (`refuses_for_good`): the rows offer Ask no more.
 static ASK_REFUSED: AtomicBool = AtomicBool::new(false);
 /// How long Ask waits for agy to refuse it; past that it went through.
 const ASK_WAIT: Duration = Duration::from_secs(3);
@@ -1724,15 +1725,15 @@ fn side_request(pipe: &Writer, side: &Side, row: &str, method: &str, mut params:
         let mut s = side_of(side);
         let session = s.sessions.get(row).cloned().ok_or_else(|| t("This agent can't be written to on its own."))?;
         params["sessionId"] = json!(session);
+        // Nothing is kept of one that didn't go (its answer waits for the lock).
+        if !write_line(pipe, &json!({ "id": id, "method": method, "params": params })) {
+            return Err(t("Antigravity CLI has closed: the message didn't go."));
+        }
         s.asks.insert(id, Asked { row: row.to_string(), session: session.clone(), taken: Some(tx), talk: talk.is_some() });
         if let Some(text) = talk {
             let call = format!("acp-{id}");
             s.sent.push((row.to_string(), call.clone(), text.to_string()));
             s.listening.push(Listen { row: row.to_string(), call, session, text: text.to_string(), sent: Instant::now(), looked: None });
-        }
-        if !write_line(pipe, &json!({ "id": id, "method": method, "params": params })) {
-            s.asks.remove(&id);
-            return Err(t("Antigravity CLI has closed: the message didn't go."));
         }
     }
     match taken.recv_timeout(ASK_WAIT) {
@@ -1741,8 +1742,14 @@ fn side_request(pipe: &Writer, side: &Side, row: &str, method: &str, mut params:
     }
 }
 
+/// Whether agy's `error` means it takes no such request at all, and not that
+/// this one failed: JSON-RPC's "method not found".
+fn refuses_for_good(error: &Value) -> bool {
+    error["code"].as_i64() == Some(-32601)
+}
+
 /// Ask on a row: the user's `text`, as typed, to that subagent, in its
-/// conversation opened first (once). Refused, the rows offer Ask no more.
+/// conversation opened first (once).
 fn write_to_subagent(pipe: &Writer, side: &Side, dir: &Path, row: &str, text: &str) -> Result<(), String> {
     if ASK_REFUSED.load(Ordering::SeqCst) {
         return Err(t("Antigravity CLI doesn't let Lumo write to one agent alone."));
@@ -1764,8 +1771,7 @@ fn write_to_subagent(pipe: &Writer, side: &Side, dir: &Path, row: &str, text: &s
     crate::log::line(format!("agy-acp: a message sent to a subagent ({})", short(row)));
     let prompt = json!({ "prompt": [{ "type": "text", "text": text }] });
     side_request(pipe, side, row, "session/prompt", prompt, Some(text)).map_err(|e| {
-        ASK_REFUSED.store(true, Ordering::SeqCst);
-        crate::log::line(format!("agy-acp: a message to a subagent refused: {e}"));
+        crate::log::line(format!("agy-acp: a message to a subagent didn't go: {e}"));
         tf("Antigravity CLI didn't take the message: {error}", &[("error", &e)])
     })
 }
@@ -1784,6 +1790,9 @@ fn side_line(side: &Side, message: &Value) -> bool {
             Some(e) => Err(rpc_error(Agent::Antigravity, e)),
             None => Ok(()),
         };
+        if asked.talk && message.get("error").is_some_and(refuses_for_good) {
+            ASK_REFUSED.store(true, Ordering::SeqCst);
+        }
         if let Some(tx) = asked.taken.take() {
             let _ = tx.send(result.clone());
         }
@@ -3274,6 +3283,28 @@ mod tests {
         assert_eq!(s.ended.len(), 1);
         assert_eq!(s.ended[0].0, "agy-row-2");
         assert!(s.ended[0].2.as_ref().is_err_and(|e| e.contains("session not found")));
+    }
+
+    #[test]
+    fn a_message_that_fails_once_leaves_ask_on_the_rows() {
+        // agy closed: nothing is kept of the message, and Ask stays.
+        let mut child = std::process::Command::new("cmd").args(["/c", "exit"]).stdin(std::process::Stdio::piped()).spawn().unwrap();
+        let pipe: Writer = Arc::new(Mutex::new(child.stdin.take().unwrap()));
+        child.wait().unwrap();
+        let side = Side::default();
+        side_of(&side).sessions.insert("agy-row-1".into(), "sub-1".into());
+        side_of(&side).opened.insert("sub-1".into());
+        assert!(write_to_subagent(&pipe, &side, Path::new("."), "agy-row-1", "ciao").is_err());
+        assert!(!ASK_REFUSED.load(Ordering::SeqCst), "the next chat's rows still offer it");
+        {
+            let s = side_of(&side);
+            assert!(s.asks.is_empty() && s.sent.is_empty() && s.listening.is_empty());
+        }
+        // An error of this one message, or of the moment, is not agy taking none.
+        assert!(!refuses_for_good(&json!({ "code": -32602, "message": "session not found" })));
+        assert!(!refuses_for_good(&json!({ "code": -32000, "message": "sign in first" })));
+        assert!(!refuses_for_good(&json!({ "code": -32603, "message": "busy" })));
+        assert!(refuses_for_good(&json!({ "code": -32601, "message": "Method not found" })));
     }
 
     #[test]

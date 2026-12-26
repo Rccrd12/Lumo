@@ -24,12 +24,13 @@ const LISTED = [
   { id: "claude-haiku-5-5", label: "Haiku 5.5" },
 ];
 const plainInvoke = internals.invoke;
+let setUp = ["claude-code", "google", "codex", "antigravity-cli"];
 // Set up: Claude Code, Google with its key, Codex, and Antigravity CLI, which can't take a part.
 const GOOGLE = [{ id: "gemini-3.8-flash", label: "gemini-3.8-flash", reasoning: ["low", "high"] }];
 const CODEX = [{ id: "gpt-5.5-codex", label: "GPT-5.5 Codex" }];
 internals.invoke = async (cmd, args) => {
   const result = await plainInvoke(cmd, args);
-  if (cmd === "chat_providers") return ["claude-code", "google", "codex", "antigravity-cli"];
+  if (cmd === "chat_providers") return setUp;
   if (cmd === "chat_models") return args.provider === "google" ? GOOGLE : args.provider === "codex" ? CODEX : LISTED;
   return result;
 };
@@ -101,6 +102,27 @@ test("a model and its effort picked from the menu, then back to none", async () 
   menu.find(".cm-opt")[0].fire("click");
   assert.deepEqual(store.settings.computerExecutor, { provider: "", model: "", effort: "" });
   assert.equal(shows(carries), "The one that plans");
+});
+
+test("a provider set up since is in the menu the next time it opens", async () => {
+  const before = setUp;
+  setUp = ["claude-code"];
+  try {
+    const [, carries] = computerModelRows();
+    const groups = async () => {
+      carries.find(".cm-field")[0].fire("click");
+      for (let i = 0; i < 4; i++) await flush();
+      const found = carries.find(".cm-pop")[0].find(".cm-grp").map((g) => g.textContent);
+      carries.find(".cm-field")[0].fire("click");
+      return found;
+    };
+    assert.deepEqual(await groups(), ["Default", "Claude Code"]);
+    // A key saved elsewhere in Settings, Lumo still running.
+    setUp = ["claude-code", "google"];
+    assert.deepEqual(await groups(), ["Default", "Claude Code", "Google"]);
+  } finally {
+    setUp = before;
+  }
 });
 
 test("the menu opens above the field when there is more room there, its effort always in sight", () => {
