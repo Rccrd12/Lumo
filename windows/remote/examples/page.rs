@@ -340,6 +340,9 @@ impl Island {
                 c["computer"] = json!({ "agent": "Claude Opus 5.6", "color": "#d97757", "paused": pause, "steps": steps(at), "says": "I copy the amounts from the bills into one sheet, then add them up." });
             });
             tokio::time::sleep(STEP).await;
+            while self.chat(&id)["computer"]["held"] == true && !self.chat(&id)["live"].is_null() {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
             if self.chat(&id)["live"].is_null() {
                 break;
             }
@@ -473,6 +476,14 @@ impl lumo_remote::App for Island {
                     Ok(json!({ "chat": id }))
                 }
                 "discard" => Ok(json!({})),
+                "pause" | "resume" => {
+                    println!("{what} {id}");
+                    self.change(&id, |c| {
+                        c["computer"]["held"] = json!(what == "pause");
+                        c["computer"]["still"] = json!((what == "pause").then(|| lumo_remote::now_ms() / TICK_MS));
+                    });
+                    Ok(json!({}))
+                }
                 "stop" => {
                     self.state.lock().unwrap()["open"][&id]["live"] = Value::Null;
                     Ok(json!({}))
@@ -563,9 +574,11 @@ impl lumo_remote::App for Island {
                     tokio::time::sleep(Duration::from_millis(10)).await;
                     continue;
                 }
+                // Paused, everything stays where it was.
+                let seen = now["computer"]["still"].as_u64().unwrap_or(n);
                 // Its lines come up again and again, a little after the last one.
                 let every = TICKS_PER_LINE * (LINES + 4);
-                let (tick, lines) = (n % every, n % every / TICKS_PER_LINE);
+                let (tick, lines) = (seen % every, seen % every / TICKS_PER_LINE);
                 let whole = n > after + TICKS_PER_LINE || tick < TICKS_PER_LINE;
                 let at = match lines.min(LINES) {
                     _ if whole => Some((0, 0, SCREEN.0, SCREEN.1)),
@@ -573,10 +586,10 @@ impl lumo_remote::App for Island {
                     i => Some(line(i - 1)),
                 };
                 // The mouse goes round where the lines are.
-                let round = n as f64 / 18.0;
+                let round = seen as f64 / 18.0;
                 let pointer = [(480.0 + 330.0 * round.cos()) as u64, (270.0 + 190.0 * (round * 1.7).sin()) as u64];
                 return Frame {
-                    about: json!({ "n": n, "w": SCREEN.0, "h": SCREEN.1, "at": at, "pointer": pointer, "clicks": n / 40 }),
+                    about: json!({ "n": n, "w": SCREEN.0, "h": SCREEN.1, "at": at, "pointer": pointer, "clicks": seen / 40 }),
                     picture: at.map_or_else(Vec::new, |at| desktop(tick, at)),
                 };
             }

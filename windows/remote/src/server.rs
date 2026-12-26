@@ -626,9 +626,11 @@ impl<A: App> Server<A> {
             }
             // A project's question is answered as the agents' are: only where the user lets the devices.
             "choose" if !self.app.rights().answer => failed(403, "answers"),
-            "stop" | "model" | "discard" | "rename" | "delete" | "again" | "choose" | "search" => {
+            "stop" | "pause" | "resume" | "model" | "discard" | "rename" | "delete" | "again" | "choose" | "search" => {
                 let (what, needed): (&'static str, &[&str]) = match what {
                     "stop" => ("stop", &["chat"]),
+                    "pause" => ("pause", &["chat"]),
+                    "resume" => ("resume", &["chat"]),
                     "discard" => ("discard", &["file"]),
                     "rename" => ("rename", &["chat", "title"]),
                     "delete" => ("delete", &["chat"]),

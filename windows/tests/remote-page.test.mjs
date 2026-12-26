@@ -64,7 +64,7 @@ const { heights } = await import("../src/remote/fit.ts");
 const { isRow, modelAt } = await import("../src/remote/models.ts");
 const { routeOf } = await import("../src/remote/route.ts");
 const { frames, nextAfter, taken } = await import("../src/remote/frames.ts");
-const { followed, placed } = await import("../src/remote/screen.ts");
+const { filling, followed, inside, placed } = await import("../src/remote/screen.ts");
 const { qrModules } = await import("../src/core/qr.ts");
 const { atWork } = await import("../src/remote/home.ts");
 const { cellsOf, fileAt, shownAs } = await import("../src/remote/made.ts");
@@ -377,15 +377,19 @@ test("a picture waits only for the ones before it", () => {
   assert.equal(taken([late], 12), late, "too old by now, it is let go");
 });
 
-test("the screen shows whole, or near with the mouse in sight", () => {
+test("the screen shows whole, or nearer with the mouse in sight", () => {
   const [size, phone] = [[1600, 900], [400, 700]];
-  assert.deepEqual(placed(size, phone, false, [0, 0]), { scale: 0.25, x: 0, y: 237.5 });
-  const near = placed(size, phone, true, [800, 450]);
+  assert.deepEqual(placed(size, phone, 1, [0, 0]), { scale: 0.25, x: 0, y: 237.5 });
+  const full = filling(size, phone);
+  const near = placed(size, phone, full, [800, 450]);
   assert.ok(Math.abs(near.scale * 900 - 700) < 1e-9, "as tall as the page");
   assert.ok(Math.abs(near.x - (200 - 800 * near.scale)) < 1e-9, "its middle in the middle");
   // Never past its sides.
-  assert.equal(placed(size, phone, true, [0, 0]).x, 0);
-  assert.ok(Math.abs(placed(size, phone, true, [1600, 900]).x - (400 - 1600 * near.scale)) < 1e-9);
+  assert.equal(placed(size, phone, full, [0, 0]).x, 0);
+  assert.deepEqual(inside([0, 0], size, phone, near.scale), [200 / near.scale, 450]);
+  assert.deepEqual(inside([0, 0], size, phone, 0.25), [800, 450], "whole, only its middle");
+  assert.equal(filling(size, [1600, 900]), 1.9, "a room of its shape: nearer all the same");
+  assert.ok(Math.abs(placed(size, phone, full, [1600, 900]).x - (400 - 1600 * near.scale)) < 1e-9);
   // It stays where it is until the mouse goes far.
   assert.deepEqual(followed([800, 450], [850, 450], phone, near.scale), [800, 450]);
   const [x] = followed([800, 450], [1400, 450], phone, near.scale);

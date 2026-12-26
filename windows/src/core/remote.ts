@@ -255,6 +255,8 @@ export interface RemoteComputer {
   color: string;
   /** Paused by who is at the PC: the screen is theirs meanwhile, and isn't shown. */
   paused: boolean;
+  /** Paused from a device: the screen stays on, and a device resumes it. */
+  held?: boolean;
   /** Its plan. */
   steps: ComputerStep[];
   /** What it says of its plan, or "". */
