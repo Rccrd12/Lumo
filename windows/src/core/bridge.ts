@@ -601,8 +601,8 @@ export const Bridge = {
   chatFileOpen: (path: string) => call<string>("chat_file_open", { path }),
   /** The chat's folder of copies (workspace.rs): a copy and its original, line by line; null for a file the AI made there. */
   workspaceDiff: (chat: string, path: string) => callOrThrow<CopyDiff | null>("workspace_diff", { chat, path }),
-  /** The copy written over its original, after a click. */
-  workspacePutBack: (chat: string, path: string) => callOrThrow<void>("workspace_put_back", { chat, path }),
+  /** The copy written over its original, after a click on the differences marked `seen`: refused if either changed since. */
+  workspacePutBack: (chat: string, path: string, seen: string) => callOrThrow<void>("workspace_put_back", { chat, path, seen }),
   /**
    * The chat is deleted (`reason` "deleted"), or left Past chats ("left"):
    * its files saved in its backup a last time, its folders to the Recycle Bin.

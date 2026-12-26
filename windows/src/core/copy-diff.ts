@@ -14,6 +14,8 @@ export interface CopyDiff {
   /** The copy's text and the original's, cut at 20 000 characters. */
   text: string;
   before: string;
+  /** Which original and which copy these are, given back with the click that writes one over the other. */
+  seen: string;
 }
 
 export type CopyView = "text" | "pairs" | "byLine";

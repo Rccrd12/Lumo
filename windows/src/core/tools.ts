@@ -218,26 +218,46 @@ export function isAbsolutePath(path: string): boolean {
   return /^[A-Za-z]:[\\/]/.test(path) || path.startsWith("\\\\") || path.startsWith("/");
 }
 
+/** Whether `text` names the file: in full ("helper.py"), or as code does ("import helper"). */
+function namesFile(text: string, file: string): boolean {
+  const lower = file.toLowerCase();
+  const said = text.toLowerCase();
+  if (said.includes(lower)) return true;
+  const stem = lower.replace(/\.[^.]+$/, "");
+  return /^[\w-]+$/.test(stem) && new RegExp(`(?<![\\w-])${stem}(?![\\w-])`).test(said);
+}
+
 /**
  * The newest draft of a workshop chat: the last answer that hands a tool
  * over. A file it names but leaves out (the AI changed another one only) is
- * taken from the answer that last gave it.
+ * taken from the answer that last gave it: its entry, and those its files or
+ * arguments use. One nothing names any more was taken out of the tool.
  */
 export function latestDraft(messages: readonly { role: string; content: string }[]): ToolDraft | null {
   for (let i = messages.length - 1; i >= 0; i--) {
     if (messages[i].role !== "assistant") continue;
     const draft = draftIn(messages[i].content);
     if (!draft) continue;
+    // A script already on the computer has its files beside it, there.
+    if (isAbsolutePath(draft.entry)) return draft;
     const has = (name: string) => draft.files.some((f) => f.name.toLowerCase() === name.toLowerCase());
-    if (!isAbsolutePath(draft.entry) && !has(draft.entry)) {
-      for (let j = i - 1; j >= 0; j--) {
-        if (messages[j].role !== "assistant") continue;
-        const older = blocks(messages[j].content).files.find((f) => f.name.toLowerCase() === draft.entry.toLowerCase());
-        if (older) {
-          draft.files.push(older);
-          break;
-        }
-      }
+    const older = new Map<string, ToolFile>();
+    for (let j = i - 1; j >= 0; j--) {
+      if (messages[j].role !== "assistant") continue;
+      for (const f of blocks(messages[j].content).files) if (!has(f.name) && !older.has(f.name.toLowerCase())) older.set(f.name.toLowerCase(), f);
+    }
+    const take = (f: ToolFile) => {
+      draft.files.push(f);
+      older.delete(f.name.toLowerCase());
+    };
+    const entry = older.get(draft.entry.toLowerCase());
+    if (entry) take(entry);
+    // Each file taken back may name others in turn.
+    for (let more = true; more;) {
+      const named = [...draft.args, ...draft.files.map((f) => f.content)].join("\n");
+      const used = [...older.values()].filter((f) => namesFile(named, f.name));
+      used.forEach(take);
+      more = used.length > 0;
     }
     return draft;
   }
