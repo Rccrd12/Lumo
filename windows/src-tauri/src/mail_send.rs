@@ -204,6 +204,7 @@ fn may_attach(real: &std::path::Path, inbox: Option<&std::path::Path>, app_data:
 }
 
 /// `mail_send`'s `attachments`: full paths of files, each checked and read.
+/// Read before the card is there, so never from another computer.
 fn attachments(v: Option<&serde_json::Value>) -> Result<Vec<(crate::smtp::Attachment, String)>, String> {
     let paths: Vec<String> = match v {
         None | Some(serde_json::Value::Null) => return Ok(Vec::new()),
@@ -223,7 +224,9 @@ fn attachments(v: Option<&serde_json::Value>) -> Result<Vec<(crate::smtp::Attach
     let mut total = 0u64;
     let mut out = Vec::new();
     for raw in paths {
-        let path = std::path::Path::new(raw.trim());
+        let Some(path) = crate::live::on_this_pc(&raw).map(std::path::Path::new) else {
+            return Err(format!("{raw}: network paths are never opened. The user can copy the file to this computer, or add it with Attach on the email's card."));
+        };
         let real = path
             .is_absolute()
             .then(|| path.canonicalize().ok())
@@ -872,6 +875,10 @@ mod tests {
         assert_eq!(one.attachments.len(), 1, "one path as a string");
         for bad in [json!(["Analisi2.pdf"]), json!([dir.join("missing.pdf").to_string_lossy()]), json!([dir.to_string_lossy()]), json!(3)] {
             assert!(outgoing(&json!({ "to": "ada@example.com", "body": "x", "attachments": bad })).is_err(), "{bad}");
+        }
+        for network in [r"\\server\share\a.pdf", "//server/share/a.pdf", r"\\?\UNC\server\share\a.pdf", r"\\?\GLOBALROOT\Device\Mup\server\share\a.pdf"] {
+            let refused = outgoing(&json!({ "to": "ada@example.com", "body": "x", "attachments": [network] })).err().unwrap();
+            assert!(refused.contains("network"), "{network}: {refused}");
         }
         let many = vec![path; crate::smtp::MAX_ATTACHMENTS + 1];
         assert!(outgoing(&json!({ "to": "ada@example.com", "body": "x", "attachments": many })).is_err());

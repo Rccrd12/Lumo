@@ -170,6 +170,8 @@ jobs:
     needs: beta
     if: needs.beta.result == 'success'
     runs-on: ubuntu-latest
+    # Holds LUMO_UPDATE_KEY: no other job, and no other branch, can read it.
+    environment: release
     permissions:
       contents: write
     steps:
@@ -181,7 +183,8 @@ jobs:
 
       # Lumo installs an update only with its own signature beside it
       # (windows/src-tauri/src/updater.rs): signed here with the
-      # LUMO_UPDATE_KEY secret, by the script as main has it, never in the job
+      # LUMO_UPDATE_KEY secret of the release environment, by the script as
+      # main has it, never in the job
       # that runs the pull requests' code.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         if: needs.beta.outputs.changes == 'true'

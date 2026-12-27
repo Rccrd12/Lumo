@@ -2336,7 +2336,7 @@ pub fn call(app: &AppHandle, chat_id: &str, name: &str, input: &Value) -> Option
             SHARE_FILE if !coordinator => {
                 let folder = crate::workspace::dir(&shared_folder(chat_id));
                 let path = inside(&folder, &s("path"))
-                    .or_else(|| cli.then(|| full_file(&s("path"))).flatten())
+                    .or_else(|| cli.then(|| handed_file(&s("path"), &o.folder)).flatten())
                     .ok_or_else(|| format!("{} is not a file of the shared folder.", s("path")))?;
                 let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                 let markdown = matches!(path.extension().and_then(|e| e.to_str()).map(str::to_lowercase).as_deref(), Some("md" | "markdown"));
@@ -2500,6 +2500,14 @@ fn activity_words(m: &Member) -> String {
     }
 }
 
+/// `path`, when it is the full path of a file a thread may hand over: one of
+/// this computer, or of the project's `folder`, which may be on a network drive.
+fn handed_file(path: &str, folder: &str) -> Option<PathBuf> {
+    let on_this_pc = crate::live::on_this_pc(path);
+    let of_the_project = !folder.is_empty() && Path::new(path.trim()).starts_with(folder);
+    full_file(on_this_pc.or(of_the_project.then_some(path))?)
+}
+
 /// `path`, when it is the full path of a file.
 fn full_file(path: &str) -> Option<PathBuf> {
     let given = Path::new(path.trim());
@@ -2509,7 +2517,7 @@ fn full_file(path: &str) -> Option<PathBuf> {
 
 /// `path` of `folder`, when it is a file inside it.
 fn inside(folder: &Path, path: &str) -> Option<PathBuf> {
-    let path = path.trim();
+    let path = crate::live::on_this_pc(path)?;
     if path.is_empty() {
         return None;
     }

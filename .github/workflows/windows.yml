@@ -206,6 +206,8 @@ jobs:
     needs: build
     if: startsWith(github.ref, 'refs/tags/windows-v')
     runs-on: windows-latest
+    # Holds LUMO_UPDATE_KEY: no other job, and no other branch, can read it.
+    environment: release
     permissions:
       contents: write
     defaults:
@@ -224,7 +226,7 @@ jobs:
       # Lumo installs an update only with its own signature beside it
       # (src-tauri/src/updater.rs, UPDATE_PUBLIC_KEY): each installer is signed
       # here, in the job that builds nothing, with the LUMO_UPDATE_KEY secret
-      # (scripts/update-key.mjs). Without the secret, or with one that does not
+      # of the release environment (scripts/update-key.mjs). Without the secret, or with one that does not
       # match the key Lumo carries, nothing is published.
       - name: Sign the installers
         if: env.PUBLISH == 'true'
