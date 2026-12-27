@@ -8,6 +8,8 @@ import { ICONS } from "../views/icons";
 import { renderAnswer } from "../views/context-card";
 import { Ink, inkWorks } from "../views/ink";
 import { isProjectChat } from "../core/chat-files";
+import type { ChatPermissions } from "../core/chats";
+import { asksLess, withPermissionMode } from "../core/providers";
 import type { RemoteChat, RemoteFile, RemoteModel, RemotePlan, RemoteProject, RemoteTurn } from "../core/remote";
 import { N_, t } from "../i18n/i18n";
 import { again, answers, fromHere, has, inPlaceOf, pick, stop as stopHere, writes } from "./alone";
@@ -16,13 +18,16 @@ import { Kept } from "./kept";
 import { answerHere, ask, letWait, newDraft, Now, send, takeBack } from "./link";
 import { hero, offerChoices, type View } from "./home";
 import { pickModel } from "./models";
+import { modeName, modeOf, pickMode } from "./permissions";
+import { confirming } from "./device";
 import { drop } from "./press";
+import { buildAsk } from "./request";
 import { become } from "./route";
 import { buildScreen } from "./screen";
 import { followEnd } from "./follow";
 import { filesRow } from "./made";
 import { drawTimes, drawTurn, turnBox, type TurnDoes } from "./turns";
-import { bar, dot, eyes, field, icon, keyed, planList, planRing, readWhen, redraw, round, rowText, sheet, toast, whyOf } from "./ui";
+import { bar, dot, eyes, field, icon, keyed, planList, planRing, readWhen, redraw, round, sheet, toast, whyOf } from "./ui";
 
 const WAITS = N_("Goes when the PC is back");
 const ON_THE_PC = N_("This model runs on the PC, which is off");
@@ -128,9 +133,11 @@ export function buildChat(back: () => void, left: () => void, go: (to: string) =
   const doing = h("span");
   const at = h("div", { class: "rm-doing" }, eyes("small"), doing);
   const live = h("div", { class: "rm-said live" }, writing, at);
-  const waits = h("button", { class: "rm-row hot", type: "button" });
+  // Its own request, answered here: the whole of it, and its buttons under it.
+  const asks = buildAsk("h2", () => {}, go);
+  const asked = h("div", { class: "rm-asks", role: "group" }, asks.title, asks.body, asks.answers);
   const gone = h("p", { class: "rm-empty" });
-  const talk = h("div", { class: "rm-talk" }, greeting.el, gone, pieces, live, waits);
+  const talk = h("div", { class: "rm-talk" }, greeting.el, gone, pieces, live, asked);
   const scroll = h("div", { class: "rm-scroll" }, talk);
   const toEnd = round(svg(ICONS.arrowDown, 18), t("To the end"), () => scroll.scrollTo({ top: scroll.scrollHeight, behavior: "smooth" }), "rm-to-end");
 
@@ -142,6 +149,8 @@ export function buildChat(back: () => void, left: () => void, go: (to: string) =
 
   /** The model picked for a new chat. */
   let picked: RemoteModel | null = null;
+  /** What a new chat may do without asking, picked here: the PC keeps it under the id the chat will have. */
+  let begun: { chat: string; permissions: ChatPermissions } | null = null;
   let shown: string | null = null;
   /**
    * The answer being written, uncovered at a steady pace as on the PC
@@ -160,7 +169,6 @@ export function buildChat(back: () => void, left: () => void, go: (to: string) =
   };
   let wrote = "";
   const end = followEnd(scroll, (away) => (toEnd.hidden = !away));
-  let asks = "";
   /** Another view had the page: the chat comes back where it was. */
   let away = false;
 
@@ -184,13 +192,32 @@ export function buildChat(back: () => void, left: () => void, go: (to: string) =
   };
 
   const nowModel = () => (Now.chatId ? Now.chat?.model : picked ?? (fromHere() ? inPlaceOf(Now.home?.model ?? null) : Now.home?.model)) ?? null;
+  const nowPermissions = () => (Now.chatId ? Now.chat?.permissions : begun?.permissions ?? Now.home?.permissions);
+  /** Answered from here it uses nothing of the PC's: there is nothing to allow. */
+  const nowMode = () => (fromHere() ? null : modeOf(nowModel()?.provider, nowPermissions()));
   /** Who can answer `m` from here, the PC away and its own model there. */
   const standsIn = (m: Outgoing) => (!fromHere() || m.waits || !has(m.chat) || m.files?.some((f) => !f.file.startsWith(HERE)) ? null : inPlaceOf(m.chat ? Kept.model(m.chat) : nowModel()));
   const input = field({
     send(text, files) {
       end.hold();
       if (Now.chatId) send(Now.chatId, text, undefined, undefined, files);
-      else send(null, text, newDraft(), picked ?? undefined, files);
+      else {
+        const mode = begun && nowMode();
+        send(null, text, newDraft(), picked ?? undefined, files, mode ? { as: begun!.chat, mode } : undefined);
+      }
+    },
+    modes() {
+      const [id, provider, mode, own] = [Now.chatId, nowModel()?.provider, nowMode(), begun];
+      if (!provider || !mode) return;
+      if (Now.phase !== "open") return toast(t("The PC doesn't answer."));
+      const chat = id ?? own?.chat ?? "";
+      pickMode(provider, mode, async (next) => {
+        const said = await confirming(asksLess(next), chat, `mode ${next}`, (proof) => ask<{ chat: string }>("mode", { chat, provider, mode: next, proof }));
+        const now = nowPermissions();
+        if (id || Now.chatId || !now) return;
+        begun = { chat: said.chat, permissions: withPermissionMode(now, provider, next) };
+        sync();
+      });
     },
     stop() {
       if (Now.chatId && writes(Now.chatId)) stopHere(Now.chatId);
@@ -209,7 +236,6 @@ export function buildChat(back: () => void, left: () => void, go: (to: string) =
       }
     });
   });
-  waits.addEventListener("click", () => go(`#/request/${encodeURIComponent(asks)}`));
   // A picture or a card that takes its height later, the keyboard coming up: the end stays in sight.
   const grown = new ResizeObserver(() => end.keep());
   grown.observe(talk);
@@ -269,6 +295,7 @@ export function buildChat(back: () => void, left: () => void, go: (to: string) =
       // Another chat, or a new one: from its end.
       end.hold();
       picked = null;
+      begun = null;
       shown = id;
       dropInk();
       writing.replaceChildren();
@@ -343,18 +370,16 @@ export function buildChat(back: () => void, left: () => void, go: (to: string) =
     // Over the PC's screen its own steps are in sight already.
     const plan = chat?.project?.plan ?? chat?.plan ?? [];
     rail.sync(id, chat?.project, works || (!chat?.project && !chat?.live && over(plan)) ? [] : plan);
-    // Its own request: answered from here, one tap away.
     const request = id && Now.phase === "open" ? Now.home?.requests.find((r) => r.chat === id) : undefined;
-    waits.hidden = !request;
-    if (request && asks !== request.id) {
-      asks = request.id;
-      waits.replaceChildren(dot("#f5a524"), rowText(request.title, "", [request.tool, request.command].filter(Boolean).join(" · "), !request.email), h("span", { class: "rm-go", text: t("View") }));
-    }
+    asked.hidden = !request;
+    asks.sync(request ?? null);
     more.classList.toggle("none", !id || Now.gone);
     const no = chat?.project?.locked ?? "";
     locked.hidden = !no || Now.gone;
     if (locked.textContent !== no) locked.textContent = no;
     input.el.hidden = Now.gone || no !== "";
+    const mode = nowMode();
+    input.guard(mode && { name: modeName(on!.provider, mode), lit: mode !== "default" });
     input.sync(Now.phase === "away" && !fromHere() ? t("Write for later…") : isNew ? t("Ask me anything…") : works ? t("Write while it works…") : t("Go on…"), chat?.live && !works && (Now.phase === "open" || here) ? (chat.live.stopping ? "stopping" : "stop") : "");
     end.keep();
   }

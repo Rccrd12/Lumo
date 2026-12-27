@@ -332,6 +332,9 @@ button.rm-row:active { transform: scale(0.975); }
 .rm-write { display: flex; align-items: flex-end; gap: 6px; min-height: 40px; }
 #lumo .rm-clip { flex: none; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; color: #a3a8b1; }
 #lumo .rm-clip:active { background: rgba(255, 255, 255, 0.1); }
+/* What the chat may do without asking: lit when it isn't asking for everything. */
+#lumo .rm-shield { width: 34px; margin-inline: -8px -2px; }
+#lumo .rm-shield.lit { color: var(--light); }
 .rm-atts { display: flex; align-items: flex-end; gap: 8px; padding: 5px 5px 11px; overflow: auto hidden; scrollbar-width: none; }
 .rm-atts::-webkit-scrollbar { display: none; }
 .rm-att {
@@ -577,6 +580,8 @@ button.rm-row:active { transform: scale(0.975); }
 .rm-choose h2 { font: 600 17.5px/1.35 var(--rm-font); color: var(--ink); margin: 6px 0 14px; overflow-wrap: anywhere; }
 .rm-choose .rm-options { transition: opacity 0.15s; }
 .rm-choose .rm-options.busy { pointer-events: none; }
+.rm-modes .rm-options.busy { pointer-events: none; opacity: 0.5; }
+.rm-modes .rm-note { margin: 12px 2px 0; }
 .rm-choose .rm-options.busy .rm-option:not(.on),
 .rm-choose:not(.open) .rm-option:not(.on) { opacity: 0.5; }
 #lumo .rm-choose .rm-option.on b { color: var(--ink); }
@@ -815,6 +820,17 @@ button.rm-row:active { transform: scale(0.975); }
 #lumo .rm-bt:active { filter: brightness(1.15); }
 #lumo .rm-bt:disabled { opacity: 0.45; cursor: default; }
 #lumo .rm-more { display: block; width: 100%; min-height: 48px; margin-top: 6px; text-align: center; font: 500 16px var(--rm-font); color: #a7acb5; }
+
+/* At the end of the chat it comes from. */
+.rm-asks { margin-top: 18px; padding: 18px 16px 14px; border-radius: 22px; background: rgba(255, 255, 255, 0.065); box-shadow: inset 0 0 0 1.5px rgba(245, 165, 36, 0.5); }
+.rm-asks h2 { font: 600 18px/1.35 var(--rm-font); color: var(--ink); overflow-wrap: anywhere; }
+.rm-asks > .rm-ask { max-width: none; padding: 0; }
+.rm-asks > .rm-ask:not(:empty) { padding-top: 12px; }
+.rm-asks > .rm-ask > .rm-question:first-child { margin-top: 0; }
+.rm-asks > .rm-answers { max-width: none; padding: 16px 0 0; }
+#lumo .rm-asks .rm-bt { min-height: 50px; border-radius: 16px; }
+#lumo .rm-asks .rm-bt:not(.yes) { background: rgba(255, 255, 255, 0.1); }
+#lumo .rm-asks .rm-more { min-height: 42px; }
 
 /* ── With the PC off ────────────────────────────────────────────────────── */
 

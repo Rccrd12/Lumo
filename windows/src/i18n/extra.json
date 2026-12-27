@@ -28501,6 +28501,18 @@
    "id": "Untuk mengizinkan perlu alamat Tailscale Lumo.",
    "it": "Per consentire serve l'indirizzo Tailscale di Lumo."
   },
+  "Modes that ask less are picked on the PC.": {
+   "zh-Hans": "询问较少的模式要在电脑上选择。",
+   "hi": "कम पूछने वाले मोड PC पर चुने जाते हैं।",
+   "es": "Los modos que preguntan menos se eligen en el PC.",
+   "ar": "تُختار الأوضاع التي تسأل أقل على الحاسوب.",
+   "fr": "Les modes qui demandent moins se choisissent sur le PC.",
+   "bn": "যে মোডগুলো কম জিজ্ঞেস করে সেগুলো PC-তে বেছে নিতে হয়।",
+   "pt-BR": "Os modos que perguntam menos são escolhidos no PC.",
+   "ru": "Режимы, которые спрашивают реже, выбираются на ПК.",
+   "id": "Mode yang lebih jarang bertanya dipilih di PC.",
+   "it": "Le modalità che chiedono meno si scelgono sul PC."
+  },
   "The PC didn't take it.": {
    "zh-Hans": "电脑没有接受。",
    "hi": "PC ने इसे नहीं लिया।",

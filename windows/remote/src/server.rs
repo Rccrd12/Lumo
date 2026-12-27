@@ -661,6 +661,7 @@ impl<A: App> Server<A> {
                 let (Some(chat), Some(file)) = (text(&body, "chat"), text(&body, "file")) else { return failed(400, "request") };
                 self.saving(&device, chat, file).await
             }
+            "mode" => self.mode(call, &device, body).await,
             // A project's question is answered as the agents' are: only where the user lets the devices.
             "choose" if !self.app.rights().answer => failed(403, "answers"),
             "stop" | "pause" | "resume" | "model" | "discard" | "rename" | "delete" | "again" | "choose" | "mute" | "search" | "project" | "repos" | "create" | "usage" => {
@@ -742,19 +743,44 @@ impl<A: App> Server<A> {
         if request.is_empty() || !matches!(decision.as_str(), "allow" | "deny" | "always" | "edits" | "answer") {
             return failed(400, "request");
         }
-        if rights.confirm && decision != "deny" {
-            // Without HTTPS a browser has no Face ID to ask: from there only Deny.
-            if !call.secure {
-                return failed(403, "insecure");
-            }
-            let Some(key) = &device.passkey else { return failed(428, "passkey") };
-            let proof = body.get("proof").cloned().unwrap_or(Value::Null);
-            let confirmed = self.challenge(&device.id, &format!("{request}\n{decision}")).is_some_and(|c| key.confirms(&proof, &c, &call.host));
-            if !confirmed {
-                return failed(428, "confirm");
+        if decision != "deny" {
+            if let Some(no) = self.unconfirmed(call, device, &body, &format!("{request}\n{decision}")) {
+                return no;
             }
         }
         self.asked("decide", json!({ "request": request, "decision": decision, "answers": body.get("answers"), "device": device.name })).await
+    }
+
+    /// What a chat may do without asking. A mode that lets actions through with
+    /// no card is as good as their answers, given before: only where the user
+    /// lets the devices answer, and with the device's own yes where one is wanted.
+    async fn mode(&self, call: &Call, device: &Device, body: Value) -> Response {
+        let Some(mode) = text(&body, "mode").filter(|m| !m.is_empty()) else { return failed(400, "request") };
+        let chat = text(&body, "chat").unwrap_or_default();
+        if !matches!(mode.as_str(), "default" | "plan") {
+            if !self.app.rights().answer {
+                return failed(403, "modes");
+            }
+            if let Some(no) = self.unconfirmed(call, device, &body, &format!("{chat}\nmode {mode}")) {
+                return no;
+            }
+        }
+        self.asked("mode", json!({ "chat": chat, "mode": mode, "provider": body.get("provider") })).await
+    }
+
+    /// Why the device's own yes to `about` is missing, where the user wants one (`Rights::confirm`).
+    fn unconfirmed(&self, call: &Call, device: &Device, body: &Value, about: &str) -> Option<Response> {
+        if !self.app.rights().confirm {
+            return None;
+        }
+        // Without HTTPS a browser has no Face ID to ask.
+        if !call.secure {
+            return Some(failed(403, "insecure"));
+        }
+        let Some(key) = &device.passkey else { return Some(failed(428, "passkey")) };
+        let proof = body.get("proof").cloned().unwrap_or(Value::Null);
+        let confirmed = self.challenge(&device.id, about).is_some_and(|c| key.confirms(&proof, &c, &call.host));
+        (!confirmed).then(|| failed(428, "confirm"))
     }
 
     /// The challenge made for `about` on this device, once.

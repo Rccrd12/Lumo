@@ -126,6 +126,8 @@ export interface Field {
   el: HTMLElement;
   /** `stop`: an answer is being written, and with nothing typed the button stops it. */
   sync(words: string, stop: "" | "stop" | "stopping"): void;
+  /** The shield: what the chat may do without asking, lit where it isn't everything asked; null: it has no such choice. */
+  guard(mode: { name: string; lit: boolean } | null): void;
   put(text: string): void;
   /** Files dropped on the page go with the next message. */
   take(files: Iterable<File>): void;
@@ -203,18 +205,20 @@ function easyToOpen(el: HTMLElement, area: HTMLTextAreaElement) {
 const NEEDS_PC = N_("Files go only while the PC answers.");
 const NOT_THERE = N_("{name} didn't arrive. Try again.");
 
-export function field(actions: { send: (text: string, files: SentFile[]) => void; stop?: () => void }): Field {
+export function field(actions: { send: (text: string, files: SentFile[]) => void; stop?: () => void; modes?: () => void }): Field {
   const area = h("textarea", { rows: 1, enterkeyhint: TOUCH ? "enter" : "send", autocomplete: "off" }) as HTMLTextAreaElement;
   const btn = h("button", { type: "button", class: "rm-send" }) as HTMLButtonElement;
   const pick = h("input", { type: "file", multiple: true, hidden: true, tabindex: "-1" }) as HTMLInputElement;
   const clip = h("button", { type: "button", class: "rm-clip", "aria-label": t("Attach files"), title: t("Attach files") }, icon.plus()) as HTMLButtonElement;
+  const shield = h("button", { type: "button", class: "rm-clip rm-shield", onclick: () => actions.modes?.() }, svg(ICONS.shield, 21, { stroke: 1.8 }));
+  let guarded = false;
   const row = h("div", { class: "rm-atts" });
   row.hidden = true;
   const editNote = h("small");
   const again = h("div", { class: "rm-again" }, svg(ICONS.pencil, 17, { stroke: 1.8 }), h("span", {}, h("b", { text: t("Edit your message") }), editNote),
     h("button", { type: "button", class: "rm-again-x", "aria-label": t("Cancel"), title: t("Cancel"), onclick: () => leave() }, svg(ICONS.xmark, 13)));
   again.hidden = true;
-  const box = h("div", { class: "rm-field" }, again, row, h("div", { class: "rm-write" }, clip, pick, area, btn));
+  const box = h("div", { class: "rm-field" }, again, row, h("div", { class: "rm-write" }, clip, pick, shield, area, btn));
   const waiting: Waiting[] = [];
   /** The message being written again, and what was in the field before it. */
   let editing: { send: (text: string) => void; before: string } | null = null;
@@ -242,6 +246,7 @@ export function field(actions: { send: (text: string, files: SentFile[]) => void
     btn.classList.toggle("none", shows === "send" && !text && (editing != null || !waiting.length));
     row.hidden = !waiting.length || editing != null;
     clip.hidden = editing != null;
+    shield.hidden = !guarded || editing != null;
     again.hidden = editing == null;
     box.classList.toggle("on", stops !== "");
   };
@@ -358,6 +363,16 @@ export function field(actions: { send: (text: string, files: SentFile[]) => void
       }
       stops = stop;
       draw();
+    },
+    guard(mode) {
+      guarded = mode != null;
+      shield.hidden = !guarded || editing != null;
+      if (!mode) return;
+      const says = `${t("Permissions")} · ${mode.name}`;
+      shield.classList.toggle("lit", mode.lit);
+      if (shield.title === says) return;
+      shield.title = says;
+      shield.setAttribute("aria-label", says);
     },
     put,
     take,

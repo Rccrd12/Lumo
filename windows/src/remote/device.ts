@@ -86,6 +86,17 @@ export async function confirmed(request: string, decision: string): Promise<unkn
   }
 }
 
+/** `say` with the device's own yes, `needed` and where Settings wants one: also when that was turned on since the page opened. */
+export async function confirming<T>(needed: boolean, request: string, decision: string, say: (proof?: unknown) => Promise<T>): Promise<T> {
+  try {
+    return await say(needed && Now.hello?.confirms ? await confirmed(request, decision) : undefined);
+  } catch (err) {
+    if (!(err instanceof Refused) || err.code !== "confirm" || Now.hello?.confirms) throw err;
+    Now.hello = { ...Now.hello!, confirms: true };
+    return say(await confirmed(request, decision));
+  }
+}
+
 // ── Notifications ─────────────────────────────────────────────────────────────
 
 /** Why there are none here, in words; "" where there can be. */

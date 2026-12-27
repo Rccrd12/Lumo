@@ -1717,13 +1717,15 @@ async fn send_turn(
     let stop = chat.stopper();
     // The chat its plan belongs to, whichever chat is on screen when it comes.
     let plan_chat = chat.id().to_string();
+    let card_chat = plan_chat.clone();
     let (state, thread) = tauri::async_runtime::spawn_blocking(move || {
         live_turn(
             spec,
             text,
             stop,
             // Codex's own card, in the island; only a click allows.
-            Arc::new(move |payload, answer| {
+            Arc::new(move |mut payload, answer| {
+                crate::pipe::name_chat(&mut payload, &card_chat);
                 let app = app3.clone();
                 tauri::async_runtime::spawn(async move {
                     let decision = crate::pipe::ask(&app, payload).await;

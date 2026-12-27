@@ -1,13 +1,14 @@
-// One request on the page: what is asked, in full, and the answers its card
-// has on the PC. A tap answers that one request; nothing answers it alone.
+// One request: what is asked, in full, and the answers its card has on the PC,
+// on a page of its own and at the end of the chat it comes from. A tap answers
+// that one request; nothing answers it alone.
 
 import { h, svg } from "../views/dom";
 import { ICONS } from "../views/icons";
 import type { RemoteEmail, RemoteRequest } from "../core/remote";
 import { N_, t } from "../i18n/i18n";
 import { changeRows } from "./agent";
-import { confirmed } from "./device";
-import { ask, Now, Refused } from "./link";
+import { confirming } from "./device";
+import { ask, Now } from "./link";
 import type { View } from "./home";
 import { bar, eyes, icon, label, round, toast, whyOf } from "./ui";
 
@@ -24,46 +25,42 @@ function mail(m: RemoteEmail): HTMLElement {
 
 const ELSEWHERE = N_("Nothing left to answer here");
 
-export function buildRequest(id: string, back: () => void, menu: () => void, go: (to: string) => void): View {
-  const name = h("b");
-  const aside = h("span");
-  const title = h("h1");
+/** What a request asks and its answers, wherever they are shown. `answered`: it was, from here. */
+export function buildAsk(heading: "h1" | "h2", answered: () => void, go: (to: string) => void) {
+  const title = h(heading);
   const body = h("div", { class: "rm-ask" });
   const answers = h("div", { class: "rm-answers" });
+  let now: RemoteRequest | null = null;
   let shown = "";
   let busy = false;
   /** What is picked so far, by question. */
   const picks = new Map<string, Set<string>>();
 
   async function decide(decision: Decision, pressed: HTMLElement) {
-    if (busy) return;
+    if (busy || !now) return;
+    const { id, questions } = now;
     busy = true;
     answers.classList.add("busy");
     pressed.classList.add("pressed");
-    const given = decision === "answer" ? Object.fromEntries((request()?.questions ?? []).map((q) => {
+    const given = decision === "answer" ? Object.fromEntries(questions.map((q) => {
       const labels = [...(picks.get(q.question) ?? [])];
       return [q.question, q.multiSelect ? labels : labels[0]];
     })) : undefined;
-    const say = async (proof?: unknown) => ask("decide", { request: id, decision, answers: given, proof });
     try {
-      try {
-        await say(decision !== "deny" && Now.hello?.confirms ? await confirmed(id, decision) : undefined);
-      } catch (err) {
-        // Turned on in Settings since this page opened.
-        if (!(err instanceof Refused) || err.code !== "confirm" || Now.hello?.confirms) throw err;
-        Now.hello = { ...Now.hello!, confirms: true };
-        await say(await confirmed(id, decision));
-      }
-      back();
+      await confirming(decision !== "deny", id, decision, (proof) => ask("decide", { request: id, decision, answers: given, proof }));
+      answered();
     } catch (err) {
       toast(whyOf(err));
-      busy = false;
-      answers.classList.remove("busy");
+      if (now?.id !== id) return;
+      free();
       pressed.classList.remove("pressed");
     }
   }
 
-  const request = (): RemoteRequest | undefined => Now.home?.requests.find((r) => r.id === id);
+  function free() {
+    busy = false;
+    answers.classList.remove("busy");
+  }
 
   function button(text: string, cls: string, decision: Decision, first?: SVGElement): HTMLButtonElement {
     const el = h("button", { type: "button", class: cls }, first ?? null, h("span", { text })) as HTMLButtonElement;
@@ -104,8 +101,6 @@ export function buildRequest(id: string, back: () => void, menu: () => void, go:
   }
 
   function draw(r: RemoteRequest) {
-    name.textContent = r.name;
-    aside.textContent = r.aside;
     title.textContent = r.title;
     const send = r.questions.length ? button(t("Send"), "rm-bt yes", "answer") : null;
     const ready = () => {
@@ -142,22 +137,52 @@ export function buildRequest(id: string, back: () => void, menu: () => void, go:
     ready();
   }
 
+  return {
+    title,
+    body,
+    answers,
+    /** An answer is on its way, or just went: the request may be gone already. */
+    busy: () => busy,
+    sync(r: RemoteRequest | null) {
+      // Every word of it, and what this device may do: drawn again only when one changes.
+      const next = JSON.stringify([r, Now.hello?.answers, Now.hello?.confirms]);
+      if (r?.id !== now?.id) {
+        free();
+        picks.clear();
+      } else if (busy || next === shown) return;
+      now = r;
+      shown = next;
+      if (r) return draw(r);
+      body.replaceChildren();
+      answers.replaceChildren();
+    },
+  };
+}
+
+export function buildRequest(id: string, back: () => void, menu: () => void, go: (to: string) => void): View {
+  const name = h("b");
+  const aside = h("span");
+  const { title, body, answers, busy, sync } = buildAsk("h1", back, go);
+  let gone = "";
   const el = h("section", { class: "rm-request" },
     bar(round(icon.back(), t("Back"), back), h("div", { class: "rm-title" }, name, aside), round(icon.more(), t("More"), menu)),
     h("div", { class: "rm-scroll" }, h("div", { class: "rm-hero" }, eyes(), title), body), answers);
   return {
     el,
     sync() {
-      const r = request();
-      // Every word of it, and what this device may do: drawn again only when one changes.
-      const now = JSON.stringify([r ?? null, Now.hello?.answers, Now.hello?.confirms, Now.phase === "away"]);
-      if (busy || now === shown) return;
-      shown = now;
-      if (r && Now.phase !== "away") return draw(r);
+      if (busy()) return;
+      const r = Now.home?.requests.find((x) => x.id === id);
       name.textContent = r?.name ?? "Lumo";
       aside.textContent = r?.aside ?? "";
-      title.textContent = !Now.home ? t("Connecting…") : Now.phase === "away" ? t("The PC doesn't answer") : t(ELSEWHERE);
-      body.replaceChildren();
+      if (r && Now.phase !== "away") {
+        gone = "";
+        return sync(r);
+      }
+      const why = !Now.home ? t("Connecting…") : Now.phase === "away" ? t("The PC doesn't answer") : t(ELSEWHERE);
+      if (gone === why) return;
+      gone = why;
+      sync(null);
+      title.textContent = why;
       answers.replaceChildren(h("div", { class: "rm-btns" }, h("button", { type: "button", class: "rm-bt", text: t("Back"), onclick: back })));
     },
   };

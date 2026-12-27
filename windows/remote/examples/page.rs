@@ -294,6 +294,22 @@ impl Island {
                 "orch-site-m-t3": project_chat("t3", json!([]))
             }
         });
+        let modes = json!({ "chatPermissionMode": "default", "chatPermissionModeAgy": "" });
+        state["permissions"] = modes.clone();
+        for (id, chat) in state["open"].as_object_mut().unwrap() {
+            if !id.starts_with("orch-") {
+                chat["permissions"] = modes.clone();
+            }
+        }
+        // A request of a chat's own, at its end.
+        if on("LUMO_ASKS") {
+            let mut one = state["requests"][0].clone();
+            for (name, value) in [("id", json!("own")), ("agent", json!("")), ("name", json!("Electricity bills")), ("chat", json!("c1")), ("folder", json!("")), ("changes", json!([])),
+                ("command", json!("python bills.py --year 2026 --out summary.md")), ("about", json!("Add up the year's bills and write the summary"))] {
+                one[name] = value;
+            }
+            state["requests"].as_array_mut().unwrap().insert(0, one);
+        }
         // Each message came a while after the one before.
         for chat in state["open"].as_object_mut().unwrap().values_mut() {
             for (i, turn) in chat["turns"].as_array_mut().unwrap().iter_mut().rev().enumerate() {
@@ -305,7 +321,7 @@ impl Island {
 
     fn home(&self) -> Value {
         let s = self.state.lock().unwrap();
-        json!({ "requests": s["requests"], "working": s["working"], "ended": s["ended"], "projects": s["projects"], "chats": s["chats"], "model": s["model"], "usage": s["usage"] })
+        json!({ "requests": s["requests"], "working": s["working"], "ended": s["ended"], "projects": s["projects"], "chats": s["chats"], "model": s["model"], "permissions": s["permissions"], "usage": s["usage"] })
     }
 
     fn agent(&self, id: &str) -> Value {
@@ -485,7 +501,8 @@ impl lumo_remote::App for Island {
                     if self.chat(&id).is_null() {
                         let title: String = text.chars().take(40).collect();
                         let mut s = self.state.lock().unwrap();
-                        s["open"][&id] = json!({ "id": id, "title": title, "model": model(0), "live": null, "queued": [], "turns": [] });
+                        s["open"][&id] = json!({ "id": id, "title": title, "model": model(0), "live": null, "queued": [], "turns": [],
+                            "permissions": { "chatPermissionMode": body["mode"].as_str().unwrap_or("default"), "chatPermissionModeAgy": "" } });
                         s["chats"].as_array_mut().unwrap().insert(0, json!({ "id": id, "title": title, "at": lumo_remote::now_ms(), "color": "#d97757", "line": "", "dot": null }));
                     }
                     if self.chat(&id)["computer"].is_object() {
@@ -590,6 +607,14 @@ impl lumo_remote::App for Island {
                     println!("model {} {effort}", MODELS[at].1);
                     self.change(&id, |c| c["model"] = with_effort(at, &effort));
                     Ok(json!({}))
+                }
+                "mode" => {
+                    println!("mode {} {}", body["mode"], body["chat"]);
+                    if id.is_empty() {
+                        return Ok(json!({ "chat": "begun" }));
+                    }
+                    self.change(&id, |c| c["permissions"]["chatPermissionMode"] = body["mode"].clone());
+                    Ok(json!({ "chat": id }))
                 }
                 "rename" | "delete" => {
                     let mut s = self.state.lock().unwrap();

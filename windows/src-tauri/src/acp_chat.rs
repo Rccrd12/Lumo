@@ -2077,7 +2077,8 @@ fn keep_going(app: &AppHandle, chat_id: &str, mut h: Handed) {
                     continue;
                 }
                 let stdin = h.live.stdin.clone();
-                let payload = card(agent, params, &h.dir, &run.calls, false);
+                let mut payload = card(agent, params, &h.dir, &run.calls, false);
+                crate::pipe::name_chat(&mut payload, &chat_id);
                 let app = app.clone();
                 tauri::async_runtime::spawn(async move {
                     let decision = crate::pipe::ask(&app, payload).await;
@@ -2683,6 +2684,7 @@ pub async fn send(
     let stop = chat.stopper();
     // The chat its plan belongs to, whichever chat is on screen when it comes.
     let plan_chat = chat.id().to_string();
+    let card_chat = plan_chat.clone();
     // The CLI's questions still waiting for a click: they go with the turn
     // (stopped, or over), so no card waits an hour for a turn that is gone.
     let cards: std::sync::Arc<std::sync::Mutex<Vec<tauri::async_runtime::JoinHandle<()>>>> = Default::default();
@@ -2693,7 +2695,8 @@ pub async fn send(
             text,
             stop,
             // The CLI's own question, as a card in the island; only a click allows.
-            |payload, answer| {
+            |mut payload, answer| {
+                crate::pipe::name_chat(&mut payload, &card_chat);
                 let app = app3.clone();
                 let card = tauri::async_runtime::spawn(async move {
                     let decision = crate::pipe::ask(&app, payload).await;

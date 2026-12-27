@@ -125,6 +125,9 @@ export function permissionModesFor(provider: string): PermissionMode[] {
   return usesLumoTools(provider) ? [...PERMISSION_MODES] : ["default", "auto", "plan"];
 }
 
+/** It lets some actions through without a card: Ask every time and Plan only don't. */
+export const asksLess = (mode: string): boolean => mode !== "default" && mode !== "plan";
+
 /**
  * The mode `v` is with `provider`. "acceptEdits", picked before Auto took its
  * place, reads as Auto; so does "turbo", picked before Auto took its place with

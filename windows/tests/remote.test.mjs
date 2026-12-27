@@ -30,7 +30,7 @@ internals.invoke = async (cmd, args) => {
 
 const { buildPrompt } = await import("../src/views/chat.ts");
 const { DEFAULT_SETTINGS, State } = await import("../src/core/state.ts");
-const { loadChats, saveChat, setCompact } = await import("../src/core/chats.ts");
+const { chatPermissionsOf, loadChats, saveChat, setCompact } = await import("../src/core/chats.ts");
 const { alreadyIn, joinChat } = await import("../src/core/chat-merge.ts");
 const { afterStep, madeId, stepOf } = await import("../src/core/remote.ts");
 const { planKey } = await import("../src/core/agent-plan.ts");
@@ -379,6 +379,39 @@ test("a chat's effort is picked on a device, and said beside its model", async (
   assert.deepEqual([(await model()).effort, (await model()).effortName], ["", undefined]);
   await ask("model", { chat: value.chat, provider: "claude-code", model: "claude-opus-5-6", effort: "--danger" });
   assert.equal((await model()).effort, "");
+});
+
+test("what a chat may do without asking is picked on a device, and it is the shield of that chat alone", async () => {
+  answers.chat_send = async () => ({ text: "Hello." });
+  const { chat } = (await ask("send", { text: "Hi" })).value;
+  const shown = async () => (await ask("snapshot", { chat })).value;
+  assert.equal((await shown()).chat.permissions.chatPermissionMode, "default");
+  assert.deepEqual((await ask("mode", { chat, mode: "auto" })).value, { chat });
+  assert.equal((await shown()).chat.permissions.chatPermissionMode, "auto");
+  assert.deepEqual([(await shown()).home.permissions.chatPermissionMode, State.settings.chatPermissionMode], ["default", "default"]);
+  assert.deepEqual(sent("chat_permissions").at(-1), { chatId: chat, permissionMode: "auto", permissionModeAgy: "" });
+  await ask("send", { chat, text: "Again" });
+  assert.equal(sent("chat_send").at(-1).permissionMode, "auto");
+  // Only what the PC offers for who answers it, and only in a chat that is there.
+  assert.ok((await ask("mode", { chat, mode: "off" })).error, "a CLI has no such mode");
+  assert.ok((await ask("mode", { chat, mode: "bypassPermissions" })).error);
+  assert.equal((await ask("mode", { chat: "nope", mode: "plan" })).error, "This chat is no longer there.");
+  assert.equal((await shown()).chat.permissions.chatPermissionMode, "auto");
+});
+
+test("a new chat goes from its first message by the permissions picked before it", async () => {
+  answers.chat_send = async () => ({ text: "Hello." });
+  const { chat } = (await ask("mode", { chat: "", provider: "claude-code", mode: "auto" })).value;
+  assert.equal((await ask("mode", { chat, provider: "claude-code", mode: "plan" })).value.chat, chat);
+  assert.equal((await ask("send", { text: "Hi", as: chat, mode: "plan" })).value.chat, chat);
+  assert.equal(sent("chat_send").at(-1).permissionMode, "plan");
+  // Its name is good once: another new chat is another.
+  const other = (await ask("send", { text: "Hi", as: chat, mode: "plan" })).value.chat;
+  assert.notEqual(other, chat);
+  // Lumo opened again meanwhile: asking for more stays, asking less doesn't come from the message alone.
+  assert.equal(chatPermissionsOf(other).chatPermissionMode, "plan");
+  const third = (await ask("send", { text: "Hi", as: "made-up", mode: "auto" })).value.chat;
+  assert.equal(chatPermissionsOf(third).chatPermissionMode, "default");
 });
 
 test("each provider's models come with the efforts they take", async () => {

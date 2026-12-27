@@ -4,6 +4,7 @@
 // Between the two is the server in remote/ (crate lumo-remote), which passes
 // them on as they are.
 
+import type { ChatPermissions } from "./chats";
 import type { ComputerStep } from "./computer-use";
 import type { PlanKind } from "./plan";
 
@@ -21,6 +22,8 @@ export interface RemoteHome {
   chats: RemoteChatRow[];
   /** The model a new chat starts with. */
   model: RemoteModel;
+  /** What a new chat may do without asking. */
+  permissions?: ChatPermissions;
   /** The plans whose use the PC's home shows too. */
   usage?: RemoteUsage[];
 }
@@ -246,6 +249,8 @@ export interface RemoteChat {
   title: string;
   /** Who answers it. */
   model: RemoteModel;
+  /** What it may do without asking (the shield); a project's chats have none. */
+  permissions?: ChatPermissions;
   turns: RemoteTurn[];
   /** The answer being written; null when none is. */
   live: RemoteLive | null;

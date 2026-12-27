@@ -16,6 +16,7 @@ globalThis.localStorage = new Proxy({
 globalThis.window ??= globalThis;
 globalThis.matchMedia ??= () => ({ matches: false, addEventListener() {} });
 window.addEventListener ??= () => {};
+window.removeEventListener ??= () => {};
 document.addEventListener ??= () => {};
 Object.defineProperty(document, "hidden", { value: false, configurable: true });
 
@@ -75,6 +76,8 @@ const { cellsOf, fileAt, shownAs } = await import("../src/remote/made.ts");
 const { places } = await import("../src/remote/press.ts");
 const { around, held } = await import("../src/remote/zoom.ts");
 const { drawTimes, drawTurn } = await import("../src/remote/turns.ts");
+const { buildAsk } = await import("../src/remote/request.ts");
+const { modeOf, pickMode } = await import("../src/remote/permissions.ts");
 const { h } = await import("../src/views/dom.ts");
 
 const flush = async () => {
@@ -537,6 +540,57 @@ test("the panel of the plans has one Refresh, which waits for the PC and says wh
   assert.equal(again.disabled, true);
   card.sync([plan("claude", {}), plan("codex", { problem: "Codex did not answer" })]);
   assert.deepEqual([again.textContent, again.disabled, said()], ["Refresh", false, true]);
+});
+
+const wanted = (extra = {}) => ({
+  id: "r1", agent: "", name: "Bills", aside: "Claude", color: "#fff", chat: "c1", title: "Can I run this?", folder: "", changes: [], tool: "Bash", command: "npm test", tail: "",
+  about: "", warning: "", edit: null, plan: [], questions: [], allow: true, always: "", edits: false, onlyHere: false, ...extra,
+});
+
+test("a request in its chat is answered by a tap on it, once, and the next one takes its place", async () => {
+  let done = 0;
+  const card = buildAsk("h2", () => done++, () => {});
+  const buttons = () => card.answers.querySelectorAll(".rm-bt");
+  card.sync(wanted());
+  assert.deepEqual([card.title.textContent, card.body.textContent, buttons().map((b) => b.textContent)], ["Can I run this?", "Bash npm test", ["Deny", "Allow"]]);
+  assert.deepEqual(asked, [], "showing it answers nothing");
+  pc.decide = [200, {}];
+  const [, yes] = buttons();
+  yes.fire("click");
+  yes.fire("click");
+  await flush();
+  assert.deepEqual(asked.map(([name, body]) => [name, body.request, body.decision]), [["decide", "r1", "allow"]]);
+  assert.equal(done, 1);
+  card.sync(wanted({ id: "r2", command: "npm run build" }));
+  assert.equal(card.answers.classList.contains("busy"), false);
+  buttons()[0].fire("click");
+  await flush();
+  assert.deepEqual([asked.at(-1)[1].request, asked.at(-1)[1].decision], ["r2", "deny"]);
+
+  // Where a device may not answer, it is read here and answered on the PC.
+  Now.hello = { ...Now.hello, answers: false };
+  card.sync(wanted({ id: "r3" }));
+  assert.deepEqual([buttons().length, card.answers.textContent], [0, "Answer this one on the PC."]);
+});
+
+test("a chat's permissions have the PC's modes, and those that ask less only where a device may answer", async () => {
+  const lumo = document.createElement("div");
+  document.getElementById = () => lumo;
+  const modes = { chatPermissionMode: "auto", chatPermissionModeAgy: "" };
+  assert.deepEqual([modeOf("anthropic", modes), modeOf("anthropic", undefined), modeOf(undefined, modes)], ["auto", null, null]);
+  const options = () => lumo.querySelectorAll(".rm-option");
+  const picked = [];
+  pickMode("anthropic", "default", async (mode) => void picked.push(mode));
+  assert.deepEqual(options().map((o) => o.querySelector ? o.childNodes[0].childNodes[0].textContent : ""), ["Ask for approval", "Approve for me", "Run automatically", "Plan only"]);
+  options()[1].fire("click");
+  await flush();
+  assert.deepEqual(picked, ["auto"]);
+
+  lumo.replaceChildren();
+  Now.hello = { ...Now.hello, answers: false };
+  pickMode("claude-code", "default", async () => {});
+  assert.deepEqual(options().map((o) => o.disabled === true), [false, true, false]);
+  assert.match(lumo.textContent, /Modes that ask less are picked on the PC\./);
 });
 
 test("a plan's circle fills with the steps done, and is whole at the end", () => {
