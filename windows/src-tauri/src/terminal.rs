@@ -117,8 +117,7 @@ pub fn api_tool() -> (String, String, Value) {
 /// What the island says the model is doing with it: the model's words for
 /// it, never the command itself (as for Claude Code's, claude_code.rs).
 pub fn activity(input: &Value) -> crate::claude_code::Activity {
-    let reason: String = input.get("reason").and_then(Value::as_str).unwrap_or("").trim().chars().take(80).collect();
-    crate::claude_code::Activity::new("command", reason)
+    crate::claude_code::Activity::new("command", crate::claude_code::phrase(input.get("reason").and_then(Value::as_str).unwrap_or("")))
 }
 
 /// The chats whose commands run without a card ("Allow for this chat"), until Lumo quits.

@@ -16,12 +16,13 @@ globalThis.localStorage = {
 };
 let answers = {};
 const plainInvoke = internals.invoke;
-// The chat view and the devices both hear an answer's pieces.
-const deltas = [];
+// The chat view and the devices both hear an answer's pieces, and what it does.
+const both = { "chat-delta": [], "chat-activity": [] };
 internals.invoke = async (cmd, args) => {
-  if (cmd === "plugin:event|listen" && args.event === "chat-delta") {
-    deltas.push(args.handler);
-    return plainInvoke(cmd, { ...args, handler: (e) => deltas.forEach((fn) => fn(e)) });
+  if (cmd === "plugin:event|listen" && both[args.event]) {
+    const heard = both[args.event];
+    heard.push(args.handler);
+    return plainInvoke(cmd, { ...args, handler: (e) => heard.forEach((fn) => fn(e)) });
   }
   const result = await plainInvoke(cmd, args);
   if (cmd in answers) return typeof answers[cmd] === "function" ? answers[cmd](args) : answers[cmd];
@@ -238,6 +239,57 @@ test("the pieces of an answer go out as they come, even when the browser holds t
   } finally {
     mock.restoreAll();
   }
+});
+
+test("what an answer is doing shows again after its text, even when the page got the chat whole in between", async () => {
+  answers.chat_send = () => new Promise(() => {});
+  const { chat } = (await ask("send", { text: "Why is it slow to start?" })).value;
+  await flush();
+  watch(chat);
+  // The page, as src/remote/link.ts keeps it.
+  let page;
+  const open = async () => {
+    calls.length = 0;
+    page = (await ask("snapshot", { chat })).value.chat.live;
+    calls.length = 0;
+  };
+  const hears = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    for (const { name, value } of sent("remote_publish")) {
+      if (name === "chat") page = value.live;
+      else if (name === "live") page = afterStep(page, value);
+    }
+    calls.length = 0;
+  };
+  const command = { chat, activity: { kind: "command", detail: "" } };
+  const step = "Running a command";
+  await open();
+  emit("chat-activity", command);
+  await hears();
+  assert.equal(page.label, step);
+
+  // Another app and back while it writes: the page opens again with no words, then the same command runs.
+  emit("chat-delta", { chat, text: "I read the logs." });
+  await open();
+  assert.equal(page.label, "");
+  emit("chat-activity", command);
+  await hears();
+  assert.deepEqual(page, { text: "I read the logs.", label: step, stopping: false });
+
+  // The same when its plan changes with its text, which sends the chat whole.
+  emit("chat-delta", { chat, text: "I read the logs. The memory is a lead." });
+  State.plans = [{ key: planKey("chat", chat), pillId: "chat", agent: "Claude Code", color: "#fff", project: "Chat", steps: [{ text: "Read the logs", status: "done" }, { text: "Read the code", status: "active" }], createdAt: 1, updatedAt: 1 }];
+  State.notify();
+  await hears();
+  assert.equal(page.label, "");
+  emit("chat-activity", command);
+  await hears();
+  assert.equal(page.label, step);
+
+  // And the words go when it writes again.
+  emit("chat-delta", { chat, text: "I read the logs. The memory is a lead. Done." });
+  await hears();
+  assert.equal(page.label, "");
 });
 
 test("what is written while an answer asked from a device goes on is read at its next step", async () => {
@@ -582,6 +634,14 @@ test("an agent started outside Lumo opens with what it did, and tells when it en
   assert.equal(agent.state, "working");
   assert.deepEqual(agent.steps.map((x) => x.text), ["Reading the notes", "Editing"]);
   assert.deepEqual(agent.changes, [{ name: "a.md", added: 5, removed: 1, created: true }]);
+
+  assert.equal(agent.before, 0);
+
+  // Each step says when it came, and past the last twenty how many there were before.
+  for (let i = 0; i < 30; i++) State.appendStep("integration_claude", `Step ${i}`);
+  const long = (await ask("snapshot", { chat: "agent:integration_claude" })).value.agent;
+  assert.deepEqual([long.steps.length, long.before, long.steps[0].text, long.steps[19].text], [20, 12, "Step 10", "Step 29"]);
+  assert.ok(long.steps.every((x) => Math.abs(Date.now() - x.at) < 5000));
 
   State.tasks = [session({ state: "finished", steps: ["Reading the notes", "Editing", "The notes are in order."], finalLine: "The notes are in order." })];
   State.notify();

@@ -215,13 +215,15 @@ function agentOf(task: AgentTask, state: RemoteAgent["state"]): RemoteAgent {
   const ends = state === "done" || state === "failed";
   const says = state === "failed" ? failureWords(task.failure)?.text ?? lastTextStep(task.steps) ?? ""
     : state === "done" && task.finalLine ? stepDetailAt(task, last)?.text ?? task.finalLine : "";
+  const times = task.stepTimes?.length === task.steps.length ? task.stepTimes : [];
   const steps = task.steps.flatMap((step, i): RemoteAgent["steps"] => {
     // Its last words are said whole on their own.
     if (state === "done" && i === last && step === task.finalLine) return [];
+    const at = times[i] ? { at: times[i] } : {};
     const diff = parseDiffStep(step);
-    if (diff) return [{ text: `${diff.filename} +${diff.added} −${diff.removed}` }];
+    if (diff) return [{ text: `${diff.filename} +${diff.added} −${diff.removed}`, ...at }];
     const more = stepDetailAt(task, i);
-    return [{ text: step, ...(more?.text && more.text !== step ? { more: more.text } : {}), ...(more?.code ? { code: more.code } : {}) }];
+    return [{ text: step, ...at, ...(more?.text && more.text !== step ? { more: more.text } : {}), ...(more?.code ? { code: more.code } : {}) }];
   });
   return {
     ...workRow(task),
@@ -231,6 +233,7 @@ function agentOf(task: AgentTask, state: RemoteAgent["state"]): RemoteAgent {
     state,
     plan: planShown(planOf(task)?.steps ?? []),
     steps,
+    before: Math.max(0, (task.stepSeq ?? last) - last),
     changes: changesOf(task.id, MAX_AGENT_CHANGES),
     says,
   };
@@ -693,8 +696,8 @@ async function answerTo(island: Pick<Island, "answered">, what: string, body: Bo
       // The pages already open get what they miss first: from here on they and this one are told the same.
       if (watched.pages) publish();
       const whole: RemoteWhole = { home: home(), chat: id && looks == null ? chat(id) : null, ...(looks != null ? { agent: agent(looks) } : {}) };
-      if (looks != null) sent.set(id, { rest: JSON.stringify(whole.agent), text: "" });
-      else if (id) sent.set(id, { rest: whole.chat ? restOf(whole.chat) : "", text: whole.chat?.live?.text ?? "" });
+      if (looks != null) sent.set(id, { ...sentWhole(null), rest: JSON.stringify(whole.agent) });
+      else if (id) sent.set(id, sentWhole(whole.chat));
       return whole;
     }
     case "search": {
@@ -840,12 +843,15 @@ async function answerTo(island: Pick<Island, "answered">, what: string, body: Bo
 /** The pages open now, and the chats they show. */
 let watched: { pages: number; chats: string[] } = { pages: 0, chats: [] };
 let sentHome = "";
-/** Each chat on a page, as it was last sent: all but its answer's text, and that text. */
-const sent = new Map<string, { rest: string; text: string }>();
+/** Each chat on a page, as it was last sent: all but its answer, the answer's text, and what it was said to be doing. */
+const sent = new Map<string, { rest: string; text: string; does: string }>();
 let last = -Infinity;
 let timer: ReturnType<typeof setTimeout> | null = null;
 
 const restOf = (c: RemoteChat) => JSON.stringify({ ...c, live: c.live != null });
+const doesOf = (live: RemoteChat["live"] | undefined) => `${live?.label ?? ""}\n${live?.stopping ?? false}`;
+/** A chat sent whole: what goes out next is told from here. */
+const sentWhole = (c: RemoteChat | null) => ({ rest: c ? restOf(c) : "", text: c?.live?.text ?? "", does: doesOf(c?.live) });
 
 function publish() {
   if (timer != null) clearTimeout(timer);
@@ -881,27 +887,21 @@ function publish() {
     if (!c) {
       // Deleted here.
       if (before.rest) void Bridge.remotePublish("chat", null, id);
-      sent.set(id, { rest: "", text: "" });
+      sent.set(id, sentWhole(null));
       continue;
     }
-    const rest = restOf(c);
-    if (rest !== before.rest) {
-      sent.set(id, { rest, text: c.live?.text ?? "" });
+    const whole = sentWhole(c);
+    if (whole.rest !== before.rest) {
+      sent.set(id, whole);
       void Bridge.remotePublish("chat", c, id);
     } else if (c.live) {
       const step = stepOf(id, before.text, c.live);
-      const label = labels.get(id) ?? "";
-      const said = `${step.label}\n${step.stopping}`;
-      if (!step.add && step.at === before.text.length && said === label) continue;
-      labels.set(id, said);
-      before.text = c.live.text;
+      if (!step.add && step.at === before.text.length && whole.does === before.does) continue;
+      sent.set(id, whole);
       void Bridge.remotePublish("live", step, id);
     }
   }
 }
-
-/** What each chat's answer was last said to be doing. */
-const labels = new Map<string, string>();
 
 /** Past chats are read again only when needed: with no page open and no answer to tell of they aren't kept. */
 const needed = () => watched.pages > 0 || asked.size > 0;
@@ -1007,7 +1007,7 @@ export function registerRemote(island: Pick<Island, "answered">) {
   void onEvent<{ pages: number; chats: string[] }>("remote-watched", (now) => {
     if (now.pages > watched.pages) refreshPlansForDevices(true);
     watched = now;
-    for (const id of sent.keys()) if (!now.chats.includes(id)) (sent.delete(id), labels.delete(id));
+    for (const id of sent.keys()) if (!now.chats.includes(id)) sent.delete(id);
     if (!now.pages) sentHome = "";
     if (!needed()) kept = null;
     keepProjects([...now.chats, ...asked]);

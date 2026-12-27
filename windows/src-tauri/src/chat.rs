@@ -1147,6 +1147,14 @@ pub struct ChatEvents {
     chat: String,
 }
 
+/// What a provider's stream brings, in order.
+pub enum News<'a> {
+    /// The answer's text so far.
+    Text(&'a str),
+    /// The model reasons, or writes a tool's call: nothing of it shows, and it can take long.
+    Doing(crate::claude_code::Activity),
+}
+
 impl ChatEvents {
     /// The events of the chat `chat`, with no `Chat` at hand.
     pub fn new(chat: &str) -> Self {

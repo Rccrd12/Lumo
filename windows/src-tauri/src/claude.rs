@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 
 use tauri::AppHandle;
 
-use crate::chat::{self, Chat, ChatContext, ChatReply, ModelInfo};
+use crate::chat::{self, Chat, ChatContext, ChatReply, ModelInfo, News};
 use crate::chat_usage::{self, ChatUsage};
 use crate::i18n::{t, tf};
 use crate::{net, secrets};
@@ -571,6 +571,16 @@ pub(crate) async fn join_all<T>(futs: Vec<std::pin::Pin<Box<dyn std::future::Fut
     done.into_iter().map(|d| d.expect("every future completed")).collect()
 }
 
+/// What the island says while the model writes a call of `name`: its input
+/// isn't all there yet, the tool alone says enough.
+fn calling(name: &str) -> crate::claude_code::Activity {
+    if name == crate::api_agents::RUN {
+        crate::claude_code::Activity::new("subtask", "")
+    } else {
+        tool_activity(name, &Value::Null)
+    }
+}
+
 /// The island says which tool runs, in place of Thinking….
 fn tool_activity(name: &str, input: &Value) -> crate::claude_code::Activity {
     if crate::web_search::NAMES.contains(&name) {
@@ -995,13 +1005,18 @@ pub async fn send(
             // Each request is news (the first, a retry, the round after the tools).
             events.signal(app);
             let before = said.join("\n\n");
-            let show = |text: &str| {
-                let text = text.trim_start();
+            let show = |news: News<'_>| {
+                let text = match news {
+                    News::Text(text) => text.trim_start(),
+                    News::Doing(activity) => return events.activity(app, activity),
+                };
                 let all = if before.is_empty() { text.to_string() } else if text.is_empty() { before.clone() } else { format!("{before}\n\n{text}") };
-                if !all.is_empty() {
+                let mut had = shown.lock().unwrap_or_else(|p| p.into_inner());
+                // The same text again is no news: it would take away what the answer is doing.
+                if !all.is_empty() && *had != all {
                     events.delta(app, &all);
                 }
-                *shown.lock().unwrap_or_else(|p| p.into_inner()) = all;
+                *had = all;
             };
             let response = match crate::act_stream::reading(chat.id(), stream_call(&endpoint, &key, &req, usage, show, || events.signal(app))).await {
                 Ok(response) => response,
@@ -1288,8 +1303,9 @@ fn silent() -> String {
 }
 
 /// One request, its answer read as it streams in (`stream: true`), put back
-/// together as the Messages API gives it whole. `on_text` gets the answer's
-/// text so far, at most 15 times a second and once more at the end;
+/// together as the Messages API gives it whole. `on_news` gets the answer's
+/// text so far, at most 15 times a second and once more at the end, and what
+/// the model does while it writes none;
 /// `on_chunk`, every piece of the stream that comes, even one that adds
 /// nothing to the text (reasoning, a tool call's input): the chat's sign of
 /// life (chat_agents.rs), so a model that thinks for long isn't taken for stuck.
@@ -1300,12 +1316,12 @@ async fn stream_call(
     key: &str,
     body: &Value,
     usage: &mut Option<ChatUsage>,
-    mut on_text: impl FnMut(&str),
+    mut on_news: impl FnMut(News<'_>),
     on_chunk: impl Fn(),
 ) -> Result<Value, Failed> {
     let mut tries = 0;
     loop {
-        match stream_once(endpoint, key, body, usage, &mut on_text, &on_chunk).await {
+        match stream_once(endpoint, key, body, usage, &mut on_news, &on_chunk).await {
             Err(Failed::Network(e)) if tries < NETWORK_RETRIES.len() => {
                 let wait = NETWORK_RETRIES[tries];
                 tries += 1;
@@ -1325,7 +1341,7 @@ async fn stream_once(
     key: &str,
     body: &Value,
     usage: &mut Option<ChatUsage>,
-    mut on_text: impl FnMut(&str),
+    mut on_news: impl FnMut(News<'_>),
     on_chunk: impl Fn(),
 ) -> Result<Value, Failed> {
     let mut body = body.clone();
@@ -1374,6 +1390,14 @@ async fn stream_once(
         while let Some(end) = pending.iter().position(|b| *b == b'\n') {
             let line: Vec<u8> = pending.drain(..=end).collect();
             unsent |= answer.line(String::from_utf8_lossy(&line).trim_end()).map_err(|e| answer.failed(e))?;
+            if let Some(doing) = answer.doing.take() {
+                // What was written goes before what is done next, in order.
+                if std::mem::take(&mut unsent) {
+                    last = Instant::now();
+                    on_news(News::Text(&answer.text));
+                }
+                on_news(News::Doing(doing));
+            }
         }
         if pending.len() > MAX_EVENT {
             return Err(Failed::Other(t("The server's answer is too large.")));
@@ -1381,7 +1405,7 @@ async fn stream_once(
         if unsent && last.elapsed() >= DELTA_INTERVAL {
             unsent = false;
             last = Instant::now();
-            on_text(&answer.text);
+            on_news(News::Text(&answer.text));
         }
         if answer.over {
             break;
@@ -1389,7 +1413,7 @@ async fn stream_once(
     }
     // A last line without its newline.
     answer.line(String::from_utf8_lossy(&pending).trim_end()).map_err(|e| answer.failed(e))?;
-    on_text(&answer.text);
+    on_news(News::Text(&answer.text));
     answer.finish()
 }
 
@@ -1404,6 +1428,8 @@ struct Assembly {
     inputs: HashMap<usize, String>,
     /// The text of the answer so far, every text block's.
     text: String,
+    /// What the model just began that shows no text, until it is told.
+    doing: Option<crate::claude_code::Activity>,
     /// `message_stop` came.
     over: bool,
     /// The stream ended on the API's own failure (overloaded, an internal
@@ -1444,6 +1470,11 @@ impl Assembly {
                 }
                 let block = &event["content_block"];
                 self.blocks[i] = if block.is_object() { block.clone() } else { Value::Null };
+                match block["type"].as_str() {
+                    Some("tool_use" | "server_tool_use") => self.doing = Some(calling(block["name"].as_str().unwrap_or_default())),
+                    Some("thinking" | "redacted_thinking") => self.doing = Some(crate::claude_code::Activity::thinking()),
+                    _ => {}
+                }
                 // A text block may open with text of its own.
                 if let Some(text) = self.blocks[i]["text"].as_str().filter(|t| !t.is_empty() && self.blocks[i]["type"] == "text") {
                     self.text.push_str(text);
@@ -1998,6 +2029,53 @@ mod tests {
     }
 
     #[test]
+    fn what_the_model_does_after_its_text_is_told_as_it_begins() {
+        // A sentence, then it reasons, then it writes a call whose input takes long.
+        use crate::claude_code::Activity;
+        use crate::net::tests::serve_once;
+        let body = [
+            r#"data: {"type":"message_start","message":{"content":[]}}"#,
+            r#"data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#,
+            r#"data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"I read the logs."}}"#,
+            r#"data: {"type":"content_block_stop","index":0}"#,
+            r#"data: {"type":"content_block_start","index":1,"content_block":{"type":"thinking","thinking":""}}"#,
+            r#"data: {"type":"content_block_stop","index":1}"#,
+            r#"data: {"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"t1","name":"pc_run","input":{}}}"#,
+            r#"data: {"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"{\"command\":\"dir\"}"}}"#,
+            r#"data: {"type":"content_block_stop","index":2}"#,
+            r#"data: {"type":"message_delta","delta":{"stop_reason":"tool_use"}}"#,
+            r#"data: {"type":"message_stop"}"#,
+        ]
+        .iter()
+        .map(|l| format!("{l}\n\n"))
+        .collect::<String>();
+        let u = serve_once("200 OK", "Content-Type: text/event-stream\r\n", body.into_bytes());
+        let endpoint = Url::parse(&u).unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let mut told: Vec<Result<String, Activity>> = Vec::new();
+        let answer = rt.block_on(stream_call(
+            &endpoint,
+            "k",
+            &json!({ "model": "m" }),
+            &mut None,
+            |n| {
+                let n = match n {
+                    News::Text(t) => Ok(t.to_string()),
+                    News::Doing(a) => Err(a),
+                };
+                // The text goes out once more at the end: the chat takes the same text for no news.
+                if !told.contains(&n) {
+                    told.push(n);
+                }
+            },
+            || {},
+        ));
+        assert!(answer.is_ok());
+        assert_eq!(told, [Ok("I read the logs.".to_string()), Err(Activity::thinking()), Err(Activity::new("command", ""))]);
+        assert_eq!(calling(crate::api_agents::RUN), Activity::new("subtask", ""));
+    }
+
+    #[test]
     fn a_connection_dropped_before_the_answer_is_asked_again() {
         // The first connection is closed as soon as the request is in (a reset
         // on the way, a Wi-Fi that drops): the request goes again and is answered.
@@ -2032,7 +2110,7 @@ mod tests {
         });
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let mut texts = Vec::new();
-        let answer = rt.block_on(stream_call(&endpoint, "k", &json!({ "model": "m" }), &mut None, |t| texts.push(t.to_string()), || {}));
+        let answer = rt.block_on(stream_call(&endpoint, "k", &json!({ "model": "m" }), &mut None, |n| if let News::Text(t) = n { texts.push(t.to_string()) }, || {}));
         let answer = answer.expect("asked again after the dropped connection");
         assert_eq!(response_text(answer["content"].as_array().unwrap()).as_deref(), Some("Ok"));
         assert_eq!(texts.last().map(String::as_str), Some("Ok"));

@@ -104,6 +104,23 @@ fn project_chat(member: &str, turns: Value) -> Value {
 
 /// The agents' sessions, opened.
 fn agents() -> Value {
+    let mut all = sessions();
+    // Each step came a minute before the next, the last when its session was last heard.
+    for agent in all.as_object_mut().unwrap().values_mut() {
+        let heard = agent["at"].as_u64().unwrap_or_else(lumo_remote::now_ms);
+        let steps = agent["steps"].as_array_mut().unwrap();
+        let count = steps.len();
+        for (i, step) in steps.iter_mut().enumerate() {
+            step["at"] = json!(heard - (count - i) as u64 * 60_000);
+        }
+    }
+    all["w1"]["before"] = json!(0);
+    all["e1"]["before"] = json!(12);
+    all["e2"]["before"] = json!(0);
+    all
+}
+
+fn sessions() -> Value {
     let changes = json!([{ "name": "routes.ts", "added": 84, "removed": 12 }, { "name": "users.test.ts", "added": 41, "removed": 0, "created": true }]);
     json!({
         "w1": { "id": "w1", "name": "api-server", "aside": "Claude Code", "color": "#d97757", "line": "Edits · routes.ts", "count": "2/4", "folder": "C:\\dev\\api-server", "state": "working",
