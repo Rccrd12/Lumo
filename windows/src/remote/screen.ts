@@ -59,6 +59,8 @@ const DRAG_PX = 8;
 const TOGETHER_MS = 300;
 /** Longer than this it is a hand too, not a tap. */
 const TAP_MS = 1000;
+/** What came back over the picture isn't hidden by a tap this soon after another: who taps again and again wants it there. */
+const KEEP_MS = 1000;
 /** Back is done by the browser, which never says that it didn't: after this it is done here. */
 const BACK_MS = 600;
 /** Stop is offered again if the work is still there after this. */
@@ -152,7 +154,8 @@ export function buildScreen(goTo: (to: string) => void): Screen {
   const ring = planRing();
   const plan = h("button", { type: "button", class: "rm-now" }, ring.el);
   const hold = h("button", { type: "button", class: "rm-hold" }) as HTMLButtonElement;
-  const stop = h("button", { type: "button", class: "rm-stop" }, svg(ICONS.stop, 20), h("span", { text: t(TEXT.stop) })) as HTMLButtonElement;
+  const stops = h("span", { text: t(TEXT.stop) });
+  const stop = h("button", { type: "button", class: "rm-stop" }, svg(ICONS.stop, 20), stops) as HTMLButtonElement;
   const el = h("section", { class: "rm-screen", hidden: true },
     h("div", { class: "rm-screen-top" }, smaller, h("div", { class: "rm-who" }, h("i"), who), nearer),
     h("div", { class: "rm-view" }, room, captions), h("div", { class: "rm-screen-row" }, plan, hold, stop));
@@ -272,6 +275,8 @@ export function buildScreen(goTo: (to: string) => void): Screen {
     if (why.textContent !== says) why.textContent = says;
     chip.hidden = !veil.hidden;
     el.classList.toggle("dark", !veil.hidden);
+    // No picture to see: what can be done is.
+    if (!veil.hidden) show();
   }
 
   onTap(nearer, () => {
@@ -305,6 +310,7 @@ export function buildScreen(goTo: (to: string) => void): Screen {
 
   // The phone turned: the whole of it again.
   UPRIGHT.addEventListener("change", () => {
+    letGo();
     zoom = 1;
     drawZoom();
     fit();
@@ -353,14 +359,20 @@ export function buildScreen(goTo: (to: string) => void): Screen {
   room.addEventListener("pointerup", (e) => {
     const finger = fingers.get(e.pointerId);
     fingers.delete(e.pointerId);
-    if (!finger || !isTap(finger, e.timeStamp, full && zoom > 1)) return;
+    if (!finger) return;
+    // With the buttons hidden, whatever a finger did brings them back: only two make the picture bigger, and near, one moves it.
+    const back = bare() && (zoom > 1 ? isTap(finger, e.timeStamp, true) : !finger.paired);
+    if (!back && !isTap(finger, e.timeStamp, full && zoom > 1)) return;
     // Any other there is the hand that holds the phone.
     for (const hand of fingers.values()) hand.paired = true;
     if (!full) return tapped();
+    if (performance.now() - shown < KEEP_MS) shown = performance.now();
     if (alone === undefined) {
+      // At once: there is nothing to hide again if another tap follows.
+      if (back) show();
       alone = setTimeout(() => {
         alone = undefined;
-        if (full) tapped();
+        if (full && !back) tapped();
       }, TAPS_MS);
       return;
     }
@@ -385,7 +397,24 @@ export function buildScreen(goTo: (to: string) => void): Screen {
     if (!full) return go(`#/screen/${encodeURIComponent(chat)}`);
     // With the keyboard up, that goes first.
     if (typing) return noCursor();
-    el.parentElement?.classList.toggle("bare");
+    if (bare()) show();
+    else if (performance.now() - shown > KEEP_MS) el.parentElement?.classList.add("bare");
+  }
+
+  /** Full screen, with nothing over the picture but the way out. */
+  const bare = () => full && el.parentElement?.classList.contains("bare") === true;
+  let shown = -Infinity;
+  function show() {
+    if (!bare()) return;
+    shown = performance.now();
+    el.parentElement?.classList.remove("bare");
+  }
+
+  /** The fingers there are now are all new: the end of one doesn't always arrive when the phone turns, or another app is on it. */
+  function letGo() {
+    fingers.clear();
+    clearTimeout(alone);
+    alone = undefined;
   }
 
   /** On its way out of the full screen. */
@@ -499,8 +528,7 @@ export function buildScreen(goTo: (to: string) => void): Screen {
   function drawStop() {
     stop.disabled = stopping || Now.phase !== "open";
     const says = t(stopping ? "Stopping…" : TEXT.stop);
-    const span = stop.querySelector("span")!;
-    if (span.textContent !== says) span.textContent = says;
+    if (stops.textContent !== says) stops.textContent = says;
   }
 
   // ── Full screen: what is said ───────────────────────────────────────────────
@@ -533,7 +561,7 @@ export function buildScreen(goTo: (to: string) => void): Screen {
     if (request && asks.dataset.id !== request.id) {
       asks.dataset.id = request.id;
       // It is seen, also with nothing over the picture.
-      el.parentElement?.classList.remove("bare");
+      show();
       asks.replaceChildren(dot("#f5a524"), rowText(request.title, "", [request.tool, request.command].filter(Boolean).join(" · "), !request.email), h("span", { class: "rm-go", text: t("View") }));
     }
   }
@@ -554,7 +582,11 @@ export function buildScreen(goTo: (to: string) => void): Screen {
     }
   }
   // Off screen nothing is asked, and the browser takes the lock back.
-  document.addEventListener("visibilitychange", () => watch());
+  document.addEventListener("visibilitychange", () => {
+    letGo();
+    show();
+    watch();
+  });
 
   /** This view has the page. */
   let onPage = false;
@@ -607,13 +639,13 @@ export function buildScreen(goTo: (to: string) => void): Screen {
     }
     // The work is over: its answer is in the chat.
     else if (!now && c && Now.heard && Now.phase === "open") leave();
-    const shown = now != null;
-    if (el.hidden === shown || full !== (grows && shown)) {
-      el.hidden = !shown;
-      full = grows && shown;
+    const works = now != null;
+    if (el.hidden === works || full !== (grows && works)) {
+      el.hidden = !works;
+      full = grows && works;
       zoom = 1;
       held = 0;
-      fingers.clear();
+      letGo();
       if (points) sight = points;
       el.parentElement?.classList.toggle("full", full);
       el.parentElement?.classList.remove("bare");

@@ -66,7 +66,7 @@ const { barLeft } = await import("../src/remote/bar.ts");
 const { isRow, modelAt } = await import("../src/remote/models.ts");
 const { routeOf } = await import("../src/remote/route.ts");
 const { frames, pace, taken } = await import("../src/remote/frames.ts");
-const { filling, followed, inside, isTap, placed } = await import("../src/remote/screen.ts");
+const { buildScreen, filling, followed, inside, isTap, placed } = await import("../src/remote/screen.ts");
 const { qrModules } = await import("../src/core/qr.ts");
 const { atWork } = await import("../src/remote/home.ts");
 const { field, onTap, planRing } = await import("../src/remote/ui.ts");
@@ -515,6 +515,89 @@ test("a tap may slide, not last, and is of one finger", () => {
   assert.ok(!isTap(finger([118, 108]), 1200, true), "near, it moved the picture");
   assert.ok(!isTap(finger([100, 100]), 3000, false), "a hand that holds the phone");
   assert.ok(!isTap(finger([100, 100], { paired: true }), 1200, false), "two fingers make it bigger");
+});
+
+test("full screen, with the buttons hidden, whatever a finger does brings them back", (c) => {
+  c.mock.timers.enable({ apis: ["setTimeout"] });
+  let clock = 10_000;
+  const [now, heard, had] = [performance.now, {}, Object.getOwnPropertyDescriptor(globalThis, "location")];
+  const [listens, byId] = [document.addEventListener, document.getElementById];
+  performance.now = () => clock;
+  const pass = (ms) => {
+    clock += ms;
+    c.mock.timers.tick(ms);
+  };
+  Object.defineProperty(globalThis, "location", { value: { hash: "#/screen/c1" }, configurable: true });
+  globalThis.ResizeObserver ??= class { observe() {} };
+  document.addEventListener = (name, fn) => (heard[name] = fn);
+  document.getElementById = () => document.createElement("div");
+  const phase = Now.phase;
+  Object.getPrototypeOf(document.createElement("canvas")).getContext ??= () => null;
+  try {
+    const screen = buildScreen(() => {});
+    const page = document.createElement("div");
+    page.append(screen.el);
+    // Paused at the PC no picture is asked for, here.
+    Object.assign(Now, { phase: "open", heard: true });
+    const work = (paused) => screen.sync({ id: "c1", title: "", turns: [], queued: [], live: { text: "", steps: [] }, computer: { agent: "Claude", color: "#fff", paused, steps: [], says: "" } });
+    work(true);
+    const room = screen.el.querySelector(".rm-window");
+    room.setPointerCapture = () => {};
+    const finger = (type, more = {}) => room.fire(type, { pointerId: 1, isPrimary: true, clientX: 100, clientY: 100, timeStamp: clock, ...more });
+    const tap = (more = {}, long = 60) => {
+      finger("pointerdown", { ...more, clientX: 100 });
+      finger("pointermove", more);
+      pass(long);
+      finger("pointerup", more);
+    };
+    const bare = () => page.classList.contains("bare");
+    const hide = () => {
+      pass(2000);
+      tap();
+      pass(300);
+      assert.ok(bare(), "one tap hides them");
+      pass(2000);
+    };
+    assert.ok(page.classList.contains("full"));
+    for (const [what, does] of [
+      ["a tap", () => tap()],
+      ["a tap that slides", () => tap({ clientX: 160 })],
+      ["a finger that stays", () => tap({}, 3000)],
+      ["a tap after one whose end never came", () => {
+        finger("pointerdown", { pointerId: 7 });
+        pass(500);
+        tap();
+      }],
+      ["a tap with the hand there", () => {
+        finger("pointerdown", { pointerId: 7 });
+        pass(500);
+        tap({ isPrimary: false });
+      }],
+      ["the page seen again", () => heard.visibilitychange()],
+    ]) {
+      hide();
+      does();
+      assert.ok(!bare(), what);
+      pass(2000);
+      assert.ok(!bare(), `${what}, and they stay`);
+      finger("pointercancel", { pointerId: 7 });
+    }
+    // In a hurry, again and again: they come back with the first, and stay.
+    hide();
+    for (let i = 0; i < 5; i++) {
+      tap();
+      assert.ok(!bare(), `tap ${i + 1}`);
+      pass(150);
+    }
+    pass(400);
+    assert.ok(!bare());
+  } finally {
+    performance.now = now;
+    Now.phase = phase;
+    [document.addEventListener, document.getElementById] = [listens, byId];
+    if (had) Object.defineProperty(globalThis, "location", had);
+    else delete globalThis.location;
+  }
 });
 
 test("a button of the live screen presses as the finger lifts, once", () => {
