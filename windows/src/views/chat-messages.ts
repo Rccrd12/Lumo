@@ -10,6 +10,7 @@ import { renderAnswer } from "./context-card";
 import { Bridge, type ChatActivity, type ChatContext, type ScreenContext } from "../core/bridge";
 import { activeModel, isCliProvider, providerDef } from "../core/providers";
 import { State, type ChatMessage, type TokenSpeed } from "../core/state";
+import { outsideSourceOf } from "../core/outside";
 import { chatChecklists, fromSavedTurn, setChatChecklists, toSavedTurn, type AnswerWarning } from "../core/chats";
 import type { AskQuote } from "../core/chats";
 import { THUMB_EDGE, groupKey, keptItems, readSent, sentGroups, type SentGroup, type SentItem } from "../core/sent";
@@ -484,6 +485,15 @@ const INTERRUPTED_TEXT = {
   message: N_("What went wrong: {error}"),
 };
 
+/** The same, for a text that gave the AI orders while it read it (core/outside.ts). */
+const OUTSIDE_TEXT = {
+  mail: N_("An email tried to give the AI orders"),
+  web: N_("A web page tried to give the AI orders"),
+  github: N_("A text on GitHub tried to give the AI orders"),
+  file: N_("A file tried to give the AI orders"),
+  why: N_("Lumo told the AI not to follow them. The text says: {text}"),
+};
+
 /**
  * A warning's line and what to know, in the island's language now (a chat
  * opened later in another language reads in that one); one saved by the
@@ -495,6 +505,8 @@ export function warningWords(w: AnswerWarning): { line: string; detail: string }
   if (w.kind === "interrupted") {
     return { line: t(INTERRUPTED_TEXT.line), detail: `${t(INTERRUPTED_TEXT.why)}\n\n${t(INTERRUPTED_TEXT.message, { error: failedParts(w.message)[0] })}` };
   }
+  const outside = outsideSourceOf(w.kind);
+  if (outside) return { line: t(OUTSIDE_TEXT[outside]), detail: t(OUTSIDE_TEXT.why, { text: `«${w.message}»` }) };
   const why = t(w.kind === "malformed" ? WARNING_TEXT.malformed : WARNING_TEXT.error);
   return { line: t(WARNING_TEXT.line), detail: `${why}\n\n${t(WARNING_TEXT.message, { error: w.message })}` };
 }
@@ -956,6 +968,8 @@ export interface Run {
   commands?: import("../core/terminal").RanCommand[];
   /** The files the answer changed or made, on the computer or in the chat's folder of copies (ChatMessage.files). */
   touched?: ReplyFile[];
+  /** A text it read gave the AI orders (core/outside.ts): said under the answer (ChatMessage.warning), the first one. */
+  outside?: AnswerWarning;
   /** A local model's: the tokens it made so far and their seconds (`chat-tokens`), shown under its text (ChatMessage.speed). */
   speed?: TokenSpeed;
   /** Settles once the answer is over (answered, stopped or failed). */

@@ -3016,7 +3016,11 @@ pub fn orchestra_keep_answer(app: AppHandle, id: String, member: String, message
             Some(Value::Object(k)) => k,
             _ => serde_json::Map::new(),
         };
-        for (k, v) in fields.into_iter().filter(|(k, _)| matches!(k.as_str(), "files" | "commands" | "speed")) {
+        for (k, v) in fields.into_iter().filter(|(k, _)| matches!(k.as_str(), "files" | "commands" | "speed" | "warning")) {
+            // The turn's own problem stays over what a text it read tried (outside.rs).
+            if k == "warning" && kept.contains_key(&k) {
+                continue;
+            }
             kept.insert(k, v);
         }
         line.answer = Some(Value::Object(kept));

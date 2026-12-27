@@ -665,6 +665,13 @@ async fn run_user_tools(
     results
 }
 
+/// The API searched the web by itself in this answer: chat `chat_id` has read pages (outside.rs).
+fn note_searched(chat_id: &str, blocks: &[Value]) {
+    for found in blocks.iter().filter(|b| b["type"].as_str().is_some_and(|t| t.starts_with("web_") && t.ends_with("_tool_result"))) {
+        crate::outside::note_read(chat_id, &found["content"].to_string());
+    }
+}
+
 /// What an agent of the chat runs with (api_agents.rs): the chat's model, key and tools.
 struct Launch {
     endpoint: Url,
@@ -923,6 +930,7 @@ pub async fn send(
         all.extend(crate::computer::api_tools());
     }
     crate::pc_tools::turn_model(chat.id(), chat::ANTHROPIC, model);
+    crate::outside::turn(chat.id(), turn.first, &query, matches!(context, Some(ChatContext::File { .. })) || !images.is_empty());
     let mut tools = crate::tools::tools_for_mode(all, mode);
     let plan = if mode == "plan" { crate::tools::PLAN_ONLY_NOTE } else { "" };
     let known = model_facts(&endpoint, &key, model).await;
@@ -1061,6 +1069,7 @@ pub async fn send(
                 return Ok::<_, String>(response);
             }
             let blocks = response["content"].as_array().cloned().unwrap_or_default();
+            note_searched(chat.id(), &blocks);
             if let Some(text) = response_text(&blocks) {
                 said.push(text);
             }

@@ -88,6 +88,7 @@ mod notifications;
 mod openai_compat;
 mod orchestra;
 mod orchestra_reads;
+mod outside;
 mod outlook;
 mod outlook_mapi;
 mod pc_status;

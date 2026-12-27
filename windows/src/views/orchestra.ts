@@ -43,6 +43,7 @@ import { language, t, tn } from "../i18n/i18n";
 import { THINKING, TIMED, activityLabel, activitySince, bubble, compactMark, sentAgo, speedLine, speedText, timedLabel, typingDots } from "./chat-messages";
 import type { ChatMessage, TokenSpeed } from "../core/state";
 import { withReplyFile, type ReplyFileKind } from "../core/file-names";
+import type { AnswerWarning } from "../core/chats";
 import { MAX_COMMANDS, type RanCommand } from "../core/terminal";
 import { splitFix } from "./chat-fix";
 import type { SentItem } from "../core/sent";
@@ -122,6 +123,7 @@ export interface OrchestraView {
   turnFile(chat: string, kind: ReplyFileKind | "read", path: string): boolean;
   turnCommand(chat: string, ran: RanCommand): boolean;
   turnSpeed(chat: string, speed: TokenSpeed | null | undefined): boolean;
+  turnWarning(chat: string, warning: AnswerWarning): boolean;
   /** How full a member's context is: a local model's nearly full is compacted, as a chat is. */
   contextSeen(chat: string, used: number, total: number, estimate?: boolean): void;
   /** "/compact" for the member on screen: true when it was its to do (not a CLI's, which compacts itself). */
@@ -1916,6 +1918,8 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
         if (extras && nowAnswers.length > prevCount) {
           const last = nowAnswers.at(-1);
           if (last && Object.keys(extras).length > 0) {
+            // A problem of the turn itself comes before what a text it read tried (core/outside.ts).
+            if (last.answer?.warning) delete extras.warning;
             last.answer = { ...(last.answer ?? {}), ...extras };
             void Orchestra.keepAnswer(s.id, m.id, last.id, extras).catch(() => {});
           }
@@ -2168,6 +2172,11 @@ export function buildOrchestra(changed: () => void = () => {}, hooks: OrchestraH
       if (!snap || !memberByChat(snap, chat)) return false;
       const x = extrasOf(chat);
       x.commands = [...(x.commands ?? []), ran].slice(-MAX_COMMANDS);
+      return true;
+    },
+    turnWarning(chat, warning) {
+      if (!snap || !memberByChat(snap, chat)) return false;
+      extrasOf(chat).warning ??= warning;
       return true;
     },
     turnSpeed(chat, speed) {
