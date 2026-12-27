@@ -3932,6 +3932,13 @@ mod imp {
     pub fn type_text(text: &str, stop: &dyn Fn() -> bool) -> Result<usize, String> {
         keyboard_ready()?;
         let front = unsafe { GetForegroundWindow() };
+        if stop() {
+            return Err("Stopped before typing.".into());
+        }
+        // Windows 11's Notepad mixes up keys that come this fast: it takes the text whole.
+        if let Some(put) = crate::notepad::insert(front, text) {
+            return put;
+        }
         let mut typed = 0usize;
         let mut pending: Vec<u16> = Vec::new();
         let flush = |pending: &mut Vec<u16>, typed: &mut usize| -> Result<(), String> {
