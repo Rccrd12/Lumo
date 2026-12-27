@@ -403,18 +403,94 @@ fn only_lists(command: &str) -> bool {
     !command.contains(['(', '{', '`', '$', '^']) && command.to_lowercase().split(['&', '|', ';', '\n', '\r']).filter_map(|s| s.split_whitespace().next()).all(|first| LISTING.contains(&first))
 }
 
-/// The words of `command` with a wildcard in them. Not the ones of a text
-/// between quotes that names no path (`"select * from t"`), unless another
-/// shell reads it as a command.
-fn wildcards(command: &str) -> Vec<String> {
-    let shells = ["cmd", "cmd.exe", "powershell", "powershell.exe", "pwsh", "pwsh.exe", "bash", "wsl", "iex", "invoke-expression"];
-    let mut read = command.to_string();
-    if !tokens(command).iter().any(|w| shells.contains(&w.as_str())) {
-        for quote in ['"', '\''] {
-            read = read.split(quote).enumerate().filter(|(i, part)| i % 2 == 0 || !part.contains(' ') || part.contains(['\\', '/'])).map(|(_, part)| part).collect::<Vec<_>>().join(" ");
-        }
+/// The words of `command` with a wildcard that may stand for files. Not those
+/// of a text (`without_texts`), nor, in PowerShell, a `*` that multiplies or
+/// names properties (`without_operators`).
+fn wildcards(shell: Shell, command: &str) -> Vec<String> {
+    let mut read = without_texts(shell, command).unwrap_or_else(|| command.to_string());
+    if shell == Shell::PowerShell {
+        read = without_operators(&read);
     }
     tokens(&read).into_iter().filter(|w| w.contains(['*', '?', '['])).collect()
+}
+
+/// The quotes and dashes of a printed text, which PowerShell reads as plain ones.
+const TYPOGRAPHIC: &[char] = &[
+    '\u{2013}', '\u{2014}', '\u{2015}', '\u{2018}', '\u{2019}', '\u{201A}', '\u{201B}', '\u{201C}', '\u{201D}', '\u{201E}',
+];
+
+/// Whether `word` runs a text given to it as a command.
+fn runs_a_text(word: &str) -> bool {
+    let name = word.rsplit(['\\', '/']).next().unwrap_or(word);
+    let name = name.strip_suffix(".exe").unwrap_or(name);
+    ["cmd", "powershell", "pwsh", "bash", "sh", "wsl", "iex", "invoke-expression"].contains(&name) || word.contains("scriptblock") || word.contains("invokescript")
+}
+
+/// `command` with the texts between its quotes left empty: what has a space
+/// and no slash in it (`"select * from t"`), or more than one line, names no
+/// file. Its comments go too. None when that can't be told: another shell
+/// reads the text as a command, PowerShell runs one inside it (`"$(…)"`), or a
+/// quote may be a character like the others.
+fn without_texts(shell: Shell, command: &str) -> Option<String> {
+    let powershell = shell == Shell::PowerShell;
+    let unclear = if powershell { command.contains("--%") || command.contains(TYPOGRAPHIC) } else { command.contains("^\"") };
+    if unclear || tokens(command).iter().any(|w| runs_a_text(w)) {
+        return None;
+    }
+    let is_text = |text: &str| text.trim().contains('\n') || (text.trim().contains(' ') && !text.contains(['\\', '/']));
+    let mut out = String::with_capacity(command.len());
+    let mut rest = command;
+    // Whether what comes next begins a word: only there `#` begins a comment.
+    let mut begins = true;
+    while let Some(c) = rest.chars().next() {
+        let mut taken = c.len_utf8();
+        let began = std::mem::replace(&mut begins, c.is_whitespace());
+        if powershell && c == '#' {
+            if !began {
+                return None;
+            }
+            rest = &rest[rest.find('\n').unwrap_or(rest.len())..];
+            continue;
+        } else if powershell && c == '`' {
+            taken += rest[taken..].chars().next().map_or(0, char::len_utf8);
+        } else if powershell && rest.starts_with("${") {
+            taken = rest.find('}')? + 1;
+        } else if powershell && c == '@' && rest[1..].starts_with(['"', '\'']) {
+            // A here-string: from the line after `@'` to the one that begins with `'@`.
+            let first = rest.find('\n')?;
+            let end = first + rest[first..].find(&format!("\n{}@", &rest[1..2]))?;
+            let text = rest[first..end].trim();
+            if !rest[2..first].trim().is_empty() || (rest[1..].starts_with('"') && text.contains("$(")) || !is_text(text) {
+                return None;
+            }
+            out.push_str("''");
+            rest = &rest[end + 3..];
+            continue;
+        } else if c == '"' || (powershell && c == '\'') {
+            let mut end = 1;
+            while !rest[end..].starts_with(c) {
+                let escaped = powershell && c == '"' && rest[end..].starts_with('`');
+                end += rest[end..].chars().take(if escaped { 2 } else { 1 }).map(char::len_utf8).sum::<usize>();
+                if end >= rest.len() {
+                    return None;
+                }
+            }
+            let text = &rest[1..end];
+            // cmd's line ends inside its quotes too.
+            if (powershell && c == '"' && text.contains("$(")) || (!powershell && text.contains(['\n', '\r'])) {
+                return None;
+            }
+            taken = end + 1;
+            if is_text(text) {
+                out.extend([c, c]);
+                rest = &rest[taken..];
+                continue;
+            }
+        }
+        out.push_str(&rest[..taken]);
+        rest = &rest[taken..];
+    }
+    Some(out)
 }
 
 /// PowerShell's commands whose arguments name properties, processes or values
@@ -463,8 +539,9 @@ fn compares(word: &str) -> bool {
 /// at as a file's; a command this can't follow to its end stays as it is.
 fn without_operators(command: &str) -> String {
     let as_it_is = || command.to_string();
-    // Not followed: comments, here-strings, `--%`, and the typographic quotes and dashes PowerShell reads as plain ones.
-    if command.contains(['#', '\u{2013}', '\u{2014}', '\u{2015}', '\u{2018}', '\u{2019}', '\u{201A}', '\u{201B}', '\u{201C}', '\u{201D}', '\u{201E}'])
+    // Not followed: comments, here-strings, `--%` and typographic quotes.
+    if command.contains('#')
+        || command.contains(TYPOGRAPHIC)
         || ["@\"", "@'", "--%"].iter().any(|s| command.contains(s))
         // A command that gives names of its own: `select` may be anything.
         || tokens(command).iter().any(|w| ["function", "filter", "set-alias", "new-alias", "sal", "nal"].contains(&w.as_str()) || w.contains("alias:") || w.contains("function:"))
@@ -658,11 +735,7 @@ fn names_secret(shell: Shell, command: &str, cwd: &Path) -> bool {
         return true;
     }
     let lists = only_lists(command);
-    let patterns = match shell {
-        _ if lists => Vec::new(),
-        Shell::PowerShell => wildcards(&without_operators(command)),
-        Shell::Cmd => wildcards(command),
-    };
+    let patterns = if lists { Vec::new() } else { wildcards(shell, command) };
     if patterns.iter().filter_map(|w| file_of(w, cwd)).any(|p| wildcard_reaches_secret(&p)) {
         return true;
     }
@@ -2593,6 +2666,9 @@ mod tests {
             // It is in a text to compare with, or to look for.
             "Get-Process | Where-Object Name -like '*claude*'", "Get-Process | ? { $_.Name -notlike \"*claude*\" -and $_.Id -gt 3 * 2 }", "$x -replace '.*', 'a'", "$x -split '*'",
             "gc notes.txt | sls '.*'", "gc notes.txt | Select-String -Pattern '.*'",
+            // It is in a text or a comment, whatever else they hold.
+            "# it's the rate\n$t / $s * 1000", "$t * 2 # * \n$t * 3", "@'\nfor x in y:\n  print('a/b', x * 2)\n'@ | python -", "sqlite3 a.db 'select * from \"t\"'",
+            "Write-Host \"it's 2 * 3`n\"; $t * 2", "python -c \"\nx = 3 / 2 * 4\nprint(x)\n\"",
         ] {
             assert!(!names_secret(Shell::PowerShell, fine, &dir), "{fine}");
         }
@@ -2600,10 +2676,16 @@ mod tests {
             "gc *", "gc '*'", "gc * | select *", "% { gc * }", "gc (ls .ss*)", "2 * 3; gc *", "2 * 3\ngc *", "$x = gc *", "foreach ($f in gci *) { gc $f }", "& $cmd *", "& { gc * }",
             "return gc *", "select * (gc *)", "@{ a = gc * }", "Get-Process | select Name, @{ n='a'; e={ gc * } }", "7z a x.7z *", "$x -like '*a*'; gc *", "'x' -replace 'x', '.ss*\\id*' | gc",
             "sls '.*' *", "sls '.*' '.ss*\\id*'", "sls -Path .ss*\\id* '.*'", "sls '.ss*\\id*' -Pattern '.'", "function select { gc $args }; select *",
+            // A command inside a text, or between two that only look like one.
+            "\"$(gc *)\"", "\"a $(gc *) b\"", "'\"'; gc *; '\"'", "\"'\"; gc *; \"'\"", "echo `'; gc *; echo `'", "# '\ngc *\n# '", "echo 1;# '\ngc *\n# '", "<# ' #> gc * <# ' #>",
+            "@'\n'\n'@; gc *; ''", "@\"\n$(gc *)\n\"@", "@'\n.ss*\\id*\n'@ | gc", "\"$( \" ' \" )\"; gc *; ' '", "${a'b}; gc *; ${a'b}", "& ([scriptblock]::Create('gc *'))",
+            "gc '* '", "\u{2018}'\u{2019}; gc *; ' '",
         ] {
             assert!(names_secret(Shell::PowerShell, asks, &dir), "{asks}");
         }
-        assert!(names_secret(Shell::Cmd, "powershell -Command \"gc *\"", &dir));
+        for asks in ["powershell -Command \"gc *\"", r#"C:\Windows\System32\cmd.exe /c "type *""#, "echo ' & type * & echo '", "echo ^\" & type * & echo ^\"", "type \"* \"", "type \"* \nb c\""] {
+            assert!(names_secret(Shell::Cmd, asks, &dir), "{asks}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
