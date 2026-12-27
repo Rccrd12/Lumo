@@ -232,12 +232,6 @@ export const SANDBOX_TEXT: Record<SandboxLevel, { name: string; note: string; co
   high: { name: N_("sandbox|High"), note: N_("Tools also run in the Windows sandbox."), color: "#4ade80" },
 };
 
-/** A key with its context ("sandbox|Low"): its translation, else its English after the "|". */
-export function tc(key: string): string {
-  const text = t(key);
-  return text === key ? key.slice(key.indexOf("|") + 1) : text;
-}
-
 /** What the effort says, in the interface language. */
 export function effortLabel(effort: string): string {
   return effort ? t(EFFORT_NAMES[effort] ?? effort) : t(STRINGS.effortAuto);

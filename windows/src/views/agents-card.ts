@@ -37,7 +37,7 @@ import {
 } from "../core/chat-agents";
 import type { AskQuote } from "../core/chats";
 import { providerDef } from "../core/providers";
-import { language, N_, t, tn } from "../i18n/i18n";
+import { language, N_, t, tc, tn } from "../i18n/i18n";
 import { everyMinutes, nextRun } from "../core/cron";
 
 export const AGENTS_CARD_TEXT = {
@@ -182,12 +182,6 @@ function undoStop(chatId: string, agentId: string, redraw: () => void) {
   clearTimeout(s.timer);
   stopping.delete(key);
   redraw();
-}
-
-/** A key with its context ("agents|Wait"): its translation, else its English after the "|". */
-function tc(key: string): string {
-  const text = t(key);
-  return text === key ? key.slice(key.indexOf("|") + 1) : text;
 }
 
 /** What the card needs from the chat around it. */

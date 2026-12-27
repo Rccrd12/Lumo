@@ -30,6 +30,7 @@ class FakeElement {
     this.dataset = {};
     this.scrollTop = 0;
     this.scrollHeight = 0;
+    if (["INPUT", "TEXTAREA"].includes(this.tagName)) this.value = "";
     // Inline values live in the `style` attribute too, as in a browser.
     this.style = {
       setProperty: (k, v) => {

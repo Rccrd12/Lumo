@@ -16,14 +16,14 @@ import type { AskQuote } from "../core/chats";
 import { THUMB_EDGE, groupKey, keptItems, readSent, sentGroups, type SentGroup, type SentItem } from "../core/sent";
 import type { ChatPermissions, SavedTurn } from "../core/chats";
 import { checklistNote, lineagesOf, listsInChat, noteChatChecklists, withTold, type Checklist } from "../core/checklists";
-import { ageLabel } from "../core/plan";
+import { sentAgo } from "../core/chat-dates";
 import { SCREEN_STRINGS } from "../core/screen";
 import { COMPUTER_TEXT } from "../core/computer";
 import { currentStep } from "../core/computer-use";
 import { computerRecapBox } from "./computer-recap";
 import { durationText } from "../core/duration";
 import { commandEnd, type RanCommand } from "../core/terminal";
-import { N_, dayMonth, language, t, tl } from "../i18n/i18n";
+import { N_, language, t, tl } from "../i18n/i18n";
 import { type CopyDiff, type CopyView, type Pair, type Segment, copyView, counts, pairs, wordMarks } from "../core/copy-diff";
 import { COMPACT_TEXT, UPLOADED_TEXT, compactNotice, speakerName, takeTimers } from "../core/compact";
 import { takeListens } from "../core/listen";
@@ -111,11 +111,7 @@ export function conversationTurn(m: { role: "user" | "assistant"; content: strin
   return { role: m.role, content: m.kept ?? m.content };
 }
 
-export function sentAgo(at: number, now = Date.now()): string {
-  if (now - at < 86_400_000) return ageLabel(at, now);
-  const d = new Date(at);
-  return dayMonth(d.getMonth(), d.getDate());
-}
+export { sentAgo };
 
 export function refreshTimes(times = sentTimes, now = Date.now()) {
   for (const { el, at } of times) {

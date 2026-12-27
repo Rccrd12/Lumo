@@ -190,6 +190,12 @@ export function t(key: string, vars?: Vars): string {
   return interpolate(text, vars);
 }
 
+/** A key with its context ("sandbox|Low"): its translation, else its English after the "|". */
+export function tc(key: string): string {
+  const text = t(key);
+  return text === key ? key.slice(key.indexOf("|") + 1) : text;
+}
+
 /**
  * A count with its words: `tn("{count} file", "{count} files", n)`. Languages
  * with more forms (Russian, Arabic…) pick theirs from the entry keyed by the

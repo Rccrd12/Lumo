@@ -121,6 +121,13 @@ test("what a computer-state does to the island: leave, pause, resume, a reveal, 
   assert.equal(planMove(running, state({ stopped: true }), spot("expanded", "computer")), "leave");
   assert.equal(planMove(running, state({ paused: true }), spot("expanded", "prompt")), "pause");
   assert.equal(planMove(state({ paused: true }), running, spot("expanded", "settings")), "resume");
+  // Paused from a device, which looks at the screen: the island stays as it is, until Esc here.
+  const afar = state({ paused: true, afar: true });
+  assert.equal(planMove(running, afar, spot("compact", "chat")), null);
+  assert.equal(planMove(afar, running, spot("expanded", "prompt")), null);
+  assert.equal(planMove(afar, state({ paused: true }), spot("compact", "chat")), "pause");
+  assert.equal(pausedPlanWaits(true, afar), false);
+  assert.equal(computerPillParts(afar).paused, false, "Esc still does something");
   assert.equal(planMove(null, state({ reveal: "start" }), spot("expanded", "prompt")), "reveal", "the start folds what is open");
   assert.equal(planMove(running, state({ reveal: "step" }), spot("compact", "prompt")), "reveal");
   assert.equal(planMove(running, state({ reveal: "step" }), spot("expanded", "computer")), "reveal");

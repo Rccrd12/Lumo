@@ -7,6 +7,7 @@
 // permissions stay where they are, in the island.
 
 use std::collections::HashMap;
+use std::fs::File;
 use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
 use std::pin::{pin, Pin};
@@ -44,12 +45,19 @@ const COOKIE_SECONDS: u64 = 180 * 24 * 60 * 60;
 
 /// The biggest file a device sends for a message.
 pub const MAX_FILE: usize = 32 * 1024 * 1024;
+/// The biggest a chat's turns said on a device may be.
+const MAX_MERGE: usize = 4 * 1024 * 1024;
 /// The most files that go with one message.
 const MAX_FILES: usize = 10;
 /// The files taken at once: the others wait, on the device.
 const FILES_AT_ONCE: usize = 3;
 /// How long one may take to come.
 const FILE_WITHIN: Duration = Duration::from_secs(600);
+/// How long the address a file is saved from works, and how many at most.
+const SAVE_FOR: Duration = Duration::from_secs(600);
+const MAX_SAVES: usize = 64;
+/// The longest address of a picture from the web.
+const MAX_ADDRESS: usize = 4000;
 
 /// Why the app did not do what a device asked.
 #[derive(Debug, PartialEq, Eq)]
@@ -69,6 +77,8 @@ pub struct Rights {
     pub answer: bool,
     /// Allow only after the device's own Face ID, fingerprint or Windows Hello.
     pub confirm: bool,
+    /// Keep the chats, and ask the AIs by themselves while this PC is off.
+    pub alone: bool,
 }
 
 pub type Asked<'a> = Pin<Box<dyn Future<Output = Result<Value, Refusal>> + Send + 'a>>;
@@ -84,6 +94,16 @@ pub struct Frame {
 
 pub type Shown<'a> = Pin<Box<dyn Future<Output = Frame> + Send + 'a>>;
 
+/// A file an answer made or changed, opened to be read.
+#[derive(Debug)]
+pub struct Made {
+    pub name: String,
+    pub size: u64,
+    pub file: File,
+}
+
+pub type Given<'a, T> = Pin<Box<dyn Future<Output = Result<T, Refusal>> + Send + 'a>>;
+
 /// The app behind the server.
 pub trait App: Send + Sync + 'static {
     /// A file of the page, by its path in the app's own bundle.
@@ -96,6 +116,13 @@ pub trait App: Send + Sync + 'static {
     /// The screen the AI of `chat` works on, for a device that has it up to `after`:
     /// answers when something changed, or after a while.
     fn screen<'a>(&'a self, chat: String, after: u64) -> Shown<'a>;
+    /// What a device asks the AIs with while this PC is off: the keys made
+    /// for the devices, and Lumo's instructions. Asked only with `Rights::alone`.
+    fn alone(&self) -> Value;
+    /// The file `file` of the answers of `chat`, by the name the island gives it: only one of those, never any other.
+    fn made<'a>(&'a self, chat: String, file: String) -> Given<'a, Made>;
+    /// A picture of an answer that is on the web, downloaded by the PC; `asked`: with a tap on Load image.
+    fn picture<'a>(&'a self, url: String, asked: bool) -> Given<'a, Vec<u8>>;
     fn rights(&self) -> Rights;
     /// This PC's name, Lumo's language and version.
     fn about(&self) -> Value;
@@ -123,6 +150,16 @@ struct Stream {
     to: mpsc::Sender<String>,
 }
 
+/// A file on its way to being saved: its address is the only key to it, since
+/// what saves it (an iPhone's Safari, for a page opened from its icon) may not have the cookie.
+struct Save {
+    key: String,
+    device: String,
+    chat: String,
+    file: String,
+    until: Instant,
+}
+
 struct Challenge {
     text: String,
     /// What it confirms: a new passkey, or one decision on one request.
@@ -136,6 +173,7 @@ pub struct Server<A: App> {
     pairing: Mutex<Pairing>,
     streams: Mutex<(u64, Vec<Stream>)>,
     challenges: Mutex<HashMap<String, Challenge>>,
+    saves: Mutex<Vec<Save>>,
     callers: AtomicUsize,
     files: Semaphore,
 }
@@ -158,6 +196,8 @@ enum Reply {
     /// The caller left before it had said all.
     Nobody,
     Whole(Response),
+    /// The head, then the file.
+    File(Response, Made),
     Events { device: String, chat: Option<String> },
 }
 
@@ -178,6 +218,30 @@ fn answered(said: Result<Value, Refusal>) -> Response {
         Err(Refusal::Away) => failed(503, "away"),
         Err(Refusal::Late) => failed(504, "late"),
         Err(Refusal::Said(why)) => Response::json(409, &json!({ "error": "said", "text": why })),
+    }
+}
+
+/// One of the words of an address's query, when it says something of a sane length.
+fn asked_for(call: &Call, name: &str) -> Option<String> {
+    call.request.query(name).filter(|v| !v.is_empty() && v.len() <= 100)
+}
+
+/// Why the app didn't, as the page gets it.
+fn refused(why: Refusal) -> Response {
+    answered(Err(why))
+}
+
+/// The pictures the page shows as they are; any other file is only bytes to it,
+/// so nothing an answer made ever runs on this address.
+fn picture_type(name: &str) -> Option<&'static str> {
+    match name.rsplit_once('.')?.1.to_ascii_lowercase().as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        "avif" => Some("image/avif"),
+        "bmp" => Some("image/bmp"),
+        _ => None,
     }
 }
 
@@ -232,6 +296,7 @@ impl<A: App> Server<A> {
             pairing: Mutex::default(),
             streams: Mutex::default(),
             challenges: Mutex::default(),
+            saves: Mutex::default(),
             callers: AtomicUsize::new(0),
             files: Semaphore::new(FILES_AT_ONCE),
         }
@@ -281,6 +346,7 @@ impl<A: App> Server<A> {
         let gone = lock(&self.devices).remove(id);
         if gone {
             lock(&self.challenges).remove(id);
+            lock(&self.saves).retain(|s| s.device != id);
             lock(&self.streams).1.retain(|s| s.device != id);
             self.tell_watched();
             self.app.devices_changed();
@@ -368,6 +434,9 @@ impl<A: App> Server<A> {
                     http::see_off(&mut stream).await;
                 }
             }
+            Reply::File(head, made) => {
+                let _ = http::write_file(&mut stream, &head, made.file, made.size, only_head).await;
+            }
             Reply::Events { device, chat } => self.events(stream, device, chat).await,
         }
     }
@@ -377,7 +446,9 @@ impl<A: App> Server<A> {
         if call.request.method == "POST" && call.request.path == "/api/file" {
             return self.file_from(stream, &call, body).await.map(Reply::Whole);
         }
-        call.request.body = body.read(stream, http::MAX_BODY, http::PATIENCE).await?;
+        // What was said while this PC was off comes all together.
+        let most = if call.request.path == "/api/merge" { MAX_MERGE } else { http::MAX_BODY };
+        call.request.body = body.read(stream, most, http::PATIENCE).await?;
         Ok(self.reply(&call).await)
     }
 
@@ -398,7 +469,10 @@ impl<A: App> Server<A> {
     async fn reply(&self, call: &Call) -> Reply {
         let r = &call.request;
         match (r.method.as_str(), r.path.strip_prefix("/api/")) {
-            ("GET" | "HEAD", None) => self.file(&r.path).into(),
+            ("GET" | "HEAD", None) => match r.path.strip_prefix("/save/") {
+                Some(rest) => self.save(rest).await,
+                None => self.file(&r.path).asking_ais(self.keeps(call)).into(),
+            },
             ("GET", Some(what)) => self.read(call, what).await,
             ("POST", Some(what)) => {
                 // Only the page this server gave changes anything.
@@ -406,6 +480,7 @@ impl<A: App> Server<A> {
                     return failed(403, "origin").into();
                 }
                 match serde_json::from_slice::<Value>(&r.body) {
+                    Ok(body) if body.is_object() && what == "picture" => self.picture(call, &body).await.into(),
                     Ok(body) if body.is_object() => self.change(call, what, body).await.into(),
                     _ => failed(400, "request").into(),
                 }
@@ -419,6 +494,60 @@ impl<A: App> Server<A> {
         // A built file's name changes with what is in it; the others are asked again.
         let keep = if path.starts_with("/assets/") { "public, max-age=31536000, immutable" } else { "no-cache" };
         Response::new(200, asset_type(&name), body).header("Cache-Control", keep)
+    }
+
+    /// Whether the chats may be kept on the device that calls: only over HTTPS,
+    /// where the page opens with this PC off and nobody reads on the way.
+    fn keeps(&self, call: &Call) -> bool {
+        call.secure && self.app.rights().alone
+    }
+
+    /// The file an address made by `saving` is of, whoever asks: nobody else knows the address.
+    async fn save(&self, rest: &str) -> Reply {
+        let key = rest.split('/').next().unwrap_or("");
+        let found = {
+            let mut saves = lock(&self.saves);
+            saves.retain(|s| s.until > Instant::now());
+            saves.iter().find(|s| s.key == key).map(|s| (s.chat.clone(), s.file.clone()))
+        };
+        let Some((chat, file)) = found else { return failed(404, "missing").into() };
+        match self.app.made(chat, file).await {
+            Ok(made) => {
+                let head = Response::new(200, "application/octet-stream", Vec::new());
+                Reply::File(head.header("Cache-Control", "no-store").header("Content-Disposition", http::saved_as(&made.name)), made)
+            }
+            Err(why) => refused(why).into(),
+        }
+    }
+
+    /// The address a file is saved from, for a while.
+    async fn saving(&self, device: &Device, chat: String, file: String) -> Response {
+        // Gone since, it is said now: the browser that follows the address has no page to say it in.
+        let name = match self.app.made(chat.clone(), file.clone()).await {
+            Ok(made) => made.name,
+            Err(why) => return refused(why),
+        };
+        let key = b64::encode(&random::<32>());
+        let to = format!("/save/{key}/{}", http::escape(&name));
+        let mut saves = lock(&self.saves);
+        saves.retain(|s| s.until > Instant::now());
+        if saves.len() >= MAX_SAVES {
+            saves.remove(0);
+        }
+        saves.push(Save { key, device: device.id.clone(), chat, file, until: Instant::now() + SAVE_FOR });
+        Response::json(200, &json!({ "to": to, "seconds": SAVE_FOR.as_secs() }))
+    }
+
+    /// A picture of an answer that is on the web: the page itself asks no other site for anything.
+    async fn picture(&self, call: &Call, body: &Value) -> Response {
+        if self.device(call).is_none() {
+            return failed(401, "device");
+        }
+        let Some(url) = text(body, "url").filter(|u| u.len() <= MAX_ADDRESS) else { return failed(400, "request") };
+        match self.app.picture(url, body.get("asked") == Some(&Value::Bool(true))).await {
+            Ok(bytes) => Response::new(200, "application/octet-stream", bytes).header("Cache-Control", "no-store"),
+            Err(why) => refused(why),
+        }
     }
 
     /// The device that calls, by its cookie.
@@ -443,13 +572,22 @@ impl<A: App> Server<A> {
         let Some(device) = device else { return failed(401, "device").into() };
         match what {
             "events" => {
-                let chat = call.request.query("chat").filter(|c| !c.is_empty() && c.len() <= 100);
+                let chat = asked_for(call, "chat");
                 Reply::Events { device: device.id, chat }
             }
             "models" => {
                 let provider = call.request.query("provider").filter(|p| !p.is_empty() && p.len() <= 60);
                 let model = call.request.query("model").filter(|m| !m.is_empty() && m.len() <= 300);
-                self.asked("models", json!({ "provider": provider, "model": model })).await.into()
+                let chat = call.request.query("chat").filter(|c| !c.is_empty() && c.len() <= 100);
+                self.asked("models", json!({ "provider": provider, "model": model, "chat": chat })).await.into()
+            }
+            "made" => {
+                let part = |name: &str| call.request.query(name).filter(|v| !v.is_empty() && v.len() <= 100);
+                let (Some(chat), Some(file)) = (part("chat"), part("file")) else { return failed(400, "request").into() };
+                match self.app.made(chat, file).await {
+                    Ok(made) => Reply::File(Response::new(200, picture_type(&made.name).unwrap_or("application/octet-stream"), Vec::new()).header("Cache-Control", "no-store"), made),
+                    Err(why) => refused(why).into(),
+                }
             }
             "screen" => {
                 let chat = call.request.query("chat").filter(|c| !c.is_empty() && c.len() <= 100);
@@ -458,8 +596,24 @@ impl<A: App> Server<A> {
                 let frame = self.app.screen(chat, after).await;
                 Response::new(200, "image/jpeg", frame.picture).header("Cache-Control", "no-store").header("Lumo-Frame", frame.about.to_string()).into()
             }
+            "keep" if self.keeps(call) => self.keep(call).await.into(),
             _ => failed(404, "missing").into(),
         }
+    }
+
+    /// The chats a device is to keep, with what it asks the AIs with; or one of them, whole.
+    async fn keep(&self, call: &Call) -> Response {
+        if let Some(chat) = asked_for(call, "chat") {
+            return self.asked("keep", json!({ "chat": chat })).await;
+        }
+        let mut said = match self.app.ask("keep", json!({})).await {
+            Ok(said) => said,
+            Err(why) => return answered(Err(why)),
+        };
+        if let (Some(said), Value::Object(more)) = (said.as_object_mut(), self.app.alone()) {
+            said.extend(more);
+        }
+        Response::json(200, &said)
     }
 
     /// What the page needs before anything else: whether it is connected.
@@ -475,14 +629,23 @@ impl<A: App> Server<A> {
             "device": device.name,
             "answers": rights.answer,
             "confirms": rights.confirm,
+            "alone": self.keeps(call),
             "push": call.secure.then(|| self.app.push_key()).flatten(),
             "pushOn": device.push.is_some(),
+            "page": self.built(),
         });
         if let (Some(said), Some(about)) = (said.as_object_mut(), about.as_object()) {
             said.extend(about.clone());
         }
         let token = call.request.cookie(cookie_name(call.secure)).unwrap_or("").to_string();
         Response::json(200, &said).header("Set-Cookie", cookie(call.secure, &token, COOKIE_SECONDS))
+    }
+
+    /// The files the page is made of now, by the names in it, which change with
+    /// what is in them: one opened before an update knows it by them.
+    fn built(&self) -> Vec<String> {
+        let page = String::from_utf8(self.app.asset("remote.html").unwrap_or_default()).unwrap_or_default();
+        page.split("/assets/").skip(1).map(|rest| rest.chars().take_while(|c| c.is_ascii_alphanumeric() || "._-".contains(*c)).collect()).collect()
     }
 
     async fn asked(&self, what: &'static str, body: Value) -> Response {
@@ -502,18 +665,48 @@ impl<A: App> Server<A> {
                 }
                 self.asked("send", body).await
             }
-            "stop" | "model" | "discard" | "rename" | "delete" => {
+            "saving" => {
+                let (Some(chat), Some(file)) = (text(&body, "chat"), text(&body, "file")) else { return failed(400, "request") };
+                self.saving(&device, chat, file).await
+            }
+            "mode" => self.mode(call, &device, body).await,
+            // A project's question is answered as the agents' are: only where the user lets the devices.
+            "choose" if !self.app.rights().answer => failed(403, "answers"),
+            "stop" | "pause" | "resume" | "model" | "discard" | "rename" | "delete" | "again" | "choose" | "mute" | "search" | "project" | "repos" | "create" | "usage" => {
                 let (what, needed): (&'static str, &[&str]) = match what {
                     "stop" => ("stop", &["chat"]),
+                    "pause" => ("pause", &["chat"]),
+                    "resume" => ("resume", &["chat"]),
                     "discard" => ("discard", &["file"]),
                     "rename" => ("rename", &["chat", "title"]),
                     "delete" => ("delete", &["chat"]),
+                    "mute" => ("mute", &["of"]),
+                    "again" => ("again", &["chat", "turn"]),
+                    "choose" => ("choose", &["chat", "turn"]),
+                    "search" => ("search", &["text"]),
+                    "project" => ("project", &[]),
+                    "repos" => ("repos", &[]),
+                    "usage" => ("usage", &[]),
+                    "create" => ("create", &["title"]),
                     _ => ("model", &["chat", "provider", "model"]),
                 };
                 if needed.iter().any(|name| text(&body, name).is_none_or(|v| v.trim().is_empty())) {
                     return failed(400, "request");
                 }
                 self.asked(what, body).await
+            }
+            // What was said on the device while this PC was off, for its chat: taken
+            // with the switch off again too, or it would be lost.
+            "merge" if call.secure => {
+                if text(&body, "chat").is_none_or(|v| v.is_empty()) || body.get("turns").and_then(Value::as_array).is_none_or(Vec::is_empty) {
+                    return failed(400, "request");
+                }
+                self.asked("merge", json!({ "chat": body["chat"], "as": body["as"], "from": body["from"], "turns": body["turns"], "on": body["on"], "device": device.name })).await
+            }
+            // Why a phone's keyboard didn't come, for this PC's log.
+            "keys" => {
+                let Some(said) = text(&body, "text").filter(|t| !t.is_empty()) else { return failed(400, "request") };
+                self.asked("keys", json!({ "text": said.chars().take(1000).collect::<String>() })).await
             }
             "decide" => self.decide(call, &device, body).await,
             "passkey" => self.passkey(call, &device, &body),
@@ -563,19 +756,44 @@ impl<A: App> Server<A> {
         if request.is_empty() || !matches!(decision.as_str(), "allow" | "deny" | "always" | "edits" | "answer") {
             return failed(400, "request");
         }
-        if rights.confirm && decision != "deny" {
-            // Without HTTPS a browser has no Face ID to ask: from there only Deny.
-            if !call.secure {
-                return failed(403, "insecure");
-            }
-            let Some(key) = &device.passkey else { return failed(428, "passkey") };
-            let proof = body.get("proof").cloned().unwrap_or(Value::Null);
-            let confirmed = self.challenge(&device.id, &format!("{request}\n{decision}")).is_some_and(|c| key.confirms(&proof, &c, &call.host));
-            if !confirmed {
-                return failed(428, "confirm");
+        if decision != "deny" {
+            if let Some(no) = self.unconfirmed(call, device, &body, &format!("{request}\n{decision}")) {
+                return no;
             }
         }
         self.asked("decide", json!({ "request": request, "decision": decision, "answers": body.get("answers"), "device": device.name })).await
+    }
+
+    /// What a chat may do without asking. A mode that lets actions through with
+    /// no card is as good as their answers, given before: only where the user
+    /// lets the devices answer, and with the device's own yes where one is wanted.
+    async fn mode(&self, call: &Call, device: &Device, body: Value) -> Response {
+        let Some(mode) = text(&body, "mode").filter(|m| !m.is_empty()) else { return failed(400, "request") };
+        let chat = text(&body, "chat").unwrap_or_default();
+        if !matches!(mode.as_str(), "default" | "plan") {
+            if !self.app.rights().answer {
+                return failed(403, "modes");
+            }
+            if let Some(no) = self.unconfirmed(call, device, &body, &format!("{chat}\nmode {mode}")) {
+                return no;
+            }
+        }
+        self.asked("mode", json!({ "chat": chat, "mode": mode, "provider": body.get("provider") })).await
+    }
+
+    /// Why the device's own yes to `about` is missing, where the user wants one (`Rights::confirm`).
+    fn unconfirmed(&self, call: &Call, device: &Device, body: &Value, about: &str) -> Option<Response> {
+        if !self.app.rights().confirm {
+            return None;
+        }
+        // Without HTTPS a browser has no Face ID to ask.
+        if !call.secure {
+            return Some(failed(403, "insecure"));
+        }
+        let Some(key) = &device.passkey else { return Some(failed(428, "passkey")) };
+        let proof = body.get("proof").cloned().unwrap_or(Value::Null);
+        let confirmed = self.challenge(&device.id, about).is_some_and(|c| key.confirms(&proof, &c, &call.host));
+        (!confirmed).then(|| failed(428, "confirm"))
     }
 
     /// The challenge made for `about` on this device, once.

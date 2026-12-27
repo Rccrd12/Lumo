@@ -7,7 +7,7 @@ import { ask, Now, Refused } from "./link";
 
 const UA = navigator.userAgent;
 /** An iPad says it is a Mac: only one of the two has a touch screen. */
-const IPAD = /iPad/.test(UA) || (/Macintosh/.test(UA) && navigator.maxTouchPoints > 1);
+export const IPAD = /iPad/.test(UA) || (/Macintosh/.test(UA) && navigator.maxTouchPoints > 1);
 export const IOS = IPAD || /iPhone|iPod/.test(UA);
 
 /** Opened from its icon, in its own window. */
@@ -83,6 +83,17 @@ export async function confirmed(request: string, decision: string): Promise<unkn
     // Closed, or another finger.
     if (err instanceof DOMException) throw new Refused("passkey", t(NOT_CONFIRMED));
     throw err;
+  }
+}
+
+/** `say` with the device's own yes, `needed` and where Settings wants one: also when that was turned on since the page opened. */
+export async function confirming<T>(needed: boolean, request: string, decision: string, say: (proof?: unknown) => Promise<T>): Promise<T> {
+  try {
+    return await say(needed && Now.hello?.confirms ? await confirmed(request, decision) : undefined);
+  } catch (err) {
+    if (!(err instanceof Refused) || err.code !== "confirm" || Now.hello?.confirms) throw err;
+    Now.hello = { ...Now.hello!, confirms: true };
+    return say(await confirmed(request, decision));
   }
 }
 

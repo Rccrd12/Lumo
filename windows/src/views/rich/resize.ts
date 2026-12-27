@@ -8,6 +8,19 @@
 
 import { State } from "../../core/state";
 
+/**
+ * How many times bigger than its own pixels `el` is drawn: 1 in the island, more
+ * on the user's other devices, whose answers are enlarged with CSS zoom. Its
+ * getBoundingClientRect and a pointer's place are in the page's pixels: divided
+ * by this they are in the card's own, as its styles and offsetWidth are.
+ */
+export function drawnAt(el: HTMLElement): number {
+  if (!el.offsetWidth || typeof el.getBoundingClientRect !== "function") return 1;
+  const by = el.getBoundingClientRect().width / el.offsetWidth;
+  // offsetWidth is a whole number.
+  return Math.abs(by - 1) < 0.02 ? 1 : by;
+}
+
 /** How long a size must hold before the card fits itself to it. */
 export const SETTLE_MS = 140;
 

@@ -35,6 +35,13 @@ export function chatGroup(at: number, now = Date.now()): ChatGroup {
   return days < 7 ? "week" : "earlier";
 }
 
+/** When a message was sent: how long ago for a day, then its date. */
+export function sentAgo(at: number, now = Date.now()): string {
+  if (now - at < 86_400_000) return ageLabel(at, now);
+  const d = new Date(at);
+  return dayMonth(d.getMonth(), d.getDate());
+}
+
 /** How long ago, short: "3 min ago" or "2 h ago" today, "yesterday", a weekday this week, else the date (with its year if another). */
 export function chatWhen(at: number, now = Date.now()): string {
   const days = daysAgo(at, now);

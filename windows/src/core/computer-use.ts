@@ -26,8 +26,10 @@ export type ComputerReveal = "start" | "step";
 export interface ComputerState {
   /** Computer use is under way in this turn (the glow is on). False: it is over, the island goes back to normal. */
   engaged: boolean;
-  /** Esc paused it: the mouse is the user's, the agent waits at its next action. */
+  /** Esc paused it, or a device (`afar`): the mouse is the user's, the agent waits at its next action. */
   paused: boolean;
+  /** Paused from a device that follows it: the island stays closed, out of the picture that device sees, until Esc here. */
+  afar?: boolean;
   /** Stopped for good (Ferma, or the chat's Stop): nothing more is done in this turn. */
   stopped: boolean;
   /** Who uses the computer: the provider's name ("Claude Code") and colour. */

@@ -7,7 +7,9 @@ import { chatWhen } from "../../core/chat-dates";
 import { QR_QUIET, qrModules, qrPath } from "../../core/qr";
 import { N_, t } from "../../i18n/i18n";
 import { h } from "../../views/dom";
-import { group, sectionHead, setting } from "../parts";
+import { providerDef } from "../../core/providers";
+import { accentDot, errorText, group, sectionHead, setting, statusDot, wideSetting } from "../parts";
+import { CHAT_STRINGS } from "./chat";
 import { save, select, settings, toggle, whileShown } from "../store";
 
 export const DEVICES = {
@@ -46,10 +48,70 @@ export const DEVICES = {
   confirmHint: N_("With Face ID, a fingerprint or Windows Hello. It needs Tailscale."),
   computer: N_("Start using the computer"),
   computerHint: N_("The mouse moves with nobody at the PC, and the device sees its screen live."),
+  off: N_("With the PC off"),
+  alone: N_("Chat with the PC off"),
+  aloneHint: N_("Your devices keep the chats and ask the AI with your key."),
+  aloneNeeds: N_("It needs Tailscale, which you turn on above."),
+  keys: N_("Keys for the devices"),
+  keysHint: N_("Make new ones with their own spending limit: they stay on your devices."),
+  keyWorks: N_("It works. Your devices get it the next time they open Lumo."),
+  face: N_("Ask for Face ID when Lumo opens"),
+  faceHint: N_("Or for a fingerprint or Windows Hello. Only with the PC off."),
   pc: N_("The PC"),
   awake: N_("Keep the PC awake"),
   awakeHint: N_("Plugged in, it doesn't go to sleep. The screen still turns off."),
 };
+
+/** Who the devices can ask by themselves, with the key made for them (remote.rs AI_KEYS). */
+const AWAY_AIS = [
+  { id: "anthropic", name: "Claude", key: "remote-anthropic-key", placeholder: "sk-ant-…", where: "platform.claude.com" },
+  { id: "google", name: "Google AI", key: "remote-google-key", placeholder: "AIza…", where: "aistudio.google.com" },
+];
+
+/** One of those keys: typed here once, kept in the Credential Manager. */
+function keyRow(ai: (typeof AWAY_AIS)[number]): HTMLElement {
+  const input = h("input", { type: "password", autocomplete: "off", spellcheck: "false", "aria-label": ai.name, style: "flex:1 1 auto;min-width:0" }) as HTMLInputElement;
+  const light = statusDot(false);
+  const from = t("Key from {site}", { site: ai.where });
+  const hint = h("span", { text: from });
+  const saveBtn = h("button", { type: "button", text: CHAT_STRINGS.save });
+  const removeBtn = h("button", { type: "button", class: "danger", text: CHAT_STRINGS.remove });
+  const show = (present: boolean) => {
+    input.placeholder = present ? CHAT_STRINGS.stored : ai.placeholder;
+    light.style.background = present ? "#22c55e" : "#f4505e";
+    removeBtn.hidden = !present;
+  };
+  const wrong = (err: unknown) => {
+    light.style.background = "#f5a524";
+    hint.textContent = errorText(err);
+  };
+  saveBtn.addEventListener("click", async () => {
+    const value = input.value.trim();
+    if (!value) return;
+    hint.textContent = from;
+    try {
+      await Bridge.secretSet(ai.key, value);
+      input.value = "";
+      show(true);
+      await Bridge.remoteModels(ai.id);
+      hint.textContent = t(DEVICES.keyWorks);
+    } catch (err) {
+      wrong(err);
+    }
+  });
+  removeBtn.addEventListener("click", async () => {
+    try {
+      await Bridge.secretClear(ai.key);
+      hint.textContent = from;
+      show(false);
+    } catch (err) {
+      wrong(err);
+    }
+  });
+  show(false);
+  void Bridge.secretPresent(ai.key).then((present) => show(present === true));
+  return wideSetting(h("span", { class: "with-dot" }, accentDot(providerDef(ai.id).accent), ai.name, light), hint, input, saveBtn, removeBtn);
+}
 
 const TAILSCALE_SITE = "https://tailscale.com/download";
 const SVG = "http://www.w3.org/2000/svg";
@@ -175,6 +237,7 @@ export function devicesSection(): HTMLElement {
     const problem = status?.problem ?? "";
     homeState.replaceChildren(problem ? stateDot(problem, "#f5a524") : status?.running ? stateDot(t(DEVICES.active)) : h("span", { text: t(DEVICES.starting) }));
     drawTailscale();
+    aloneHint.textContent = t(tailscale && tailscale.state !== "on" ? DEVICES.aloneNeeds : DEVICES.aloneHint);
     pairBlock.hidden = !status?.running;
     drawPair();
     drawDevices();
@@ -193,7 +256,7 @@ export function devicesSection(): HTMLElement {
   // ── The page ────────────────────────────────────────────────────────────────
   const pairBlock = h("div", { class: "devices-part" }, group(t(DEVICES.connect)), pair);
   const tailRow = setting(t(DEVICES.tailscale), tailHint, tailSide);
-  const keep = <K extends "remoteAnswer" | "remoteConfirm" | "remoteComputer" | "remoteAwake">(key: K, then?: (on: boolean) => void) =>
+  const keep = <K extends "remoteAnswer" | "remoteConfirm" | "remoteComputer" | "remoteAwake" | "remoteAlone" | "remoteAloneConfirm">(key: K, then?: (on: boolean) => void) =>
     toggle(settings[key], (on) => {
       settings[key] = on;
       then?.(on);
@@ -206,6 +269,12 @@ export function devicesSection(): HTMLElement {
     computerRow.hidden = !on;
   };
   under(settings.remoteAnswer);
+  const aloneHint = h("span", { text: t(DEVICES.aloneHint) });
+  const aloneRows = h("div", { class: "devices-part" },
+    setting(t(DEVICES.keys), t(DEVICES.keysHint)),
+    ...AWAY_AIS.map(keyRow),
+    setting(t(DEVICES.face), t(DEVICES.faceHint), keep("remoteAloneConfirm")));
+  aloneRows.hidden = !settings.remoteAlone;
   const rest = h("div", { class: "devices-rest" },
     group(t(DEVICES.from)),
     setting(t(DEVICES.home), t(DEVICES.homeHint), homeState),
@@ -216,6 +285,9 @@ export function devicesSection(): HTMLElement {
     setting(t(DEVICES.answer), t(DEVICES.answerHint), keep("remoteAnswer", under)),
     confirmRow,
     computerRow,
+    group(t(DEVICES.off)),
+    setting(t(DEVICES.alone), aloneHint, keep("remoteAlone", (on) => (aloneRows.hidden = !on))),
+    aloneRows,
     group(t(DEVICES.pc)),
     setting(t(DEVICES.awake), t(DEVICES.awakeHint), keep("remoteAwake")));
   rest.hidden = !settings.remoteOn;

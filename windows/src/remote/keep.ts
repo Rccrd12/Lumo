@@ -1,7 +1,8 @@
 // What the page keeps on the device: who it is connected to, the messages
 // written while the PC didn't answer, and, over HTTPS alone (where the page
 // opens with the PC off), the home and the last chats opened, to read them
-// meanwhile. All of it goes when the device is disconnected.
+// meanwhile. All of it goes when the device is disconnected. The whole chats,
+// kept to go on without the PC, are in shelf.ts.
 
 import type { RemoteChat, RemoteHome } from "../core/remote";
 
@@ -11,10 +12,16 @@ const MAX_CHATS = 12;
 /** All they may take, in characters. */
 const MAX_CHARS = 1_500_000;
 
-/** A file the PC has, waiting for its message: what the PC calls it, and its name. */
+/** A file on this device, not on the PC yet, is named with this first. */
+export const HERE = "here:";
+
+/** A file waiting for its message: what the PC calls it, or its place here with the PC off, and its name. */
 export interface SentFile {
   file: string;
   name: string;
+  /** A small picture of it (a data URL) and its bytes, for one that is here. */
+  thumb?: string;
+  size?: number;
 }
 
 /** A message on its way to the PC. */
@@ -32,10 +39,17 @@ export interface Outgoing {
   provider?: string;
   model?: string;
   effort?: string;
+  /** The id the PC gave the new chat when what it may do without asking was picked, and that mode. */
+  as?: string;
+  mode?: string;
   /** The PC has it: it shows here until the chat does. */
   sent?: boolean;
   /** Why the PC didn't take it. */
   why?: string;
+  /** It went, and nothing came back: the PC may have it. */
+  tried?: boolean;
+  /** The user has it wait for the PC. */
+  waits?: boolean;
 }
 
 /** What the server said of this device, for the page to open without it. */
@@ -43,7 +57,12 @@ export interface Known {
   user: string;
   pc: string;
   lang: string;
+  /** Images from the web are on. */
+  images?: boolean;
 }
+
+/** A name nothing else has. */
+export const ownName = () => [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join("");
 
 function read<T>(name: string, fallback: T): T {
   try {
@@ -66,7 +85,11 @@ function write(name: string, value: unknown) {
 export const Keep = {
   known: () => read<Known | null>("known", null),
   setKnown: (known: Known) => write("known", known),
-  home: () => read<RemoteHome | null>("home", null),
+  /** One an older page kept has fewer lists. */
+  home: () => {
+    const home = read<RemoteHome | null>("home", null);
+    return home && { ...home, ended: home.ended ?? [], projects: home.projects ?? [] };
+  },
   setHome: (home: RemoteHome) => write("home", home),
   /** When the PC last answered (epoch ms). */
   seen: () => read<number>("seen", 0),

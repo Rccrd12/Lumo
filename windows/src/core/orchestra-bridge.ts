@@ -250,8 +250,9 @@ export const Orchestra = {
   open: (id: string) => ask<OrchestraSnapshot>("orchestra_open", { id }),
   /** `to`: "coordinator" or a thread id. */
   compact: (id: string, member: string) => ask<void>("orchestra_compact", { id, member }),
-  /** Retry (no text) or Edit of a member's last message: it and what came after go, and it goes again. */
-  retry: (id: string, member: string, message: string, text?: string) => ask<void>("orchestra_retry", { id, member, message, text: text ?? null }),
+  /** Retry (no text) or Edit of a member's last message: it and what came after go, and it goes again. `device`: asked from another device (island/remote.ts), as for `send` and `answer`. */
+  retry: (id: string, member: string, message: string, text?: string, device = false) =>
+    ask<void>("orchestra_retry", { id, member, message, text: text ?? null, ...(device ? { fromDevice: true } : {}) }),
   /** What Lumo heard for a member's chat (a watch it asked for): to that member, which it wakes. False: no member's chat. */
   heard: (chat: string, text: string) => ask<boolean>("orchestra_heard", { chat, text }),
   /** The user forgets a note of the project's memory. */
@@ -261,14 +262,16 @@ export const Orchestra = {
     ask<{ text: string; sent: SentItem[] } | null>("orchestra_unqueue", { id, member, message }),
   keepAnswer: (id: string, member: string, message: string, answer: OrchestraAnswer) => ask<void>("orchestra_keep_answer", { id, member, message, answer }),
   keepContext: (id: string, member: string, used: number, total: number) => ask<void>("orchestra_keep_context", { id, member, used, total }),
-  send: (id: string, to: string, text: string, attached?: OrchestraAttached, asked?: string) =>
+  send: (id: string, to: string, text: string, attached?: OrchestraAttached, asked?: string, device = false) =>
     ask<void>("orchestra_send", {
       id, to, text,
+      ...(device ? { fromDevice: true } : {}),
       ...(attached ? { context: attached.context, screen: attached.screen, sent: attached.sent } : {}),
       ...(asked ? { asked } : {}),
     }),
   /** Answers card `message` of `member` (who asked) with option `choice`. */
-  answer: (id: string, member: string, message: string, choice: number) => ask<void>("orchestra_answer", { id, member, message, choice }),
+  answer: (id: string, member: string, message: string, choice: number, device = false) =>
+    ask<void>("orchestra_answer", { id, member, message, choice, ...(device ? { fromDevice: true } : {}) }),
   /** Stops `member`, or everyone without it. */
   stop: (id: string, member?: string) => tell("orchestra_stop", member ? { id, member } : { id }),
   remove: (id: string) => tell("orchestra_delete", { id }),

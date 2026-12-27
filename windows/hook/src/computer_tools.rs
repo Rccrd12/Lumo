@@ -19,7 +19,7 @@ or fill a field with set_text, by its number and its name, rather than clicking 
 surer. Numbers and text go in with type or set_text, never key by key on an on-screen keypad. When the screenshot tells you the next few actions, send them together in one act call: each starts \
 as soon as you have written it, which is much faster than one call each. Keep the plan short: only the steps \
 the job needs, a step being a goal, never a click or a key. Prefer other tools (commands, files) when they can do the job. The user can \
-press Esc at any time to pause you: your next call then waits until they resume from Lumo's island, and may \
+pause you at any time, with Esc or from their phone: an action not done yet is then never done, your next call waits until they resume, and may \
 bring you their message, which you answer in update_plan's explanation. While paused, wait by calling \
 screenshot, never by making an action again.";
 

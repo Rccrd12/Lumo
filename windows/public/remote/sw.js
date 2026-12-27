@@ -36,18 +36,17 @@ async function keepPage(answer) {
   await files.put("/", answer);
 }
 
+/** `answer`: the page that opens. `kept`: the PC's is on the device, for the next time. */
 async function page(request) {
   const files = await caches.open(FILES);
-  const kept = await files.match("/");
-  const asked = fetch(request).then((answer) => {
-    // With Lumo closed, Tailscale answers for it: 502.
-    if (kept && answer.status >= 500) return kept;
-    if (answer.ok) void keepPage(answer.clone()).catch(() => {});
-    return answer;
-  });
-  if (!kept) return asked;
-  const late = new Promise((done) => setTimeout(() => done(kept), PATIENCE_MS));
-  return Promise.race([asked.catch(() => kept), late]);
+  const before = await files.match("/");
+  const asked = fetch(request);
+  const kept = asked.then((answer) => keepPage(answer.clone())).catch(() => {});
+  // With Lumo closed, Tailscale answers for it: 502.
+  const answer = asked.then((now) => (before && now.status >= 500 ? before : now));
+  if (!before) return { answer, kept };
+  const late = new Promise((done) => setTimeout(() => done(before), PATIENCE_MS));
+  return { answer: Promise.race([answer.catch(() => before), late]), kept };
 }
 
 async function file(request) {
@@ -66,9 +65,27 @@ async function file(request) {
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== "GET" || url.origin !== self.location.origin) return;
-  if (e.request.mode === "navigate") e.respondWith(page(e.request));
+  if (e.request.mode === "navigate") {
+    // Not a file being saved (/save/…): the browser takes that one itself.
+    if (url.pathname !== "/") return;
+    const opens = page(e.request);
+    e.respondWith(opens.then((page) => page.answer));
+    // To its end, also with the one before on screen meanwhile: stopped half way, that one would open again.
+    e.waitUntil(opens.then((page) => page.kept));
+  }
   // A built file's name changes with what is in it: the kept one is always right.
   else if (url.pathname.startsWith("/assets/") || url.pathname.startsWith("/icons/")) e.respondWith(file(e.request));
+});
+
+// The page as the PC gives it now, kept in place of the one before (src/remote/sync.ts).
+self.addEventListener("message", (e) => {
+  if (e.data !== "page") return;
+  e.waitUntil(
+    fetch("/", { cache: "no-store" })
+      .then(keepPage)
+      .catch(() => {})
+      .then(() => e.ports[0]?.postMessage("kept")),
+  );
 });
 
 self.addEventListener("push", (e) => {

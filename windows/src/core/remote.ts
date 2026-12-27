@@ -4,7 +4,9 @@
 // Between the two is the server in remote/ (crate lumo-remote), which passes
 // them on as they are.
 
+import type { ChatPermissions } from "./chats";
 import type { ComputerStep } from "./computer-use";
+import type { PlanKind } from "./plan";
 
 /** What the page shows whole when it opens, then again each time it changes. */
 export interface RemoteHome {
@@ -12,13 +14,31 @@ export interface RemoteHome {
   requests: RemoteRequest[];
   /** The agents' sessions at work. */
   working: RemoteWork[];
+  /** Those that ended a short while ago, the newest first. */
+  ended: RemoteWork[];
+  /** The projects, the newest first. */
+  projects: RemoteProjectRow[];
   /** The chats, the newest first. */
   chats: RemoteChatRow[];
   /** The model a new chat starts with. */
   model: RemoteModel;
+  /** What a new chat may do without asking. */
+  permissions?: ChatPermissions;
+  /** The plans whose use the PC's home shows too. */
+  usage?: RemoteUsage[];
 }
 
-/** One agent's session at work, as a row of the home. */
+/** How much of a plan is used (core/plan.ts). */
+export interface RemoteUsage {
+  id: PlanKind;
+  name: string;
+  /** `group`: the models a limit is for, when the plan has more than one. */
+  limits: { group?: string; weekly: boolean; usedPct: number; resetsAt: number; low?: true }[];
+  /** It can be asked again from here: it is being asked now, or why the last time brought nothing. Absent: it can't. */
+  refresh?: { busy?: true; problem?: string };
+}
+
+/** One agent's session, as a row of the home. */
 export interface RemoteWork {
   id: string;
   name: string;
@@ -28,6 +48,47 @@ export interface RemoteWork {
   line: string;
   /** "4/5": how far it is, when it says. */
   count: string;
+  /** When it ended (epoch ms). */
+  at?: number;
+  /** It ended on an error. */
+  failed?: boolean;
+  /** It sends no notifications. */
+  muted?: true;
+}
+
+/** An agent's session opened: what it did so far, and what it says at the end. */
+export interface RemoteAgent extends RemoteWork {
+  /** Where it works. */
+  folder: string;
+  state: "working" | "waiting" | "done" | "failed";
+  plan: RemotePlan;
+  /** Its steps, the newest last. `more`: what a step's line cuts short. */
+  steps: { text: string; more?: string; code?: string }[];
+  /** The files it changed, the newest first. */
+  changes: RemoteChange[];
+  /** Its last words, in Markdown, or what went wrong. */
+  says: string;
+}
+
+/** A file a session changed. */
+export interface RemoteChange {
+  name: string;
+  added: number;
+  removed: number;
+  created?: boolean;
+}
+
+/** A project, as a row of the home. `id` is its coordinator's chat: a tap opens it. */
+export interface RemoteProjectRow {
+  id: string;
+  title: string;
+  color: string;
+  line: string;
+  /** "3/8": its plan. */
+  count: string;
+  dot: "waiting" | "working" | null;
+  /** None of its chats sends notifications. */
+  muted?: true;
 }
 
 export interface RemoteChatRow {
@@ -40,6 +101,8 @@ export interface RemoteChatRow {
   line: string;
   /** Its dot (core/chat-marks.ts), when there is something to know. */
   dot: "waiting" | "working" | "error" | "unread" | null;
+  /** It sends no notifications. */
+  muted?: true;
 }
 
 export interface RemoteModel {
@@ -90,10 +153,12 @@ export interface RemoteRequest {
   chat: string;
   /** What it asks, in Lumo's words: "Can I run this?". */
   title: string;
+  /** The agent that asks, whose session a tap opens; "" for a chat's. */
+  agent: string;
   /** Where its session works. */
   folder: string;
   /** The files that session changed so far, the newest first. */
-  changes: { name: string; added: number; removed: number; created?: boolean }[];
+  changes: RemoteChange[];
   /** The tool ("Bash"), "" when `command` says it all. */
   tool: string;
   /** The whole of what is asked: a command, a file, an address. */
@@ -125,21 +190,58 @@ export interface RemoteFile {
   name: string;
   /** A small picture of it (a data URL), when it is one. */
   thumb?: string;
+  /** What the page asks for it by, as for an answer's (RemoteMade), while the PC has it; and its bytes. */
+  id?: string;
+  size?: number;
 }
+
+/**
+ * A file an answer made or changed. The page asks for it by `id`, which stays
+ * the same file's for good; where it is on the PC is never said.
+ */
+export interface RemoteMade {
+  id: string;
+  name: string;
+  kind: "created" | "edited";
+  /** In bytes; null when it is no longer there. */
+  size: number | null;
+}
+
+/** A question a project puts to the user, with its options. */
+export interface RemoteCard {
+  options: { label: string; about: string; best: boolean }[];
+  /** The option picked; -1 when it was closed by a message instead. */
+  chose?: number;
+}
+
+/** The steps an AI said it follows, and where each stands. */
+export type RemotePlan = { text: string; status: "pending" | "active" | "done" }[];
 
 /** One message of a chat. */
 export interface RemoteTurn {
-  role: "user" | "assistant";
+  /** Only in a project: "relay", a message between its members; "card", a question; "note", a line of Lumo's. */
+  role: "user" | "assistant" | "relay" | "card" | "note";
   /** Its text, in Markdown. */
   text: string;
   /** The files that went with a question. */
   files?: RemoteFile[];
+  /** The files the answer made or changed. */
+  made?: RemoteMade[];
+  /** Its name in the chat, for a question that can be asked again or a card that can be answered; on an answer, its question's. */
+  id?: string;
+  /** Who it is from or to ("From the coordinator"). */
+  who?: string;
+  /** The project's chat a tap on it opens. */
+  to?: string;
+  card?: RemoteCard;
   /** Cut short by Stop. */
   stopped?: boolean;
   /** No answer: `text` says what went wrong. */
   failed?: boolean;
   /** The problem said under an answer. */
   warning?: string;
+  /** When it was sent, or the answer came. */
+  at?: number;
 }
 
 export interface RemoteChat {
@@ -147,6 +249,8 @@ export interface RemoteChat {
   title: string;
   /** Who answers it. */
   model: RemoteModel;
+  /** What it may do without asking (the shield); a project's chats have none. */
+  permissions?: ChatPermissions;
   turns: RemoteTurn[];
   /** The answer being written; null when none is. */
   live: RemoteLive | null;
@@ -154,6 +258,18 @@ export interface RemoteChat {
   queued: RemoteQueued[];
   /** Asked from a device, it is using the computer. */
   computer?: RemoteComputer;
+  /** The plan its AI follows, or the last one it followed. */
+  plan?: RemotePlan;
+  /** The project it is a chat of. */
+  project?: RemoteProject;
+}
+
+/** A project's chats: the coordinator's first, then its threads'. */
+export interface RemoteProject {
+  members: { chat: string; name: string; color: string; line: string; state: "waiting" | "working" | "done" | "failed" | "idle" }[];
+  plan: RemotePlan;
+  /** Why the chat on screen can't be written to, or "". */
+  locked: string;
 }
 
 /** The work on the PC's screen of a chat asked from a device, which sees it live (src/remote/screen.ts). */
@@ -163,6 +279,8 @@ export interface RemoteComputer {
   color: string;
   /** Paused by who is at the PC: the screen is theirs meanwhile, and isn't shown. */
   paused: boolean;
+  /** Paused from a device: the screen stays on, and a device resumes it. */
+  held?: boolean;
   /** Its plan. */
   steps: ComputerStep[];
   /** What it says of its plan, or "". */
@@ -194,10 +312,43 @@ export interface RemoteStep {
   stopping: boolean;
 }
 
-/** The page's first event: the home, and the chat it looks at if it still is there. */
+/** The page's first event: the home, and the chat or the agent it looks at if it still is there. */
 export interface RemoteWhole {
   home: RemoteHome;
   chat: RemoteChat | null;
+  agent?: RemoteAgent | null;
+}
+
+/** What a page looks at when it is an agent, not a chat: said to the PC in the chat's place. */
+const AGENT = "agent:";
+export const agentPlace = (id: string) => AGENT + id;
+/** The agent `place` is, or null for a chat. */
+export const agentAt = (place: string) => (place.startsWith(AGENT) ? place.slice(AGENT.length) : null);
+
+/** The chats a search found, the newest first: where the words are, and them in it. */
+export interface RemoteHits {
+  hits: { id: string; line: string; match: [number, number] }[];
+}
+
+/**
+ * The name `path` has for the devices: the same each time, and nothing of the
+ * path can be read in it (128 bits, cyrb53's mixing twice).
+ */
+export function madeId(path: string): string {
+  const text = path.trim().replace(/\//g, "\\").toLowerCase();
+  const half = (seed: number) => {
+    let a = 0xdeadbeef ^ seed;
+    let b = 0x41c6ce57 ^ seed;
+    for (let i = 0; i < text.length; i++) {
+      const c = text.charCodeAt(i);
+      a = Math.imul(a ^ c, 2654435761);
+      b = Math.imul(b ^ c, 1597334677);
+    }
+    a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+    b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+    return [a, b].map((n) => (n >>> 0).toString(16).padStart(8, "0")).join("");
+  };
+  return half(1) + half(2);
 }
 
 /** The providers of the page's model list, then one provider's models. */
@@ -207,9 +358,85 @@ export interface RemoteProviders {
 export interface RemoteModels {
   models: { id: string; name: string; older?: boolean; missing?: string; levels?: RemoteLevel[] }[];
 }
+/** What a new project starts from, as New project on the PC does. */
+export interface RemoteNewProject {
+  coordinator: RemoteModel;
+  thread: RemoteModel;
+  /** Antigravity CLI as the coordinator carries out the threads too: they take no model. */
+  led: boolean;
+  /** GitHub is connected: its repositories can be put in the project. */
+  github: boolean;
+}
+export interface RemoteRepos {
+  repos: { name: string; private?: boolean }[];
+}
+/** Whose models are asked for (`models`) before there is a project: its coordinator's, or its threads'. */
+export const newMember = (role: "coordinator" | "thread") => `orch-new-m-${role === "coordinator" ? role : "t1"}`;
+
 /** The efforts of one model, for a local server's, which is asked about each. */
 export interface RemoteLevels {
   levels: RemoteLevel[];
+}
+
+// ── With the PC off ───────────────────────────────────────────────────────────
+//
+// A device that keeps the chats (Settings → Other devices → Chat with the PC
+// off) has them whole, with their files, and asks an AI by itself.
+
+/** What a device keeps, asked each time the chats change. */
+export interface RemoteKeep {
+  /** The chats, the newest first; `was` is another once the chat is, "" while it is being answered. */
+  chats: { id: string; was: string }[];
+  /** Who can answer there, each with its models. */
+  providers: KeptProvider[];
+  /** The keys made for the devices, by provider. */
+  keys: Record<string, string>;
+  /** Lumo's instructions for the AI. */
+  system: string;
+  /** The keys open only after the device's Face ID, fingerprint or Windows Hello. */
+  confirm: boolean;
+}
+
+export interface KeptProvider {
+  id: string;
+  name: string;
+  color: string;
+  /** The model a chat starts on. */
+  first: string;
+  models: RemoteModels["models"];
+}
+
+export interface KeptFile extends RemoteFile {
+  /** Selected text that went with the question. */
+  text?: string;
+}
+
+export interface KeptTurn extends RemoteTurn {
+  role: "user" | "assistant";
+  /** What the conversation holds for it, when it isn't `text`. */
+  kept?: string;
+  files?: KeptFile[];
+}
+
+/** A chat whole, as a device keeps it. */
+export interface KeptChat {
+  id: string;
+  title: string;
+  /** When it was last saved on the PC (epoch ms). */
+  at: number;
+  model: RemoteModel;
+  turns: KeptTurn[];
+  /** /compact: `summary` stands for the first `upto` turns. */
+  compact?: { upto: number; summary: string };
+}
+
+/** What was said on the device, for its chat on the PC (core/chat-merge.ts FromDevice). */
+export interface RemoteMerge {
+  chat: string;
+  as: string;
+  from: { turns: number; at: number } | null;
+  turns: { role: "user" | "assistant"; text: string; at: number; files?: { file: string; thumb?: string }[]; stopped?: boolean }[];
+  on: { provider: string; model: string; effort?: string; picked: boolean };
 }
 
 /** From `before` to `now`, as the shortest step: what they share at the start isn't sent again. */

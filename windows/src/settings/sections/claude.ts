@@ -9,8 +9,7 @@ import { h, clear } from "../../views/dom";
 import { accentDot, cancelledByHand, renderDiff, sectionHead, setting, statusDot, wideSetting } from "../parts";
 import { PLAN_AGENT, agentPlanOn } from "../../core/plan";
 import { parseBackgroundMode } from "../../core/background";
-import { N_, t } from "../../i18n/i18n";
-import { tc } from "../../views/chat-strings";
+import { N_, t, tc } from "../../i18n/i18n";
 import { save, select, settings, toggle } from "../store";
 
 // ── Changes to Claude Code's settings.json ────────────────────────────────────

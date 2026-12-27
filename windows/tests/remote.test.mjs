@@ -30,9 +30,12 @@ internals.invoke = async (cmd, args) => {
 
 const { buildPrompt } = await import("../src/views/chat.ts");
 const { DEFAULT_SETTINGS, State } = await import("../src/core/state.ts");
-const { loadChats } = await import("../src/core/chats.ts");
-const { afterStep, stepOf } = await import("../src/core/remote.ts");
+const { chatPermissionsOf, loadChats, saveChat, setCompact } = await import("../src/core/chats.ts");
+const { alreadyIn, joinChat } = await import("../src/core/chat-merge.ts");
+const { afterStep, madeId, stepOf } = await import("../src/core/remote.ts");
+const { planKey } = await import("../src/core/agent-plan.ts");
 const { pickedAnswers, registerRemote, remoteRequest } = await import("../src/island/remote.ts");
+const { forgetProjects } = await import("../src/island/remote-projects.ts");
 
 /** The AI at work on the PC's screen (`computer-state`). */
 const computer = { engaged: true, paused: false, stopped: false, agent: "Claude", color: "#d97757", steps: [], since: 0 };
@@ -77,6 +80,9 @@ beforeEach(() => {
   State.pendingApproval = null;
   State.approvalQueue = [];
   State.computer = null;
+  State.plans = [];
+  State.sessionDiffs.clear();
+  forgetProjects();
   State.startChat();
   view.sync();
   emit("remote-watched", { pages: 0, chats: [] });
@@ -208,6 +214,32 @@ test("a message from a device is asked in its chat, and the page follows the ans
   assert.deepEqual(sent("remote_notify").map((n) => [n.notice.body, n.notice.hereFirst]), [["€636 so far.", false]]);
 });
 
+test("the pieces of an answer go out as they come, even when the browser holds the page's timers", async () => {
+  answers.chat_send = () => new Promise(() => {});
+  const { chat } = (await ask("send", { text: "How much electricity?" })).value;
+  await flush();
+  watch(chat);
+  await ask("snapshot", { chat });
+  calls.length = 0;
+  // The island hidden, or the PC locked: a timer goes off late, if ever.
+  let now = performance.now() + 1000;
+  mock.method(performance, "now", () => now);
+  mock.method(globalThis, "setTimeout", () => 1);
+  try {
+    let text = "";
+    for (const word of "So far €636 over five bills , the highest in July".split(" ")) {
+      text += `${word} `;
+      now += 66;
+      emit("chat-delta", { chat, text });
+    }
+    const pieces = [...told("chat"), ...told("live")];
+    assert.ok(pieces.length >= 5, `${pieces.length} pieces`);
+    assert.ok(told("live").map((s) => s.add).join("").length > text.length / 2);
+  } finally {
+    mock.restoreAll();
+  }
+});
+
 test("what is written while an answer asked from a device goes on is read at its next step", async () => {
   let finish;
   answers.chat_send = () => new Promise((resolve) => (finish = resolve));
@@ -267,6 +299,13 @@ test("the work on the PC's screen shows on the device that asked for it, and Sto
   // The one that carries out the plan has a chat of its own, which nobody sees.
   State.computer = { ...computer, chat: `${chat}#carries-out`, steps, explanation: "One row a bill." };
   assert.deepEqual(await seen(), { agent: "Claude", color: "#d97757", paused: false, steps, says: "One row a bill." });
+  // Paused from the device, it isn't the PC's pause: the screen stays on there. Then with Esc at the PC.
+  const now = State.computer;
+  State.computer = { ...now, paused: true, afar: true };
+  assert.deepEqual([(await seen()).paused, (await seen()).held], [false, true]);
+  State.computer = { ...now, paused: true };
+  assert.deepEqual([(await seen()).paused, (await seen()).held], [true, undefined]);
+  State.computer = now;
   State.settings.remoteComputer = false;
   assert.equal(await seen(), undefined);
   State.settings.remoteComputer = true;
@@ -342,6 +381,44 @@ test("a chat's effort is picked on a device, and said beside its model", async (
   assert.equal((await model()).effort, "");
 });
 
+test("what a chat may do without asking is picked on a device, and it is the shield of that chat alone", async () => {
+  answers.chat_send = async () => ({ text: "Hello." });
+  const { chat } = (await ask("send", { text: "Hi" })).value;
+  const shown = async () => (await ask("snapshot", { chat })).value;
+  assert.equal((await shown()).chat.permissions.chatPermissionMode, "default");
+  assert.deepEqual((await ask("mode", { chat, mode: "auto" })).value, { chat });
+  assert.equal((await shown()).chat.permissions.chatPermissionMode, "auto");
+  assert.deepEqual([(await shown()).home.permissions.chatPermissionMode, State.settings.chatPermissionMode], ["default", "default"]);
+  assert.deepEqual(sent("chat_permissions").at(-1), { chatId: chat, permissionMode: "auto", permissionModeAgy: "" });
+  await ask("send", { chat, text: "Again" });
+  assert.equal(sent("chat_send").at(-1).permissionMode, "auto");
+  // Only what the PC offers for who answers it, and only in a chat that is there.
+  assert.ok((await ask("mode", { chat, mode: "off" })).error, "a CLI has no such mode");
+  assert.ok((await ask("mode", { chat, mode: "bypassPermissions" })).error);
+  assert.equal((await ask("mode", { chat: "nope", mode: "plan" })).error, "This chat is no longer there.");
+  assert.equal((await shown()).chat.permissions.chatPermissionMode, "auto");
+});
+
+test("why a phone's keyboard didn't come goes in the log, on one line and in plain letters", async () => {
+  await ask("keys", { text: "never: 0 down textarea,\n1 cursor \u202e" });
+  assert.deepEqual(sent("log_line").at(-1), { message: "keyboard late on another device, never: 0 down textarea,1 cursor " });
+});
+
+test("a new chat goes from its first message by the permissions picked before it", async () => {
+  answers.chat_send = async () => ({ text: "Hello." });
+  const { chat } = (await ask("mode", { chat: "", provider: "claude-code", mode: "auto" })).value;
+  assert.equal((await ask("mode", { chat, provider: "claude-code", mode: "plan" })).value.chat, chat);
+  assert.equal((await ask("send", { text: "Hi", as: chat, mode: "plan" })).value.chat, chat);
+  assert.equal(sent("chat_send").at(-1).permissionMode, "plan");
+  // Its name is good once: another new chat is another.
+  const other = (await ask("send", { text: "Hi", as: chat, mode: "plan" })).value.chat;
+  assert.notEqual(other, chat);
+  // Lumo opened again meanwhile: asking for more stays, asking less doesn't come from the message alone.
+  assert.equal(chatPermissionsOf(other).chatPermissionMode, "plan");
+  const third = (await ask("send", { text: "Hi", as: "made-up", mode: "auto" })).value.chat;
+  assert.equal(chatPermissionsOf(third).chatPermissionMode, "default");
+});
+
 test("each provider's models come with the efforts they take", async () => {
   const listed = async (provider) => (await ask("models", { provider })).value.models;
   answers.chat_models = [{ id: "claude-opus-5-6", label: "Opus 5.6" }];
@@ -375,6 +452,13 @@ test("a chat is renamed and deleted from a device as from Past chats", async () 
   assert.equal((await ask("rename", { chat: first.chat, title: "  Bills \n 2026 " })).error, null);
   assert.deepEqual([loadChats().find((c) => c.id === first.chat).title, loadChats().find((c) => c.id === first.chat).named], ["Bills 2026", "user"]);
   assert.equal((await ask("rename", { chat: first.chat, title: "\n" })).error, "Write a name first.");
+  // The devices see the new name at once, and it stays with the next answer.
+  const seen = async () => { const { home, chat } = (await ask("snapshot", { chat: first.chat })).value; return [home.chats.find((c) => c.id === first.chat).title, chat.title]; };
+  assert.deepEqual(await seen(), ["Bills 2026", "Bills 2026"]);
+  await ask("send", { chat: first.chat, text: "Three" });
+  assert.deepEqual(await seen(), ["Bills 2026", "Bills 2026"]);
+  for (let i = 0; i < 10; i++) await flush();
+  assert.deepEqual(await seen(), ["Bills 2026", "Bills 2026"]);
 
   assert.equal((await ask("delete", { chat: first.chat })).error, null);
   assert.deepEqual(loadChats().map((c) => c.id), [second.chat]);
@@ -394,6 +478,192 @@ test("the chat on the PC's screen, deleted from a device, gives way to a new one
   assert.deepEqual([State.chatHistory, loadChats()], [[], []]);
 });
 
+// ── Its files, its plan, and asking again ─────────────────────────────────────
+
+/** A chat put in Past chats as it is. */
+const keep = (id, turns) => {
+  saveChat({ id, title: "Bills", updatedAt: 5, turns, provider: "claude-code", model: "" });
+  State.notify();
+};
+const sentFile = (label, path) => ({ kind: "file", label, detail: "", title: path ?? label, key: path ?? label, ...(path ? { path } : {}) });
+
+test("the files of an answer and of a question reach the page by a name that says nothing of where they are", async () => {
+  answers.chat_file_sizes = ({ paths }) => paths.map((p) => (p.endsWith("gone.txt") ? null : 2048));
+  keep("c1", [
+    { role: "user", content: "Add these up", at: 1000, sent: [sentFile("bills.csv", "C:\\in\\bills.csv"), sentFile("old.csv")] },
+    { role: "assistant", content: "Done.", at: 2000, files: [{ path: "C:\\work\\report.md", kind: "created" }, { path: "C:\\work\\gone.txt", kind: "edited" }] },
+  ]);
+  const { chat } = (await ask("snapshot", { chat: "c1" })).value;
+  assert.deepEqual(chat.turns[1].made, [
+    { id: madeId("C:\\work\\report.md"), name: "report.md", kind: "created", size: 2048 },
+    { id: madeId("C:\\work\\gone.txt"), name: "gone.txt", kind: "edited", size: null },
+  ]);
+  assert.deepEqual(chat.turns[0].files, [{ name: "bills.csv", id: madeId("C:\\in\\bills.csv"), size: 2048 }, { name: "old.csv" }]);
+  assert.deepEqual(chat.turns.map((x) => x.at), [1000, 2000]);
+  assert.ok(!JSON.stringify(chat).includes("work"), "no path leaves the PC");
+
+  // Only remote.rs hears the path, and only of a file of that chat.
+  assert.deepEqual((await ask("made", { chat: "c1", file: madeId("C:\\work\\report.md") })).value, { path: "C:\\work\\report.md" });
+  assert.deepEqual((await ask("made", { chat: "c1", file: madeId("C:\\in\\bills.csv") })).value, { path: "C:\\in\\bills.csv" });
+  assert.equal((await ask("made", { chat: "c1", file: madeId("C:\\Windows\\win.ini") })).error, "This file is no longer on the PC.");
+  assert.ok((await ask("made", { chat: "other", file: madeId("C:\\work\\report.md") })).error);
+});
+
+test("a file's name for the devices is the same however its path is written", () => {
+  assert.equal(madeId("C:/Work/Report.md"), madeId("c:\\work\\report.md"));
+  assert.notEqual(madeId("C:\\work\\a.md"), madeId("C:\\work\\b.md"));
+  assert.match(madeId("C:\\work\\a.md"), /^[a-z0-9]+$/);
+});
+
+test("a chat shows the plan its AI follows, and not another's", async () => {
+  keep("c1", [{ role: "user", content: "Add these up" }, { role: "assistant", content: "Done." }]);
+  keep("c2", [{ role: "user", content: "Hi" }, { role: "assistant", content: "Hello." }]);
+  const plan = (key, steps) => ({ key, pillId: "chat", agent: "Claude Code", color: "#fff", project: "Chat", steps, createdAt: 1, updatedAt: 1 });
+  State.plans = [
+    plan(planKey("integration_claude", "s1"), [{ text: "A terminal's", status: "active" }]),
+    plan(planKey("chat", "c1"), [{ text: "Read", status: "done" }, { text: "Skip", status: "skipped" }, { text: "Add", status: "active" }]),
+  ];
+  assert.deepEqual((await ask("snapshot", { chat: "c1" })).value.chat.plan, [{ text: "Read", status: "done" }, { text: "Skip", status: "done" }, { text: "Add", status: "active" }]);
+  assert.equal("plan" in (await ask("snapshot", { chat: "c2" })).value.chat, false);
+
+  // A step done is told to the page that has the chat.
+  watch("c1");
+  await ask("snapshot", { chat: "c1" });
+  await rest();
+  State.plans = [plan(planKey("chat", "c1"), [{ text: "Read", status: "done" }, { text: "Add", status: "done" }])];
+  State.notify();
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  assert.deepEqual(told("chat").at(-1).plan.map((x) => x.status), ["done", "done"]);
+});
+
+test("a question is asked again as it was or in new words, and what followed it goes", async () => {
+  answers.chat_send = { text: "Now with the fees." };
+  keep("c1", [
+    { role: "user", content: "How much?" }, { role: "assistant", content: "€636." },
+    { role: "user", content: "And the fees?" }, { role: "assistant", content: "€40." },
+  ]);
+  const { chat } = (await ask("snapshot", { chat: "c1" })).value;
+  assert.deepEqual(chat.turns.map((x) => x.id), ["0", undefined, "2", "2"]);
+
+  // The chat is no longer as the page shows it: nothing goes.
+  assert.equal((await ask("again", { chat: "c1", turn: "2", was: "Something else", text: "x" })).error, "This chat went on meanwhile. Look at it again.");
+  assert.ok((await ask("again", { chat: "c1", turn: "9", was: "How much?" })).error);
+  assert.ok((await ask("again", { chat: "c1", turn: "0", was: "How much?", text: "  " })).error);
+  assert.equal(sent("chat_send").length, 0);
+
+  assert.equal((await ask("again", { chat: "c1", turn: "2", was: "And the fees?" })).error, null);
+  await rest();
+  assert.equal(sent("chat_send").at(-1).query, "And the fees?");
+  assert.deepEqual(loadChats().find((c) => c.id === "c1").turns.map((x) => x.content), ["How much?", "€636.", "And the fees?", "Now with the fees."]);
+
+  assert.equal((await ask("again", { chat: "c1", turn: "0", was: "How much?", text: "How much in 2025?" })).error, null);
+  await rest();
+  assert.deepEqual(loadChats().find((c) => c.id === "c1").turns.map((x) => x.content), ["How much in 2025?", "Now with the fees."]);
+});
+
+test("a search says where the words are, in the chats only", async () => {
+  keep("c1", [{ role: "user", content: "How much?" }, { role: "assistant", content: "The electricity was €636." }]);
+  keep("c2", [{ role: "user", content: "Hi" }, { role: "assistant", content: "Hello." }]);
+  const { hits } = (await ask("search", { text: "ELECTRICITY" })).value;
+  assert.deepEqual(hits.map((x) => [x.id, x.line.slice(...x.match).toLowerCase()]), [["c1", "electricity"]]);
+  assert.deepEqual((await ask("search", { text: "forge" })).value.hits, []);
+});
+
+// ── The agents ────────────────────────────────────────────────────────────────
+
+const session = (extra = {}) => ({ id: "integration_claude", name: "Claude Desktop", color: "#d97757", state: "working", steps: ["Reading the notes", "Editing"], sessionId: "s1", sessionCwd: "C:\\dev\\notes", source: "claudeCode", ...extra });
+
+test("an agent started outside Lumo opens with what it did, and tells when it ends", async () => {
+  State.tasks = [session()];
+  State.sessionDiffs.set("integration_claude", [{ id: "d1", path: "C:\\dev\\notes\\a.md", added: 3, removed: 1, isNewFile: true }, { id: "d2", path: "C:\\dev\\notes\\a.md", added: 2, removed: 0 }]);
+  State.notify();
+  const { home, agent } = (await ask("snapshot", { chat: "agent:integration_claude" })).value;
+  assert.deepEqual(home.working.map((w) => w.id), ["integration_claude"]);
+  assert.equal(agent.state, "working");
+  assert.deepEqual(agent.steps.map((x) => x.text), ["Reading the notes", "Editing"]);
+  assert.deepEqual(agent.changes, [{ name: "a.md", added: 5, removed: 1, created: true }]);
+
+  State.tasks = [session({ state: "finished", steps: ["Reading the notes", "Editing", "The notes are in order."], finalLine: "The notes are in order." })];
+  State.notify();
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  const [{ notice }] = sent("remote_notify");
+  assert.deepEqual([notice.to, notice.body, notice.awayOnly], ["#/agent/integration_claude", "The notes are in order.", true]);
+  // The island lets go of it: the page still opens it.
+  State.tasks = [];
+  State.notify();
+  const after = (await ask("snapshot", { chat: "agent:integration_claude" })).value;
+  assert.deepEqual([after.home.working.length, after.home.ended.map((w) => w.id), after.agent.state, after.agent.says], [0, ["integration_claude"], "done", "The notes are in order."]);
+  assert.equal((await ask("snapshot", { chat: "agent:other" })).value.agent, null);
+});
+
+// ── The projects ──────────────────────────────────────────────────────────────
+
+const CLAUDE = { provider: "claude-code", model: "claude-opus-5-6", effort: "high" };
+const member = (id, title, state, messages, extra = {}) => ({ id, chat: `orch-o1-m-${id}`, title, task: "", pick: CLAUDE, state, activity: null, plan: [], queued: 0, messages, ...extra });
+const project = () => ({
+  id: "o1", title: "Leases", created: 1, updated: 2, icon: "", color: "", goal: "", folder: "", resume: true, threadPick: CLAUDE, locks: [],
+  plan: [{ step: "Read them", status: "completed" }, { step: "Compare them", status: "in_progress" }],
+  coordinator: member("coordinator", "Coordinator", "idle", [
+    { id: "m1", at: 1000, kind: "user", from: "user", text: "Compare the leases" },
+    { id: "m2", at: 2000, kind: "assistant", from: "coordinator", text: "Here is the plan.", answer: { files: [{ path: "C:\\p\\plan.md", kind: "created" }] } },
+    { id: "m3", at: 3000, kind: "note", from: "t1", text: "Main St", note: "started" },
+    { id: "k1", at: 4000, kind: "card", from: "coordinator", text: "", card: { question: "Which one?", options: [{ label: "Main St", consequence: "Cheaper." }, { label: "Elm St", consequence: "Closer." }], recommended: 0 } },
+  ]),
+  threads: [member("t1", "Main St", "working", [{ id: "a1", at: 1, kind: "relay", from: "coordinator", text: "Read main-st.pdf." }])],
+});
+
+test("a project opens on the page with its chats, its plan and its question, which a tap answers", async () => {
+  answers.orchestra_list = [{ id: "o1", title: "Leases", icon: "", color: "", goal: "", updated: 2, state: "waiting", working: 1, asking: "coordinator", planDone: 1, planTotal: 2, coordinator: CLAUDE, thread: CLAUDE }];
+  answers.orchestra_open = project();
+  answers.chat_file_sizes = ({ paths }) => paths.map(() => 100);
+  const id = "orch-o1-m-coordinator";
+  const { home, chat } = (await ask("snapshot", { chat: id })).value;
+  assert.deepEqual(home.projects.map((p) => [p.id, p.title, p.count, p.dot]), [[id, "Leases", "1/2", "waiting"]]);
+  assert.deepEqual(chat.project.members.map((m) => [m.chat, m.state]), [[id, "waiting"], ["orch-o1-m-t1", "working"]]);
+  assert.deepEqual(chat.project.plan, [{ text: "Read them", status: "done" }, { text: "Compare them", status: "active" }]);
+  assert.deepEqual(chat.turns.map((x) => x.role), ["user", "assistant", "note", "card"]);
+  assert.equal(chat.turns[1].made[0].name, "plan.md");
+  assert.equal(chat.turns[1].at, 2000);
+  assert.deepEqual((await ask("made", { chat: id, file: chat.turns[1].made[0].id })).value, { path: "C:\\p\\plan.md" });
+
+  assert.equal((await ask("choose", { chat: id, turn: "k1", choice: 1 })).error, null);
+  assert.deepEqual(sent("orchestra_answer"), [{ id: "o1", member: "coordinator", message: "k1", choice: 1, fromDevice: true }]);
+  assert.ok((await ask("choose", { chat: id, turn: "k1", choice: 7 })).error);
+  assert.ok((await ask("choose", { chat: id, turn: "nope", choice: 0 })).error);
+  // What is written there goes to that member, as asked from a device.
+  assert.equal((await ask("send", { chat: "orch-o1-m-t1", text: "And the deposit?", key: "p1" })).error, null);
+  assert.deepEqual(sent("orchestra_send").map((x) => [x.to, x.text, x.fromDevice]), [["t1", "And the deposit?", true]]);
+  // A project is deleted only on the PC.
+  assert.equal((await ask("delete", { chat: id })).error, "Answer this one on the PC.");
+  assert.equal(sent("orchestra_delete").length, 0);
+});
+
+test("a project is made from a device: its name, its goal, its repositories and who works on it", async () => {
+  answers.orchestra_list = [];
+  answers.secret_present = true;
+  answers.github_repo_names = [{ name: "ada/site", private: true, description: "The site" }, { name: "ada/notes", private: false, description: "" }];
+  answers.orchestra_create = ({ project: made }) => ({ ...project(), id: "o2", title: made.title, coordinator: { ...member("coordinator", "Coordinator", "idle", []), chat: "orch-o2-m-coordinator" }, threads: [], plan: [] });
+  State.settings = { ...State.settings, orchestraCoordinator: CLAUDE, orchestraThread: { ...CLAUDE, model: "claude-sonnet-5-6" } };
+
+  const start = (await ask("project")).value;
+  assert.deepEqual([start.coordinator.model, start.thread.model, start.github], ["claude-opus-5-6", "claude-sonnet-5-6", true]);
+  assert.deepEqual((await ask("repos")).value, { repos: [{ name: "ada/site", private: true }, { name: "ada/notes" }] });
+
+  assert.equal((await ask("create", { title: "  " })).error, "Write a name first.");
+  assert.equal(sent("orchestra_create").length, 0);
+  watch();
+  // A folder is never said by a device; what isn't a repository's name goes nowhere.
+  const made = await ask("create", { title: " Site ", goal: "New photos", folder: "C:\\Users", repos: ["ada/site", "../x y", 3], coordinator: null, thread: { ...CLAUDE, effort: "low" } });
+  assert.deepEqual(made.value, { chat: "orch-o2-m-coordinator" });
+  assert.deepEqual(sent("orchestra_create").map((x) => x.project), [
+    { title: "Site", icon: "", color: "", goal: "New photos", folder: "", repos: ["ada/site"], coordinator: CLAUDE, thread: { ...CLAUDE, effort: "low" }, resume: true },
+  ]);
+  // The next one starts from its models, and it is in the list at once.
+  assert.equal(State.settings.orchestraThread.effort, "low");
+  await rest();
+  assert.deepEqual(told("home").at(-1).projects.map((p) => [p.id, p.title]), [["orch-o2-m-coordinator", "Site"]]);
+});
+
 // ── What goes out ─────────────────────────────────────────────────────────────
 
 test("a request is notified once, and taken back when it is answered", () => {
@@ -408,12 +678,90 @@ test("a request is notified once, and taken back when it is answered", () => {
   assert.deepEqual(sent("remote_settled"), [{ tag: "r1" }]);
 });
 
+test("a chat, a project and an agent muted from a device send no notifications, and say so", async () => {
+  answers.orchestra_list = [{ id: "o1", title: "Leases", icon: "", color: "", goal: "", updated: 2, state: "idle", working: 0, asking: "", planDone: 0, planTotal: 0, coordinator: CLAUDE, thread: CLAUDE }];
+  answers.orchestra_open = project();
+  State.chatHistory = [{ role: "user", content: "Hi" }, { role: "assistant", content: "Hello" }];
+  State.tasks = [{ id: "integration_claude", name: "Claude Code", color: "#fff", state: "working", steps: [], sessionCwd: "C:\\dev" }];
+  const chat = State.chatId;
+  await ask("snapshot", { chat: "orch-o1-m-coordinator" });
+  // One of its chats is the whole project.
+  for (const of of [chat, "orch-o1-m-t1", "integration_claude"]) assert.equal((await ask("mute", { of, on: true })).error, null, of);
+  assert.ok((await ask("mute", { of: "nobody", on: true })).error);
+  const { home } = (await ask("snapshot", {})).value;
+  assert.deepEqual(home.projects.map((p) => p.muted), [true]);
+
+  let n = 0;
+  const wants = (extra) => {
+    State.pendingApproval = request({ requestId: `m${++n}`, ...extra });
+    State.notify();
+    return sent("remote_notify").filter((x) => x.notice.tag === `m${n}`).length;
+  };
+  assert.equal(wants({}), 0);
+  assert.equal(wants({ fromChat: true, chat }), 0);
+  assert.equal(wants({ fromChat: true, chat: "orch-o1-m-coordinator" }), 0);
+  assert.equal(wants({ fromChat: true, chat: "another" }), 1);
+  await ask("mute", { of: "integration_claude", on: false });
+  assert.equal(wants({}), 1);
+});
+
 test("nothing leaves the island while it is off or no page is open", () => {
   State.settings.remoteOn = false;
   State.pendingApproval = request();
   State.notify();
   assert.equal(sent("remote_notify").length, 0);
   assert.equal(sent("remote_publish").length, 0);
+});
+
+test("the home of the devices has the use of the plans shown on the PC, asked again as a page opens", async () => {
+  const usage = async () => (await ask("snapshot", {})).value.home.usage;
+  const minute = 60_000;
+  const plan = (five, week) => ({ fiveHour: { usedPct: five, resetsAt: 100 * minute + 400 }, sevenDay: { usedPct: week, resetsAt: 900 * minute - 300 }, updatedAt: 1 });
+  State.planUsage = plan(41.6, 12);
+  State.codexPlanUsage = plan(5, 6);
+  try {
+    assert.equal(await usage(), undefined, "none turned on");
+    Object.assign(State.settings, { showPlanInNotch: true, planRelayInstalled: true });
+    // Whole figures, and the minute of the reset: the page isn't told again of what looks the same.
+    assert.deepEqual(await usage(), [{ id: "claude", name: "Claude", limits: [{ weekly: false, usedPct: 42, resetsAt: 100 * minute }, { weekly: true, usedPct: 12, resetsAt: 900 * minute }], refresh: {} }]);
+    assert.equal(sent("codex_plan_usage").length, 0);
+
+    State.settings.showCodexPlanInNotch = true;
+    assert.deepEqual((await usage()).map((u) => u.id), ["claude", "codex"]);
+    assert.equal(sent("codex_plan_usage").length, 0, "with no page open nothing is asked");
+    watch();
+    assert.equal(sent("codex_plan_usage").length, 1);
+    watch("c1");
+    assert.equal(sent("codex_plan_usage").length, 1, "the same page, on a chat");
+  } finally {
+    State.planUsage = State.codexPlanUsage = null;
+  }
+});
+
+test("Refresh on a device asks every plan shown there at once, and says what brought nothing", async () => {
+  const usage = async () => (await ask("snapshot", {})).value.home.usage.map(({ id, refresh }) => [id, refresh]);
+  Object.assign(State.settings, { showPlanInNotch: true, planRelayInstalled: true, showCodexPlanInNotch: true });
+  State.codexPlanUsage = { sevenDay: { usedPct: 6, resetsAt: Date.now() + 9_000_000 }, updatedAt: Date.now() };
+  // The test before asked Codex: its answer is over.
+  await new Promise((resolve) => setTimeout(resolve, 520));
+  // Put away from the tray: a tap on the device is asked for all the same.
+  State.paused = true;
+  answers.claude_usage_text = () => Promise.reject("C:\\Users\\me\\claude.exe is gone");
+  answers.codex_plan_usage = null;
+  try {
+    assert.equal((await ask("usage")).error, null);
+    assert.equal(sent("claude_usage_text").length, 1);
+    assert.equal(sent("codex_plan_usage").length, 1);
+    assert.deepEqual(await usage(), [["claude", { busy: true }], ["codex", { busy: true }]]);
+    // A second tap, while they are asked.
+    await ask("usage");
+    assert.equal(sent("codex_plan_usage").length, 1);
+    await new Promise((resolve) => setTimeout(resolve, 650));
+    assert.deepEqual(await usage(), [["claude", { problem: "Claude Code did not answer" }], ["codex", { problem: "Codex did not answer" }]]);
+  } finally {
+    State.paused = false;
+    State.codexPlanUsage = null;
+  }
 });
 
 test("an open page hears of what changes, and only of that", () => {
@@ -434,4 +782,90 @@ test("an open page hears of what changes, and only of that", () => {
   } finally {
     mock.timers.reset();
   }
+});
+
+// ── With the PC off ───────────────────────────────────────────────────────────
+
+const past = (extra = {}) => ({
+  id: "c1", title: "Bills", updatedAt: 100, provider: "mantissa", model: "qwen", session: null,
+  turns: [{ role: "user", content: "How much?", at: 50, kept: "File: C:\\bills.csv\n\nHow much?", sent: [{ kind: "file", label: "bills.csv", detail: "CSV", title: "C:\\bills.csv", key: "C:\\bills.csv", path: "C:\\bills.csv" }] },
+    { role: "assistant", content: "€636.", at: 100 }], ...extra,
+});
+const away = (extra = {}) => ({
+  chat: "c1", as: "c9", from: { turns: 2, at: 100 }, turns: [{ role: "user", text: "And then?", at: 200 }, { role: "assistant", text: "Sixty.", at: 210 }],
+  on: { provider: "anthropic", model: "claude-opus-5-6", picked: false }, device: "iPhone", ...extra,
+});
+const texts = (id) => loadChats().find((c) => c.id === id)?.turns.map((x) => x.content);
+
+test("a device is told which chats to keep, then each one whole, and never where its files are", async () => {
+  answers.secret_present = ({ key }) => key === "remote-anthropic-key";
+  answers.remote_models = [{ id: "claude-opus-5-6", label: "Claude Opus 5.6", reasoning: ["high"] }];
+  answers.chat_file_sizes = ({ paths }) => paths.map((p) => ({ "C:\\bills.csv": 20, "C:\\chart.png": 9 })[p] ?? null);
+  const [asked, said] = past().turns;
+  saveChat(past({ id: "k1", turns: [asked, { ...said, files: [{ path: "C:\\chart.png", kind: "created" }, { path: "C:\\gone.txt", kind: "edited" }] }] }));
+  setCompact("k1", { upto: 2, summary: "Bills." });
+  const { value } = await ask("keep");
+  assert.deepEqual(value.chats.map((c) => c.id), ["k1"]);
+  assert.deepEqual(value.providers.map((p) => [p.id, p.models.map((m) => m.id)]), [["anthropic", ["claude-opus-5-6"]]]);
+  const { was } = value.chats[0];
+  const whole = (await ask("keep", { chat: "k1" })).value;
+  assert.deepEqual([whole.at, whole.turns.length, whole.turns[0].files, whole.compact], [100, 2, [{ name: "bills.csv", id: madeId("C:\\bills.csv"), size: 20 }], { upto: 2, summary: "Bills." }]);
+  assert.deepEqual(whole.turns[1].made.map((f) => [f.name, f.size]), [["chart.png", 9], ["gone.txt", null]]);
+  assert.equal(whole.turns[0].kept, "File: bills.csv\n\nHow much?");
+  assert.ok(!JSON.stringify(whole).includes("C:"));
+  assert.equal((await ask("made", { chat: "k1", file: madeId("C:\\bills.csv") })).value.path, "C:\\bills.csv");
+  await ask("rename", { chat: "k1", title: "Light" });
+  assert.notEqual((await ask("keep")).value.chats[0].was, was);
+});
+
+test("what was said on the device goes on in its chat, once, and the chat keeps its model", async () => {
+  answers.chat_files_adopt = ({ items }) => items.map((x) => x.path.replace("inbox", `inbox\\chats\\${x.chat}`));
+  saveChat(past());
+  const { file } = (await ask("file", { name: "cat.jpg", path: "C:\\inbox\\cat.jpg" })).value;
+  const body = away();
+  body.turns[0].files = [{ file, thumb: "data:image/jpeg;base64,AAAA" }];
+  assert.deepEqual((await ask("merge", body)).value, { chat: "c1" });
+  assert.deepEqual(texts("c1"), ["How much?", "€636.", "And then?", "Sixty."]);
+  const [chat] = loadChats();
+  assert.deepEqual([chat.provider, chat.updatedAt], ["mantissa", 210]);
+  assert.deepEqual([chat.turns[2].kept, chat.turns[2].sent[0].thumb], ["File: C:\\inbox\\chats\\c1\\cat.jpg\n\nAnd then?", "data:image/jpeg;base64,AAAA"]);
+  // Its answer got lost on the way: the same again changes nothing.
+  assert.deepEqual((await ask("merge", away())).value, { chat: "c1" });
+  assert.equal(texts("c1").length, 4);
+});
+
+test("a chat that went on here too becomes two, one deleted here comes back with what is new, a new one is itself", async () => {
+  saveChat(past({ updatedAt: 150, turns: [...past().turns, { role: "user", content: "Here", at: 140 }, { role: "assistant", content: "Yes", at: 150 }] }));
+  assert.deepEqual((await ask("merge", away())).value, { chat: "c9" });
+  assert.deepEqual([texts("c1").at(-1), texts("c9")], ["Yes", ["How much?", "€636.", "And then?", "Sixty."]]);
+  const { chat } = (await ask("snapshot", { chat: "c9" })).value;
+  assert.deepEqual([chat.title, chat.model.provider], ["Bills · iPhone", "anthropic"]);
+  await ask("merge", away({ chat: "gone", as: "c8" }));
+  assert.deepEqual(texts("c8"), ["And then?", "Sixty."]);
+  await ask("merge", away({ chat: "n1", as: "n2", from: null }));
+  assert.deepEqual([texts("n1"), texts("n2")], [["And then?", "Sixty."], undefined]);
+  // Nothing made up becomes a chat's id.
+  assert.ok((await ask("merge", away({ chat: "../x", from: null }))).error);
+});
+
+test("the chat on the PC's screen shows what was said elsewhere", async () => {
+  answers.chat_send = async () => ({ text: "Hello." });
+  const id = (await ask("send", { text: "Hi" })).value.chat;
+  for (let i = 0; i < 10; i++) await flush();
+  // On the PC's screen.
+  State.chatId = id;
+  const saved = loadChats().find((c) => c.id === id);
+  State.chatHistory = saved.turns.map((x, i) => ({ id: i + 1, role: x.role, content: x.content, turn: i }));
+  await ask("merge", away({ chat: id, from: { turns: saved.turns.length, at: saved.updatedAt } }));
+  assert.deepEqual(State.chatHistory.map((m) => m.content), ["Hi", "Hello.", "And then?", "Sixty."]);
+  assert.equal(sent("chat_restore").at(-1).turns.length, 4);
+});
+
+test("joining: a chat being answered isn't touched, and one that is in already is found", () => {
+  const x = { ...away(), turns: [{ role: "user", content: "a", at: 1 }, { role: "assistant", content: "b", at: 2 }] };
+  assert.equal(joinChat([past()], x, true).chat.id, "c9");
+  assert.equal(joinChat([past()], x, false).chat.id, "c1");
+  assert.equal(joinChat([past()], { ...x, on: { ...x.on, picked: true } }, false).chat.provider, "anthropic");
+  assert.equal(alreadyIn([past()], x), null);
+  assert.equal(alreadyIn([past({ id: "c9", turns: x.turns })], x), "c9");
 });

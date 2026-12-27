@@ -246,6 +246,12 @@ pub struct Settings {
     pub remote_computer: bool,
     /// While the devices may come in, this PC on mains doesn't go to sleep.
     pub remote_awake: bool,
+    /// The devices keep the chats and, while this PC is off, ask Claude or
+    /// Google by themselves, with the keys made for them (remote.rs AI_KEYS).
+    /// Off until the user turns it on.
+    pub remote_alone: bool,
+    /// Those keys open on a device only after its Face ID, fingerprint or Windows Hello.
+    pub remote_alone_confirm: bool,
     /// A local model's chat is compacted by itself before a question, once
     /// its context is over 80 % full (the ring's last numbers). On by default.
     pub chat_auto_compact: bool,
@@ -521,6 +527,8 @@ impl Default for Settings {
             remote_confirm: false,
             remote_computer: false,
             remote_awake: true,
+            remote_alone: false,
+            remote_alone_confirm: false,
             chat_auto_compact: true,
             chat_token_speed: true,
             local_tool_rounds: 100,
@@ -969,6 +977,8 @@ mod tests {
   "remoteConfirm": true,
   "remoteComputer": true,
   "remoteAwake": false,
+  "remoteAlone": true,
+  "remoteAloneConfirm": true,
   "chatAutoCompact": false,
   "chatTokenSpeed": false,
   "localToolRounds": 200,
@@ -1619,6 +1629,8 @@ mod tests {
                 "remoteConfirm",
                 "remoteComputer",
                 "remoteAwake",
+                "remoteAlone",
+                "remoteAloneConfirm",
                 "chatAutoCompact",
                 "chatTokenSpeed",
                 "localToolRounds",
