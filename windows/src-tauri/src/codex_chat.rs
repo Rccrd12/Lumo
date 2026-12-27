@@ -1662,7 +1662,8 @@ async fn send_turn(
     // are only remembered for the chat.
     chat.cli_dirs(folder);
     let history = turn.history.clone();
-    let catch_up = claude_code::catch_up(&chat.cli_unseen(PROVIDER));
+    let room = claude_code::carried_room(PROVIDER, model);
+    let catch_up = claude_code::catch_up(&chat.cli_unseen(PROVIDER), room);
     let files = chat.files();
     let workshop = chat.is_workshop();
     let tools = tauri::async_runtime::spawn_blocking(crate::tools::any_enabled).await.unwrap_or(false);
@@ -1697,7 +1698,7 @@ async fn send_turn(
         let carried: &[Value] = if fresh { &history } else { &[] };
         // A resumed session gets the turns another provider answered since it last did.
         let unseen = if fresh { "" } else { catch_up.as_str() };
-        let text = format!("{unseen}{}", claude_code::prompt(context2.as_ref(), carried, &files, &query2));
+        let text = format!("{unseen}{}", claude_code::prompt(context2.as_ref(), carried, room, &files, &query2));
         let text = match screen {
             Some(grid) => crate::computer::with_note(&crate::computer_handoff::before(handoff, &text), grid, note_full || fresh),
             None => text,

@@ -4626,7 +4626,8 @@ pub async fn send(
     // The turns another provider answered since this conversation last did:
     // they go in front of the question, and the conversation goes on.
     let unseen = chat.cli_unseen(PROVIDER);
-    let text = format!("{}{}", claude_code::catch_up(&unseen), claude_code::prompt(context.as_ref(), &carried, &chat.files(), &query));
+    let room = claude_code::carried_room(PROVIDER, model);
+    let text = format!("{}{}", claude_code::catch_up(&unseen, room), claude_code::prompt(context.as_ref(), &carried, room, &chat.files(), &query));
     // agy names the chat in its first answer (TITLE_NOTE): Lumo doesn't ask it on its own.
     let ai_titles = conversation.is_none() && crate::settings::load().chat_ai_titles;
     // A project's coordinator (not agy's Orchestrator leading one) works in a
