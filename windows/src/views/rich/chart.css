@@ -304,6 +304,12 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Over the bars of one series, which has no name to stand across from. */
+.rc-chart-body > .rc-chart-tip .rc-chart-sw + em {
+  margin-left: 0;
+  padding-left: 0;
+}
+
 /* ── Table ────────────────────────────────────────────────────────────────── */
 
 .rc-chart-table {

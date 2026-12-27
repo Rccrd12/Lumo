@@ -481,7 +481,9 @@ const byFinger = (e: Event) => (e as PointerEvent).pointerType === "touch";
  * Horizontal bars, one row per label: its name, the bar, its value. The row
  * under the pointer, or the one a finger touched, is lit and the others dim (chart.css). With several
  * series each row holds a thin bar per series, and the values show beside
- * the row under the pointer.
+ * the row under the pointer. With one the value is in the row already: only a
+ * finger opens it, over the row, with the unit and the whole name, which a
+ * mouse reads in the name's title.
  */
 function renderBars(chart: Chart, body: HTMLElement): HTMLElement {
   const many = chart.series.length > 1;
@@ -504,7 +506,7 @@ function renderBars(chart: Chart, body: HTMLElement): HTMLElement {
     tip = null;
     lit = row;
     row?.classList.add("on");
-    if (!row || !many) return;
+    if (!row || (!many && !touched)) return;
     const i = rows.indexOf(row);
     tip = tooltip(chart, chart.labels[i], i);
     // In the card's body, not in the rows' box: that one scrolls and would clip it.
@@ -540,7 +542,8 @@ function renderBars(chart: Chart, body: HTMLElement): HTMLElement {
   // the body when it fits there. Taller than the body (few rows, several
   // series), it rises over the card's top line: the card clips what goes
   // past its edges (content-visibility in rich.css), and a value would go
-  // missing. Taller than the card, the body grows to hold it.
+  // missing. Taller than the card, the body grows to hold it. With one series
+  // it stands over its row, from where the bar starts: the finger is under it.
   function place(tip: HTMLElement, row: HTMLElement, track: HTMLElement, i: number) {
     if (typeof track.getBoundingClientRect !== "function") return;
     const by = drawnAt(body);
@@ -554,6 +557,11 @@ function renderBars(chart: Chart, body: HTMLElement): HTMLElement {
     let left = r.left - b.left + r.width * end + 12;
     if (left + tip.offsetWidth > body.clientWidth - 4) left = Math.max(4, r.left - b.left + r.width * end - 12 - tip.offsetWidth);
     const above = b.top - (body.parentElement ? own(body.parentElement).top : b.top) - 4;
+    if (!many) {
+      tip.style.left = `${Math.max(4, Math.min(r.left - b.left, body.clientWidth - 4 - tip.offsetWidth))}px`;
+      tip.style.top = `${Math.max(-Math.max(0, above), own(row).top - b.top - 4 - tip.offsetHeight)}px`;
+      return;
+    }
     const room = body.clientHeight + Math.max(0, above);
     if (tip.offsetHeight + 2 > room) body.style.minHeight = `${body.clientHeight + tip.offsetHeight + 2 - room}px`;
     let top = own(row).top - b.top - 6;
