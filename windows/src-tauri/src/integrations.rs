@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::Notify;
 
-use crate::github::{self, GitHubActivity, GitHubPulse};
+use crate::github::{self, GitHubActivity, GitHubPulse, PollFailure};
 use crate::island::WINDOW_LABEL;
 use crate::log;
 use crate::secrets;
@@ -372,6 +372,10 @@ async fn poll_github(app: AppHandle) {
 //
 // All three results are kept here and always sent together, so one poll never
 // wipes what another one reported.
+//
+// A pulse that brings nothing is tried again later and later (github::retry_wait),
+// or when GitHub said; one that brings its data with an error on some field keeps
+// its pace. Either way the log is told once, not at every poll (github::Told).
 
 const GITHUB_ID: &str = "integration_github";
 
@@ -393,6 +397,8 @@ struct GitHubLoops {
     activity_wake: Notify,
     pulse_busy: AtomicBool,
     activity_busy: AtomicBool,
+    pulse_told: Mutex<github::Told>,
+    activity_told: Mutex<github::Told>,
 }
 
 static GITHUB: std::sync::LazyLock<GitHubLoops> = std::sync::LazyLock::new(|| GitHubLoops {
@@ -402,6 +408,8 @@ static GITHUB: std::sync::LazyLock<GitHubLoops> = std::sync::LazyLock::new(|| Gi
     activity_wake: Notify::new(),
     pulse_busy: AtomicBool::new(false),
     activity_busy: AtomicBool::new(false),
+    pulse_told: Mutex::default(),
+    activity_told: Mutex::default(),
 });
 
 fn now_ms() -> u64 {
@@ -436,15 +444,33 @@ fn spawn_github_loops(app: AppHandle) {
     let pulse_app = app.clone();
     tauri::async_runtime::spawn(async move {
         let mut wait = Duration::from_secs(10);
+        // The failed polls in a row, with the token they were made with.
+        let mut failures = 0u32;
+        let mut generation = 0;
         loop {
             // Sleeps for `wait`, or less when the island asks for fresh data.
             let _ = tokio::time::timeout(wait, GITHUB.pulse_wake.notified()).await;
-            let pending = run_github_pulse(&pulse_app).await;
+            let now = GITHUB.generation.load(Ordering::SeqCst);
+            if std::mem::replace(&mut generation, now) != now {
+                failures = 0;
+            }
+            let polled = run_github_pulse(&pulse_app).await;
+            let pending = polled == Ok(true);
             // A CI running is asked about sooner; Settings → General → Energy
             // sets how much sooner. One pulse is a single GraphQL query: even
             // every 5 seconds it spends 720 of GitHub's 5,000 points an hour.
             let (realtime, light, saver) = if pending { (5, 30, 120) } else { (10, 60, 300) };
-            wait = Duration::from_secs(crate::energy::pick(realtime, light, saver));
+            let every = crate::energy::pick(realtime, light, saver);
+            wait = Duration::from_secs(match polled {
+                Ok(_) => {
+                    failures = 0;
+                    every
+                }
+                Err(why) => {
+                    failures = failures.saturating_add(1);
+                    github::retry_wait(every, failures, why)
+                }
+            });
         }
     });
     tauri::async_runtime::spawn(async move {
@@ -458,9 +484,19 @@ fn spawn_github_loops(app: AppHandle) {
     });
 }
 
-/// One authenticated GraphQL call. Partial errors are logged (as a count) and the
-/// data parsed anyway; only a response without `data` is dropped.
-async fn github_graphql(token: &str, query: &str, what: &str) -> Option<Value> {
+/// One authenticated GraphQL call. Partial errors are logged (what they are about,
+/// never their text) and the data parsed anyway; only a response without `data`
+/// is a failure.
+async fn github_graphql(token: &str, query: &str, what: &str, told: &Mutex<github::Told>) -> Result<Value, PollFailure> {
+    let (answer, problem) = ask_github(token, query).await;
+    if let Some(news) = told.lock().unwrap().news(problem) {
+        log::line(format!("github {what}: {news}"));
+    }
+    answer
+}
+
+/// The call itself: what it brought, and the problem to log if there is one.
+async fn ask_github(token: &str, query: &str) -> (Result<Value, PollFailure>, Option<String>) {
     let response = client()
         .post("https://api.github.com/graphql")
         .header("Authorization", format!("Bearer {token}"))
@@ -470,40 +506,51 @@ async fn github_graphql(token: &str, query: &str, what: &str) -> Option<Value> {
         .send()
         .await;
     let Ok(response) = response else {
-        log::line(format!("github {what}: no connection"));
-        return None;
+        return (Err(PollFailure::Offline), Some("no connection".into()));
     };
-    if !response.status().is_success() {
-        log::line(format!("github {what} HTTP {}", response.status().as_u16()));
-        return None;
+    let header = |name: &str| response.headers().get(name).and_then(|v| v.to_str().ok());
+    let wait = github::asked_wait(
+        header("retry-after"),
+        header("x-ratelimit-remaining"),
+        header("x-ratelimit-reset"),
+        now_ms() / 1000,
+    );
+    let refused = Err(PollFailure::Refused { wait });
+    let status = response.status();
+    if !status.is_success() {
+        return (refused, Some(format!("HTTP {}", status.as_u16())));
     }
-    let root: Value = response.json().await.ok()?;
-    let errors = github::graphql_error_count(&root);
-    if errors > 0 {
-        log::line(format!("github {what} GraphQL errors: {errors}"));
+    let Ok(root) = response.json::<Value>().await else {
+        return (refused, Some("an answer cut short or not JSON".into()));
+    };
+    let errors = github::graphql_errors(&root);
+    if !root.get("data").is_some_and(Value::is_object) {
+        return (refused, Some(errors.unwrap_or_else(|| "an answer without data".into())));
     }
-    root.get("data").filter(|d| d.is_object())?;
-    Some(root)
+    (Ok(root), errors)
 }
 
-/// Returns whether some CI is still running, which sets the next interval.
-async fn run_github_pulse(app: &AppHandle) -> bool {
+/// Whether some CI is still running, which sets the next interval, or why the
+/// poll brought nothing.
+async fn run_github_pulse(app: &AppHandle) -> Result<bool, PollFailure> {
     if PAUSED.load(Ordering::Relaxed) || !enabled(app, GITHUB_ID) {
-        return false;
+        return Ok(false);
     }
-    let Some(token) = secrets::get("github-token") else { return false };
+    let Some(token) = secrets::get("github-token") else { return Ok(false) };
     let generation = GITHUB.generation.load(Ordering::SeqCst);
     GITHUB.pulse_busy.store(true, Ordering::SeqCst);
-    let root = github_graphql(&token, github::PULSE_QUERY, "pulse").await;
+    let root = github_graphql(&token, github::PULSE_QUERY, "pulse", &GITHUB.pulse_told).await;
     GITHUB.pulse_busy.store(false, Ordering::SeqCst);
-    let Some(pulse) = root.and_then(|r| GitHubPulse::parse(&r, now_ms())) else { return false };
+    let Some(pulse) = GitHubPulse::parse(&root?, now_ms()) else {
+        return Err(PollFailure::Refused { wait: None });
+    };
     let pending = pulse.has_pending();
 
     let events = {
         let mut cache = GITHUB.cache.lock().unwrap();
         // The token changed while this was in flight: it answers for someone else.
         if GITHUB.generation.load(Ordering::SeqCst) != generation {
-            return pending;
+            return Ok(pending);
         }
         let events = GitHubPulse::events_knowing(cache.pulse.as_ref(), &cache.gone_prs, &pulse);
         let old = cache.pulse.take();
@@ -515,7 +562,7 @@ async fn run_github_pulse(app: &AppHandle) -> bool {
     if !events.is_empty() {
         let _ = app.emit_to(WINDOW_LABEL, "github-alerts", &events);
     }
-    pending
+    Ok(pending)
 }
 
 async fn run_github_activity(app: &AppHandle) {
@@ -525,9 +572,9 @@ async fn run_github_activity(app: &AppHandle) {
     let Some(token) = secrets::get("github-token") else { return };
     let generation = GITHUB.generation.load(Ordering::SeqCst);
     GITHUB.activity_busy.store(true, Ordering::SeqCst);
-    let root = github_graphql(&token, github::ACTIVITY_QUERY, "activity").await;
+    let root = github_graphql(&token, github::ACTIVITY_QUERY, "activity", &GITHUB.activity_told).await;
     GITHUB.activity_busy.store(false, Ordering::SeqCst);
-    let Some(activity) = root.and_then(|r| GitHubActivity::parse(&r, now_ms())) else { return };
+    let Some(activity) = root.ok().and_then(|r| GitHubActivity::parse(&r, now_ms())) else { return };
     {
         let mut cache = GITHUB.cache.lock().unwrap();
         if GITHUB.generation.load(Ordering::SeqCst) != generation {
