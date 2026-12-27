@@ -23,7 +23,8 @@ import { fromHere } from "./alone";
 import { buildChat } from "./chat";
 import { buildConnect } from "./connect";
 import { AS_APP, IOS, IPAD, refreshNotifications, register } from "./device";
-import { GONE_MS, heights, RISES_MS } from "./fit";
+import { barLeft } from "./bar";
+import { covered, EARLY_MS, GONE_MS, heights, RISES_MS } from "./fit";
 import { atWork, buildHome, type View } from "./home";
 import { Kept } from "./kept";
 import { asking, bytes, look, newDraft, Now, onBecame, onNow, onOpened, send, start } from "./link";
@@ -213,8 +214,8 @@ const sight = window.visualViewport;
 const root = document.documentElement;
 const writes = () => document.activeElement?.matches("#lumo :is(textarea, input:not([type=file]))") === true;
 
-/** The keyboard was seen here: who writes with a real one keeps the cursor without it. */
-let keys = false;
+/** Written with no keyboard on the screen: a real one is connected, and the cursor stays. */
+let real = false;
 /** It came up for the field that has the cursor now. */
 let rose = false;
 let bared: ReturnType<typeof setTimeout> | undefined;
@@ -224,9 +225,12 @@ let bared: ReturnType<typeof setTimeout> | undefined;
  * back from the photos or another app: the bar with the arrows stays over the
  * field, and a tap there opens nothing. The cursor goes too.
  */
-function noKeys(bare: boolean) {
-  if (!bare && writes()) keys = rose = true;
-  if (bare && keys && IOS && !IPAD) {
+function noKeys(bare: boolean, unsure: boolean) {
+  if (!bare && !unsure && writes()) {
+    rose = true;
+    real = false;
+  }
+  if (bare && !real && IOS && !IPAD) {
     bared ??= setTimeout(() => {
       bared = undefined;
       // As it is now: a busy page hears late that the keyboard came.
@@ -238,23 +242,49 @@ function noKeys(bare: boolean) {
   }
 }
 
+/** The most in sight with nobody writing, by the width of the page: a phone is turned. */
+const rests = new Map<number, number>();
+let stays = false;
+const left = barLeft(writes, () => {
+  stays = true;
+  fit();
+});
+/** Back from another app, or from a panel of iOS's own. */
+const returned = () => {
+  stays = false;
+  if (IOS && !document.hidden) left.back();
+};
+
+/**
+ * What was in sight as the field took the cursor, with another app's keyboard
+ * still counted: until iOS says something else, nothing tells whether this one came.
+ */
+let old = 0;
+let taken = -Infinity;
+
 const room = () => heights({
   iosApp: IOS && AS_APP,
   window: { width: window.innerWidth, height: window.innerHeight },
   screen: { width: screen.width, height: screen.height },
   sight: sight?.height ?? 0,
   writing: writes(),
+  rest: rests.get(window.innerWidth) ?? 0,
+  stays,
+  old,
+  early: performance.now() - taken < EARLY_MS,
 });
 
 function fit() {
-  const { whole, page, keyboard, bare } = room();
+  if (!writes() && !document.hidden) rests.set(window.innerWidth, Math.max(sight?.height ?? 0, rests.get(window.innerWidth) ?? 0));
+  const { whole, page, keyboard, bare, unsure } = room();
   root.style.height = `${whole}px`;
   app.style.height = `${page}px`;
   // Not "typing": the chat's own dots bounce under that name (06-markdown.css).
   root.classList.toggle("keys-up", keyboard);
   // The field has the cursor and nothing to write with: a tap on it asks again (ui.ts).
-  root.classList.toggle("no-keys", bare);
-  noKeys(bare);
+  root.classList.toggle("no-keys", bare || unsure);
+  if (writes() && !unsure) old = 0;
+  noKeys(bare, unsure);
   window.scrollTo(0, 0);
 }
 
@@ -267,13 +297,24 @@ function refit() {
 }
 for (const name of ["resize", "scroll"]) sight?.addEventListener(name, fit);
 for (const name of ["resize", "orientationchange", "pageshow", "focus"]) window.addEventListener(name, refit);
+for (const name of ["pageshow", "focus"]) window.addEventListener(name, returned);
+document.addEventListener("keydown", () => {
+  if (writes() && room().bare) real = true;
+}, true);
 // Not at once: iOS takes the cursor away in the middle of a tap, and a page that
 // moved under the finger loses it.
 for (const name of ["focusin", "focusout"]) document.addEventListener(name, () => setTimeout(refit));
 // Not every time does iOS say that the keyboard went: with a cursor, it is looked at.
 let looks: ReturnType<typeof setInterval> | undefined;
-document.addEventListener("focusin", () => {
+document.addEventListener("focusin", (e) => {
   rose = false;
+  // From one field to another the keyboard is this page's own.
+  if (writes() && !(e.relatedTarget as Element | null)?.matches(FIELD)) {
+    const { height = 0 } = sight ?? {};
+    old = covered(room().whole, height) ? height : 0;
+    taken = performance.now();
+    if (old) setTimeout(fit, EARLY_MS + 20);
+  }
   // Asked again: the wait of the time before would take it away as it comes up.
   clearTimeout(bared);
   bared = undefined;
@@ -284,6 +325,8 @@ document.addEventListener("focusin", () => {
 document.addEventListener("visibilitychange", () => {
   // Another app's keyboard would be taken for the page's own.
   if (document.hidden && writes()) (document.activeElement as HTMLElement).blur();
+  if (document.hidden) left.away();
+  else returned();
   refit();
 });
 

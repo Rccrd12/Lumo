@@ -104,6 +104,7 @@ const REFUSED: Record<string, string> = {
   away: N_("Lumo is opening on the PC. Try again in a moment."),
   late: N_("The PC took too long. Try again."),
   answers: N_("Answer this one on the PC."),
+  modes: N_("Modes that ask less are picked on the PC."),
   insecure: N_("Allowing needs Lumo's Tailscale address."),
 };
 
@@ -433,7 +434,7 @@ export async function flush() {
           alone!.discard(f);
           keepOutbox();
         }
-        const { chat } = await ask<{ chat: string }>("send", { key: next.key, chat: next.chat ?? undefined, text: next.text, files: next.files?.map((f) => f.file), provider: next.provider, model: next.model, effort: next.effort });
+        const { chat } = await ask<{ chat: string }>("send", { key: next.key, chat: next.chat ?? undefined, text: next.text, files: next.files?.map((f) => f.file), provider: next.provider, model: next.model, effort: next.effort, as: next.as, mode: next.mode });
         next.sent = true;
         next.at = Date.now();
         placed(next, chat);
@@ -506,8 +507,8 @@ export function letWait(m: Outgoing) {
 }
 
 /** `draft`: the new chat it is written in, with the model picked there (`on`). `files`: what the PC already has of it. */
-export function send(chat: string | null, text: string, draft?: string, on?: { provider: string; model: string; effort?: string }, files: SentFile[] = []) {
-  const m: Outgoing = { key: ownName(), chat, text, at: Date.now(), ...(files.length ? { files } : {}), ...(chat == null ? { draft } : {}), ...(chat == null && on?.model ? { provider: on.provider, model: on.model, effort: on.effort } : {}) };
+export function send(chat: string | null, text: string, draft?: string, on?: { provider: string; model: string; effort?: string }, files: SentFile[] = [], begun?: { as: string; mode: string }) {
+  const m: Outgoing = { key: ownName(), chat, text, at: Date.now(), ...(files.length ? { files } : {}), ...(chat == null ? { draft } : {}), ...(chat == null && on?.model ? { provider: on.provider, model: on.model, effort: on.effort } : {}), ...(chat == null ? begun : {}) };
   queue(m);
   if (Now.phase === "away") answerHere(m);
   told();

@@ -1,10 +1,11 @@
 // Lumo from another device (Settings → Other devices): the page this PC
 // serves, asked for as a browser would. Connected with the number Settings
-// shows, a device sees an agent's request, answers it, and is let in no more
-// once disconnected.
+// shows, a device sees an agent's request, answers it, reads an answer as it is
+// written, and is let in no more once disconnected.
 
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { join } from "node:path";
 import { after, before } from "node:test";
 
@@ -19,8 +20,29 @@ const PAGE = `http://127.0.0.1:${PORT}`;
 const app = new Lumo("other-devices");
 const d = app.d;
 
-before(() => app.launch({ settings: { remoteOn: true, remotePort: PORT, remoteAwake: false } }));
-after(() => app.close());
+/** A model server that writes `WORDS` one at a time, as a real one does. */
+const WORDS = Array.from({ length: 30 }, (_, i) => `word${i + 1}`);
+const models = createServer(async (req, res) => {
+  req.resume();
+  if (req.method === "GET") return void res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ object: "list", data: [{ id: "e2e", object: "model" }] }));
+  res.writeHead(200, { "Content-Type": "text/event-stream" });
+  const say = (delta, finish_reason = null) => res.write(`data: ${JSON.stringify({ id: "1", object: "chat.completion.chunk", model: "e2e", choices: [{ index: 0, delta, finish_reason }] })}\n\n`);
+  for (const word of WORDS) {
+    say({ content: `${word} ` });
+    await sleep(100);
+  }
+  say({}, "stop");
+  res.end("data: [DONE]\n\n");
+});
+
+before(async () => {
+  await new Promise((up) => models.listen(0, "127.0.0.1", up));
+  await app.launch({ settings: { remoteOn: true, remotePort: PORT, remoteAwake: false, customUrl: `http://127.0.0.1:${models.address().port}` } });
+});
+after(async () => {
+  models.close();
+  await app.close();
+});
 
 let cookie = "";
 async function get(path) {
@@ -35,10 +57,10 @@ async function post(path, body) {
   return { status: answer.status, said: await answer.json(), cookie: answer.headers.get("set-cookie") };
 }
 
-/** The stream of a page: `next(name, fits)` waits for an event. */
-async function page() {
+/** The stream of a page, on `chat` if any: `next(name, fits)` waits for an event. */
+async function page(chat) {
   const over = new AbortController();
-  const answer = await fetch(`${PAGE}/api/events`, { headers: { Cookie: cookie }, signal: over.signal });
+  const answer = await fetch(`${PAGE}/api/events${chat ? `?chat=${encodeURIComponent(chat)}` : ""}`, { headers: { Cookie: cookie }, signal: over.signal });
   assert.equal(answer.status, 200);
   const reader = answer.body.pipeThrough(new TextDecoderStream()).getReader();
   let text = "";
@@ -125,6 +147,27 @@ flow(G, "Allow tapped on a device reaches Claude Code", app, async () => {
     assert.equal((await post("decide", { request: asked.id, decision: "allow" })).status, 409);
   } finally {
     req.kill();
+    open.close();
+  }
+});
+
+flow(G, "An answer reaches the device as it is written, not whole at its end", app, async () => {
+  const { status, said } = await post("send", { key: "e2e-1", text: "Count", provider: "custom", model: "e2e" });
+  assert.equal(status, 200, JSON.stringify(said));
+  const open = await page(said.chat);
+  try {
+    const came = [];
+    for (let over = false; !over; ) {
+      const event = await open.next(["whole", "live", "chat"], () => true, 30_000);
+      const chat = "add" in event ? null : "home" in event ? event.chat : event;
+      came.push(Date.now());
+      const last = chat?.turns.at(-1);
+      over = !!chat && !chat.live && last.role === "assistant";
+      if (over) assert.equal(last.text.trim(), WORDS.join(" "), JSON.stringify(last));
+    }
+    step(`${came.length} pieces, the last ${came.at(-1) - came[0]} ms after the first, ${Math.max(...came.slice(1).map((t, i) => t - came[i]))} ms between two at most`);
+    assert.ok(came.length >= 10, `only ${came.length} pieces`);
+  } finally {
     open.close();
   }
 });

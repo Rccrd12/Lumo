@@ -206,11 +206,12 @@ fn a_question_is_asked_again_and_a_projects_one_answered_only_where_the_devices_
         assert_eq!(run.post("/api/create", &cookie, json!({ "title": "Site" })).await.2["did"], "create");
         assert_eq!(run.post("/api/mute", &cookie, json!({ "on": true })).await.0, 400);
         assert_eq!(run.post("/api/mute", &cookie, json!({ "of": "c1", "on": true })).await.2["did"], "mute");
+        assert_eq!(run.post("/api/usage", &cookie, json!({})).await.2["did"], "usage");
         let pick = json!({ "chat": "orch-a-m-t1", "turn": "m4", "choice": 1 });
         assert_eq!(run.post("/api/choose", &cookie, pick.clone()).await.2["did"], "choose");
         run.server.app.rights.lock().unwrap().answer = false;
         assert_eq!(run.post("/api/choose", &cookie, pick).await.0, 403);
-        assert_eq!(run.asked().len(), 5);
+        assert_eq!(run.asked().len(), 6);
     });
 }
 
@@ -318,7 +319,7 @@ fn nobody_gets_in_without_the_number() {
             assert_eq!(run.get(path, "").await.0, 401);
             assert_eq!(run.get(path, "Cookie: lumo=0000000000000000000000000000000000000000000000000000000000000000\r\n").await.0, 401);
         }
-        for path in ["send", "stop", "pause", "resume", "model", "rename", "delete", "decide", "mute", "project", "repos", "create", "push", "passkey", "leave"] {
+        for path in ["send", "stop", "pause", "resume", "model", "mode", "rename", "delete", "decide", "mute", "project", "repos", "create", "usage", "push", "passkey", "leave"] {
             assert_eq!(run.post(&format!("/api/{path}"), "", json!({ "text": "hi" })).await.0, 401, "{path}");
         }
         assert!(run.asked().is_empty());
@@ -488,6 +489,53 @@ fn with_confirm_on_allow_needs_the_devices_own_yes() {
         // Nor twice.
         assert_eq!(run.post("/api/decide", &iphone, yes).await.0, 428);
         assert_eq!(run.asked().len(), 1);
+    });
+}
+
+#[test]
+fn a_mode_that_asks_less_needs_what_an_allow_does() {
+    live(async {
+        let run = Run::start().await;
+        let iphone = run.pair("iPhone", SERVED).await;
+        let mode = |chat: &str, mode: &str| json!({ "chat": chat, "provider": "claude-code", "mode": mode });
+        assert_eq!(run.post("/api/mode", &iphone, json!({ "chat": "c1" })).await.0, 400);
+        // A new chat has no name yet.
+        assert_eq!(run.post("/api/mode", &iphone, mode("", "auto")).await.2["did"], "mode");
+        assert_eq!(run.asked()[0].1, mode("", "auto"));
+
+        // Where a device may not answer, it can only have more asked.
+        run.server.app.rights.lock().unwrap().answer = false;
+        for less in ["auto", "off", "turbo", "acceptEdits"] {
+            assert_eq!(run.post("/api/mode", &iphone, mode("c1", less)).await.2["error"], "modes", "{less}");
+        }
+        assert_eq!(run.post("/api/mode", &iphone, mode("c1", "plan")).await.0, 200);
+        assert_eq!(run.post("/api/mode", &iphone, mode("c1", "default")).await.0, 200);
+
+        // With the device's own yes wanted, one to that mode of that chat.
+        *run.server.app.rights.lock().unwrap() = Rights { answer: true, confirm: true, ..Rights::default() };
+        let near = run.pair("iPhone", "").await;
+        assert_eq!(run.post("/api/mode", &near, mode("c1", "auto")).await.2["error"], "insecure");
+        assert_eq!(run.post("/api/mode", &iphone, mode("c1", "auto")).await.2["error"], "passkey");
+        let (device, host) = (Authenticator::new(), "pc.tail1.ts.net");
+        let step = async |body: Value| run.post("/api/passkey", &iphone, body).await.2["challenge"].as_str().unwrap_or_default().to_string();
+        let mut made = device.made(&step(json!({ "step": "new" })).await, host);
+        made["step"] = json!("save");
+        step(made).await;
+        let ask = json!({ "step": "confirm", "request": "c1", "decision": "mode auto" });
+        let with = |chat: &str, less: &str, proof: Value| {
+            let mut body = mode(chat, less);
+            body["proof"] = proof;
+            body
+        };
+        run.asked();
+        for (chat, less) in [("c2", "auto"), ("c1", "off")] {
+            let c = step(ask.clone()).await;
+            assert_eq!(run.post("/api/mode", &iphone, with(chat, less, device.signed(&c, host, 5))).await.2["error"], "confirm");
+        }
+        assert!(run.asked().is_empty());
+        let c = step(ask).await;
+        assert_eq!(run.post("/api/mode", &iphone, with("c1", "auto", device.signed(&c, host, 5))).await.0, 200);
+        assert_eq!(run.post("/api/mode", &iphone, mode("c1", "plan")).await.0, 200, "asking for more needs none");
     });
 }
 

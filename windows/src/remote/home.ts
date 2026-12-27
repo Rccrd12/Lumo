@@ -18,6 +18,7 @@ import { ask, asking, Now, removeChat, takeBack, told } from "./link";
 import { newProject } from "./new-project";
 import { type Choice, lift, press } from "./press";
 import { bar, dot, eyes, icon, keyed, label, round, rowText, sheet, toast, whyOf } from "./ui";
+import { usageCard } from "./usage";
 import { Vault } from "./vault";
 
 export interface View {
@@ -236,6 +237,7 @@ export function buildHome(go: (to: string) => void, menu: () => void): View {
   const top = hero();
   const needs = h("div");
   const needsLabel = h("div");
+  const usage = usageCard();
   const works = h("div");
   const worksLabel = h("div");
   const overs = h("div");
@@ -270,7 +272,7 @@ export function buildHome(go: (to: string) => void, menu: () => void): View {
     sync();
   }, () => seeking(false));
   const body = h("div", { class: "rm-scroll" }, top.el, h("div", { class: "rm-lists" },
-    find.el, face, needsLabel, needs, worksLabel, works, oversLabel, overs, h("div", { class: "rm-label-row always" }, projectsLabel, add), first, projects, h("div", { class: "rm-label-row" }, listLabel, seek), list, empty));
+    find.el, face, needsLabel, needs, usage.el, worksLabel, works, oversLabel, overs, h("div", { class: "rm-label-row always" }, projectsLabel, add), first, projects, h("div", { class: "rm-label-row" }, listLabel, seek), list, empty));
   const el = h("section", { class: "rm-home" },
     bar(round(icon.plus(), t("New chat"), () => go("#/new")), h("div", { class: "rm-brand" }, eyes("small"), h("div", {}, h("b", { text: "Lumo" }), pc.el)), round(icon.more(), t("More"), menu)),
     body);
@@ -331,6 +333,7 @@ export function buildHome(go: (to: string) => void, menu: () => void): View {
         r ? rowText(r.name, r.aside, r.questions[0]?.question ?? (r.plan[0] || [r.tool, r.command].filter(Boolean).join(" · ")), !r.questions.length && !r.plan.length && !r.email) : rowText(p!.title, t("Project"), p!.line),
         h("span", { class: "rm-go", text: t("View") }));
     });
+    usage.sync(home?.usage ?? null);
     const goes = () => icon.next();
     const working = atWork(home);
     worksLabel.replaceChildren(...(working.length ? [label(t("In progress"), working.length)] : []));

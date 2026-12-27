@@ -17,6 +17,7 @@ import {
   type AntigravityPlanUsage, type CodexPlanUsage, type PlanKind, type PlanUsage, type PlanWindow,
 } from "../core/plan";
 import { byEffort } from "../core/energy";
+import type { RemoteUsage } from "../core/remote";
 import { State, type Settings } from "../core/state";
 import { USAGE_TEXT } from "../core/chat-usage";
 import { clear, dot, h, svg } from "./dom";
@@ -30,8 +31,7 @@ function pillView(): boolean {
 
 /** The Claude pill is in the header: overview, turned on, relay in. */
 export function claudePillVisible(): boolean {
-  const s = State.settings;
-  return pillView() && s.showPlanInNotch && s.planRelayInstalled;
+  return pillView() && planOn("claude");
 }
 
 /** Codex or agy has its pill: turned on, or the agent was added and the pill not turned off. */
@@ -39,14 +39,20 @@ export function agentPlanWanted(kind: "codex" | "antigravity"): boolean {
   return agentPlanOn(kind, State.settings, State.integrations[PLAN_AGENT[kind]]?.configured ?? false);
 }
 
+/** `kind`'s use is shown where there is a place for it: the header, the home, and the user's other devices. */
+function planOn(kind: PlanKind): boolean {
+  const s = State.settings;
+  return kind === "claude" ? s.showPlanInNotch && s.planRelayInstalled : (kind === "codex" || agyQuotaSource() !== null) && agentPlanWanted(kind);
+}
+
 /** The Codex pill is in the header: overview, wanted (nothing to install). */
 export function codexPillVisible(): boolean {
-  return pillView() && agentPlanWanted("codex");
+  return pillView() && planOn("codex");
 }
 
 /** The Antigravity CLI pill is in the header: overview, wanted, and a way to its quotas. */
 export function antigravityPillVisible(): boolean {
-  return pillView() && agyQuotaSource() !== null && agentPlanWanted("antigravity");
+  return pillView() && planOn("antigravity");
 }
 
 /**
@@ -73,6 +79,61 @@ const usageOf = (kind: PlanKind): PlanUsage | null =>
   kind === "codex" ? State.codexPlanUsage : kind === "antigravity" ? State.antigravityPlanUsage : State.planUsage;
 
 const colorOf = (kind: PlanKind, now = Date.now()) => planColor(dominantPct(usageOf(kind), now));
+
+/** The plans' use for the user's other devices, the same numbers as the pills (island/remote.ts). */
+export function plansForDevices(): RemoteUsage[] {
+  // To the minute: each answer says the same reset a few seconds off.
+  const limit = (w: PlanWindow, weekly: boolean, group = "") => ({ ...(group ? { group } : {}), weekly, usedPct: Math.round(w.usedPct), resetsAt: Math.round(w.resetsAt / 60_000) * 60_000, ...(w.low ? { low: true as const } : {}) });
+  return PLAN_KINDS.filter(planOn).map((id) => {
+    const u = usageOf(id);
+    const buckets = id === "antigravity" ? State.antigravityPlanUsage?.buckets : undefined;
+    return {
+      id, name: PILL_NAME[id],
+      limits: buckets?.map((b) => limit(b.w, b.window === "weekly", antigravityGroupName(b.group)))
+        ?? [...(u?.fiveHour ? [limit(u.fiveHour, false)] : []), ...(u?.sevenDay ? [limit(u.sevenDay, true)] : [])],
+      ...refreshOf(id),
+    };
+  });
+}
+
+/** Where `kind`'s Refresh stands, in its card's words. Claude Code's own may name a folder of this PC: not said. */
+function refreshOf(kind: PlanKind): Pick<RemoteUsage, "refresh"> {
+  if (kind === "claude" && !claudePlanAsked()) return {};
+  const [busy, problem] = kind === "claude" ? [claudeRefresh.busy, claudeRefresh.error && !askAnthropicOn(State.settings) ? t("Claude Code did not answer") : claudeRefresh.error]
+    : kind === "codex" ? [codexRefresh.busy, codexRefresh.failed && t("Codex did not answer")]
+    : !agyHeadless() && !agyQuotaRefreshable() ? [false, AGY_QUOTA_TEXT.whenOpened]
+    : [antigravityRefresh.busy, antigravityRefresh.failed && t("Antigravity CLI did not answer")];
+  if (!asking(kind)) awaited.delete(kind);
+  return { refresh: busy || awaited.has(kind) ? { busy: true } : problem ? { problem } : {} };
+}
+
+const asking = (kind: PlanKind) => (kind === "claude" ? onlineInFlight : kind === "codex" ? codexInFlight : antigravityInFlight);
+/** Already being asked when Refresh was tapped on a device, which waits for it. */
+const awaited = new Set<PlanKind>();
+
+/** A device asks: Lumo paused on the PC doesn't keep the answer from it. */
+let fromDevice = false;
+const resting = () => State.paused && !fromDevice;
+
+/** Refresh on a device: every plan shown there is asked at once, as with Refresh on its card. */
+export function refreshPlansNow(): void {
+  fromDevice = true;
+  try {
+    for (const kind of PLAN_KINDS.filter(planOn)) {
+      if (asking(kind)) awaited.add(kind);
+      else if (kind === "claude") refreshClaudePlanOnline(true);
+      else refreshPlanUsage(kind, true);
+    }
+  } finally {
+    fromDevice = false;
+  }
+}
+
+/** A device's page is open: the plans it shows are asked again as with the island open, Codex's and agy's only as it opens (`opens`). */
+export function refreshPlansForDevices(opens: boolean): void {
+  if (planOn("claude")) refreshClaudePlanOnline();
+  if (opens) for (const kind of ["codex", "antigravity"] as const) if (planOn(kind)) refreshPlanUsage(kind);
+}
 
 /** The colour of the open card's plan, which Lumo wears while it is open. */
 export function openPlanColor(): string {
@@ -160,7 +221,7 @@ function askClaudePlan(): Promise<unknown> {
  * every 3 minutes unless `force` (the card's Refresh).
  */
 export function refreshClaudePlanOnline(force = false): void {
-  if (!claudePlanAsked() || State.paused || onlineInFlight) return;
+  if (!claudePlanAsked() || resting() || onlineInFlight) return;
   if (!force && Date.now() - onlineAt < onlineEvery()) return;
   onlineInFlight = true;
   onlineAt = Date.now();
@@ -226,7 +287,7 @@ let codexRefresh: { busy: boolean; failed: boolean } = { busy: false, failed: fa
  * Codex's own service.
  */
 export function refreshCodexPlanUsage(force = false): void {
-  if (codexInFlight || State.paused || (!force && !codexIsStale(State.codexPlanUsage))) return;
+  if (codexInFlight || resting() || (!force && !codexIsStale(State.codexPlanUsage))) return;
   codexInFlight = true;
   const started = Date.now();
   if (force) {
@@ -314,7 +375,7 @@ export function refreshAntigravityPlanUsage(force = false): void {
     openAgyForQuota(force);
     return;
   }
-  if (antigravityInFlight || State.paused || (!force && !codexIsStale(State.antigravityPlanUsage))) return;
+  if (antigravityInFlight || resting() || (!force && !codexIsStale(State.antigravityPlanUsage))) return;
   antigravityInFlight = true;
   const started = Date.now();
   if (force) {
@@ -355,7 +416,7 @@ export function agyOpenWanted(u: AntigravityPlanUsage | null, usedAt: number, op
  */
 function openAgyForQuota(force: boolean): Promise<boolean> | null {
   const s = State.settings;
-  if (!s.agyQuotaBackground || !s.agyPlanRelayInstalled || antigravityInFlight || State.paused) return null;
+  if (!s.agyQuotaBackground || !s.agyPlanRelayInstalled || antigravityInFlight || resting()) return null;
   if (!force && !agyOpenWanted(State.antigravityPlanUsage, agyUsedAt, agyOpenedAt)) return null;
   agyOpenedAt = Date.now();
   antigravityInFlight = true;
@@ -414,6 +475,7 @@ export interface PlanPill {
   sync(): void;
 }
 
+const PLAN_KINDS = ["claude", "codex", "antigravity"] as const;
 const PILL_NAME: Record<PlanKind, string> = { claude: "Claude", codex: "Codex", antigravity: "Antigravity" };
 
 /** One pill: colour dot and label, lit while hovered or while its card is open. */
@@ -446,7 +508,7 @@ export function buildPlanPill(kind: PlanKind): PlanPill {
 
 /** The pills shown now, Claude first (the new look's home lists them). */
 export function visiblePlanKinds(): PlanKind[] {
-  return (["claude", "codex", "antigravity"] as const).filter((kind) => planPillVisible(kind));
+  return PLAN_KINDS.filter((kind) => planPillVisible(kind));
 }
 
 /** What the new look's home writes for `kind`: its name, how much is used, the colour of that. */

@@ -49,6 +49,8 @@ export const ICONS = {
   chevronDown: "M5.5 9 12 15.5 18.5 9",
   // checkmark
   check: "M5 12.5 9.5 17 19 7.5",
+  // checkmark.circle (a plan, on the other devices)
+  checkCircle: "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM8.2 12.3l2.6 2.6 5-5.3",
   // arrow.up (send)
   arrowUp: "M12 4.5 5.5 11l1.5 1.5 4-4V19.5h2V8.5l4 4L18.5 11 12 4.5z",
   // arrow.down (back to the end of the chat)

@@ -14,14 +14,14 @@ import { isComputerTool } from "../core/computer";
 import { alreadyIn, joinChat } from "../core/chat-merge";
 import { shownChat } from "../core/computer-use";
 import { isProjectChat } from "../core/chat-files";
-import { cliOf, compactOf, loadChats, nameChat, newChatId, onChatsStored, saveChat, searchChats, setChatModel, type SavedChat, type SavedTurn } from "../core/chats";
+import { cliOf, compactOf, loadChats, nameChat, newChatId, onChatsStored, permissionsFor, saveChat, searchChats, setChatModel, setChatPermissions, type SavedChat, type SavedTurn } from "../core/chats";
 import { COMPACT_TEXT } from "../core/compact";
 import { lastTextStep, parseDiffStep } from "../core/diff";
 import { failureWords } from "../core/failure";
 import { baseName, type ReplyFile } from "../core/file-names";
 import { sessionAside } from "../core/pills";
 import { planFinished, planKey, planProgress, type PlanStep } from "../core/agent-plan";
-import { activeModel, apiCaps, effortFor, effortsFor, isApiProvider, providerDef, visibleProviders, PROVIDERS, type ProviderDef } from "../core/providers";
+import { activeModel, apiCaps, asksLess, effortFor, effortsFor, hasPermissions, isApiProvider, permissionModesFor, providerDef, visibleProviders, withPermissionMode, PROVIDERS, type ProviderDef } from "../core/providers";
 import { groupByEffort, variantFor } from "../core/effort-groups";
 import { defaultOrchestrator, isOrchestratorRow, offersOrchestrator, orchestratorModel, orchestratorName } from "../core/orchestrator";
 import { agentAt, madeId, stepOf, type KeptChat, type KeptProvider, type KeptTurn, type RemoteAgent, type RemoteChange, type RemoteChat, type RemoteComputer, type RemoteEmail, type RemoteFile, type RemoteHits, type RemoteHome, type RemoteLevel, type RemoteLevels, type RemoteMade, type RemoteMerge, type RemoteModel, type RemoteModels, type RemotePlan, type RemoteRequest, type RemoteTurn, type RemoteWhole, type RemoteWork } from "../core/remote";
@@ -35,6 +35,7 @@ import { chatDoor, type AgainRefused } from "../views/chat-door";
 import { failedParts, warningWords } from "../views/chat-messages";
 import { mutedNow, setMuted } from "../core/muted";
 import { effortLabel } from "../views/chat-strings";
+import { plansForDevices, refreshPlansForDevices, refreshPlansNow } from "../views/usage";
 import { N_, t } from "../i18n/i18n";
 import { answerQueued } from "./hooks";
 import type { Island } from "./island";
@@ -331,6 +332,7 @@ const DOT_LINES: Record<ChatDot["kind"], string> = {
 };
 
 function home(): RemoteHome {
+  const usage = plansForDevices();
   const requests = waiting();
   const muted = mutedNow();
   const asking = new Set(requests.filter((r) => !r.fromChat).map((r) => r.pillId));
@@ -354,6 +356,8 @@ function home(): RemoteHome {
       };
     }),
     model: modelOf(chatDoor?.settings(null) ?? State.settings),
+    permissions: permissionsFor("", State.settings),
+    ...(usage.length ? { usage } : {}),
   };
 }
 
@@ -402,7 +406,7 @@ function chat(id: string): RemoteChat | null {
   const computer = computerOf(id, look.device);
   const plan = State.plans.find((p) => p.key === planKey("chat", id))?.steps;
   return {
-    id, title: look.title || t("Chat"), model: modelOf(chatDoor!.settings(id)), turns, live: look.run, queued: look.queued,
+    id, title: look.title || t("Chat"), model: modelOf(chatDoor!.settings(id)), permissions: permissionsFor(id, State.settings), turns, live: look.run, queued: look.queued,
     ...(computer ? { computer } : {}), ...(plan?.length ? { plan: planShown(plan) } : {}),
   };
 }
@@ -476,6 +480,32 @@ function dropFile(id: string) {
 
 /** The messages the devices sent, by the key each gave its own, and the chat they went to. */
 const went = new Map<string, string>();
+
+/** The chats a device picked permissions for before their first message, which will name them. */
+const begun = new Set<string>();
+
+/**
+ * What a chat may do without asking, picked on a device: "" is one not begun
+ * yet, which gets its id here. A mode that asks less came with the user's leave
+ * (lumo-remote's server.rs).
+ */
+function setMode(id: string, body: Body): { chat: string } {
+  const fresh = !id || begun.has(id);
+  if (!fresh && (isProjectChat(id) || isWorkshopChat(id) || !(asked.has(id) || chatDoor!.look(id, chats)))) throw t(TEXT.noChat);
+  const provider = fresh ? word(body, "provider") : chatDoor!.settings(id).chatProvider;
+  const mode = hasPermissions(provider) ? permissionModesFor(provider).find((m) => m === body.mode) : undefined;
+  if (!mode) throw t(TEXT.changed);
+  const chat = id || newChatId();
+  const next = withPermissionMode(permissionsFor(chat, State.settings), provider, mode);
+  setChatPermissions(chat, next);
+  void Bridge.chatPermissions(chat, next);
+  if (fresh) begun.add(chat);
+  if (begun.size > 20) begun.delete(begun.values().next().value!);
+  void Bridge.log(`permissions ${mode} in chat ${chat} (another device)`);
+  State.notify();
+  changed();
+  return { chat };
+}
 
 async function models(body: Body): Promise<unknown> {
   const listed = await Bridge.chatProviders();
@@ -697,7 +727,8 @@ async function answerTo(island: Pick<Island, "answered">, what: string, body: Bo
       asked.add(id);
       return {};
     case "send": {
-      const to = id || newChatId();
+      const own = !id && begun.has(word(body, "as")) ? word(body, "as") : "";
+      const to = id || own || newChatId();
       if (isWorkshopChat(to) || (id && !isProjectChat(id) && !asked.has(id) && !chatDoor.look(id, chats))) throw t(TEXT.noChat);
       // A new chat starts on the model picked there.
       if (!id && word(body, "provider") && word(body, "model")) setChatModel(to, word(body, "provider"), word(body, "model"), word(body, "provider") === AGY ? undefined : effortIn(body));
@@ -705,6 +736,12 @@ async function answerTo(island: Pick<Island, "answered">, what: string, body: Bo
       const key = word(body, "key");
       const before = key ? went.get(key) : undefined;
       if (before) return { chat: before };
+      // Lumo opened again since its permissions were picked: never one that asks less without the user's leave again.
+      if (own) begun.delete(own);
+      else if (!id && word(body, "mode")) {
+        const provider = word(body, "provider") || chatDoor.settings(null).chatProvider;
+        setChatPermissions(to, withPermissionMode(permissionsFor(to, State.settings), provider, asksLess(word(body, "mode")) ? "default" : word(body, "mode")));
+      }
       const ids = Array.isArray(body.files) ? body.files.map(String) : [];
       const taken = ids.flatMap((x) => files.get(x) ?? []);
       if (taken.length !== ids.length) throw t(TEXT.noFile);
@@ -734,6 +771,8 @@ async function answerTo(island: Pick<Island, "answered">, what: string, body: Bo
       else chatDoor.setModel(id, word(body, "provider"), word(body, "model"), effortIn(body));
       changed();
       return {};
+    case "mode":
+      return setMode(id, body);
     case "rename":
     case "delete": {
       if (isProjectChat(id)) {
@@ -763,6 +802,11 @@ async function answerTo(island: Pick<Island, "answered">, what: string, body: Bo
       changed();
       return {};
     }
+    // How it goes, and what comes, the home says.
+    case "usage":
+      refreshPlansNow();
+      if (watched.pages) publish();
+      return {};
     case "models":
       return models(body);
     case "project":
@@ -805,6 +849,7 @@ function publish() {
   timer = null;
   last = performance.now();
   if (!watched.pages) return;
+  refreshPlansForDevices(false);
   const now = home();
   const key = JSON.stringify(now);
   if (key !== sentHome) {
@@ -861,10 +906,12 @@ const needed = () => watched.pages > 0 || asked.size > 0;
 /** Something changed: the open pages hear of it, a few times a second at most. */
 function changed() {
   notices();
-  if (!watched.pages || timer != null) return;
+  if (!watched.pages) return;
   const wait = last + EVERY_MS - performance.now();
+  // Not left to the timer alone: with the PC locked, or something over the
+  // island, the browser holds a page's timers back, and the answer would come whole.
   if (wait <= 0) publish();
-  else timer = setTimeout(publish, wait);
+  else timer ??= setTimeout(publish, wait);
 }
 
 // ── Notifications ─────────────────────────────────────────────────────────────
@@ -955,6 +1002,7 @@ export function registerRemote(island: Pick<Island, "answered">) {
     if (!needed()) kept = null;
   });
   void onEvent<{ pages: number; chats: string[] }>("remote-watched", (now) => {
+    if (now.pages > watched.pages) refreshPlansForDevices(true);
     watched = now;
     for (const id of sent.keys()) if (!now.chats.includes(id)) (sent.delete(id), labels.delete(id));
     if (!now.pages) sentHome = "";

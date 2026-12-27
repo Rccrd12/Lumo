@@ -269,6 +269,12 @@ impl Island {
                 { "id": "c5", "title": "Electrostatics review", "at": now - 30 * hour, "color": "#d97757", "line": "Claude Opus 5.6", "dot": null },
                 { "id": "c4", "title": "A present for Marta", "at": now - 80 * hour, "color": "#4285f4", "line": "Gemini", "dot": null }],
             "model": model(0),
+            "usage": [
+                { "id": "claude", "name": "Claude", "limits": [{ "weekly": false, "usedPct": 42, "resetsAt": now + 2 * hour + 1_860_000 }, { "weekly": true, "usedPct": 78, "resetsAt": now + 74 * hour }], "refresh": {} },
+                { "id": "codex", "name": "Codex", "limits": [{ "weekly": false, "usedPct": 12, "resetsAt": now + 4 * hour }, { "weekly": true, "usedPct": 31, "resetsAt": now + 120 * hour }] },
+                { "id": "antigravity", "name": "Antigravity", "limits": [
+                    { "group": "Gemini", "weekly": false, "usedPct": 8, "resetsAt": now + 3 * hour }, { "group": "Gemini", "weekly": true, "usedPct": 20, "resetsAt": now + 90 * hour },
+                    { "group": "Claude and GPT", "weekly": true, "usedPct": 55, "resetsAt": now + 90 * hour }] }],
             "open": {
                 "c1": { "id": "c1", "title": "Electricity bills", "model": model(0), "live": null, "queued": [], "plan": plan(5), "turns": [
                     { "role": "user", "text": "How much did we spend on electricity this year? The sheet is in Documents", "files": [sent("bills")], "id": "0" },
@@ -305,6 +311,22 @@ impl Island {
                 "orch-site-m-t3": project_chat("t3", json!([]))
             }
         });
+        let modes = json!({ "chatPermissionMode": "default", "chatPermissionModeAgy": "" });
+        state["permissions"] = modes.clone();
+        for (id, chat) in state["open"].as_object_mut().unwrap() {
+            if !id.starts_with("orch-") {
+                chat["permissions"] = modes.clone();
+            }
+        }
+        // A request of a chat's own, at its end.
+        if on("LUMO_ASKS") {
+            let mut one = state["requests"][0].clone();
+            for (name, value) in [("id", json!("own")), ("agent", json!("")), ("name", json!("Electricity bills")), ("chat", json!("c1")), ("folder", json!("")), ("changes", json!([])),
+                ("command", json!("python bills.py --year 2026 --out summary.md")), ("about", json!("Add up the year's bills and write the summary"))] {
+                one[name] = value;
+            }
+            state["requests"].as_array_mut().unwrap().insert(0, one);
+        }
         // Each message came a while after the one before.
         for chat in state["open"].as_object_mut().unwrap().values_mut() {
             for (i, turn) in chat["turns"].as_array_mut().unwrap().iter_mut().rev().enumerate() {
@@ -316,7 +338,7 @@ impl Island {
 
     fn home(&self) -> Value {
         let s = self.state.lock().unwrap();
-        json!({ "requests": s["requests"], "working": s["working"], "ended": s["ended"], "projects": s["projects"], "chats": s["chats"], "model": s["model"] })
+        json!({ "requests": s["requests"], "working": s["working"], "ended": s["ended"], "projects": s["projects"], "chats": s["chats"], "model": s["model"], "permissions": s["permissions"], "usage": s["usage"] })
     }
 
     fn agent(&self, id: &str) -> Value {
@@ -392,6 +414,9 @@ impl Island {
     async fn write(&self, id: String) {
         self.row(&id, "#3b9eff", "Answering", json!("working"));
         tokio::time::sleep(Duration::from_millis(900)).await;
+        // LUMO_BEAT: the pieces go only this often, in ms, as from a PC slow to say them; past the answer's end, it comes whole.
+        let beat = Duration::from_millis(std::env::var("LUMO_BEAT").ok().and_then(|ms| ms.parse().ok()).unwrap_or(0));
+        let mut said = std::time::Instant::now();
         let mut at = 0;
         let mut text = String::new();
         let words = ANSWER.split_inclusive(' ').count();
@@ -405,11 +430,15 @@ impl Island {
                 let done = i / (words / 5 + 1);
                 self.change(&id, |c| c["plan"] = plan(done));
             }
-            let label = "";
-            self.state.lock().unwrap()["open"][&id]["live"] = json!({ "text": text, "label": label, "stopping": false });
-            self.tell("live", &json!({ "chat": id, "at": at, "add": piece, "label": label, "stopping": false }), Some(&id));
-            at = text.encode_utf16().count();
             tokio::time::sleep(Duration::from_millis(45)).await;
+            if said.elapsed() < beat {
+                continue;
+            }
+            said = std::time::Instant::now();
+            let whole = self.chat(&id)["live"]["text"].as_str().map(str::len).unwrap_or_default();
+            self.state.lock().unwrap()["open"][&id]["live"] = json!({ "text": text, "label": "", "stopping": false });
+            self.tell("live", &json!({ "chat": id, "at": at, "add": &text[whole..], "label": "", "stopping": false }), Some(&id));
+            at = text.encode_utf16().count();
         }
         self.change(&id, |c| {
             let stopped = c["live"].is_null();
@@ -489,7 +518,8 @@ impl lumo_remote::App for Island {
                     if self.chat(&id).is_null() {
                         let title: String = text.chars().take(40).collect();
                         let mut s = self.state.lock().unwrap();
-                        s["open"][&id] = json!({ "id": id, "title": title, "model": model(0), "live": null, "queued": [], "turns": [] });
+                        s["open"][&id] = json!({ "id": id, "title": title, "model": model(0), "live": null, "queued": [], "turns": [],
+                            "permissions": { "chatPermissionMode": body["mode"].as_str().unwrap_or("default"), "chatPermissionModeAgy": "" } });
                         s["chats"].as_array_mut().unwrap().insert(0, json!({ "id": id, "title": title, "at": lumo_remote::now_ms(), "color": "#d97757", "line": "", "dot": null }));
                     }
                     if self.chat(&id)["computer"].is_object() {
@@ -595,6 +625,14 @@ impl lumo_remote::App for Island {
                     self.change(&id, |c| c["model"] = with_effort(at, &effort));
                     Ok(json!({}))
                 }
+                "mode" => {
+                    println!("mode {} {}", body["mode"], body["chat"]);
+                    if id.is_empty() {
+                        return Ok(json!({ "chat": "begun" }));
+                    }
+                    self.change(&id, |c| c["permissions"]["chatPermissionMode"] = body["mode"].clone());
+                    Ok(json!({ "chat": id }))
+                }
                 "rename" | "delete" => {
                     let mut s = self.state.lock().unwrap();
                     let chats = s["chats"].as_array_mut().unwrap();
@@ -610,6 +648,30 @@ impl lumo_remote::App for Island {
                     println!("{what} {id} {}", body["title"]);
                     self.tell("home", &self.home(), None);
                     self.tell("chat", &self.chat(&id), Some(&id));
+                    Ok(json!({}))
+                }
+                // Each plan asked again: a few points more, and one that doesn't answer.
+                "usage" => {
+                    let set = |at: usize, refresh: Value| self.state.lock().unwrap()["usage"][at]["refresh"] = refresh;
+                    for at in 0..3 {
+                        set(at, json!({ "busy": true }));
+                    }
+                    self.tell("home", &self.home(), None);
+                    if let Some(server) = self.server.get().and_then(|s| s.upgrade()) {
+                        tokio::spawn(async move {
+                            let me = &server.app;
+                            for at in 0..3 {
+                                tokio::time::sleep(Duration::from_millis(900)).await;
+                                let mut s = me.state.lock().unwrap();
+                                s["usage"][at]["refresh"] = if at == 1 { json!({ "problem": "Codex did not answer" }) } else { json!({}) };
+                                if at == 0 {
+                                    s["usage"][at]["limits"][0]["usedPct"] = json!(47);
+                                }
+                                drop(s);
+                                me.tell("home", &me.home(), None);
+                            }
+                        });
+                    }
                     Ok(json!({}))
                 }
                 "mute" => {

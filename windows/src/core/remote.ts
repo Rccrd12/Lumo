@@ -4,7 +4,9 @@
 // Between the two is the server in remote/ (crate lumo-remote), which passes
 // them on as they are.
 
+import type { ChatPermissions } from "./chats";
 import type { ComputerStep } from "./computer-use";
+import type { PlanKind } from "./plan";
 
 /** What the page shows whole when it opens, then again each time it changes. */
 export interface RemoteHome {
@@ -20,6 +22,20 @@ export interface RemoteHome {
   chats: RemoteChatRow[];
   /** The model a new chat starts with. */
   model: RemoteModel;
+  /** What a new chat may do without asking. */
+  permissions?: ChatPermissions;
+  /** The plans whose use the PC's home shows too. */
+  usage?: RemoteUsage[];
+}
+
+/** How much of a plan is used (core/plan.ts). */
+export interface RemoteUsage {
+  id: PlanKind;
+  name: string;
+  /** `group`: the models a limit is for, when the plan has more than one. */
+  limits: { group?: string; weekly: boolean; usedPct: number; resetsAt: number; low?: true }[];
+  /** It can be asked again from here: it is being asked now, or why the last time brought nothing. Absent: it can't. */
+  refresh?: { busy?: true; problem?: string };
 }
 
 /** One agent's session, as a row of the home. */
@@ -235,6 +251,8 @@ export interface RemoteChat {
   title: string;
   /** Who answers it. */
   model: RemoteModel;
+  /** What it may do without asking (the shield); a project's chats have none. */
+  permissions?: ChatPermissions;
   turns: RemoteTurn[];
   /** The answer being written; null when none is. */
   live: RemoteLive | null;
