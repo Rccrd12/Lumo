@@ -24,7 +24,7 @@ import { buildChat } from "./chat";
 import { buildConnect } from "./connect";
 import { AS_APP, IOS, IPAD, refreshNotifications, register } from "./device";
 import { barLeft } from "./bar";
-import { GONE_MS, heights, RISES_MS } from "./fit";
+import { covered, EARLY_MS, GONE_MS, heights, RISES_MS } from "./fit";
 import { atWork, buildHome, type View } from "./home";
 import { Kept } from "./kept";
 import { asking, bytes, look, newDraft, Now, onBecame, onNow, onOpened, send, start } from "./link";
@@ -225,8 +225,8 @@ let bared: ReturnType<typeof setTimeout> | undefined;
  * back from the photos or another app: the bar with the arrows stays over the
  * field, and a tap there opens nothing. The cursor goes too.
  */
-function noKeys(bare: boolean) {
-  if (!bare && writes()) {
+function noKeys(bare: boolean, unsure: boolean) {
+  if (!bare && !unsure && writes()) {
     rose = true;
     real = false;
   }
@@ -255,6 +255,13 @@ const returned = () => {
   if (IOS && !document.hidden) left.back();
 };
 
+/**
+ * What was in sight as the field took the cursor, with another app's keyboard
+ * still counted: until iOS says something else, nothing tells whether this one came.
+ */
+let old = 0;
+let taken = -Infinity;
+
 const room = () => heights({
   iosApp: IOS && AS_APP,
   window: { width: window.innerWidth, height: window.innerHeight },
@@ -263,18 +270,21 @@ const room = () => heights({
   writing: writes(),
   rest: rests.get(window.innerWidth) ?? 0,
   stays,
+  old,
+  early: performance.now() - taken < EARLY_MS,
 });
 
 function fit() {
   if (!writes() && !document.hidden) rests.set(window.innerWidth, Math.max(sight?.height ?? 0, rests.get(window.innerWidth) ?? 0));
-  const { whole, page, keyboard, bare } = room();
+  const { whole, page, keyboard, bare, unsure } = room();
   root.style.height = `${whole}px`;
   app.style.height = `${page}px`;
   // Not "typing": the chat's own dots bounce under that name (06-markdown.css).
   root.classList.toggle("keys-up", keyboard);
   // The field has the cursor and nothing to write with: a tap on it asks again (ui.ts).
-  root.classList.toggle("no-keys", bare);
-  noKeys(bare);
+  root.classList.toggle("no-keys", bare || unsure);
+  if (writes() && !unsure) old = 0;
+  noKeys(bare, unsure);
   window.scrollTo(0, 0);
 }
 
@@ -296,8 +306,15 @@ document.addEventListener("keydown", () => {
 for (const name of ["focusin", "focusout"]) document.addEventListener(name, () => setTimeout(refit));
 // Not every time does iOS say that the keyboard went: with a cursor, it is looked at.
 let looks: ReturnType<typeof setInterval> | undefined;
-document.addEventListener("focusin", () => {
+document.addEventListener("focusin", (e) => {
   rose = false;
+  // From one field to another the keyboard is this page's own.
+  if (writes() && !(e.relatedTarget as Element | null)?.matches(FIELD)) {
+    const { height = 0 } = sight ?? {};
+    old = covered(room().whole, height) ? height : 0;
+    taken = performance.now();
+    if (old) setTimeout(fit, EARLY_MS + 20);
+  }
   // Asked again: the wait of the time before would take it away as it comes up.
   clearTimeout(bared);
   bared = undefined;

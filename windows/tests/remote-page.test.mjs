@@ -239,16 +239,23 @@ test("another model keeps the effort where it has it, and Antigravity's efforts 
 });
 
 test("the page is as tall as the screen in an iPhone's app, and leaves room to the keyboard only while one writes", () => {
-  const phone = { iosApp: true, window: { width: 402, height: 812 }, screen: { width: 402, height: 874 }, sight: 812, writing: false, rest: 812, stays: false };
-  assert.deepEqual(heights(phone), { whole: 874, page: 874, keyboard: false, bare: false });
+  const phone = { iosApp: true, window: { width: 402, height: 812 }, screen: { width: 402, height: 874 }, sight: 812, writing: false, rest: 812, stays: false, old: 0, early: false };
+  assert.deepEqual(heights(phone), { whole: 874, page: 874, keyboard: false, bare: false, unsure: false });
   // Back from another app, whose keyboard iOS still counts.
   assert.equal(heights({ ...phone, sight: 546 }).page, 874);
-  assert.deepEqual(heights({ ...phone, sight: 478, writing: true }), { whole: 874, page: 478, keyboard: true, bare: false });
+  assert.deepEqual(heights({ ...phone, sight: 478, writing: true }), { whole: 874, page: 478, keyboard: true, bare: false, unsure: false });
   // The cursor in the field, the keyboard not up yet.
   assert.equal(heights({ ...phone, writing: true }).page, 874);
   // Only the bar with the arrows is left over the field: nothing to write with.
   assert.equal(heights({ ...phone, writing: true }).bare, true);
   assert.equal(heights({ ...phone, sight: 764, writing: true }).bare, true);
+  // The field takes the cursor with another app's keyboard still counted: the page waits for its own
+  // before it moves, then goes by what iOS says, and a tap asks for the keyboard again meanwhile.
+  const back = { ...phone, sight: 520, writing: true, old: 520 };
+  assert.deepEqual(heights({ ...back, early: true }), { whole: 874, page: 874, keyboard: false, bare: false, unsure: true });
+  assert.deepEqual(heights(back), { whole: 874, page: 520, keyboard: true, bare: false, unsure: true });
+  assert.deepEqual(heights({ ...back, sight: 478, early: true }), { whole: 874, page: 478, keyboard: true, bare: false, unsure: false });
+  assert.deepEqual(heights({ ...back, sight: 812 }), { whole: 874, page: 874, keyboard: false, bare: true, unsure: false });
   // The bar over the page with no cursor in it: once it didn't go when asked, the page ends over it.
   assert.equal(heights({ ...phone, sight: 754 }).page, 874);
   assert.equal(heights({ ...phone, sight: 754, stays: true }).page, 754);
