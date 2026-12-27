@@ -11,7 +11,8 @@
 // a shortcut), and typing stops if the user moves to another window.
 //
 // Windows: SendInput with Unicode characters, so any language types as it is,
-// whatever the keyboard layout.
+// whatever the keyboard layout. Windows 11's Notepad mixes those up and gets
+// the text as one piece instead (notepad.rs).
 
 use serde::Serialize;
 
@@ -66,6 +67,11 @@ fn push_text(out: &mut Vec<Piece>, text: &str) {
         Some(Piece::Text(t)) => t.push_str(text),
         _ => out.push(Piece::Text(text.to_string())),
     }
+}
+
+/// The pieces as one text, for a field that takes it whole (notepad.rs).
+fn whole(pieces: &[Piece]) -> String {
+    pieces.iter().map(|p| if let Piece::Text(t) = p { t.as_str() } else { "\n" }).collect()
 }
 
 /// How many characters the pieces type (type_text counts as it goes).
@@ -158,6 +164,9 @@ mod imp {
             return Err("Keys are held down on the keyboard: try again once they are let go.".into());
         }
         let pieces = pieces(text, terminal);
+        if let Some(put) = crate::notepad::insert(front, &whole(&pieces)) {
+            return Ok(Typed { chars: put?, app, title, flattened: false });
+        }
         let mut typed = 0usize;
         for piece in &pieces {
             match piece {
@@ -253,6 +262,7 @@ mod tests {
         let long = "x".repeat(MAX_CHARS + 50);
         assert_eq!(count(&pieces(&long, false)), MAX_CHARS);
         assert_eq!(count(&pieces("è\nü", false)), 3);
+        assert_eq!(whole(&pieces("è\r\n\r\n\tü", false)), "è\n\n ü");
         assert!(type_text("   ").is_err());
     }
 

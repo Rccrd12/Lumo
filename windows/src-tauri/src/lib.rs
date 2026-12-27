@@ -84,6 +84,7 @@ mod mail_send;
 mod media;
 mod migrate;
 mod net;
+mod notepad;
 mod notifications;
 mod openai_compat;
 mod orchestra;
