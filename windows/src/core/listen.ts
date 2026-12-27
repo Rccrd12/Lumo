@@ -640,6 +640,15 @@ function readLocal(body: string): { source: LocalSource; target: string; text: s
   return { source, target: (m[2] ?? m[3]).trim(), text, amount, until, mode, task: task || more };
 }
 
+/**
+ * A file or a folder on another computer (`\\server\share`): every look at it
+ * reaches that computer with the user's Windows account, so it starts only
+ * from the user's Listen, whatever the chat's permissions.
+ */
+export function onNetwork(ask: { source: ListenSource; target: string }): boolean {
+  return ask.source === "fs" && /^["\s]*[\\/]{2}/.test(ask.target);
+}
+
 /** `fs "C:\path"`: what `[[unlisten …]]` stops on this PC. */
 function readLocalTarget(body: string): { source: LocalSource; target: string } | null {
   const m = TARGET_RE.exec(body);

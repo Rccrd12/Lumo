@@ -11,6 +11,7 @@ import { h, svg, clear } from "./dom";
 import { ICONS } from "./icons";
 import { Bridge, type ModelInfo } from "../core/bridge";
 import { GOAL_MAX, Orchestra, type OrchestraMemoryNote, type OrchestraSummary, type ProjectFields } from "../core/orchestra-bridge";
+import { modelLists } from "../core/model-lists";
 import { ORCHESTRA_ACCENT, agyLed, orchestraProviders, shortModel, type OrchestraRole } from "../core/orchestra-picks";
 import { apiCaps, effortsFor, isCliProvider, providerDef } from "../core/providers";
 import { cliModelName } from "../core/model-names";
@@ -387,33 +388,23 @@ function agyGroups(models: readonly ModelInfo[]): ModelGroup[] {
   return groupByEffort(models.map((m) => m.id).filter((id) => !parseOrchestrator(id)));
 }
 
-/** The models each provider lists, asked once while the island is open. */
-const listed = new Map<string, Promise<ModelInfo[]>>();
 /** The efforts each model takes, by "provider|model". */
 const levelsKnown = new Map<string, string[]>();
 
-function modelsOf(provider: string): Promise<ModelInfo[]> {
-  let got = listed.get(provider);
-  if (!got) {
-    const p = providerDef(provider);
-    got = (async () => {
-      // Nothing is asked of a provider that has no key yet.
-      if (p.key && !(await Bridge.secretPresent(p.key))) return [];
-      const models = await Bridge.chatModels(provider);
-      if (!Array.isArray(models)) return [];
-      // Antigravity CLI over ACP leads its project with its Orchestrator alone: its
-      // threads are the plans the planner hands its executor, which no other model has.
-      if (provider === "antigravity-cli" && !agyHeadless()) return agyProjectModels(models, State.settings.chatModels?.[provider] ?? "");
-      // Headless, its Orchestrator is one row among its models, a model as any other.
-      if (provider === "antigravity-cli") return withOrchestrator(models, State.settings.chatModels?.[provider] ?? "");
-      return models.filter((m) => !isOrchestratorRow(m.id));
-    })();
-    // A failure is asked again the next time.
-    got.catch(() => listed.delete(provider));
-    listed.set(provider, got);
-  }
-  return got;
-}
+/** The models each provider lists. */
+const modelsOf = modelLists(async (provider) => {
+  const p = providerDef(provider);
+  // Nothing is asked of a provider that has no key yet.
+  if (p.key && !(await Bridge.secretPresent(p.key))) return [];
+  const models = await Bridge.chatModels(provider);
+  if (!Array.isArray(models)) return [];
+  // Antigravity CLI over ACP leads its project with its Orchestrator alone: its
+  // threads are the plans the planner hands its executor, which no other model has.
+  if (provider === "antigravity-cli" && !agyHeadless()) return agyProjectModels(models, State.settings.chatModels?.[provider] ?? "");
+  // Headless, its Orchestrator is one row among its models, a model as any other.
+  if (provider === "antigravity-cli") return withOrchestrator(models, State.settings.chatModels?.[provider] ?? "");
+  return models.filter((m) => !isOrchestratorRow(m.id));
+});
 
 /**
  * agy's Orchestrator rows (one per planner) as one row, where the first is, as
@@ -471,7 +462,8 @@ async function levelsOf(pick: OrchestraPick): Promise<string[]> {
   } catch {
     levels = [];
   }
-  levelsKnown.set(key, levels);
+  // None may only mean its provider didn't answer: asked again the next time.
+  if (levels.length) levelsKnown.set(key, levels);
   return levels;
 }
 

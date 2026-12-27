@@ -8,10 +8,11 @@
 ;
 ; ── Uninstall ─────────────────────────────────────────────────────────────────
 ;
-; The inbox and the log live in %LOCALAPPDATA%\com.rccrd12.lumo, where the
-; installer never recorded them, so they go here. (The rest of that folder is
-; the WebView's data, which the template removes when the user asks it to
-; delete the app's data.)
+; The log lives in %LOCALAPPDATA%\com.rccrd12.lumo, where the installer never
+; recorded it, so it goes here. The rest of that folder is the user's: the
+; chats' files (inbox\) and the WebView's data. The template removes it when
+; the user asks it to delete the app's data, and never on an update; this
+; hook runs either way, so it must not touch it.
 ;
 ; The relay in bin\lumo-hook.exe stays. Claude Code's own settings.json is
 ; deliberately NOT touched here: it belongs to the user, it may contain hooks
@@ -22,6 +23,5 @@
 ; finds no app on the other end and exits at once without printing anything.
 
 !macro NSIS_HOOK_PREUNINSTALL
-  RMDir /r "$LOCALAPPDATA\com.rccrd12.lumo\inbox"
   Delete "$LOCALAPPDATA\com.rccrd12.lumo\lumo.log"
 !macroend

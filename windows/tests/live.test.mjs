@@ -739,3 +739,73 @@ test("the goodbye of a call that has ended never hangs up the next one", async (
     Live.ending = false;
   }
 });
+
+test("Gemini cancelling the computer's work stops the agent at it, as the helper's", async () => {
+  const sockets = [];
+  const names = ["WebSocket", "AudioContext", "AudioWorkletNode", "navigator", "__TAURI_EVENT_PLUGIN_INTERNALS__"];
+  const before = names.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
+  const set = (name, value) => Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+  const node = () => ({ connect() {}, disconnect() {}, gain: { value: 1 }, port: { postMessage() {} } });
+  set("WebSocket", class {
+    static OPEN = 1;
+    constructor() { this.readyState = 0; sockets.push(this); }
+    send() {}
+    close() { this.readyState = 3; }
+    recv(message) { this.onmessage?.({ data: JSON.stringify(message) }); }
+  });
+  set("AudioContext", class {
+    sampleRate = 16000;
+    currentTime = 0;
+    state = "running";
+    destination = {};
+    audioWorklet = { addModule: async () => {} };
+    async resume() {}
+    async close() {}
+    createGain = node;
+    createAnalyser = () => ({ ...node(), fftSize: 256, frequencyBinCount: 128, getByteTimeDomainData() {}, getFloatTimeDomainData() {} });
+    createScriptProcessor = node;
+    createMediaStreamSource = node;
+  });
+  set("AudioWorkletNode", class { constructor() { Object.assign(this, node()); } });
+  set("__TAURI_EVENT_PLUGIN_INTERNALS__", { unregisterListener() {} });
+  const track = { stop() {}, enabled: true };
+  set("navigator", { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [track], getAudioTracks: () => [track] }) } });
+  State.settings = { ...DEFAULT_SETTINGS, liveHelper: "claude-code", liveScreen: true, chatComputerUse: true };
+  const flush = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0)); };
+  const stops = () => sent("live_help_stop").length;
+  try {
+    await withRust((cmd) => {
+      if (cmd === "secret_present") return true;
+      if (cmd === "live_token") return "token";
+      if (cmd === "live_computer" || cmd === "live_help") return new Promise(() => {});
+      return null;
+    }, async () => {
+      calls.length = 0;
+      await Live.start();
+      await flush();
+      const [ws] = sockets;
+      assert.ok(ws, "the call opened its socket");
+      ws.readyState = 1;
+      ws.onopen?.();
+      ws.recv({ setupComplete: {} });
+      ws.recv({ toolCall: { functionCalls: [{ id: "c1", name: "use_computer", args: { task: "click OK" } }] } });
+      await flush();
+      assert.equal(sent("live_computer").length, 1);
+      ws.recv({ toolCallCancellation: { ids: ["c1"] } });
+      await flush();
+      assert.equal(stops(), 1, "the agent on the screen is told to stop");
+      ws.recv({ toolCall: { functionCalls: [{ id: "h1", name: "ask_helper", args: { task: "read it" } }] } });
+      await flush();
+      ws.recv({ toolCallCancellation: { ids: ["h1"] } });
+      await flush();
+      assert.equal(stops(), 2, "the helper too");
+      Live.end();
+      await flush();
+    });
+  } finally {
+    for (const [name, had] of before) {
+      if (had) Object.defineProperty(globalThis, name, had);
+      else delete globalThis[name];
+    }
+  }
+});

@@ -553,7 +553,8 @@ class LiveSession {
           const run = this.running.get(id);
           if (!run) continue;
           run.cancelled = true;
-          if (run.name === TOOL.helper) void Bridge.liveHelpStop();
+          // The helper and computer use are both an agent at work, with one stop for the two.
+          if (run.name === TOOL.helper || run.name === TOOL.computer) void Bridge.liveHelpStop();
         }
         break;
       case "goAway":

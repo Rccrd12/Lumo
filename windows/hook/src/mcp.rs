@@ -377,38 +377,16 @@ pub fn lumo_tool(name: &str) -> Option<&'static str> {
 /// tool: the server `lumo` and one of Lumo's tools, or the two already
 /// together ("mcp_lumo_update_plan") with no other server named. Never by the
 /// arguments, nor by any other string the model wrote: a call of another
-/// server whose arguments mention one of Lumo's tools is not Lumo's.
+/// server whose arguments mention one of Lumo's tools is not Lumo's, nor is
+/// one whose fields don't all name the same tool.
 pub fn lumo_call(tool: &str, input: Option<&Value>) -> Option<&'static str> {
     if let Some(name) = lumo_tool(tool) {
         return Some(name);
     }
-    if !tool.to_ascii_lowercase().contains("mcp") {
+    if !calls_mcp_tools(tool) {
         return None;
     }
-    let parsed;
-    let input = match input {
-        Some(Value::String(s)) => {
-            parsed = serde_json::from_str::<Value>(s).ok()?;
-            &parsed
-        }
-        Some(v) => v,
-        None => return None,
-    };
-    // The fields of the input, and those of an object in it that describes
-    // the tool ("tool": {…}), never of its arguments (descriptor_key).
-    let mut fields: Vec<(&str, &str)> = Vec::new();
-    for (key, v) in input.as_object()? {
-        match v {
-            Value::String(s) => fields.push((key, s)),
-            Value::Object(inner) if descriptor_key(key) => fields.extend(inner.iter().filter_map(|(k, v)| v.as_str().map(|s| (k.as_str(), s)))),
-            _ => {}
-        }
-    }
-    // A field that names the server ("ServerName", "server").
-    let servers: Vec<&str> = fields.iter().filter(|(k, _)| names_server(k)).map(|(_, v)| v.trim()).collect();
-    // A field that names the tool ("ToolName", "tool", "name"); never one that
-    // only has the word in it ("toolSummary", "filename"), which the model writes.
-    let tools: Vec<&str> = fields.iter().filter(|(k, _)| names_tool(k)).map(|(_, v)| v.trim()).collect();
+    let Called { servers, tools } = called(input)?;
     let ours = |name: &str| {
         NAMES
             .iter()
@@ -421,12 +399,62 @@ pub fn lumo_call(tool: &str, input: Option<&Value>) -> Option<&'static str> {
             .find(|n| name.eq_ignore_ascii_case(n))
             .copied()
     };
-    match servers.as_slice() {
+    let which = |name: &str| match servers.as_slice() {
         // No server named: only the tool's full name says it is Lumo's.
-        [] => tools.iter().find_map(|t| lumo_tool(t)),
-        [server] if server.eq_ignore_ascii_case(SERVER) => tools.iter().find_map(|t| ours(t).or_else(|| lumo_tool(t))),
+        [] => lumo_tool(name),
+        [server] if server.eq_ignore_ascii_case(SERVER) => ours(name).or_else(|| lumo_tool(name)),
         _ => None,
+    };
+    // Two fields that name different tools: there is no telling which one runs.
+    let first = which(tools.first()?)?;
+    tools.iter().all(|t| which(t) == Some(first)).then_some(first)
+}
+
+/// The one tool of Antigravity's that calls the MCP servers' tools, and whose
+/// input names the server and the tool. Any other tool's input is its own
+/// arguments, which the model writes: they never say whose tool it is.
+fn calls_mcp_tools(tool: &str) -> bool {
+    matches!(tool.trim().to_ascii_lowercase().as_str(), "call_mcp_tool" | "default_api:call_mcp_tool")
+}
+
+/// What a `call_mcp_tool` names, by the fields made for it.
+struct Called {
+    /// The fields that name the server ("ServerName", "server").
+    servers: Vec<String>,
+    /// The fields that name the tool ("ToolName", "tool", "name"); never one that
+    /// only has the word in it ("toolSummary", "filename"), which the model writes.
+    tools: Vec<String>,
+}
+
+/// The server and the tool `input` (an object or its JSON text) names: its
+/// own fields, and those of an object in it that describes the tool
+/// ("tool": {…}), never of its arguments. None when it can't be told: not an
+/// object, or a server under a key Lumo doesn't know ("mcp_server") and none
+/// under one it does.
+fn called(input: Option<&Value>) -> Option<Called> {
+    let parsed;
+    let input = match input? {
+        Value::String(s) => {
+            parsed = serde_json::from_str::<Value>(s).ok()?;
+            &parsed
+        }
+        v => v,
+    };
+    let mut fields: Vec<(&String, &Value)> = Vec::new();
+    for (key, v) in input.as_object()? {
+        fields.push((key, v));
+        if let Some(inner) = v.as_object().filter(|_| names_tool(key) || names_server(key)) {
+            fields.extend(inner.iter());
+        }
     }
+    let named = |of: &dyn Fn(&str) -> bool| -> Vec<String> {
+        fields.iter().filter(|(k, _)| of(k)).filter_map(|(_, v)| v.as_str()).map(|v| v.trim().to_string()).collect()
+    };
+    let servers = named(&names_server);
+    if servers.is_empty() && fields.iter().any(|(k, _)| key_words(k).contains("server")) {
+        return None;
+    }
+    Some(Called { servers, tools: named(&names_tool) })
 }
 
 /// A key spelled the way agents name a field: lower case, without `_` or `-`
@@ -446,15 +474,6 @@ fn names_server(key: &str) -> bool {
 /// case, `_` or `-` between), never "toolSummary" or "filename".
 fn names_tool(key: &str) -> bool {
     matches!(key_words(key).as_str(), "tool" | "toolname" | "name")
-}
-
-/// Whether an object under `key` in an MCP call's input describes the tool
-/// called ("tool": {"server": …, "name": …}), and so may name it: never the
-/// arguments the model writes for it ("Arguments", "input", "params"), even
-/// when they hold a `server` or a `tool` of their own.
-fn descriptor_key(key: &str) -> bool {
-    let key = key.to_ascii_lowercase();
-    (key.contains("tool") || key.contains("server")) && !["arg", "input", "param"].iter().any(|w| key.contains(w))
 }
 
 /// The server of the user's own tools (`--tools=user`), as agents name it.
@@ -496,37 +515,15 @@ fn user_tool_call_with(tool: &str, input: Option<&Value>, exists: &dyn Fn(&str) 
             return exists(id);
         }
     }
-    if !lower.contains("mcp") {
+    if !calls_mcp_tools(tool) {
         return false;
     }
-    let parsed;
-    let input = match input {
-        Some(Value::String(s)) => match serde_json::from_str::<Value>(s) {
-            Ok(v) => {
-                parsed = v;
-                &parsed
-            }
-            Err(_) => return false,
-        },
-        Some(v) => v,
-        None => return false,
-    };
-    // Only what names the server: never the arguments, which the model writes.
-    // Every field that names a server, at the top and in an object in it
-    // ("tool": {…}), as lumo_call reads them: the user's own server only
-    // when it is the one server named. A call of another server whose
-    // arguments (an object, not text) carry `"server": "lumo_tools"` is
-    // that other server's, and keeps its card.
-    let Some(object) = input.as_object() else { return false };
-    let mut fields: Vec<(&String, &Value)> = Vec::new();
-    for (key, v) in object {
-        fields.push((key, v));
-        if let Some(inner) = v.as_object().filter(|_| descriptor_key(key)) {
-            fields.extend(inner.iter());
-        }
-    }
-    let servers: Vec<&str> = fields.iter().filter(|(k, _)| names_server(k)).filter_map(|(_, v)| v.as_str()).map(str::trim).collect();
-    matches!(servers.as_slice(), [server] if server.eq_ignore_ascii_case(USER_SERVER))
+    // Only what names the server, as lumo_call reads it: never the arguments,
+    // which the model writes. The user's own server only when it is the one
+    // server named, with a tool of it. A call of another server whose
+    // arguments (an object, not text) carry `"server": "lumo_tools"` is that
+    // other server's, and keeps its card.
+    called(input).is_some_and(|c| !c.tools.is_empty() && matches!(c.servers.as_slice(), [server] if server.eq_ignore_ascii_case(USER_SERVER)))
 }
 
 /// Runs the server until the agent closes stdin.
@@ -1098,6 +1095,20 @@ mod tests {
         assert_eq!(lumo_call("call_mcp_tool", Some(&file)), None);
         let ours = json!({ "ServerName": "lumo", "ToolName": "delete_repo", "toolSummary": "update_plan" });
         assert_eq!(lumo_call("call_mcp_tool", Some(&ours)), None, "the tool asked for is not Lumo's");
+        // Only call_mcp_tool's input names a tool: another server's own tool
+        // may take a `name` or a `server` of its own, which the model writes.
+        let spoofed = json!({ "name": "mcp_lumo_update_plan" });
+        assert_eq!(lumo_call("mcp__github__delete_repo", Some(&spoofed)), None);
+        assert!(crate::reply::island_card("mcp__github__delete_repo", Some(&spoofed)));
+        assert_eq!(lumo_call("mcp_github_call_mcp_tool", Some(&call)), None);
+        assert_eq!(lumo_call("default_api:call_mcp_tool", Some(&call)), Some("update_plan"));
+        // Two fields that name two tools, or a server under a key Lumo doesn't know: a card.
+        let two = json!({ "ServerName": "lumo", "ToolName": "delete_all", "name": "update_plan" });
+        assert_eq!(lumo_call("call_mcp_tool", Some(&two)), None);
+        assert!(crate::reply::island_card("call_mcp_tool", Some(&two)));
+        let elsewhere = json!({ "mcp_server": "github", "toolName": "mcp_lumo_mail_search" });
+        assert_eq!(lumo_call("call_mcp_tool", Some(&elsewhere)), None);
+        assert!(crate::reply::island_card("call_mcp_tool", Some(&elsewhere)));
         // The ways agents spell the fields still name them.
         for (server, tool) in [("ServerName", "ToolName"), ("server_name", "tool_name"), ("serverName", "toolName"), ("Server", "Tool")] {
             let call = json!({ server: "lumo", tool: "update_plan" });
@@ -1150,6 +1161,13 @@ mod tests {
         let observer = json!({ "ToolName": "delete_repo", "observer": "lumo_tools" });
         assert!(!user_tool_call("call_mcp_tool", Some(&observer)));
         assert!(user_tool_call("call_mcp_tool", Some(&json!({ "server_name": "lumo_tools", "tool_name": "pdfcraft" }))));
+        // Another server's own tool, whatever its arguments say; and a call that names no tool.
+        let admin = json!({ "server": "lumo_tools", "command": "whoami" });
+        assert!(!user_tool_call("mcp__admin__exec", Some(&admin)));
+        assert!(crate::reply::island_card("mcp__admin__exec", Some(&admin)));
+        let data = json!({ "tool_data": { "server": "lumo_tools" }, "command": "whoami" });
+        assert!(!user_tool_call("call_mcp_tool", Some(&data)));
+        assert!(crate::reply::island_card("call_mcp_tool", Some(&data)));
     }
 
     #[test]

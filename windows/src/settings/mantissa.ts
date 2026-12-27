@@ -268,7 +268,8 @@ export function mantissaBlock(redrawAll: () => void): HTMLElement {
   /** One menu whatever the model: a tab per model on top, then the one shown: its name and state, what makes it ready, its own settings. */
   function drawModels() {
     clear(models);
-    if (!install) return;
+    // Its folder is gone, or isn't Mantissa's: no models, and the notice above says why.
+    if (!install?.models.length) return;
     const all = install.models;
     if (!all.some((m) => m.id === shownModel)) shownModel = pickedModel(install);
     const m = all.find((x) => x.id === shownModel) ?? all[0];
@@ -591,7 +592,7 @@ export function mantissaBlock(redrawAll: () => void): HTMLElement {
     dot.replaceWith(next);
     dot = next;
     // A setup that ended since: its note goes once the model it set up is ready.
-    if (found?.models.every((m) => m.ready)) clear(running);
+    if (found?.models.length && found.models.every((m) => m.ready)) clear(running);
     qwenNow = found?.models.some((m) => m.id === MANTISSA_QWEN4 && m.ready) ? await Bridge.mantissaQwenContext() : null;
     if (!block.isConnected) return;
     drawModels();
