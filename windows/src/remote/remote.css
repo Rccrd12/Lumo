@@ -504,9 +504,10 @@ button.rm-row:active { transform: scale(0.975); }
 .rm-came i { display: block; height: 100%; background: var(--light); transition: width 0.15s; }
 .rm-filepage.picture .rm-scroll { -webkit-mask-image: none; mask-image: none; margin-top: 0; padding: 0; overflow: hidden; }
 .rm-filepage.picture .rm-file { height: 100%; max-width: none; padding: 0; }
-.rm-zoom { flex: 1; min-height: 0; display: grid; place-items: center; overflow: hidden; touch-action: none; cursor: zoom-in; }
+.rm-zoom { position: relative; flex: 1; min-height: 0; overflow: hidden; touch-action: none; cursor: zoom-in; }
 .rm-zoom.near { cursor: grab; }
-.rm-picture { display: block; width: 100%; height: 100%; object-fit: contain; -webkit-user-drag: none; will-change: transform; }
+/* Out of the flow: in Safari a tall picture would make its room taller than the page, and its end be cut. */
+.rm-picture { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; -webkit-user-drag: none; will-change: transform; }
 .rm-picture.glide { transition: transform 0.26s cubic-bezier(0.2, 0.8, 0.2, 1); }
 .rm-table { overflow: auto hidden; border-radius: 14px; border: 1.5px solid #26282d; background: #131417; }
 .rm-table table { border-collapse: collapse; width: max-content; min-width: 100%; font: 400 14.5px/1.4 var(--rm-font); color: var(--ink-2); user-select: text; -webkit-user-select: text; }
