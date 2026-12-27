@@ -32,6 +32,7 @@ import { buildLock } from "./lock";
 import { buildFile } from "./made";
 import { openMenu } from "./menu";
 import { buildRequest } from "./request";
+import { renew } from "./renew";
 import { back, become, go, here, onMoved, type Route, type Way } from "./route";
 import { came, hearFingers, left as gone, step } from "./story";
 import { beginAlone } from "./sync";
@@ -188,6 +189,7 @@ function follow(was: string, way: Way) {
 // One drawing a frame, whatever was said meanwhile.
 let asked = false;
 onNow(() => {
+  void renew();
   if (asked) return;
   asked = true;
   // Not requestAnimationFrame: it waits for as long as the page is behind another.

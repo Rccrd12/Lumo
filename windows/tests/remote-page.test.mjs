@@ -78,6 +78,7 @@ const { around, held } = await import("../src/remote/zoom.ts");
 const { drawTimes, drawTurn } = await import("../src/remote/turns.ts");
 const { buildAsk } = await import("../src/remote/request.ts");
 const { modeOf, pickMode } = await import("../src/remote/permissions.ts");
+const { renew } = await import("../src/remote/renew.ts");
 const { h } = await import("../src/views/dom.ts");
 
 const flush = async () => {
@@ -545,6 +546,48 @@ test("the panel of the plans has one Refresh, which waits for the PC and says wh
 const wanted = (extra = {}) => ({
   id: "r1", agent: "", name: "Bills", aside: "Claude", color: "#fff", chat: "c1", title: "Can I run this?", folder: "", changes: [], tool: "Bash", command: "npm test", tail: "",
   about: "", warning: "", edit: null, plan: [], questions: [], allow: true, always: "", edits: false, onlyHere: false, ...extra,
+});
+
+test("a page from before an update opens again, once, and only with nothing being done on it", async (c) => {
+  c.mock.timers.enable({ apis: ["setTimeout"] });
+  const session = new Map();
+  let opens = 0;
+  const own = ["/assets/remote-1.js", "/assets/remote-1.css"].map((src) => ({ getAttribute: (name) => (name === "src" ? src : null) }));
+  const area = document.createElement("textarea");
+  const had = Object.getOwnPropertyDescriptor(globalThis, "location");
+  globalThis.sessionStorage = { getItem: (k) => session.get(k) ?? null, setItem: (k, v) => session.set(k, v) };
+  Object.defineProperty(globalThis, "location", { value: { hash: "", reload: () => (opens += 1) }, configurable: true });
+  document.querySelectorAll = (what) => (what.startsWith("head") ? own : [area]);
+  document.querySelector = () => null;
+  const made = async (page) => {
+    Now.hello = { ...Now.hello, page };
+    const done = renew();
+    await flush();
+    return done;
+  };
+  try {
+    await made(undefined);
+    await made(["remote-1.js", "remote-1.css"]);
+    assert.equal(opens, 0, "it is the PC's own");
+    area.value = "Half a mess";
+    const waits = made(["remote-1.js", "remote-2.css"]);
+    await flush();
+    c.mock.timers.tick(3000);
+    await flush();
+    assert.equal(opens, 0, "someone is writing");
+    area.value = "";
+    c.mock.timers.tick(3000);
+    await waits;
+    assert.equal(opens, 1);
+    await made(["remote-1.js", "remote-2.css"]);
+    assert.equal(opens, 1, "still the one before: it isn't tried for ever");
+  } finally {
+    delete globalThis.sessionStorage;
+    delete document.querySelectorAll;
+    delete document.querySelector;
+    if (had) Object.defineProperty(globalThis, "location", had);
+    else delete globalThis.location;
+  }
 });
 
 test("a request in its chat is answered by a tap on it, once, and the next one takes its place", async () => {

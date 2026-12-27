@@ -9,6 +9,7 @@ import { answers, fromHere, inPlaceOf, modelOf, onEnded, quit, resume, say } fro
 import { HERE, ownName, type Outgoing, type SentFile } from "./keep";
 import { fileKey, Kept, type Own, type OwnTurn, type Stored } from "./kept";
 import { ask, flush, lend, Now, queue, Refused, takeWaiting, told } from "./link";
+import { keepNew } from "./renew";
 import { Shelf } from "./shelf";
 import { toast } from "./ui";
 import { Vault } from "./vault";
@@ -156,16 +157,7 @@ async function copyFiles() {
 const RELOADED = "lumo.remote.reloaded";
 
 async function openAgain() {
-  const worker = (await navigator.serviceWorker?.getRegistration().catch(() => undefined))?.active;
-  // The one kept for when the PC is off, first (public/remote/sw.js).
-  if (worker) {
-    await new Promise<void>((done) => {
-      const said = new MessageChannel();
-      said.port1.onmessage = () => done();
-      setTimeout(done, 15_000);
-      worker.postMessage("page", [said.port2]);
-    });
-  }
+  await keepNew();
   const writing = [...document.querySelectorAll<HTMLTextAreaElement>("#lumo textarea")].some((a) => a.value.trim());
   if (!writing && !Now.outbox.length) reload();
 }

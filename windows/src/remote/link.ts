@@ -27,6 +27,8 @@ export interface Hello {
   pc?: string;
   user?: string;
   version?: string;
+  /** The files its page is made of now (renew.ts). */
+  page?: string[];
   /** Settings → Security → Images from the web. */
   images?: boolean;
 }

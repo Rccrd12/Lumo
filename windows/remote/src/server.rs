@@ -632,12 +632,20 @@ impl<A: App> Server<A> {
             "alone": self.keeps(call),
             "push": call.secure.then(|| self.app.push_key()).flatten(),
             "pushOn": device.push.is_some(),
+            "page": self.built(),
         });
         if let (Some(said), Some(about)) = (said.as_object_mut(), about.as_object()) {
             said.extend(about.clone());
         }
         let token = call.request.cookie(cookie_name(call.secure)).unwrap_or("").to_string();
         Response::json(200, &said).header("Set-Cookie", cookie(call.secure, &token, COOKIE_SECONDS))
+    }
+
+    /// The files the page is made of now, by the names in it, which change with
+    /// what is in them: one opened before an update knows it by them.
+    fn built(&self) -> Vec<String> {
+        let page = String::from_utf8(self.app.asset("remote.html").unwrap_or_default()).unwrap_or_default();
+        page.split("/assets/").skip(1).map(|rest| rest.chars().take_while(|c| c.is_ascii_alphanumeric() || "._-".contains(*c)).collect()).collect()
     }
 
     async fn asked(&self, what: &'static str, body: Value) -> Response {
