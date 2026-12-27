@@ -21,13 +21,14 @@ let since: { at: number; end: ReturnType<typeof setTimeout> } | null = null;
 /** The name of `el` in the code. */
 const nameOf = (el: Element) => [el.tagName.toLowerCase(), el.classList[0]].filter(Boolean).join(".");
 
-/** Every finger, as the page hears it: on what, and how late. */
+/** Every finger, as the page hears it: on what, how far from the foot of the screen, and how late. */
 export function hearFingers() {
   if (!IOS) return;
   for (const [name, word] of [["touchstart", "down"], ["touchend", "up"], ["touchcancel", "lost"]] as const) {
     document.addEventListener(name, (e) => {
       const late = Math.round(performance.now() - e.timeStamp);
-      step(`${word} ${nameOf(e.target as Element)}${e.touches.length > 1 ? ` of ${e.touches.length}` : ""}${late > 60 ? ` late ${late}` : ""}`);
+      const foot = Math.round(window.innerHeight - (e.changedTouches[0]?.clientY ?? 0));
+      step(`${word} ${nameOf(e.target as Element)} ${foot}${e.touches.length > 1 ? ` of ${e.touches.length}` : ""}${late > 60 ? ` late ${late}` : ""}`);
     }, { capture: true, passive: true });
   }
 }

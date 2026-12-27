@@ -204,18 +204,22 @@ function easyToOpen(el: HTMLElement, area: HTMLTextAreaElement) {
     // What it still holds of another app, or of before, would answer for this keyboard.
     if (root.contains("unsettled")) clearBar();
   }, { passive: true });
-  el.addEventListener("touchcancel", () => {
-    from = null;
-    release();
-  });
-  el.addEventListener("touchend", (e) => {
+  /**
+   * The finger is lifted. A tap by the line at the foot of the screen, where a thumb goes for the
+   * field, iOS keeps for its own swipe and takes back from the page (touchcancel): the finger
+   * neither moved nor stayed, and it is a tap all the same. A swipe that takes the app away moves,
+   * and the cursor goes with the page (main.ts).
+   */
+  const lifted = (e: TouchEvent) => {
     const was = from;
     const one = [...e.changedTouches].find((x) => x.identifier === was?.id);
-    if (!was || !one) return;
+    const lost = e.type === "touchcancel";
+    if (!was || !one) return lost ? release() : undefined;
     from = null;
     const again = asks;
     const slid = Math.hypot(one.clientX - was.x, one.clientY - was.y);
     const tap = e.timeStamp - was.at <= TAP_MS && slid <= TAP_PX;
+    if (lost && !(IOS && tap)) return release();
     if (slid > SLIDES_PX || (e.target as Element).closest(others)) return release();
     if (document.activeElement === area) return;
     const words = tap && e.target === area && area.value !== "";
@@ -223,12 +227,14 @@ function easyToOpen(el: HTMLElement, area: HTMLTextAreaElement) {
     // is not left to it to open the keyboard: with the page changing meanwhile it may not.
     if (words && !IOS) return;
     // Held longer, iOS has something of its own to show: Paste.
-    if (tap && !words) e.preventDefault();
+    if (tap && !words && !lost) e.preventDefault();
     if (again) askKeys(area);
     else area.focus();
     // Once it has the cursor back: the page didn't move meanwhile.
     release();
-  });
+  };
+  el.addEventListener("touchend", lifted);
+  el.addEventListener("touchcancel", lifted);
   // A mouse, beside the field.
   el.addEventListener("click", (e) => {
     if (e.target !== area && !(e.target as Element).closest(others)) area.focus();

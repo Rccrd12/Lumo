@@ -123,7 +123,7 @@ test("a tap that asks again and becomes something else lets the page go", async 
   const { el, a } = written();
   a.focus();
   root.classList.add("no-keys");
-  for (const ends of [() => up(el, a, 60), () => el.fire("touchcancel", finger(a)), () => el.fire("touchstart", { ...finger(a), touches: [1, 2].map((identifier) => ({ identifier, clientX: 0, clientY: 0, target: a })) })]) {
+  for (const ends of [() => up(el, a, 60), () => el.fire("touchcancel", finger(a, 60)), () => el.fire("touchstart", { ...finger(a), touches: [1, 2].map((identifier) => ({ identifier, clientX: 0, clientY: 0, target: a })) })]) {
     a.focus();
     await new Promise((resolve) => setTimeout(resolve, 520));
     down(el, a);
@@ -131,6 +131,25 @@ test("a tap that asks again and becomes something else lets the page go", async 
     ends();
     assert.deepEqual([Hold.on, document.activeElement], [false, null]);
   }
+});
+
+test("a tap iOS takes back for its line at the foot of the screen is a tap, its swipe isn't", () => {
+  const { el, a } = written();
+  const lost = (target, y, held = 0) => {
+    down(el, target);
+    el.fire("touchcancel", { ...finger(target, y), timeStamp: performance.now() + held });
+    turn();
+    return document.activeElement === a;
+  };
+  el.contains = () => true;
+  el.closest = () => null;
+  const button = { closest: () => button };
+  assert.equal(lost(el, -40), false, "the app going away");
+  assert.equal(lost(el, 0, 700), false, "a finger that stays");
+  assert.equal(lost(button, 0), false, "beside the field's own buttons");
+  assert.deepEqual(ios.heard, []);
+  assert.equal(lost(el, 3), true);
+  assert.deepEqual(ios.heard, ["TEXTAREA"]);
 });
 
 test("back from another app what iOS still holds goes before the keyboard is asked", () => {
