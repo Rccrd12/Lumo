@@ -389,6 +389,11 @@ export class Island {
     if (!req || req.requestId !== requestId) return;
     Sound.play(d === "deny" ? "blip" : "approve");
     void Bridge.approvalDecision(req.requestId, d);
+    this.answered();
+  }
+
+  /** The request waiting has its answer, from the closed island or another device: open or closed, the island stays as it is. */
+  answered() {
     if (State.mode === "expanded") {
       this.closeApproval();
       return;

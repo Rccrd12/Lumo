@@ -5,6 +5,10 @@
 // those of src/character/looks.ts (LOOK_EYES, lookInk of LOOK_IDLE), the light
 // under the disc the island's own (look-new.css --lumo-light, the "glow" edge).
 //
+// And the icons of Lumo's page on the other devices (public/remote/icons):
+// a phone cuts its own shape out of a full square, so there the disc is the
+// whole square, lit from below.
+//
 //   node scripts/gen-icons.mjs
 
 import { deflateSync } from "node:zlib";
@@ -13,6 +17,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const OUT = join(dirname(fileURLToPath(import.meta.url)), "..", "src-tauri", "icons");
+const PAGE_OUT = join(dirname(fileURLToPath(import.meta.url)), "..", "public", "remote", "icons");
 
 // ── Lumo ──────────────────────────────────────────────────────────────────────
 
@@ -102,9 +107,31 @@ function lumoLayers(size) {
   return layers;
 }
 
-function renderLumo(size) {
+/**
+ * The square one of the other devices: the disc's black to the edges, the
+ * light coming up from below it. `eye`: the eyes' height, of the size; smaller
+ * where the device may cut a circle out of it (a maskable icon).
+ */
+function squareLayers(size, eye) {
+  const c = size / 2;
+  const h = size * eye;
+  const w = h * 0.475;
+  const eyes = [-1, 1].map((side) => [c + (side * h * 1.5) / 2 - w / 2, c - h / 2, w, h, w / 2]);
+  return [
+    (x, y) => [...mixc(DISC_TOP, DISC_BOTTOM, y / size), 1],
+    (x, y) => {
+      const d = Math.hypot((x - c) / 1.5, y - size * 1.08) / (size * 0.52);
+      return d >= 1 ? null : [...LIGHT, 0.62 * (1 - d) ** 1.6];
+    },
+    (x, y) => (eyes.some((e) => insideRRect(x, y, ...e)) ? [...EYES, 1] : null),
+  ];
+}
+
+/** The one in a notification's corner on Android: the eyes alone, the rest see-through. */
+const badgeLayers = (size) => squareLayers(size, 0.62).slice(2);
+
+function renderLumo(size, layers = lumoLayers(size)) {
   const px = new Uint8Array(size * size * 4);
-  const layers = lumoLayers(size);
   const total = SS * SS;
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
@@ -228,3 +255,17 @@ for (const [name, data] of Object.entries(files)) {
 const ico = encodeICO([16, 24, 32, 48, 64, 128, 256].map((size) => ({ size, png: png(size) })));
 writeFileSync(join(OUT, "icon.ico"), ico);
 console.log(`icon.ico — ${ico.length} bytes`);
+
+mkdirSync(PAGE_OUT, { recursive: true });
+const page = {
+  "icon-180.png": [180, squareLayers(180, 0.29)],
+  "icon-192.png": [192, squareLayers(192, 0.29)],
+  "icon-512.png": [512, squareLayers(512, 0.29)],
+  "mask-512.png": [512, squareLayers(512, 0.23)],
+  "badge-96.png": [96, badgeLayers(96)],
+};
+for (const [name, [size, layers]] of Object.entries(page)) {
+  const data = encodePNG(size, renderLumo(size, layers));
+  writeFileSync(join(PAGE_OUT, name), data);
+  console.log(`remote/${name} — ${data.length} bytes`);
+}

@@ -1249,6 +1249,113 @@ pub fn idle_ms() -> u64 {
     unsafe { GetTickCount() }.wrapping_sub(info.dwTime) as u64
 }
 
+/// This PC's addresses on the home network, the likeliest first: the Wi-Fi's
+/// and the cable's, those with a router behind them (a virtual machine's or a
+/// VPN's network has none, or is not one a phone at home is on).
+pub fn home_addresses() -> Vec<std::net::Ipv4Addr> {
+    use ::windows::Win32::NetworkManagement::IpHelper::{
+        GetAdaptersAddresses, GAA_FLAG_INCLUDE_GATEWAYS, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST,
+        IF_TYPE_ETHERNET_CSMACD, IF_TYPE_IEEE80211, IP_ADAPTER_ADDRESSES_LH,
+    };
+    use ::windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
+    use ::windows::Win32::Networking::WinSock::{AF_INET, SOCKADDR_IN};
+    let flags = GAA_FLAG_INCLUDE_GATEWAYS | GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+    let mut size = 32 * 1024u32;
+    let mut buffer: Vec<u64> = Vec::new();
+    let mut read = u32::MAX;
+    // It says how much room it needs when this was not enough.
+    for _ in 0..3 {
+        // u64s: the structures in it want 8-byte alignment.
+        buffer = vec![0u64; size as usize / 8 + 1];
+        // SAFETY: a buffer of at least `size` bytes, aligned, that outlives every pointer read from it below.
+        read = unsafe { GetAdaptersAddresses(u32::from(AF_INET.0), flags, None, Some(buffer.as_mut_ptr().cast()), &mut size) };
+        if read != ::windows::Win32::Foundation::ERROR_BUFFER_OVERFLOW.0 {
+            break;
+        }
+    }
+    if read != 0 {
+        return Vec::new();
+    }
+    let mut found: Vec<(bool, u32, std::net::Ipv4Addr)> = Vec::new();
+    let mut next: *const IP_ADAPTER_ADDRESSES_LH = buffer.as_ptr().cast();
+    // SAFETY: the list Windows wrote in `buffer`, each pointer in it null or into that buffer.
+    while let Some(adapter) = unsafe { next.as_ref() } {
+        next = adapter.Next;
+        let usual = adapter.IfType == IF_TYPE_ETHERNET_CSMACD || adapter.IfType == IF_TYPE_IEEE80211;
+        if !usual || adapter.OperStatus != IfOperStatusUp || adapter.FirstGatewayAddress.is_null() {
+            continue;
+        }
+        let about = unsafe { adapter.Description.to_string() }.unwrap_or_default().to_lowercase();
+        let tunnel = ["tap-", "vpn", "wireguard", "tunnel", "zerotier", "hamachi", "radmin"].iter().any(|w| about.contains(w));
+        let mut address = adapter.FirstUnicastAddress;
+        while let Some(a) = unsafe { address.as_ref() } {
+            address = a.Next;
+            let Some(ip) = (unsafe { a.Address.lpSockaddr.cast::<SOCKADDR_IN>().as_ref() }).filter(|ip| ip.sin_family == AF_INET) else { continue };
+            // SAFETY: an IPv4 address reads as its four bytes in every view of the union.
+            let ip = std::net::Ipv4Addr::from(unsafe { ip.sin_addr.S_un.S_addr }.to_ne_bytes());
+            if ip.is_private() {
+                found.push((tunnel, adapter.Ipv4Metric, ip));
+            }
+        }
+    }
+    found.sort();
+    found.dedup_by_key(|f| f.2);
+    found.into_iter().map(|(_, _, ip)| ip).collect()
+}
+
+/// The user's first name, as their Windows account has it; None when it has
+/// only the account's name.
+pub fn first_name() -> Option<String> {
+    use ::windows::Win32::NetworkManagement::NetManagement::{NetApiBufferFree, NetUserGetInfo, USER_INFO_10};
+    let user: Vec<u16> = std::env::var("USERNAME").ok()?.encode_utf16().chain(Some(0)).collect();
+    let mut buffer: *mut u8 = std::ptr::null_mut();
+    // SAFETY: a NUL-terminated name; Windows allocates the answer, freed below.
+    let name = unsafe {
+        if NetUserGetInfo(None, PCWSTR(user.as_ptr()), 10, &mut buffer) != 0 || buffer.is_null() {
+            return None;
+        }
+        let name = (*buffer.cast::<USER_INFO_10>()).usri10_full_name.to_string().unwrap_or_default();
+        NetApiBufferFree(Some(buffer.cast()));
+        name
+    };
+    name.split_whitespace().next().map(str::to_string)
+}
+
+/// Keeps this PC from going to sleep by itself, or lets it again: the screen
+/// still goes off. Windows shows why in `powercfg /requests`.
+pub fn keep_awake(on: bool) {
+    use ::windows::Win32::System::Power::{PowerClearRequest, PowerCreateRequest, PowerRequestSystemRequired, PowerSetRequest};
+    use ::windows::Win32::System::Threading::{POWER_REQUEST_CONTEXT_SIMPLE_STRING, REASON_CONTEXT, REASON_CONTEXT_0};
+    // DIAGNOSTIC_REASON_VERSION: the only version there is.
+    const VERSION: u32 = 0;
+    static REQUEST: std::sync::Mutex<Option<isize>> = std::sync::Mutex::new(None);
+    let mut request = REQUEST.lock().unwrap_or_else(|e| e.into_inner());
+    if on == request.is_some() {
+        return;
+    }
+    // SAFETY: the reason outlives the call that copies it; the handle is one this function made.
+    unsafe {
+        if let Some(handle) = request.take() {
+            let handle = HANDLE(handle as *mut _);
+            let _ = PowerClearRequest(handle, PowerRequestSystemRequired);
+            let _ = CloseHandle(handle);
+            return;
+        }
+        let mut reason: Vec<u16> = "Lumo can be used from other devices".encode_utf16().chain(Some(0)).collect();
+        let context = REASON_CONTEXT {
+            Version: VERSION,
+            Flags: POWER_REQUEST_CONTEXT_SIMPLE_STRING,
+            Reason: REASON_CONTEXT_0 { SimpleReasonString: ::windows::core::PWSTR(reason.as_mut_ptr()) },
+        };
+        let Ok(handle) = PowerCreateRequest(&context) else { return };
+        if PowerSetRequest(handle, PowerRequestSystemRequired).is_ok() {
+            *request = Some(handle.0 as isize);
+        } else {
+            let _ = CloseHandle(handle);
+        }
+    }
+}
+
 /// The executables running now, by name in lower case ("node.exe"), for listening (listen_local.rs).
 pub fn process_names() -> std::collections::HashSet<String> {
     process_table().into_values().map(|p| p.exe.to_lowercase()).collect()

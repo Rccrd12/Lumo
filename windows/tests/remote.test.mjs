@@ -1,0 +1,437 @@
+// Lumo on the user's other devices (Settings → Other devices), the island's
+// side: what their page is told, what it may ask, and what they are notified
+// of, through the real bridge and the real chat view.
+
+import { beforeEach, mock, test } from "node:test";
+import assert from "node:assert/strict";
+import { installFakeDom } from "./fakedom.mjs";
+import { calls, emit, internals, sent } from "./tauri.mjs";
+
+installFakeDom();
+const mem = new Map();
+globalThis.localStorage = {
+  getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+  setItem: (k, v) => mem.set(k, String(v)),
+  removeItem: (k) => mem.delete(k),
+};
+let answers = {};
+const plainInvoke = internals.invoke;
+// The chat view and the devices both hear an answer's pieces.
+const deltas = [];
+internals.invoke = async (cmd, args) => {
+  if (cmd === "plugin:event|listen" && args.event === "chat-delta") {
+    deltas.push(args.handler);
+    return plainInvoke(cmd, { ...args, handler: (e) => deltas.forEach((fn) => fn(e)) });
+  }
+  const result = await plainInvoke(cmd, args);
+  if (cmd in answers) return typeof answers[cmd] === "function" ? answers[cmd](args) : answers[cmd];
+  return result;
+};
+
+const { buildPrompt } = await import("../src/views/chat.ts");
+const { DEFAULT_SETTINGS, State } = await import("../src/core/state.ts");
+const { loadChats } = await import("../src/core/chats.ts");
+const { afterStep, stepOf } = await import("../src/core/remote.ts");
+const { pickedAnswers, registerRemote, remoteRequest } = await import("../src/island/remote.ts");
+
+/** The AI at work on the PC's screen (`computer-state`). */
+const computer = { engaged: true, paused: false, stopped: false, agent: "Claude", color: "#d97757", steps: [], since: 0 };
+
+let answered = 0;
+const view = buildPrompt(() => {});
+registerRemote({ answered: () => answered++ });
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+/** An answer that ended is written down, and what waited for it goes. */
+const rest = () => new Promise((resolve) => setTimeout(resolve, 60));
+
+let asks = 0;
+/** What a page asks, as remote.rs passes it on: resolves with what the island replies. */
+async function ask(what, body = {}) {
+  const id = ++asks;
+  emit("remote-ask", { id, what, body });
+  for (let i = 0; i < 20; i++) {
+    const reply = sent("remote_reply").find((r) => r.id === id);
+    if (reply) return reply;
+    await flush();
+  }
+  throw new Error(`no reply to ${what}`);
+}
+const watch = (...chats) => emit("remote-watched", { pages: chats.length || 1, chats });
+const told = (name) => sent("remote_publish").filter((p) => p.name === name).map((p) => p.value);
+
+const request = (extra = {}) => ({
+  requestId: "r1", pillId: "integration_claude", tool: "Bash", command: "Bash · npm test", ...extra,
+});
+
+beforeEach(() => {
+  mem.clear();
+  answers = {};
+  answered = 0;
+  State.settings = { ...DEFAULT_SETTINGS, chatModels: {}, chatProvider: "claude-code", remoteOn: true };
+  State.chatHistory = [];
+  State.chatSession = null;
+  State.stateOverride = null;
+  State.view = "prompt";
+  State.tasks = [];
+  State.pendingApproval = null;
+  State.approvalQueue = [];
+  State.computer = null;
+  State.startChat();
+  view.sync();
+  emit("remote-watched", { pages: 0, chats: [] });
+  calls.length = 0;
+});
+
+// ── An answer, a piece at a time ──────────────────────────────────────────────
+
+const live = (text, label = "") => ({ text, label, stopping: false });
+
+test("an answer goes to the page a piece at a time and comes out whole", () => {
+  const texts = ["", "So ", "So far", "So far **€6", "So far €636 🙂", "So far €636 🙃 done", "Again"];
+  let page = live("");
+  for (let i = 1; i < texts.length; i++) {
+    const step = JSON.parse(JSON.stringify(stepOf("c", texts[i - 1], live(texts[i], `at ${i}`))));
+    page = afterStep(page, step);
+    assert.deepEqual(page, live(texts[i], `at ${i}`));
+  }
+  assert.equal(stepOf("c", "So far", live("So far so good")).add, " so good");
+  // Half an emoji is never sent alone.
+  assert.equal(stepOf("c", "a🙂", live("a🙃")).at, 1);
+});
+
+test("a page that missed a piece asks for the whole again", () => {
+  assert.equal(afterStep(live("So"), { chat: "c", at: 6, add: "!", label: "", stopping: false }), null);
+  assert.equal(afterStep(null, { chat: "c", at: 6, add: "!", label: "", stopping: false }), null);
+});
+
+// ── Requests ──────────────────────────────────────────────────────────────────
+
+test("a request shows the whole command, its folder and what may be answered", () => {
+  State.tasks = [{ id: "integration_claude", name: "lumo", color: "#fff", steps: [], sessionCwd: "C:\\dev\\lumo" }];
+  const r = remoteRequest(request({ canSession: true }));
+  assert.equal(r.tool, "Bash");
+  assert.equal(r.command, "npm test");
+  assert.equal(r.folder, "C:\\dev\\lumo");
+  assert.equal(r.title, "Can I run this?");
+  assert.equal(r.allow, true);
+  assert.equal(r.onlyHere, false);
+});
+
+test("an email is shown whole, and goes with a tap on Send as it is", async () => {
+  State.pendingApproval = request({
+    tool: "Email", command: "", sessionAllow: true,
+    email: { from: "me@b.c", to: ["a@b.c"], cc: ["d@b.c"], subject: "Hi", body: "Every\n\nword", attachments: [{ name: "a.pdf", size: 2048, path: "C:\\private\\a.pdf" }] },
+  });
+  const { value } = await ask("snapshot");
+  const [shown] = value.home.requests;
+  assert.deepEqual(shown.email, { from: "me@b.c", to: ["a@b.c"], cc: ["d@b.c"], subject: "Hi", body: "Every\n\nword", files: [{ name: "a.pdf", size: "2.0 KB" }] });
+  assert.deepEqual([shown.allow, shown.always, shown.onlyHere], [true, "", false]);
+  assert.ok((await ask("decide", { request: "r1", decision: "always" })).error);
+  assert.equal(sent("approval_decision").length, 0);
+  assert.equal((await ask("decide", { request: "r1", decision: "allow" })).error, null);
+  assert.deepEqual(sent("approval_decision").map((d) => [d.requestId, d.decision]), [["r1", "allow"]]);
+});
+
+test("a click on the screen is answered on the PC, unless Settings lets the devices", async () => {
+  State.pendingApproval = request({ tool: "mcp__lumo__left_click", command: "click" });
+  assert.equal((await ask("decide", { request: "r1", decision: "allow" })).error, "Answer this one on the PC.");
+  assert.equal(sent("approval_decision").length, 0);
+  State.settings.remoteComputer = true;
+  assert.equal((await ask("decide", { request: "r1", decision: "allow" })).error, null);
+});
+
+test("a tap answers that one request, whichever comes first on the PC", async () => {
+  State.pendingApproval = request();
+  State.approvalQueue = [request({ requestId: "r2", command: "Bash · npm run build" })];
+  assert.equal((await ask("decide", { request: "r2", decision: "allow" })).error, null);
+  assert.deepEqual(sent("approval_decision").map((d) => [d.requestId ?? d.id, d.decision]), [["r2", "allow"]]);
+  assert.equal(State.pendingApproval.requestId, "r1");
+  assert.equal(answered, 0);
+
+  assert.equal((await ask("decide", { request: "r1", decision: "deny" })).error, null);
+  assert.equal(sent("approval_decision").length, 2);
+  assert.equal(answered, 1);
+});
+
+test("a request that is gone, or a decision its card doesn't offer, does nothing", async () => {
+  State.pendingApproval = request();
+  assert.equal((await ask("decide", { request: "old", decision: "allow" })).error, "Already answered.");
+  assert.ok((await ask("decide", { request: "r1", decision: "edits" })).error);
+  assert.ok((await ask("decide", { request: "r1", decision: "answer", answers: { q: "a" } })).error);
+  assert.equal(sent("approval_decision").length, 0);
+});
+
+test("a question takes only the options it has, and all its questions", () => {
+  const req = {
+    questions: [
+      { question: "Look?", options: [{ label: "Photo" }, { label: "Grid" }] },
+      { question: "Pages?", options: [{ label: "About" }, { label: "Contact" }], multiSelect: true },
+    ],
+  };
+  const good = { "Look?": "Grid", "Pages?": ["About", "Contact"] };
+  assert.deepEqual(pickedAnswers(req, good), good);
+  for (const bad of [null, {}, { "Look?": "Grid" }, { ...good, "Look?": "Other" }, { ...good, "Look?": ["Grid"] }, { ...good, "Pages?": [] }, { ...good, "Pages?": ["Home"] }]) {
+    assert.equal(pickedAnswers(req, bad), null, JSON.stringify(bad));
+  }
+});
+
+// ── The chats ─────────────────────────────────────────────────────────────────
+
+test("a message from a device is asked in its chat, and the page follows the answer", async () => {
+  let finish;
+  answers.chat_send = () => new Promise((resolve) => (finish = resolve));
+  const { value, error } = await ask("send", { text: "How much electricity?", key: "k1" });
+  assert.equal(error, null);
+  await flush();
+  assert.equal(sent("chat_send").length, 1);
+
+  // Sent again because its first answer got lost on the way.
+  assert.deepEqual((await ask("send", { text: "How much electricity?", key: "k1" })).value, value);
+  await flush();
+  assert.equal(sent("chat_send").length, 1);
+
+  watch(value.chat);
+  const whole = (await ask("snapshot", { chat: value.chat })).value;
+  assert.equal(whole.chat.turns.at(-1).text, "How much electricity?");
+  assert.notEqual(whole.chat.live, null);
+  assert.equal(whole.home.chats.find((c) => c.id === value.chat).dot, "working");
+
+  finish({ text: "€636 so far." });
+  await flush();
+  await flush();
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  const last = told("chat").at(-1);
+  assert.equal(last.live, null);
+  assert.equal(last.turns.at(-1).text, "€636 so far.");
+  // Its page was closed meanwhile or not: the devices are told once.
+  assert.deepEqual(sent("remote_notify").map((n) => [n.notice.body, n.notice.hereFirst]), [["€636 so far.", false]]);
+});
+
+test("what is written while an answer asked from a device goes on is read at its next step", async () => {
+  let finish;
+  answers.chat_send = () => new Promise((resolve) => (finish = resolve));
+  const { chat } = (await ask("send", { text: "Fill in the sheet" })).value;
+  await flush();
+  await ask("send", { chat, text: "Add the average too" });
+  await ask("send", { chat, text: "And save it" });
+  const waiting = async () => (await ask("snapshot", { chat })).value.chat.queued;
+  assert.deepEqual(await waiting(), [{ text: "Add the average too", next: true }, { text: "And save it", next: true }]);
+  const [first, second] = sent("chat_queue_add");
+  assert.deepEqual([first.chatId, first.text, second.text], [chat, "Add the average too", "And save it"]);
+
+  // The answer read the first one.
+  emit("chat-mid-turn", { chat, items: [{ id: first.id, text: first.text }] });
+  assert.deepEqual(await waiting(), [{ text: "And save it", next: true }]);
+  const { turns } = (await ask("snapshot", { chat })).value.chat;
+  assert.ok(turns.some((x) => x.role === "user" && x.text === "Add the average too"));
+
+  // It ended without reading the other, which is asked now, once.
+  finish({ text: "Done." });
+  await rest();
+  assert.deepEqual(sent("chat_queue_take").map((q) => q.id), [second.id]);
+  assert.deepEqual(sent("chat_send").map((q) => q.query), ["Fill in the sheet", "And save it"]);
+  finish({ text: "Saved." });
+  await rest();
+});
+
+test("a message from a device waits for the end of an answer that may do more than the devices may", async () => {
+  let finish;
+  answers.chat_send = () => new Promise((resolve) => (finish = resolve));
+  // Asked on the PC, it may use the computer.
+  const field = view.el.querySelector(".chat-input");
+  field.value = "Fill in the sheet";
+  field.fire("keydown", { key: "Enter" });
+  await flush();
+  const chat = State.chatId;
+  assert.equal(sent("chat_send").length, 1);
+  await ask("send", { chat, text: "Open the browser too" });
+  assert.equal(sent("chat_queue_add").length, 0);
+  assert.deepEqual((await ask("snapshot", { chat })).value.chat.queued, [{ text: "Open the browser too" }]);
+  finish({ text: "Done." });
+  await rest();
+  assert.equal(sent("chat_send").at(-1).query, "Open the browser too");
+  finish({ text: "Opened." });
+  await rest();
+});
+
+test("the work on the PC's screen shows on the device that asked for it, and Stop lets go of the mouse", async () => {
+  let finish;
+  answers.chat_send = () => new Promise((resolve) => (finish = resolve));
+  State.settings.remoteComputer = true;
+  const { chat } = (await ask("send", { text: "Fill in the sheet" })).value;
+  await flush();
+  const seen = async () => (await ask("snapshot", { chat })).value.chat.computer;
+  assert.equal(await seen(), undefined);
+  const steps = [{ text: "Open the sheet", status: "done" }, { text: "Write the amounts", status: "active" }];
+  // The one that carries out the plan has a chat of its own, which nobody sees.
+  State.computer = { ...computer, chat: `${chat}#carries-out`, steps, explanation: "One row a bill." };
+  assert.deepEqual(await seen(), { agent: "Claude", color: "#d97757", paused: false, steps, says: "One row a bill." });
+  State.settings.remoteComputer = false;
+  assert.equal(await seen(), undefined);
+  State.settings.remoteComputer = true;
+  State.computer = { ...computer, chat: "another" };
+  assert.equal(await seen(), undefined);
+  State.computer = { ...computer, chat };
+
+  await ask("stop", { chat });
+  assert.equal(sent("computer_stop").length, 1);
+  assert.equal(sent("chat_stop").length, 1);
+  finish({ text: "", stopped: true });
+  await rest();
+});
+
+test("a device's files go with its message, and what waits in the PC's field stays there", async () => {
+  answers.chat_files_adopt = ({ items }) => items.map((x) => x.path.replace("inbox", `inbox\\chats\\${x.chat}`));
+  answers.chat_send = async () => ({ text: "A cat." });
+  State.droppedFile = { name: "mine.pdf", path: "C:\\inbox\\mine.pdf" };
+  const photo = (await ask("file", { name: "cat.jpg", path: "C:\\inbox\\cat.jpg" })).value;
+  const notes = (await ask("file", { name: "notes.txt", path: "C:\\inbox\\notes.txt" })).value;
+  // The device never hears where they are.
+  assert.deepEqual(Object.keys(photo), ["file", "name"]);
+  assert.ok(!photo.file.includes("inbox"));
+
+  const { value, error } = await ask("send", { text: "", files: [photo.file, notes.file] });
+  assert.equal(error, null);
+  for (let i = 0; i < 10; i++) await flush();
+  const [went] = sent("chat_send");
+  const at = (name) => `C:\\inbox\\chats\\${value.chat}\\${name}`;
+  assert.deepEqual([went.query, went.context, went.screen.files], ["", { kind: "file", name: "cat.jpg", path: at("cat.jpg") }, [{ name: "notes.txt", path: at("notes.txt") }]]);
+  assert.deepEqual([State.droppedFile.name, State.droppedFile.sent], ["mine.pdf", undefined]);
+  State.droppedFile = null;
+
+  const { chat } = (await ask("snapshot", { chat: value.chat })).value;
+  assert.deepEqual(chat.turns[0].files, [{ name: "cat.jpg" }, { name: "notes.txt" }]);
+  // Each goes once.
+  assert.equal((await ask("send", { text: "Again", files: [photo.file] })).error, "The PC no longer has this file. Attach it again.");
+});
+
+test("a file taken off the message leaves the PC, and a made-up name brings nothing", async () => {
+  const { file } = (await ask("file", { name: "cat.jpg", path: "C:\\inbox\\cat.jpg" })).value;
+  assert.ok((await ask("send", { text: "Hi", files: ["C:\\Users\\me\\secret.txt"] })).error);
+  await ask("discard", { file });
+  await ask("discard", { file: "C:\\inbox\\other.jpg" });
+  assert.deepEqual(sent("inbox_release").map((r) => r.paths), [["C:\\inbox\\cat.jpg"]]);
+  assert.ok((await ask("send", { text: "Hi", files: [file] })).error);
+  assert.equal(sent("chat_send").length, 0);
+});
+
+test("a chat that isn't there takes no message", async () => {
+  assert.equal((await ask("send", { chat: "nope", text: "Hi" })).error, "This chat is no longer there.");
+  assert.equal(sent("chat_send").length, 0);
+});
+
+test("a new chat starts on the model picked on the device", async () => {
+  answers.chat_send = () => new Promise(() => {});
+  const { value } = await ask("send", { text: "Hi", provider: "anthropic", model: "claude-opus-5-6" });
+  const { chat } = (await ask("snapshot", { chat: value.chat })).value;
+  assert.deepEqual([chat.model.provider, chat.model.model], ["anthropic", "claude-opus-5-6"]);
+});
+
+test("a chat's effort is picked on a device, and said beside its model", async () => {
+  answers.chat_send = async () => ({ text: "Hello." });
+  const { value } = await ask("send", { text: "Hi", provider: "claude-code", model: "claude-opus-5-6", effort: "max" });
+  const model = async () => (await ask("snapshot", { chat: value.chat })).value.chat.model;
+  assert.deepEqual([(await model()).name, (await model()).effort, (await model()).effortName], ["Opus 5.6", "max", "Max"]);
+  await ask("model", { chat: value.chat, provider: "claude-code", model: "claude-opus-5-6", effort: "low" });
+  assert.equal((await model()).effortName, "Low");
+  // Its own, and nothing made up.
+  await ask("model", { chat: value.chat, provider: "claude-code", model: "claude-opus-5-6", effort: "" });
+  assert.deepEqual([(await model()).effort, (await model()).effortName], ["", undefined]);
+  await ask("model", { chat: value.chat, provider: "claude-code", model: "claude-opus-5-6", effort: "--danger" });
+  assert.equal((await model()).effort, "");
+});
+
+test("each provider's models come with the efforts they take", async () => {
+  const listed = async (provider) => (await ask("models", { provider })).value.models;
+  answers.chat_models = [{ id: "claude-opus-5-6", label: "Opus 5.6" }];
+  assert.deepEqual((await listed("claude-code"))[0].levels.map((l) => l.name), ["Auto", "Low", "Medium", "High", "Extra high", "Max"]);
+
+  // An API's model has its name and its efforts in the list alone; a request lost on the way is made once more.
+  let tries = 0;
+  answers.chat_models = () => {
+    if (!tries++) throw new Error("error sending request");
+    return [{ id: "claude-opus-5-6", label: "Claude Opus 5.6", reasoning: ["low", "high"] }, { id: "old", label: "Old" }];
+  };
+  const [opus, old] = await listed("anthropic");
+  assert.deepEqual([opus.name, opus.levels.map((l) => l.id), old.levels], ["Claude Opus 5.6", ["", "low", "high"], undefined]);
+
+  // Antigravity CLI: a model for each effort, on one row, and its Orchestrators on one.
+  answers.chat_models = ["gemini-4-argon-low", "gemini-4-argon-high", "gemini-4-hydrogen"].map((id) => ({ id, label: id }));
+  assert.deepEqual((await listed("antigravity-cli")).map((m) => [m.name, m.levels?.map((l) => l.model)]), [["Gemini 4 Argon", ["gemini-4-argon-low", "gemini-4-argon-high"]], ["Gemini 4 Hydrogen", undefined]]);
+
+  // A local server says them model by model.
+  answers.chat_models = [{ id: "qwen4", label: "Qwen4" }];
+  answers.local_caps = { vision: null, tools: null, reasoning: ["off", "on"], maxContext: 0, loadedContext: 0 };
+  assert.equal((await listed("mantissa"))[0].levels, undefined);
+  assert.deepEqual((await ask("models", { provider: "mantissa", model: "qwen4" })).value.levels.map((l) => l.id), ["", "off", "on"]);
+});
+
+test("a chat is renamed and deleted from a device as from Past chats", async () => {
+  answers.chat_send = async () => ({ text: "Hello." });
+  const { value: first } = await ask("send", { text: "One" });
+  const { value: second } = await ask("send", { text: "Two" });
+  for (let i = 0; i < 10; i++) await flush();
+  assert.equal((await ask("rename", { chat: first.chat, title: "  Bills \n 2026 " })).error, null);
+  assert.deepEqual([loadChats().find((c) => c.id === first.chat).title, loadChats().find((c) => c.id === first.chat).named], ["Bills 2026", "user"]);
+  assert.equal((await ask("rename", { chat: first.chat, title: "\n" })).error, "Write a name first.");
+
+  assert.equal((await ask("delete", { chat: first.chat })).error, null);
+  assert.deepEqual(loadChats().map((c) => c.id), [second.chat]);
+  assert.deepEqual([sent("chat_close").some((c) => c.chatId === first.chat), (await ask("snapshot", { chat: first.chat })).value.chat], [true, null]);
+  for (const what of ["rename", "delete"]) {
+    assert.equal((await ask(what, { chat: first.chat, title: "Back" })).error, "This chat is no longer there.");
+    assert.ok((await ask(what, { chat: "forge-1", title: "Tool" })).error);
+  }
+});
+
+test("the chat on the PC's screen, deleted from a device, gives way to a new one", async () => {
+  State.chatHistory = [{ role: "user", content: "Hi" }, { role: "assistant", content: "Hello." }];
+  view.sync();
+  const was = State.chatId;
+  assert.equal((await ask("delete", { chat: was })).error, null);
+  assert.notEqual(State.chatId, was);
+  assert.deepEqual([State.chatHistory, loadChats()], [[], []]);
+});
+
+// ── What goes out ─────────────────────────────────────────────────────────────
+
+test("a request is notified once, and taken back when it is answered", () => {
+  State.pendingApproval = request();
+  State.notify();
+  State.notify();
+  const notices = sent("remote_notify").map((n) => n.notice);
+  assert.equal(notices.length, 1);
+  assert.deepEqual([notices[0].body, notices[0].to, notices[0].waiting, notices[0].hereFirst], ["Bash · npm test", "#/request/r1", 1, true]);
+  State.pendingApproval = null;
+  State.notify();
+  assert.deepEqual(sent("remote_settled"), [{ tag: "r1" }]);
+});
+
+test("nothing leaves the island while it is off or no page is open", () => {
+  State.settings.remoteOn = false;
+  State.pendingApproval = request();
+  State.notify();
+  assert.equal(sent("remote_notify").length, 0);
+  assert.equal(sent("remote_publish").length, 0);
+});
+
+test("an open page hears of what changes, and only of that", () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    watch();
+    State.notify();
+    mock.timers.tick(200);
+    const before = told("home").length;
+    State.notify();
+    mock.timers.tick(200);
+    assert.equal(told("home").length, before);
+    State.pendingApproval = request();
+    State.notify();
+    mock.timers.tick(200);
+    assert.equal(told("home").length, before + 1);
+    assert.equal(told("home").at(-1).requests[0].id, "r1");
+  } finally {
+    mock.timers.reset();
+  }
+});

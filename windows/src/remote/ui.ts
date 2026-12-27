@@ -1,0 +1,291 @@
+// The pieces the page's views share: Lumo's eyes, the bar on top, the rows,
+// the field, the panel that comes up from below and the word that passes.
+
+import { h, svg } from "../views/dom";
+import { ICONS } from "../views/icons";
+import { N_, t } from "../i18n/i18n";
+import { MAX_FILES, upload, type Coming } from "./files";
+import type { SentFile } from "./keep";
+import { forget, Now, Refused, Unreached } from "./link";
+
+/** Lumo's eyes: open, small beside an answer, or closed when the PC is away. */
+export function eyes(kind: "" | "small" | "shut" = ""): HTMLElement {
+  return h("div", { class: `rm-eyes ${kind}`, "aria-hidden": "true" }, h("i"), h("i"));
+}
+
+export function dot(color: string): HTMLElement {
+  return h("i", { class: "rm-dot", style: `background:${color}` });
+}
+
+export function round(icon: SVGElement, name: string, run: () => void, cls = "rm-round"): HTMLButtonElement {
+  return h("button", { class: cls, type: "button", "aria-label": name, title: name, onclick: run }, icon) as HTMLButtonElement;
+}
+
+export const icon = {
+  back: () => svg(ICONS.chevronLeft, 22, { stroke: 2.2 }),
+  plus: () => svg(ICONS.plus, 20),
+  more: () => svg(ICONS.ellipsis, 22),
+  down: () => svg(ICONS.chevronDown, 11, { stroke: 2.6 }),
+  check: () => svg(ICONS.check, 18, { stroke: 2.2 }),
+  clock: () => svg(ICONS.clock, 15, { stroke: 1.8 }),
+  copy: () => svg(ICONS.copy, 17),
+  face: () => svg("M3.5 8V5.5a2 2 0 0 1 2-2H8M16 3.5h2.5a2 2 0 0 1 2 2V8M20.5 16v2.5a2 2 0 0 1-2 2H16M8 20.5H5.5a2 2 0 0 1-2-2V16M8.5 9v1.5M15.5 9v1.5M12 9v4h-1M8.8 15.5a4.5 4.5 0 0 0 6.4 0", 21, { stroke: 2 }),
+};
+
+/** The bar on top: a button, what this is, a button. */
+export function bar(left: Node | null, middle: Node, right: Node | null): HTMLElement {
+  return h("header", { class: "rm-bar" }, left ?? h("span"), h("div", { class: "rm-bar-mid" }, middle), right ?? h("span"));
+}
+
+/** When a message the answer being written hasn't read will be: `next`, at its next step. */
+export const readWhen = (next: boolean) => (next ? t("At the next step") : t("Goes when this answer ends"));
+
+/** A row's text: its name, whose it is, and a line under it. */
+export function rowText(name: string, aside: string, line: string, mono = false): HTMLElement {
+  return h("div", { class: "rm-t" },
+    h("div", { class: "rm-n" }, h("span", { text: name }), aside ? h("em", { text: ` · ${aside}` }) : null),
+    line ? h("div", { class: mono ? "rm-s mono" : "rm-s", text: line }) : null);
+}
+
+export function label(text: string, count = 0): HTMLElement {
+  return h("h3", { class: "rm-label" }, h("span", { text }), count ? h("s", { text: String(count) }) : null);
+}
+
+/** What each list shows now, by key: an item drawn again only when it changes. */
+const drawn = new WeakMap<HTMLElement, Map<string, { el: HTMLElement; was: string }>>();
+
+/**
+ * `into` shows `items`, in order. An item that is still there keeps its
+ * element, drawn again inside when it changed, so a tap on it is never lost.
+ */
+export function keyed<T>(into: HTMLElement, items: readonly T[], key: (item: T) => string, make: (item: T) => HTMLElement, fill: (el: HTMLElement, item: T) => void) {
+  const before = drawn.get(into) ?? new Map<string, { el: HTMLElement; was: string }>();
+  const now = new Map<string, { el: HTMLElement; was: string }>();
+  items.forEach((item, i) => {
+    const id = key(item);
+    const was = JSON.stringify(item);
+    const kept = before.get(id) ?? { el: make(item), was: "" };
+    if (kept.was !== was) {
+      fill(kept.el, item);
+      kept.was = was;
+    }
+    now.set(id, kept);
+    if (into.children[i] !== kept.el) into.insertBefore(kept.el, into.children[i] ?? null);
+  });
+  for (const [id, { el }] of before) if (!now.has(id)) el.remove();
+  drawn.set(into, now);
+}
+
+// ── The field ─────────────────────────────────────────────────────────────────
+
+export interface Field {
+  el: HTMLElement;
+  /** `stop`: an answer is being written, and with nothing typed the button stops it. */
+  sync(words: string, stop: "" | "stop" | "stopping"): void;
+  put(text: string): void;
+  /** Files dropped on the page go with the next message. */
+  take(files: Iterable<File>): void;
+  focus(): void;
+}
+
+/** A phone or a tablet: Enter makes a new line there, and sends elsewhere. */
+const TOUCH = matchMedia("(hover: none) and (pointer: coarse)").matches;
+
+/** What waits in the field to go with the message. */
+interface Waiting {
+  el: HTMLElement;
+  coming: Coming;
+  /** The PC has it. */
+  sent?: SentFile;
+}
+
+const NEEDS_PC = N_("Files go only while the PC answers.");
+const NOT_THERE = N_("{name} didn't arrive. Try again.");
+
+export function field(actions: { send: (text: string, files: SentFile[]) => void; stop?: () => void }): Field {
+  const area = h("textarea", { rows: 1, enterkeyhint: TOUCH ? "enter" : "send", autocomplete: "off" }) as HTMLTextAreaElement;
+  const btn = h("button", { type: "button", class: "rm-send" }) as HTMLButtonElement;
+  const pick = h("input", { type: "file", multiple: true, hidden: true, tabindex: "-1" }) as HTMLInputElement;
+  const clip = h("button", { type: "button", class: "rm-clip", "aria-label": t("Attach files"), title: t("Attach files") }, svg(ICONS.paperclip, 21, { stroke: 1.8 })) as HTMLButtonElement;
+  const row = h("div", { class: "rm-atts" });
+  row.hidden = true;
+  const box = h("div", { class: "rm-field" }, row, h("div", { class: "rm-write" }, clip, pick, area, btn));
+  const waiting: Waiting[] = [];
+  let stops = "";
+  let shown = "";
+  const grow = () => {
+    area.style.height = "auto";
+    area.style.height = `${Math.min(area.scrollHeight, 160)}px`;
+  };
+  const draw = () => {
+    const text = area.value.trim();
+    const shows = stops && !text && !waiting.length ? "stop" : "send";
+    if (shows !== shown) {
+      shown = shows;
+      btn.replaceChildren(svg(shows === "stop" ? ICONS.stop : ICONS.arrowUp, 20));
+      btn.setAttribute("aria-label", t(shows === "stop" ? "Stop" : "Send"));
+    }
+    // A file still on its way: the message leaves with all of it.
+    btn.disabled = shows === "stop" ? stops === "stopping" : (!text && !waiting.length) || waiting.some((w) => !w.sent);
+    row.hidden = !waiting.length;
+    box.classList.toggle("on", stops !== "");
+  };
+  const go = () => {
+    if (btn.disabled) return;
+    const text = area.value.trim();
+    if (text || waiting.length) {
+      area.value = "";
+      grow();
+      const files = waiting.splice(0).flatMap((w) => w.sent ?? []);
+      row.replaceChildren();
+      actions.send(text, files);
+    } else if (stops === "stop") actions.stop?.();
+    draw();
+  };
+  const off = (w: Waiting) => {
+    const at = waiting.indexOf(w);
+    if (at < 0) return;
+    waiting.splice(at, 1);
+    w.el.remove();
+    draw();
+  };
+  const take = (files: Iterable<File>) => {
+    const all = [...files];
+    if (!all.length) return;
+    if (Now.phase !== "open") return toast(t(NEEDS_PC));
+    if (waiting.length + all.length > MAX_FILES) toast(t("At most {count} files", { count: MAX_FILES }));
+    for (const file of all.slice(0, MAX_FILES - waiting.length)) {
+      const picture = file.type.startsWith("image/") ? URL.createObjectURL(file) : "";
+      const bar = h("i", { class: "rm-att-bar" });
+      const drop = h("button", { type: "button", class: "rm-att-x", "aria-label": `${t("Remove")} ${file.name}` }, svg(ICONS.xmark, 11));
+      const img = picture ? h("img", { src: picture, alt: "" }) as HTMLImageElement : null;
+      const el = h("div", { class: `rm-att ${img ? "pic" : ""}`, title: file.name }, img, h("span", { text: file.name }), bar, drop);
+      if (img) {
+        // One the browser can't draw is shown by its name.
+        img.onerror = () => (img.remove(), el.classList.remove("pic"));
+        img.onload = () => URL.revokeObjectURL(picture);
+      }
+      const w: Waiting = { el, coming: upload(file, (part) => (bar.style.width = `${Math.round(part * 100)}%`)) };
+      drop.addEventListener("click", () => {
+        if (w.sent) forget([w.sent]);
+        else w.coming.stop();
+        off(w);
+      });
+      w.coming.whole.then((sent) => {
+        w.sent = sent;
+        el.classList.add("there");
+        draw();
+      }, (err) => {
+        // Taken off by hand: nothing to say.
+        if (!waiting.includes(w)) return;
+        off(w);
+        toast(err instanceof Unreached ? t(NOT_THERE, { name: file.name }) : err instanceof Error ? err.message : t(NOT_THERE, { name: file.name }));
+      });
+      waiting.push(w);
+      row.append(el);
+    }
+    draw();
+  };
+  clip.addEventListener("click", () => (Now.phase === "open" ? pick.click() : toast(t(NEEDS_PC))));
+  pick.addEventListener("change", () => {
+    take(pick.files ?? []);
+    pick.value = "";
+  });
+  area.addEventListener("paste", (e) => {
+    const files = e.clipboardData?.files;
+    if (!files?.length) return;
+    e.preventDefault();
+    take(files);
+  });
+  // The keyboard stays up: the button never takes the focus.
+  btn.addEventListener("pointerdown", (e) => e.preventDefault());
+  btn.addEventListener("click", go);
+  area.addEventListener("input", () => (grow(), draw()));
+  area.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || e.shiftKey || e.isComposing || TOUCH) return;
+    e.preventDefault();
+    go();
+  });
+  draw();
+  return {
+    el: h("div", { class: "rm-comp" }, box),
+    sync(words, stop) {
+      if (area.placeholder !== words) {
+        area.placeholder = words;
+        area.setAttribute("aria-label", words);
+      }
+      stops = stop;
+      draw();
+    },
+    put(text) {
+      area.value = text;
+      grow();
+      draw();
+    },
+    take,
+    focus: () => area.focus(),
+  };
+}
+
+// ── Over the page ─────────────────────────────────────────────────────────────
+
+/** What is over the page now, by how each closes. */
+const open = new Set<() => void>();
+
+/** The page moves on: what was over it goes. */
+export function closeAll() {
+  for (const close of open) close();
+}
+
+/** `layer` over the whole page, until a tap beside what it holds, Escape or the `close` it gives. */
+export function over(layer: HTMLElement): () => void {
+  const close = () => {
+    if (!open.delete(close)) return;
+    window.removeEventListener("keydown", key);
+    layer.classList.add("going");
+    setTimeout(() => layer.remove(), 200);
+  };
+  const key = (e: KeyboardEvent) => {
+    if (e.key === "Escape") close();
+  };
+  // The finger that opened it may still be down: letting go is no tap on what came under it.
+  let own = false;
+  layer.addEventListener("pointerdown", () => (own = true), true);
+  layer.addEventListener("click", (e) => {
+    if (!own && e.detail > 0) e.stopImmediatePropagation();
+  }, true);
+  layer.addEventListener("click", (e) => {
+    if (e.target === layer) close();
+  });
+  window.addEventListener("keydown", key);
+  open.add(close);
+  document.getElementById("lumo")!.append(layer);
+  return close;
+}
+
+/** A panel from below; `done`: the word of its button to close it, where a choice doesn't. */
+export function sheet(title: string, body: HTMLElement, done = ""): { close: () => void } {
+  const finish = done ? h("button", { type: "button", class: "rm-done", text: done }) : null;
+  const panel = h("div", { class: "rm-sheet", role: "dialog", "aria-label": title }, h("div", { class: "rm-sheet-grip" }), h("div", { class: "rm-sheet-top" }, h("h2", { text: title }), finish), body);
+  const close = over(h("div", { class: "rm-over" }, panel));
+  finish?.addEventListener("click", close);
+  return { close };
+}
+
+let toastTimer: ReturnType<typeof setTimeout> | undefined;
+/** A word that passes, over the field. */
+export function toast(text: string) {
+  document.querySelector(".rm-toast")?.remove();
+  clearTimeout(toastTimer);
+  const el = h("div", { class: "rm-toast", role: "status", text });
+  document.getElementById("lumo")!.append(el);
+  toastTimer = setTimeout(() => el.remove(), 4000);
+}
+
+/** What went wrong, for the user. */
+export function whyOf(err: unknown): string {
+  if (err instanceof Refused) return err.message;
+  if (err instanceof Unreached) return t(UNREACHED);
+  return t(N_("It didn't work. Try again."));
+}
+const UNREACHED = N_("The PC doesn't answer.");

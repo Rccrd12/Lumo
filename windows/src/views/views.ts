@@ -18,9 +18,9 @@ import {
 } from "./usage";
 import { buildDiffCard } from "./diff";
 import { lastTextStep, toOneLine } from "../core/diff";
-import { approvalKey, approvalKeysAnswer, approvalOffer, armApprovalKeys, cutEnds } from "../core/approvals";
+import { CUT_TEXT, approvalKey, approvalKeysAnswer, approvalOffer, armApprovalKeys, cutEnds } from "../core/approvals";
 import { formatSize } from "../core/screen";
-import type { TerminalAsk } from "../core/terminal";
+import { TERMINAL_TEXT, type TerminalAsk } from "../core/terminal";
 import { Bridge, type Decision } from "../core/bridge";
 import { buildRecap } from "./recap";
 import { buildWardrobe } from "./wardrobe";
@@ -675,33 +675,6 @@ function planWords(button: HTMLElement, words: string): HTMLElement {
 
 /** Under the buttons of a card whose Allow is kept for the rest of the chat. */
 const REMEMBERED_TEXT = N_("In Auto, Allow counts for the rest of the chat");
-
-/**
- * A request too long to reach the island whole (`cut`): the card shows its
- * beginning and its end, and says so. Arguments the relay couldn't read
- * (`unread`): no Allow at all.
- */
-const CUT_TEXT = {
-  note: N_("Too long to show here whole: its beginning and its end."),
-  noteSize: N_("Too long to show here whole: its beginning and its end, not the {hidden} in between ({size} in all)."),
-  unread: N_("Lumo can't read these arguments, so it can't allow them."),
-  elsewhere: N_("Reply in its own window"),
-  gap: N_("{hidden} not shown"),
-  gapAny: N_("The middle is not shown"),
-};
-
-/** A local model's command on its card (terminal.rs): who asks, and where and how it runs. */
-const TERMINAL_TEXT = {
-  wants: N_("wants to use the terminal"),
-  tool: N_("Terminal"),
-  folder: N_("Only the chat's folder"),
-  offline: N_("No internet"),
-  online: N_("Wants the internet: for this command only"),
-  limit: N_("At most {time}"),
-  sandbox: N_("Windows sandbox"),
-  chatAllow: N_("Allow for this chat"),
-  chatAllowHint: N_("This chat's next commands run without asking, until Lumo closes; one that wants the internet still asks"),
-};
 
 /** A command's time limit, in the words of the card: seconds, or whole minutes. */
 function terminalLimit(seconds: number): string {

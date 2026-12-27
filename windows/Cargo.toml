@@ -1,5 +1,5 @@
 [workspace]
-members = ["src-tauri", "hook", "local"]
+members = ["src-tauri", "hook", "local", "remote"]
 resolver = "2"
 
 [workspace.package]

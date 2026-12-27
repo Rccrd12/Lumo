@@ -220,6 +220,32 @@ export function requestKind(tool: string, input: Record<string, unknown>): { tex
   return null;
 }
 
+/** What a request asks, as the title of its page on another device (island/remote.ts). */
+export const ASK_TITLES = {
+  look: N_("Can I look at this?"),
+  command: N_("Can I run this?"),
+  edit: N_("Can I change this file?"),
+  delete: N_("Can I delete this file?"),
+  move: N_("Can I move this file?"),
+  web: N_("Can I read this page?"),
+  plan: N_("Can I start this plan?"),
+  email: N_("Can I send this email?"),
+  computer: N_("Can I use the computer?"),
+  other: N_("Can I go ahead?"),
+} as const;
+
+/** `ASK_TITLES` for a tool, by its name. */
+export function askTitle(tool: string): string {
+  const name = tool.toLowerCase();
+  if (SHELL_TOOLS.has(name)) return ASK_TITLES.command;
+  if (EDIT_TOOLS.has(name)) return ASK_TITLES.edit;
+  if (DELETE_TOOLS.has(name)) return ASK_TITLES.delete;
+  if (MOVE_TOOLS.has(name)) return ASK_TITLES.move;
+  if (WEB_TOOLS.has(name)) return ASK_TITLES.web;
+  if (READ_TOOLS.has(name)) return ASK_TITLES.look;
+  return ASK_TITLES.other;
+}
+
 /** What a file tool asks to write, counted for its permission card: the lines it adds and removes, and a new text's size. */
 export interface EditStat {
   added: number;
@@ -274,6 +300,20 @@ export function editStat(tool: string, input: Record<string, unknown>, sent: Sen
   if (tool === "Write" && typeof input.content === "string") stat.bytes = new TextEncoder().encode(input.content).length;
   return stat;
 }
+
+/**
+ * A request too long to reach the island whole (`cut`): the card shows its
+ * beginning and its end, and says so. Arguments the relay couldn't read
+ * (`unread`): no Allow at all.
+ */
+export const CUT_TEXT = {
+  note: N_("Too long to show here whole: its beginning and its end."),
+  noteSize: N_("Too long to show here whole: its beginning and its end, not the {hidden} in between ({size} in all)."),
+  unread: N_("Lumo can't read these arguments, so it can't allow them."),
+  elsewhere: N_("Reply in its own window"),
+  gap: N_("{hidden} not shown"),
+  gapAny: N_("The middle is not shown"),
+};
 
 /** What a permission card offers besides Deny (views.ts buildApproval). */
 export interface ApprovalOffer {

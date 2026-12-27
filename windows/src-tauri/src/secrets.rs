@@ -54,6 +54,10 @@ pub const KNOWN_KEYS: &[&str] = &[
     // The webhooks' secrets, by watch (listen_events.rs): without it here
     // none was ever stored, and every webhook got a new one at each launch.
     "listen-webhooks",
+    // Lumo from other devices (remote.rs): the key its list of devices is
+    // sealed with, and the one its notifications are signed with.
+    "remote-devices-key",
+    "remote-push-key",
 ];
 
 fn entry(key: &str) -> Option<Entry> {

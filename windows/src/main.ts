@@ -13,6 +13,7 @@ import { registerIntegrationHandlers, refreshConfigured } from "./island/integra
 import { startCalendarListening } from "./island/listen-calendar";
 import { heldClick } from "./island/held-clicks";
 import { registerShortcutHandlers } from "./island/shortcuts";
+import { registerRemote } from "./island/remote";
 import { Recap } from "./recap/recap";
 import { onLanguageChange, resolveLanguage, setLanguage, systemLanguages, t } from "./i18n/i18n";
 import { COMPUTER_TEXT } from "./core/computer";
@@ -161,6 +162,7 @@ async function main() {
   registerIntegrationHandlers(island);
   startCalendarListening();
   registerShortcutHandlers(island, () => setPaused(false));
+  registerRemote(island);
 
   // Monday recap: app start (greeting over), an agent starting work, waking up.
   const checkRecap = () => void Recap.check(island);
