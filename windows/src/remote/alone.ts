@@ -9,9 +9,10 @@ import { MAX_THUMB } from "../core/sent";
 import { chatTitle, newChatId } from "../core/chats";
 import type { KeptChat, KeptTurn, RemoteModel } from "../core/remote";
 import { N_, t } from "../i18n/i18n";
+import type { Desk } from "./container";
 import { answer, Declined, forgetAt, type Piece, type Said } from "./direct";
 import { HERE, ownName, type Outgoing, type SentFile } from "./keep";
-import { fileKey, Kept, type Own, type OwnTurn, type Stored } from "./kept";
+import { fileKey, Kept, type MadeHere, type Own, type OwnTurn, type Stored } from "./kept";
 import { Now } from "./link";
 import { forAi, thumb } from "./pictures";
 import { Shelf } from "./shelf";
@@ -97,9 +98,10 @@ export function say(m: Outgoing, on: RemoteModel): string {
   return own.id;
 }
 
-function ask(own: Own, question?: OwnTurn, written = "") {
+/** `from`: what had come of the answer already. */
+function ask(own: Own, question?: OwnTurn, from?: OwnTurn) {
   if (question) own.turns.push(question);
-  own.writing = { text: written, id: "" };
+  own.writing = { text: from?.text ?? "", id: "", ...(from?.made ? { made: from.made } : {}) };
   delete own.failed;
   delete own.dropped;
   void run(own);
@@ -118,7 +120,7 @@ export function again(chat: string) {
   const own = Kept.owns.get(chat);
   if (!own?.failed) return;
   const last = own.turns[own.turns.length - 1];
-  ask(own, undefined, last?.role === "assistant" ? own.turns.pop()!.text : "");
+  ask(own, undefined, last?.role === "assistant" ? own.turns.pop() : undefined);
   void Kept.save(own).catch(() => {});
 }
 
@@ -127,16 +129,22 @@ export const writes = (chat: string) => Kept.owns.get(chat)?.writing != null;
 export function stop(chat: string) {
   const own = Kept.owns.get(chat);
   if (!own?.writing) return;
-  const { text, id } = own.writing;
+  const { writing } = own;
   const key = Vault.secrets()?.keys[own.on.provider];
-  if (id && key) forgetAt(key, id);
+  if (writing.id && key) forgetAt(key, writing.id);
   delete own.writing;
   runs.get(chat)?.stop.abort();
   runs.delete(chat);
   Kept.doing.delete(chat);
-  if (text.trim()) own.turns.push({ role: "assistant", text: text.trim(), at: Date.now(), stopped: true });
-  else own.dropped = true;
+  if (!cameOf(own, writing)) own.dropped = true;
   next(own);
+}
+
+/** What came of an answer cut short, better than none; false: nothing did. */
+function cameOf(own: Own, { text, made }: NonNullable<Own["writing"]>): boolean {
+  if (!text.trim() && !made?.length) return false;
+  own.turns.push({ role: "assistant", text: text.trim(), at: Date.now(), stopped: true, ...(made?.length ? { made } : {}) });
+  return true;
 }
 
 /** The answer is over, one way or another: the question that waited goes. */
@@ -195,8 +203,10 @@ async function run(own: Own) {
       }, 5000);
       cut.set(own.id, off);
       try {
-        const said = await saidIn(own);
-        const text = await answer({ provider: own.on.provider, model: own.on.model, effort: own.on.effort ?? "", key: secrets.keys[own.on.provider], system: `${secrets.system} ${today()}`, said, written: writing.text, id: writing.id }, {
+        const chat = await Kept.whole(own.id);
+        const said = await saidIn(own, chat);
+        const desk = await deskOf(own, chat, writing, mine);
+        const text = await answer({ provider: own.on.provider, model: own.on.model, effort: own.on.effort ?? "", key: secrets.keys[own.on.provider], system: `${secrets.system} ${today()}`, said, written: writing.text, id: writing.id, container: own.container ?? "", desk }, {
           text(whole) {
             if (!mine()) return;
             writing.text = whole;
@@ -216,23 +226,30 @@ async function run(own: Own) {
             writing.id = id;
             void Shelf.change(["own", own.id, own]).catch(() => {});
           },
+          container(id) {
+            if (!mine()) return;
+            if (id) own.container = id;
+            else delete own.container;
+            void Shelf.change(["own", own.id, own]).catch(() => {});
+          },
           alive: () => (me.heard = Date.now()),
         }, line.signal);
         if (!mine()) return;
-        own.turns.push({ role: "assistant", text, at: Date.now() });
+        own.turns.push({ role: "assistant", text, at: Date.now(), ...(writing.made?.length ? { made: writing.made } : {}) });
         break;
       } catch (err) {
         if (!mine()) return;
         if (err instanceof Declined) {
           own.failed = err.message;
+          // The files it had made stay.
+          if (writing.made?.length) cameOf(own, writing);
           break;
         }
         // The connection broke: from where it was, once there is one again.
         tries = writing.text.length > had ? 1 : tries + 1;
         if (tries > MAX_TRIES) {
           own.failed = t(NO_NET);
-          // What came is an answer cut short, better than none.
-          if (writing.text.trim()) own.turns.push({ role: "assistant", text: writing.text.trim(), at: Date.now(), stopped: true });
+          cameOf(own, writing);
           break;
         }
         void Shelf.change(["own", own.id, own]).catch(() => {});
@@ -324,24 +341,55 @@ export function turnsOf(id: string, chat: KeptChat | null, own: Pick<Own, "from"
   return out;
 }
 
-async function saidIn(own: Own): Promise<Said[]> {
-  const turns = turnsOf(own.id, await Kept.whole(own.id), own);
+/** The chat's files for the programs Claude runs, and where those they make go. */
+async function deskOf(own: Own, chat: KeptChat | null, writing: NonNullable<Own["writing"]>, mine: () => boolean): Promise<Desk> {
+  const here = new Set(await Shelf.keys("files"));
+  // Of two with one name, the last.
+  const at = new Map<string, string>();
+  const put = (name: string, key: string) => {
+    if (here.has(key)) at.delete(name), at.set(name, key);
+  };
+  for (const turn of own.from ? (chat?.turns ?? []).slice(0, own.from.turns) : []) for (const f of [...(turn.files ?? []), ...(turn.made ?? [])]) if (f.id) put(f.name, fileKey(own.id, f.id, f.name));
+  for (const turn of [...own.turns, { files: [], made: writing.made }]) for (const f of [...(turn.files ?? []), ...(turn.made ?? [])]) put(f.name, f.file);
+  return {
+    names: [...at.keys()].reverse(),
+    open: async (name) => {
+      const key = at.get(name);
+      return (key && (await Shelf.get<Stored>("files", key))?.bytes) || null;
+    },
+    async give(name, bytes) {
+      if (!mine()) return;
+      const file: MadeHere = { file: `${HERE}${ownName()}`, name, size: bytes.byteLength, kind: at.has(name) ? "edited" : "created" };
+      const same = writing.made?.find((f) => f.name === name);
+      if (same) file.kind = same.kind;
+      await Shelf.change(["files", file.file, { name, bytes } satisfies Stored]);
+      writing.made = [...(writing.made ?? []).filter((f) => f !== same), file];
+      at.set(name, file.file);
+      await Shelf.change(["own", own.id, own], ...(same ? [["files", same.file] as ["files", string]] : []));
+    },
+    given: () => (writing.made ?? []).map((f) => f.name),
+  };
+}
+
+async function saidIn(own: Own, chat: KeptChat | null): Promise<Said[]> {
+  const turns = turnsOf(own.id, chat, own);
   let room = MOST_BYTES[own.on.provider] ?? MOST;
   const out: Said[] = [];
   // The newest files first, for as long as there is room.
   for (const turn of [...turns].reverse()) {
     const files: Piece[] = [];
-    const not: string[] = [];
+    const shut: string[] = [];
+    const gone: string[] = [];
     for (const f of turn.files) {
       const type = typeOf(f.name);
-      const had = type && f.key ? await Shelf.get<Stored>("files", f.key) : undefined;
-      const fit = had && (type!.startsWith("image/") ? await forAi(had.bytes, type!) : { bytes: had.bytes, type: type! });
+      const had = f.key ? await Shelf.get<Stored>("files", f.key) : undefined;
+      const fit = had && type && (type.startsWith("image/") ? await forAi(had.bytes, type) : { bytes: had.bytes, type });
       if (fit && fit.bytes.byteLength <= room) {
         room -= fit.bytes.byteLength;
         files.push({ name: f.name, ...fit });
-      } else not.push(f.name);
+      } else (had ? shut : gone).push(f.name);
     }
-    out.unshift({ role: turn.role, text: not.length ? `${turn.text}\n\n[Attached but not readable while the computer is off: ${not.join(", ")}]` : turn.text, files });
+    out.unshift({ role: turn.role, text: turn.text, files, shut, gone });
   }
   return out;
 }
@@ -351,15 +399,16 @@ async function saidIn(own: Own): Promise<Said[]> {
 /** Keeps a file for the next message, on this device. */
 export async function keepFile(name: string, file: Blob): Promise<SentFile> {
   const type = typeOf(name);
-  if (!type) throw new Error(t(NOT_READ));
+  // Claude opens any other with a program (container.ts).
+  if (!type && !Vault.has("anthropic")) throw new Error(t(NOT_READ));
   let bytes = await file.arrayBuffer();
   let called = name;
-  if (type.startsWith("image/")) {
+  if (type?.startsWith("image/")) {
     const fit = await forAi(bytes, type);
     if (fit && fit.type !== type) called = `${name.replace(/\.\w+$/, "")}.jpg`;
     bytes = fit?.bytes ?? bytes;
   }
-  const small = type.startsWith("image/") ? await thumb(file) : "";
+  const small = type?.startsWith("image/") ? await thumb(file) : "";
   const at = `${HERE}${ownName()}`;
   await Shelf.change(["files", at, { name: called, bytes } satisfies Stored]);
   return { file: at, name: called, size: bytes.byteLength, ...(small && small.length <= MAX_THUMB ? { thumb: small } : {}) };

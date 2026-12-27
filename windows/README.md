@@ -2179,7 +2179,9 @@ on without the PC:
 
 1. Turn it on and save a key for Claude, for Google AI or for both. Make new
    ones for this, with a spending limit of their own: you pay what the devices
-   ask by use, and you can delete these keys without touching the PC's.
+   ask by use, and you can delete these keys without touching the PC's. **Use
+   this PC's** gives the devices the key you already saved on the PC instead,
+   with nothing to type.
 2. Open Lumo on the device with the PC on. Every chat comes there with its
    files, those the answers made too (up to 32 MB each and 500 MB in all, the
    newest chats first), and from then on only what changed.
@@ -2188,10 +2190,19 @@ With the PC off the home says so and everything still opens. A chat with a
 Claude or Google model by API goes on from the device. One whose model runs on
 the PC (a local model, Claude Code, Codex, a subscription) asks whether to
 answer now with a model of your key or wait for the PC. The AI reads what you
-write, photos, PDFs and text files, and searches the web; Word and Excel files,
-the PC's folders, agents and tools wait for the PC. When the PC is back what was
-said on the device goes in the same chats. One that went on in both places
-becomes two, the device's with the device's name.
+write, photos, PDFs and text files, and searches the web; the PC's folders,
+agents and tools wait for the PC. When the PC is back what was said on the
+device goes in the same chats, with the files made there. One that went on in
+both places becomes two, the device's with the device's name.
+
+Claude also runs commands and makes files (Excel, Word, PDF, charts, code…), and
+opens the chat's Word and Excel files. It does so on a small Linux computer that
+Anthropic gives each chat, without the internet: not on your PC, whose folders
+it doesn't see. The files it makes show under the answer, where you open and
+save them; 10 MB each and 18 MB an answer at most. Anthropic keeps that computer,
+with the files that went there, for up to 30 days. A model that can't have one
+answers without it, and so does Google, which leaves Word and Excel files for
+the PC.
 
 Leaving Lumo while it answers doesn't lose the answer: Google finishes it on its
 own servers and the page takes it when it opens again; with Claude the page
@@ -2203,7 +2214,7 @@ Lumo opens** closes them and the chats' screen behind Face ID, a fingerprint or
 Windows Hello whenever the PC is off; the chats themselves are protected like the
 rest of the device's data. **Disconnect** erases chats, files and
 keys from a device the next time it reaches the PC: for one you lost, delete the
-key where you made it. A browser may erase a site's data when the device is
+key where you made it, and save a new one on the PC if it was the PC's. A browser may erase a site's data when the device is
 short on space; the chats are then only on the PC, as before.
 
 ## Your tools

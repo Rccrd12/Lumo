@@ -2,7 +2,7 @@
 // the PC gave it (sync.ts), and beside it what was asked and answered here
 // (alone.ts), until the PC has it too.
 
-import type { KeptChat, KeptProvider, RemoteChat, RemoteChatRow, RemoteModel, RemoteTurn } from "../core/remote";
+import type { KeptChat, KeptProvider, RemoteChat, RemoteChatRow, RemoteMade, RemoteModel, RemoteTurn } from "../core/remote";
 import { N_, t } from "../i18n/i18n";
 import { HERE, type SentFile } from "./keep";
 import { became, Now, told } from "./link";
@@ -36,8 +36,13 @@ export interface OwnTurn {
   text: string;
   at: number;
   files?: SentFile[];
+  /** The files an answer made. */
+  made?: MadeHere[];
   stopped?: boolean;
 }
+
+/** A file made here, with the PC off. */
+export type MadeHere = Required<Pick<SentFile, "file" | "name" | "size">> & Pick<RemoteMade, "kind">;
 
 /** What was said here in one chat. */
 export interface Own {
@@ -53,7 +58,9 @@ export interface Own {
   /** `on` was picked for this chat, not only because the PC is off. */
   picked: boolean;
   /** The answer being written, as far as it came; `id`: Google's name for it. */
-  writing?: { text: string; id: string };
+  writing?: { text: string; id: string; made?: MadeHere[] };
+  /** Claude's computer in the cloud, with what it left there (container.ts). */
+  container?: string;
   /** Questions that wait for it to end. */
   queued: { text: string; files?: SentFile[] }[];
   /** Why the last question has no answer. */
@@ -63,6 +70,9 @@ export interface Own {
   /** Answered while another view was on screen. */
   unread?: boolean;
 }
+
+/** Where the files of a turn are in Shelf. */
+const filesOf = (turn: OwnTurn) => [...(turn.files ?? []), ...(turn.made ?? [])].map((f) => f.file);
 
 /** The turns shown at once, as the PC sends them (island/remote.ts). */
 const MAX_TURNS = 80;
@@ -130,7 +140,7 @@ export const Kept = {
     if (!to && Now.chatId === own.id) Now.chat = null;
     became(own.id, to);
     Kept.draw(own.id);
-    await Shelf.change(["own", own.id], ...said.flatMap((turn) => turn.files ?? []).map((f): ["files", string] => ["files", f.file]));
+    await Shelf.change(["own", own.id], ...said.flatMap(filesOf).map((k): ["files", string] => ["files", k]));
   },
 
   /** The chat goes from here, with what was said in it here. */
@@ -141,7 +151,7 @@ export const Kept = {
     doing.delete(id);
     const mine = owns.get(id);
     owns.delete(id);
-    const files = (await Shelf.keys("files")).filter((k) => k.startsWith(`${id}/`) || mine?.turns.some((turn) => turn.files?.some((f) => f.file === k)));
+    const files = (await Shelf.keys("files")).filter((k) => k.startsWith(`${id}/`) || mine?.turns.some((turn) => filesOf(turn).includes(k)) || mine?.writing?.made?.some((f) => f.file === k));
     await Shelf.change(["index", id], ["chats", id], ["own", id], ...files.map((k): ["files", string] => ["files", k]));
   },
 
@@ -191,8 +201,9 @@ export const Kept = {
     const mine = wholes.get(id);
     const base: RemoteChat | null = pc ?? (mine ? { id, title: mine.title, model: mine.model, turns: mine.turns, live: null, queued: [] } : null);
     if (!own) return base && { ...base, turns: base.turns.slice(-MAX_TURNS) };
-    const said: RemoteTurn[] = own.turns.map(({ files, role, text, at, stopped }) => ({
+    const said: RemoteTurn[] = own.turns.map(({ files, made, role, text, at, stopped }) => ({
       role, text, at,
+      ...(made?.length ? { made: made.map(({ file, name, size, kind }) => ({ id: file, name, size, kind })) } : {}),
       ...(files?.length ? { files: files.map(({ file, name, thumb, size }) => ({ name, ...(thumb ? { thumb } : {}), ...(size != null ? { id: file, size } : {}) })) } : {}),
       ...(stopped ? { stopped } : {}),
     }));

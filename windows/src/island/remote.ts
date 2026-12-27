@@ -21,7 +21,7 @@ import { failureWords } from "../core/failure";
 import { baseName, type ReplyFile } from "../core/file-names";
 import { sessionAside } from "../core/pills";
 import { planFinished, planKey, planProgress, type PlanStep } from "../core/agent-plan";
-import { activeModel, apiCaps, asksLess, effortFor, effortsFor, hasPermissions, isApiProvider, permissionModesFor, providerDef, visibleProviders, withPermissionMode, PROVIDERS, type ProviderDef } from "../core/providers";
+import { activeModel, apiCaps, asksLess, awayKey, AWAY_KEYS, effortFor, effortsFor, hasPermissions, isApiProvider, permissionModesFor, providerDef, visibleProviders, withPermissionMode, PROVIDERS, type ProviderDef } from "../core/providers";
 import { groupByEffort, variantFor } from "../core/effort-groups";
 import { defaultOrchestrator, isOrchestratorRow, offersOrchestrator, orchestratorModel, orchestratorName } from "../core/orchestrator";
 import { agentAt, madeId, stepOf, type KeptChat, type KeptProvider, type KeptTurn, type RemoteAgent, type RemoteChange, type RemoteChat, type RemoteComputer, type RemoteEmail, type RemoteFile, type RemoteHits, type RemoteHome, type RemoteLevel, type RemoteLevels, type RemoteMade, type RemoteMerge, type RemoteModel, type RemoteModels, type RemotePlan, type RemoteRequest, type RemoteTurn, type RemoteWhole, type RemoteWork } from "../core/remote";
@@ -571,23 +571,22 @@ async function modelsOf(p: ProviderDef, ask = Bridge.chatModels): Promise<Remote
 // there meanwhile (src/remote/sync.ts). remote.rs adds the keys, which never
 // come through here, and lets only a device it may ask.
 
-/** Who a device can ask by itself, by the name of the key made for the devices. */
-const AWAY_KEYS: Record<string, string> = { anthropic: "remote-anthropic-key", google: "remote-google-key" };
 /** A provider's list of models isn't asked again before this. */
 const LIST_FOR_MS = 600_000;
 const lists = new Map<string, { at: number; models: RemoteModels["models"] }>();
 
 async function awayProviders(): Promise<KeptProvider[]> {
-  const all = await Promise.all(Object.entries(AWAY_KEYS).map(async ([id, key]): Promise<KeptProvider | null> => {
+  const all = await Promise.all(Object.keys(AWAY_KEYS).map(async (id): Promise<KeptProvider | null> => {
+    const key = awayKey(id, State.settings.remoteAlonePcKeys);
     if (!(await Bridge.secretPresent(key))) return null;
     const p = providerDef(id);
     const wanted = activeModel({ ...State.settings, chatProvider: p.id });
-    let list = lists.get(id);
+    let list = lists.get(key);
     if (!list || Date.now() - list.at > LIST_FOR_MS) {
-      // With the devices' own key: this PC may have none there.
+      // With the devices' key: this PC may have none there.
       const models = await modelsOf(p, Bridge.remoteModels).catch(() => list?.models ?? []);
       list = { at: Date.now(), models };
-      lists.set(id, list);
+      lists.set(key, list);
     }
     const { models } = list;
     if (!models.length) return { id, name: t(p.name), color: p.accent, first: wanted, models: [{ id: wanted, name: nameOf(id, wanted) }] };
@@ -604,7 +603,8 @@ function keptTurn(turn: SavedTurn): KeptTurn {
   const { sent = [], kept } = turn;
   const files = sentFiles(sent).map((f, i) => ({ ...f, ...(sent[i].text ? { text: sent[i].text } : {}) }));
   // What the AI was told names each file by where it is here: there, by its name.
-  const words = sent.reduce((all, f) => (f.path ? all.replaceAll(f.path, f.label) : all), kept ?? "");
+  const words = [...sent.map((f) => [f.path, f.label]), ...(turn.files ?? []).map((f) => [f.path, baseName(f.path)])]
+    .reduce((all, [path, name]) => (path ? all.replaceAll(path, name!) : all), kept ?? "");
   return { ...turnOf(turn), role: turn.role, ...(files.length ? { files } : {}), ...(words ? { kept: words } : {}) };
 }
 
@@ -633,7 +633,7 @@ async function merge(body: Body): Promise<{ chat: string }> {
   };
   const before = alreadyIn(loadChats(), x);
   if (before) return { chat: before };
-  const ids = said.flatMap((m) => (m.files ?? []).map((f) => f.file));
+  const ids = said.flatMap((m) => [...(m.files ?? []), ...(m.made ?? [])].map((f) => f.file));
   if (ids.some((f) => !files.has(f))) throw t(TEXT.noFile);
   // It goes in this chat: looked at only now, and again under its name once its files are in its folder.
   const busy = chatDoor!.look(id, loadChats)?.run != null;
@@ -641,13 +641,16 @@ async function merge(body: Body): Promise<{ chat: string }> {
   const taken = ids.map((f) => files.get(f)!);
   const paths = taken.length ? await Bridge.chatFilesAdopt(taken.map((f) => ({ chat: to, path: f.path, name: f.name }))) : [];
   for (const f of ids) files.delete(f);
-  let next = 0;
+  const placed = new Map(ids.map((f, i) => [f, { name: taken[i].name, path: paths?.[i] || taken[i].path }]));
   said.forEach((m, i) => {
+    if (m.made?.length) {
+      const files = m.made.map((f): ReplyFile => ({ path: placed.get(f.file)!.path, kind: f.kind === "edited" ? "edited" : "created" }));
+      // The AI that goes on from here finds them.
+      turns[i] = { ...turns[i], files, kept: `${turns[i].content}\n\nFiles made: ${files.map((f) => f.path).join(", ")}`.trim() };
+    }
     if (!m.files?.length) return;
     const sent = m.files.map((f): SentItem => {
-      const { name } = taken[next];
-      const path = paths?.[next] || taken[next].path;
-      next++;
+      const { name, path } = placed.get(f.file)!;
       const thumb = typeof f.thumb === "string" && f.thumb.length <= MAX_THUMB && /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(f.thumb) ? f.thumb : "";
       return { kind: "file", label: name, detail: fileDetail({ name }), title: path, key: path, path, ...(thumb ? { thumb } : {}) };
     });

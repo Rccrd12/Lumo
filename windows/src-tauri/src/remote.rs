@@ -44,8 +44,16 @@ use crate::{chat_files, files, log, orchestra, platform, secrets, web_image};
 pub const LIST_KEY: &str = "remote-devices-key";
 pub const PUSH_KEY: &str = "remote-push-key";
 /// The keys the devices ask the AIs with while this PC is off, by provider:
-/// the user's own for them, never the ones this PC uses.
-pub const AI_KEYS: [(&str, &str); 2] = [("anthropic", "remote-anthropic-key"), ("google", "remote-google-key")];
+/// the one the user made for them, and the one this PC uses, which goes there
+/// only where the user picked it (Settings::remote_alone_pc_keys).
+pub const AI_KEYS: [(&str, &str, &str); 2] =
+    [("anthropic", "remote-anthropic-key", crate::claude::KEY), ("google", "remote-google-key", crate::live::KEY)];
+
+/// The name of the key the devices ask `provider` with (providers.ts awayKey).
+fn away_key(provider: &str, pcs: &[String]) -> Option<&'static str> {
+    let (id, own, pc) = AI_KEYS.into_iter().find(|(id, ..)| *id == provider)?;
+    Some(if pcs.iter().any(|p| p == id) { pc } else { own })
+}
 
 /// How long the island may take to answer a device.
 const ISLAND_LIMIT: Duration = Duration::from_secs(12);
@@ -222,8 +230,13 @@ impl App for Lumo {
     }
 
     fn alone(&self) -> Value {
-        let keys: serde_json::Map<String, Value> = AI_KEYS.iter().filter_map(|(provider, name)| Some((provider.to_string(), json!(secrets::get(name)?)))).collect();
-        let confirm = lock(&self.handle.state::<crate::Shared>().settings).remote_alone_confirm;
+        let (confirm, pcs) = {
+            let shared = self.handle.state::<crate::Shared>();
+            let s = lock(&shared.settings);
+            (s.remote_alone_confirm, s.remote_alone_pc_keys.clone())
+        };
+        let keys: serde_json::Map<String, Value> =
+            AI_KEYS.iter().filter_map(|(provider, ..)| Some((provider.to_string(), json!(secrets::get(away_key(provider, &pcs)?)?)))).collect();
         json!({ "keys": keys, "system": crate::chat::system_prompt_away(), "confirm": confirm })
     }
 
@@ -542,10 +555,11 @@ pub fn remote_number(fresh: bool) -> Option<Number> {
     Some(Number { digits, seconds, locked })
 }
 
-/// The models the key made for the devices opens at `provider`, for the ones they pick there.
+/// The models the devices' key opens at `provider`, for the ones they pick there.
 #[tauri::command]
-pub async fn remote_models(provider: String) -> Result<Vec<crate::chat::ModelInfo>, String> {
-    let key = AI_KEYS.iter().find(|(p, _)| *p == provider).and_then(|(_, name)| secrets::get(name));
+pub async fn remote_models(shared: tauri::State<'_, crate::Shared>, provider: String) -> Result<Vec<crate::chat::ModelInfo>, String> {
+    let pcs = lock(&shared.settings).remote_alone_pc_keys.clone();
+    let key = away_key(&provider, &pcs).and_then(secrets::get);
     let key = key.ok_or_else(|| t("No API key — add it in Settings."))?;
     crate::chat::models_of_key(&provider, &key).await
 }
@@ -681,9 +695,18 @@ mod tests {
 
     #[test]
     fn its_keys_can_be_stored() {
-        for key in [LIST_KEY, PUSH_KEY].into_iter().chain(AI_KEYS.map(|(_, key)| key)) {
+        for key in [LIST_KEY, PUSH_KEY].into_iter().chain(AI_KEYS.into_iter().flat_map(|(_, own, pc)| [own, pc])) {
             assert!(secrets::KNOWN_KEYS.contains(&key), "{key}");
         }
+    }
+
+    #[test]
+    fn this_pcs_key_goes_to_the_devices_only_where_it_was_picked() {
+        let picked = ["anthropic".to_string(), "openai".to_string()];
+        assert_eq!(away_key("anthropic", &[]), Some("remote-anthropic-key"));
+        assert_eq!(away_key("anthropic", &picked), Some("anthropic-api-key"));
+        assert_eq!(away_key("google", &picked), Some("remote-google-key"));
+        assert_eq!(away_key("openai", &picked), None);
     }
 
     #[test]

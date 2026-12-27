@@ -50,6 +50,12 @@ export const PROVIDERS: readonly ProviderDef[] = [
   { id: "custom", name: N_("Custom server"), accent: "#C0C4CC", key: null, urlField: "customUrl", defaultModel: "", prefer: null },
 ];
 
+/** Who the user's other devices ask by themselves with this PC off, and the key made for them (remote.rs AI_KEYS). */
+export const AWAY_KEYS: Readonly<Record<string, string>> = { anthropic: "remote-anthropic-key", google: "remote-google-key" };
+
+/** The name of the key they ask `id` with: this PC's own only where the user picked it (remoteAlonePcKeys). */
+export const awayKey = (id: string, pcs: readonly string[]): string => (pcs.includes(id) ? providerDef(id).key : null) ?? AWAY_KEYS[id];
+
 /** Claude Code's effort levels (claude --effort), "" for its own default. */
 export const EFFORTS = ["", "low", "medium", "high", "xhigh", "max"] as const;
 
