@@ -13,7 +13,7 @@ import { N_, t } from "../i18n/i18n";
 import { frames, type Dark, type Shot } from "./frames";
 import { ask, Now } from "./link";
 import { become, go, here } from "./route";
-import { dot, eyes, icon, keyed, readWhen, round, rowText, sheet, toast, whyOf } from "./ui";
+import { dot, eyes, icon, keyed, planRing, readWhen, redraw, round, rowText, sheet, toast, whyOf } from "./ui";
 
 const TEXT = {
   live: N_("Live"),
@@ -122,7 +122,8 @@ export function buildScreen(goTo: (to: string) => void): Screen {
     drawZoom();
     place(true);
   });
-  const plan = h("button", { type: "button", class: "rm-now" });
+  const ring = planRing();
+  const plan = h("button", { type: "button", class: "rm-now" }, ring.el);
   const hold = h("button", { type: "button", class: "rm-hold" }) as HTMLButtonElement;
   const stop = h("button", { type: "button", class: "rm-stop" }, svg(ICONS.stop, 20), h("span", { text: t(TEXT.stop) })) as HTMLButtonElement;
   const el = h("section", { class: "rm-screen", hidden: true },
@@ -344,13 +345,14 @@ export function buildScreen(goTo: (to: string) => void): Screen {
     if (!now) return;
     const at = stepPlace(now.steps);
     const line = holds() ? t(TEXT.held) : stepNowText(now.steps) ?? t("Using the computer");
-    const shows = `${at.step}/${at.total} ${line}`;
+    const { done, total } = stepsDone(now.steps);
+    const shows = `${done} ${at.step}/${at.total} ${line}`;
     if (plan.dataset.shows !== shows) {
       plan.dataset.shows = shows;
-      plan.replaceChildren(svg(ICONS.plan, 21, { stroke: 1.7 }), rowText(t("The plan"), at.total ? `${at.step}/${at.total}` : "", line), svg(ICONS.chevronUp, 13, { stroke: 2.4 }));
+      ring.set(done, total);
+      redraw(ring.el, rowText(t("The plan"), at.total ? `${at.step}/${at.total}` : "", line), svg(ICONS.chevronUp, 13, { stroke: 2.4 }));
     }
     if (!panel?.el.isConnected) return;
-    const { done, total } = stepsDone(now.steps);
     panel.count.textContent = t("{done} of {total}", { done, total });
     panel.count.hidden = !total;
     panel.note.textContent = now.says || (total ? "" : t("Using the computer"));

@@ -42,7 +42,7 @@ function compile(source: string): Expr {
 import { language, N_, t } from "../../i18n/i18n";
 import { head, remember, type RichContext } from "./index";
 import "./calc.css";
-import { onResize } from "./resize";
+import { drawnAt, onResize } from "./resize";
 
 export const MAX_CALC_INPUTS = 6;
 export const MAX_CALC_OUTPUTS = 6;
@@ -1511,10 +1511,10 @@ const SNAP_PX = 9;
  * close by, or else the curves' values at its x. `device` is the canvas's
  * size in the screen's pixels as the page laid it out, when known.
  */
-function drawPlot(canvas: HTMLCanvasElement, plot: Plot, values: Record<string, number>, view: View, width: number, H: number, hover: Pointer | null, points: NotablePoint[], device: DeviceSize | null = null) {
+function drawPlot(canvas: HTMLCanvasElement, plot: Plot, values: Record<string, number>, view: View, width: number, H: number, hover: Pointer | null, points: NotablePoint[], device: DeviceSize | null = null, by = 1) {
   const g = canvas.getContext?.("2d");
   if (!g || width <= 0) return;
-  const [pw, ph] = canvasPixels(width, H, window.devicePixelRatio || 1, device);
+  const [pw, ph] = canvasPixels(width * by, H * by, window.devicePixelRatio || 1, device);
   if (canvas.width !== pw) canvas.width = pw;
   if (canvas.height !== ph) canvas.height = ph;
   g.setTransform(pw / width, 0, 0, ph / H, 0, 0);
@@ -1757,6 +1757,8 @@ export function renderPlot(plot: Plot, ctx: RichContext, key: string): HTMLEleme
   }) as HTMLCanvasElement;
   let width = 0;
   let height = PLOT_HEIGHT;
+  /** How many times bigger than that it is on the page. */
+  let by = 1;
   let hover: Pointer | null = null;
   // The notable points for the view and values they were found for.
   let found: { id: string; points: NotablePoint[] } | null = null;
@@ -1771,7 +1773,7 @@ export function renderPlot(plot: Plot, ctx: RichContext, key: string): HTMLEleme
   // at any scale of Windows' display.
   let device: DeviceSize | null = null;
   const draw = () => {
-    if (width > 0) drawPlot(canvas, plot, values, view(), width, height, hover, pointsNow(), device);
+    if (width > 0) drawPlot(canvas, plot, values, view(), width, height, hover, pointsNow(), device, by);
   };
   if (typeof ResizeObserver !== "undefined") {
     try {
@@ -1812,7 +1814,7 @@ export function renderPlot(plot: Plot, ctx: RichContext, key: string): HTMLEleme
   // The pointer: read the chart where it rests, move the plane where it drags.
   const local = (e: { clientX: number; clientY: number }): Pointer => {
     const r = canvas.getBoundingClientRect();
-    return { x: e.clientX - r.left, y: e.clientY - r.top };
+    return { x: (e.clientX - r.left) / by, y: (e.clientY - r.top) / by };
   };
   let drag: { from: Pointer; view: View; moved: boolean } | null = null;
   canvas.addEventListener("pointerdown", (e) => {
@@ -1896,8 +1898,9 @@ export function renderPlot(plot: Plot, ctx: RichContext, key: string): HTMLEleme
     }
     if (!log && (log = el.closest(".chat-log"))) watch?.observe(log);
     // Its width as laid out, fractions too: a chart drawn a fraction narrower is stretched to fit.
-    const w = canvas.getBoundingClientRect().width;
-    const chrome = el.getBoundingClientRect().height - canvas.getBoundingClientRect().height;
+    by = drawnAt(el);
+    const w = canvas.getBoundingClientRect().width / by;
+    const chrome = (el.getBoundingClientRect().height - canvas.getBoundingClientRect().height) / by;
     // On equal axes, the height that shows its frame at one scale.
     const want = plot.equal ? Math.max(idealHeight(plot), (w * (plot.y[1] - plot.y[0])) / (plot.x[1] - plot.x[0])) : idealHeight(plot);
     const ht = log ? plotHeight(log.clientHeight, chrome, want) : PLOT_HEIGHT;

@@ -7,21 +7,21 @@
 // notifications, and those only while the switch is on.
 
 import { Bridge, onEvent, type Decision } from "../core/bridge";
-import { State, isSessionTask, stepDetailAt, type AgentTask, type ApprovalInfo, type ChatMessage, type OutgoingEmail, type Settings } from "../core/state";
+import { State, isSessionTask, stepDetailAt, type AgentTask, type ApprovalInfo, type ChatMessage, type OrchestraPick, type OutgoingEmail, type Settings } from "../core/state";
 import { ASK_TITLES, CUT_TEXT, approvalOffer, askTitle, cutEnds } from "../core/approvals";
 import { oneLine, DOT_COLORS, type ChatDot } from "../core/chat-marks";
 import { isComputerTool } from "../core/computer";
 import { alreadyIn, joinChat } from "../core/chat-merge";
 import { shownChat } from "../core/computer-use";
 import { isProjectChat } from "../core/chat-files";
-import { cliOf, compactOf, loadChats, nameChat, newChatId, onChatsStored, saveChat, searchChats, setChatModel, type SavedChat, type SavedTurn } from "../core/chats";
+import { cliOf, compactOf, loadChats, nameChat, newChatId, onChatsStored, permissionsFor, saveChat, searchChats, setChatModel, setChatPermissions, type SavedChat, type SavedTurn } from "../core/chats";
 import { COMPACT_TEXT } from "../core/compact";
 import { lastTextStep, parseDiffStep } from "../core/diff";
 import { failureWords } from "../core/failure";
 import { baseName, type ReplyFile } from "../core/file-names";
 import { sessionAside } from "../core/pills";
 import { planFinished, planKey, planProgress, type PlanStep } from "../core/agent-plan";
-import { activeModel, apiCaps, effortFor, effortsFor, isApiProvider, providerDef, visibleProviders, PROVIDERS, type ProviderDef } from "../core/providers";
+import { activeModel, apiCaps, asksLess, effortFor, effortsFor, hasPermissions, isApiProvider, permissionModesFor, providerDef, visibleProviders, withPermissionMode, PROVIDERS, type ProviderDef } from "../core/providers";
 import { groupByEffort, variantFor } from "../core/effort-groups";
 import { defaultOrchestrator, isOrchestratorRow, offersOrchestrator, orchestratorModel, orchestratorName } from "../core/orchestrator";
 import { agentAt, madeId, stepOf, type KeptChat, type KeptProvider, type KeptTurn, type RemoteAgent, type RemoteChange, type RemoteChat, type RemoteComputer, type RemoteEmail, type RemoteFile, type RemoteHits, type RemoteHome, type RemoteLevel, type RemoteLevels, type RemoteMade, type RemoteMerge, type RemoteModel, type RemoteModels, type RemotePlan, type RemoteRequest, type RemoteTurn, type RemoteWhole, type RemoteWork } from "../core/remote";
@@ -33,13 +33,15 @@ import { atWork } from "../views/home";
 import { AGY, fileDetail } from "../views/chat-attach";
 import { chatDoor, type AgainRefused } from "../views/chat-door";
 import { failedParts, warningWords } from "../views/chat-messages";
+import { mutedNow, setMuted } from "../core/muted";
 import { effortLabel } from "../views/chat-strings";
+import { plansForDevices, refreshPlansForDevices, refreshPlansNow } from "../views/usage";
 import { N_, t } from "../i18n/i18n";
 import { answerQueued } from "./hooks";
 import type { Island } from "./island";
 import {
-  type AnswerFile, askMemberAgain, chooseFor, followProjects, keepProjects, openProject, projectAnswer, projectChat, projectFiles, projectProviders, projectRows, projectTitle, readProjects,
-  renameProject, sendToMember, setMemberModel, stopMember,
+  type AnswerFile, askMemberAgain, chooseFor, createProject, followProjects, keepProjects, newProject, openProject, projectAnswer, projectChat, projectFiles, projectProviders, projectRepos,
+  projectRows, projectTitle, readProjects, renameProject, sendToMember, setMemberModel, stopMember,
 } from "./remote-projects";
 
 /** How often an answer being written goes to the pages, at most. */
@@ -259,7 +261,7 @@ function agentEnded(id: string) {
   ended.set(id, agent);
   while (ended.size > MAX_ENDED) ended.delete(ended.keys().next().value!);
   changed();
-  if (State.paused) return;
+  if (State.paused || mutedNow()(id)) return;
   void Bridge.remoteNotify({
     tag: `agent-${id}`,
     title: failed ? t(TEXT.agentFailed, { name: agent.name }) : t(COMPACT_TEXT.finished, { helper: agent.name }),
@@ -273,12 +275,15 @@ function agentEnded(id: string) {
 
 function agent(id: string): RemoteAgent | null {
   const task = State.tasks.find((x) => x.id === id && isSessionTask(x));
-  if (task && atWork(task)) return agentOf(task, waiting().some((r) => !r.fromChat && r.pillId === id) ? "waiting" : "working");
-  return ended.get(id) ?? null;
+  const now = task && atWork(task) ? agentOf(task, waiting().some((r) => !r.fromChat && r.pillId === id) ? "waiting" : "working") : ended.get(id);
+  return now ? { ...now, ...quiet(id) } : null;
 }
 
 const endedRows = (): RemoteWork[] => [...ended.values()].reverse().filter((a) => Date.now() - a.at! < ENDED_MS)
   .map(({ id, name, aside, color, line, count, at, failed }) => ({ id, name, aside, color, line, count, at, ...(failed ? { failed } : {}) }));
+
+/** What a row says of a chat, a project or a session that sends no notifications. */
+const quiet = (id: string, muted = mutedNow()) => (muted(id) ? { muted: true as const } : {});
 
 // ── The files of the answers ──────────────────────────────────────────────────
 
@@ -324,13 +329,15 @@ const DOT_LINES: Record<ChatDot["kind"], string> = {
 };
 
 function home(): RemoteHome {
+  const usage = plansForDevices();
   const requests = waiting();
+  const muted = mutedNow();
   const asking = new Set(requests.filter((r) => !r.fromChat).map((r) => r.pillId));
   return {
     requests: requests.map((r) => remoteRequest(r, titleOf)),
-    working: State.tasks.filter((x) => isSessionTask(x) && atWork(x) && !asking.has(x.id)).map(workRow),
-    ended: endedRows(),
-    projects: projectRows(),
+    working: State.tasks.filter((x) => isSessionTask(x) && atWork(x) && !asking.has(x.id)).map((x) => ({ ...workRow(x), ...quiet(x.id, muted) })),
+    ended: endedRows().map((a) => ({ ...a, ...quiet(a.id, muted) })),
+    projects: projectRows().map((p) => ({ ...p, ...quiet(p.id, muted) })),
     chats: chats().filter((c) => !isWorkshopChat(c.id)).map((c) => {
       const dot = chatDoor?.dot(c.id, chats) ?? null;
       const p = PROVIDERS.find((x) => x.id === c.provider);
@@ -342,9 +349,12 @@ function home(): RemoteHome {
         color: dot && dot.kind !== "unread" ? (dot.kind === "working" ? "#3b9eff" : DOT_COLORS[dot.kind]) : p?.accent ?? "#7d828b",
         line: dot ? (dot.kind === "working" && dot.detail) || t(DOT_LINES[dot.kind]) : model,
         dot: dot?.kind ?? null,
+        ...quiet(c.id, muted),
       };
     }),
     model: modelOf(chatDoor?.settings(null) ?? State.settings),
+    permissions: permissionsFor("", State.settings),
+    ...(usage.length ? { usage } : {}),
   };
 }
 
@@ -393,7 +403,7 @@ function chat(id: string): RemoteChat | null {
   const computer = computerOf(id, look.device);
   const plan = State.plans.find((p) => p.key === planKey("chat", id))?.steps;
   return {
-    id, title: look.title || t("Chat"), model: modelOf(chatDoor!.settings(id)), turns, live: look.run, queued: look.queued,
+    id, title: look.title || t("Chat"), model: modelOf(chatDoor!.settings(id)), permissions: permissionsFor(id, State.settings), turns, live: look.run, queued: look.queued,
     ...(computer ? { computer } : {}), ...(plan?.length ? { plan: planShown(plan) } : {}),
   };
 }
@@ -467,6 +477,32 @@ function dropFile(id: string) {
 
 /** The messages the devices sent, by the key each gave its own, and the chat they went to. */
 const went = new Map<string, string>();
+
+/** The chats a device picked permissions for before their first message, which will name them. */
+const begun = new Set<string>();
+
+/**
+ * What a chat may do without asking, picked on a device: "" is one not begun
+ * yet, which gets its id here. A mode that asks less came with the user's leave
+ * (lumo-remote's server.rs).
+ */
+function setMode(id: string, body: Body): { chat: string } {
+  const fresh = !id || begun.has(id);
+  if (!fresh && (isProjectChat(id) || isWorkshopChat(id) || !(asked.has(id) || chatDoor!.look(id, chats)))) throw t(TEXT.noChat);
+  const provider = fresh ? word(body, "provider") : chatDoor!.settings(id).chatProvider;
+  const mode = hasPermissions(provider) ? permissionModesFor(provider).find((m) => m === body.mode) : undefined;
+  if (!mode) throw t(TEXT.changed);
+  const chat = id || newChatId();
+  const next = withPermissionMode(permissionsFor(chat, State.settings), provider, mode);
+  setChatPermissions(chat, next);
+  void Bridge.chatPermissions(chat, next);
+  if (fresh) begun.add(chat);
+  if (begun.size > 20) begun.delete(begun.values().next().value!);
+  void Bridge.log(`permissions ${mode} in chat ${chat} (another device)`);
+  State.notify();
+  changed();
+  return { chat };
+}
 
 async function models(body: Body): Promise<unknown> {
   const listed = await Bridge.chatProviders();
@@ -635,6 +671,14 @@ async function merge(body: Body): Promise<{ chat: string }> {
 /** An effort a device may ask for: one of the words the providers use. */
 const effortIn = (body: Body) => (typeof body.effort === "string" && /^[a-z]{0,12}$/.test(body.effort) ? body.effort : undefined);
 
+/** A GitHub repository by its name, "owner/name". */
+const REPO = /^[\w.-]+\/[\w.-]+$/;
+/** Who a device picked to play a role of a new project. */
+function pickIn(said: unknown): OrchestraPick | null {
+  const pick = (said ?? {}) as Body;
+  return word(pick, "provider") && word(pick, "model") ? { provider: word(pick, "provider"), model: word(pick, "model"), effort: effortIn(pick) ?? "" } : null;
+}
+
 async function answerTo(island: Pick<Island, "answered">, what: string, body: Body): Promise<unknown> {
   if (!chatDoor) throw t(TEXT.noChat);
   const id = word(body, "chat");
@@ -684,7 +728,8 @@ async function answerTo(island: Pick<Island, "answered">, what: string, body: Bo
       asked.add(id);
       return {};
     case "send": {
-      const to = id || newChatId();
+      const own = !id && begun.has(word(body, "as")) ? word(body, "as") : "";
+      const to = id || own || newChatId();
       if (isWorkshopChat(to) || (id && !isProjectChat(id) && !asked.has(id) && !chatDoor.look(id, chats))) throw t(TEXT.noChat);
       // A new chat starts on the model picked there.
       if (!id && word(body, "provider") && word(body, "model")) setChatModel(to, word(body, "provider"), word(body, "model"), word(body, "provider") === AGY ? undefined : effortIn(body));
@@ -692,6 +737,12 @@ async function answerTo(island: Pick<Island, "answered">, what: string, body: Bo
       const key = word(body, "key");
       const before = key ? went.get(key) : undefined;
       if (before) return { chat: before };
+      // Lumo opened again since its permissions were picked: never one that asks less without the user's leave again.
+      if (own) begun.delete(own);
+      else if (!id && word(body, "mode")) {
+        const provider = word(body, "provider") || chatDoor.settings(null).chatProvider;
+        setChatPermissions(to, withPermissionMode(permissionsFor(to, State.settings), provider, asksLess(word(body, "mode")) ? "default" : word(body, "mode")));
+      }
       const ids = Array.isArray(body.files) ? body.files.map(String) : [];
       const taken = ids.flatMap((x) => files.get(x) ?? []);
       if (taken.length !== ids.length) throw t(TEXT.noFile);
@@ -721,6 +772,8 @@ async function answerTo(island: Pick<Island, "answered">, what: string, body: Bo
       else chatDoor.setModel(id, word(body, "provider"), word(body, "model"), effortIn(body));
       changed();
       return {};
+    case "mode":
+      return setMode(id, body);
     case "rename":
     case "delete": {
       if (isProjectChat(id)) {
@@ -737,13 +790,38 @@ async function answerTo(island: Pick<Island, "answered">, what: string, body: Bo
       } else {
         asked.delete(id);
         answering.delete(id);
+        setMuted(id, false);
         chatDoor.remove(id);
       }
       changed();
       return {};
     }
+    case "mute": {
+      const it = word(body, "of");
+      if (!agent(it) && (isProjectChat(it) ? !projectTitle(it) : isWorkshopChat(it) || !chatDoor.look(it, chats))) throw t(TEXT.noChat);
+      setMuted(it, body.on === true);
+      changed();
+      return {};
+    }
+    // How it goes, and what comes, the home says.
+    case "usage":
+      refreshPlansNow();
+      if (watched.pages) publish();
+      return {};
     case "models":
       return models(body);
+    case "project":
+      return newProject();
+    case "repos":
+      return projectRepos();
+    case "create": {
+      if (!word(body, "title").trim()) throw t(TEXT.noName);
+      const repos = Array.isArray(body.repos) ? body.repos.filter((r): r is string => typeof r === "string" && REPO.test(r)) : [];
+      const chat = await createProject({ title: word(body, "title").trim(), goal: word(body, "goal"), repos, coordinator: pickIn(body.coordinator), thread: pickIn(body.thread) });
+      if (!chat) throw t(TEXT.noChat);
+      void Bridge.log(`new project ${chat} (another device)`);
+      return { chat };
+    }
     case "keep":
       return keep(id);
     case "merge":
@@ -772,6 +850,7 @@ function publish() {
   timer = null;
   last = performance.now();
   if (!watched.pages) return;
+  refreshPlansForDevices(false);
   const now = home();
   const key = JSON.stringify(now);
   if (key !== sentHome) {
@@ -828,10 +907,12 @@ const needed = () => watched.pages > 0 || asked.size > 0;
 /** Something changed: the open pages hear of it, a few times a second at most. */
 function changed() {
   notices();
-  if (!watched.pages || timer != null) return;
+  if (!watched.pages) return;
   const wait = last + EVERY_MS - performance.now();
+  // Not left to the timer alone: with the PC locked, or something over the
+  // island, the browser holds a page's timers back, and the answer would come whole.
   if (wait <= 0) publish();
-  else timer = setTimeout(publish, wait);
+  else timer ??= setTimeout(publish, wait);
 }
 
 // ── Notifications ─────────────────────────────────────────────────────────────
@@ -865,6 +946,7 @@ function standing(id: string): { title: string; busy: boolean; waits: boolean; e
 function notices() {
   if (!State.settings.remoteOn) return;
   const requests = waiting();
+  const muted = mutedNow();
   for (const id of told) {
     if (requests.some((r) => r.requestId === id)) continue;
     told.delete(id);
@@ -873,6 +955,8 @@ function notices() {
   for (const req of requests) {
     if (told.has(req.requestId)) continue;
     told.add(req.requestId);
+    // It still waits on the page, for who opens it.
+    if (muted((req.fromChat && req.chat) || req.pillId)) continue;
     const shown = remoteRequest(req, titleOf);
     const words = shown.questions.length ? TEXT.asksQuestion : shown.plan.length ? TEXT.asksPlan : TEXT.asksPermission;
     void Bridge.remoteNotify({
@@ -895,7 +979,7 @@ function notices() {
     // Waiting for its turn: nothing of it is written yet.
     if (now?.waits || !answering.delete(id)) continue;
     asked.delete(id);
-    if (now?.end == null) continue;
+    if (now?.end == null || muted(id)) continue;
     void Bridge.remoteNotify({
       tag: `chat-${id}`,
       title: now.title,
@@ -919,6 +1003,7 @@ export function registerRemote(island: Pick<Island, "answered">) {
     if (!needed()) kept = null;
   });
   void onEvent<{ pages: number; chats: string[] }>("remote-watched", (now) => {
+    if (now.pages > watched.pages) refreshPlansForDevices(true);
     watched = now;
     for (const id of sent.keys()) if (!now.chats.includes(id)) (sent.delete(id), labels.delete(id));
     if (!now.pages) sentHome = "";
@@ -939,6 +1024,7 @@ export function registerRemote(island: Pick<Island, "answered">) {
     sent: sentFiles,
     asks(tag, open, who, question, to) {
       if (!open) return void Bridge.remoteSettled(tag);
+      if (mutedNow()(to)) return;
       void Bridge.remoteNotify({ tag, title: t(TEXT.asksQuestion, { name: who }), body: oneLine(question), to: `#/chat/${encodeURIComponent(to)}`, waiting: owed(), hereFirst: true });
     },
   });

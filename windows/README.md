@@ -1993,8 +1993,11 @@ From there you can:
 - hold one of your messages to **Copy** or **Edit** it, and ask the last
   question again with the arrow under its answer. An edited message goes in
   place of the one it was, and what came after it goes, as on the PC;
-- see the plan an AI follows to answer: its step is over the chat, and a tap
-  opens them all;
+- see the plan an AI follows to answer: its step is over the chat, beside a
+  circle that fills with the steps done, and a tap opens them all;
+- see how much of your plans is used, on the home, with the same numbers as the
+  pills turned on on the PC. A tap shows each limit and when it resets, and
+  **Refresh** at the end asks every plan again, as Refresh on its card does;
 - open and save the files an answer made or changed, from the cards under it
   (below), and the photos and files you sent;
 - see the pictures an answer brings from the web, on the same terms as on the
@@ -2006,15 +2009,24 @@ From there you can:
   PC sends a notification;
 - open the **projects**: the coordinator and each thread, the plan, the
   messages between them, and their questions, which a tap on an option
-  answers. A project is made and deleted on the PC;
+  answers. The + beside **Projects** makes a new one, with its name, its goal,
+  its models and its GitHub repositories; its folder and its icon are chosen on
+  the PC, where a project is deleted too;
 - send photos and files with a message, ten at a time and up to 32 MB each,
   while the PC is on. They go in the chat's own folder on the PC; an iPhone's
   HEIC photo becomes a JPEG first, so any model can see it;
-- see the agents' requests, with the whole command, its folder and the files
-  changed so far, and answer them: **Allow**, **Deny**, **Allow for this
-  session**, a plan, a question. An email waiting to be sent shows whole, with
+- see the agents' requests, on the home and at the end of the chat that asks,
+  with the whole command, its folder and the files changed so far, and answer
+  them in either place: **Allow**, **Deny**, **Allow for this session**, a plan,
+  a question. An email waiting to be sent shows whole, with
   **Send** and **Discard**; to change it, use its card on the PC. The start of
   computer use can only be denied from a device, unless Settings allows it;
+- choose what a chat may do without asking, with the shield beside the +: the
+  same modes as on the PC, for that chat alone. One that asks less needs what
+  an Allow does (below), one that asks more never does;
+- silence one chat or one project: **Mute**, under its three dots or holding it
+  in the list, stops its notifications on every device, those of its requests
+  too, until **Unmute**. An agent at work has a bell at the top of its page;
 - watch the PC while the AI you asked from there uses it, and steer it (below);
 - write with the PC off: the message waits on the device and goes when the PC
   is back, or the device asks the AI by itself (**With the PC off**, below).
@@ -2075,8 +2087,8 @@ answered. A device gets in with a number that works once, for two minutes;
 after five wrong ones Lumo takes no more until you make a new one. Each
 connected device is listed in Settings, where **Disconnect** cuts it off at
 once. **What they may do** says whether they may answer permissions at all, and
-whether each Allow is confirmed with Face ID, a fingerprint or Windows Hello
-(off by default; it needs Tailscale). At home the connection is as private as
+whether each Allow, and each mode that asks less, is confirmed with Face ID, a
+fingerprint or Windows Hello (off by default; it needs Tailscale). At home the connection is as private as
 your Wi-Fi; with Tailscale it is encrypted end to end.
 
 **The PC has to be on.** **Keep the PC awake** (on by default, only while the

@@ -10,6 +10,8 @@ const HOLD_MS = 420;
 const SLOP_PX = 10;
 /** Room between the row and its menu, and around both. */
 const GAP_PX = 8;
+/** A picture lifted is drawn with this many pixels on its short side. */
+const PICTURE_PX = 480;
 
 /** `hold` opens on the right button of a mouse too. */
 export function press(el: HTMLElement, tap: () => void, hold: () => void) {
@@ -95,27 +97,77 @@ export function drop(btn: HTMLElement, choices: Choice[]) {
   menu.focus({ preventScroll: true });
 }
 
-/** `el` lifted off the page, over the rest of it, with `choices` beside it, `note` over them. `cls`: what it is, for its look. */
-export function lift(el: HTMLElement, choices: Choice[], cls = "", note = "") {
+/** Where `el` is with no finger on it: pressed it is a little smaller, and a copy that small would break its lines elsewhere. */
+function atRest(el: HTMLElement): DOMRect {
+  const { transition, transform } = el.style;
+  Object.assign(el.style, { transition: "none", transform: "none" });
+  const at = el.getBoundingClientRect();
+  Object.assign(el.style, { transition, transform });
+  return at;
+}
+
+/** How much of its height what is lifted grows by, over and under (remote.css rm-lift-bub). */
+const GROWS = 0.03;
+
+/**
+ * Where a row and its menu go, one clear of the other: the row where it was, cut
+ * if it is too long for both, and the menu under it, or over it with no room there.
+ */
+export function places(row: { top: number; height: number }, menu: number, page: { top: number; bottom: number }): { y: number; tall: number; menuAt: number; under: boolean } {
+  const room = page.bottom - page.top - menu - GAP_PX;
+  const tall = Math.min(row.height, room / (1 + GROWS));
+  const gap = GAP_PX + tall * GROWS;
+  const y = Math.max(page.top, Math.min(row.top, page.bottom - tall));
+  if (y + tall + gap + menu <= page.bottom) return { y, tall, menuAt: y + tall + gap, under: true };
+  if (y - gap - menu >= page.top) return { y, tall, menuAt: y - gap - menu, under: false };
+  const up = Math.max(page.top, page.bottom - menu - gap - tall);
+  return { y: up, tall, menuAt: up + tall + gap, under: true };
+}
+
+/** `el` again, its pictures drawn as they are: their addresses were given back once loaded. */
+function again(el: HTMLElement): HTMLElement {
   const copy = el.cloneNode(true) as HTMLElement;
   copy.classList.remove("pressed");
-  const place = h("div", { class: "rm-lifted", "aria-hidden": "true" }, copy);
   copy.setAttribute("tabindex", "-1");
+  const drawn = copy.querySelectorAll("img");
+  el.querySelectorAll("img").forEach((img, i) => {
+    const { naturalWidth: w, naturalHeight: tall } = img;
+    if (!w || !tall) return;
+    const by = Math.min(1, PICTURE_PX / Math.min(w, tall));
+    const canvas = h("canvas", { width: Math.round(w * by), height: Math.round(tall * by) }) as HTMLCanvasElement;
+    canvas.getContext("2d")?.drawImage(img, 0, 0, canvas.width, canvas.height);
+    drawn[i].replaceWith(canvas);
+  });
+  return copy;
+}
+
+/** `on`, one thing or one over the other, lifted off the page, over the rest of it, with `choices` beside it, `note` over them. `cls`: what it is, for its look. */
+export function lift(on: HTMLElement | HTMLElement[], choices: Choice[], cls = "", note = "") {
+  const parts = [on].flat();
+  const rests = parts.map(atRest);
+  const row = {
+    top: Math.min(...rests.map((r) => r.top)), bottom: Math.max(...rests.map((r) => r.bottom)),
+    left: Math.min(...rests.map((r) => r.left)), right: Math.max(...rests.map((r) => r.right)),
+  };
+  const [width, height] = [row.right - row.left, row.bottom - row.top];
+  const place = h("div", { class: "rm-lifted", "aria-hidden": "true" }, ...parts.map((el, i) => {
+    const copy = again(el);
+    const { left, top, width } = rests[i];
+    Object.assign(copy.style, { position: "absolute", margin: "0", left: `${left - row.left}px`, top: `${top - row.top}px`, width: `${width}px` });
+    return copy;
+  }));
   const layer = h("div", { class: `rm-over rm-lift ${cls}` }, place);
   const menu = offer(layer, choices, note);
-  // Where the row was; the menu under it, or over it near the end of the page.
+  // Where the row was; the menu under it, or over it near the end of the page. Never on it:
+  // with room neither under nor over, the row goes up.
   const page = layer.getBoundingClientRect();
-  const row = el.getBoundingClientRect();
   const style = getComputedStyle(layer);
   const top = page.top + parseFloat(style.paddingTop);
   const bottom = page.bottom - parseFloat(style.paddingBottom);
-  // A long message shows its first lines: the menu has to be in sight with it.
-  const tall = Math.min(row.height, bottom - top - GAP_PX - menu.offsetHeight);
-  place.classList.toggle("cut", tall < row.height);
-  const y = Math.max(top, Math.min(row.top, bottom - tall));
-  const under = y + tall + GAP_PX + menu.offsetHeight <= bottom;
-  Object.assign(place.style, { top: `${y - page.top}px`, left: `${row.left - page.left}px`, width: `${row.width}px`, height: `${tall}px` });
-  menu.style.top = `${(under ? y + tall + GAP_PX : y - GAP_PX - menu.offsetHeight) - page.top}px`;
+  const { y, tall, menuAt, under } = places({ top: row.top, height }, menu.offsetHeight, { top, bottom });
+  place.classList.toggle("cut", tall < height);
+  Object.assign(place.style, { top: `${y - page.top}px`, left: `${row.left - page.left}px`, width: `${width}px`, height: `${tall}px` });
+  menu.style.top = `${menuAt - page.top}px`;
   // Along the side the row is nearer to.
   const [before, after] = [row.left - page.left, page.right - row.right];
   const [start, end] = document.documentElement.dir === "rtl" ? [after, before] : [before, after];

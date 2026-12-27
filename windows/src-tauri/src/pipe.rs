@@ -611,6 +611,15 @@ fn name_agent(payload: &mut Value, agent: Option<&str>) {
     }
 }
 
+/// A card of one of the island's chats names it, as lumo-hook's do
+/// (`lumo_chat`): the user's other devices show it in that chat. `chat` is ""
+/// outside a chat.
+pub fn name_chat(payload: &mut Value, chat: &str) {
+    if !chat.is_empty() && payload.get("lumo_island") == Some(&json!(true)) && payload.get("lumo_chat").is_none() {
+        payload["lumo_chat"] = json!(chat);
+    }
+}
+
 /// Lumo's own Allow / Deny card, for a call of one of the user's tools
 /// (tools.rs): `payload` is shaped as a permission request, and the click
 /// comes back as `allow` or `deny`. None when the island couldn't show it.
@@ -640,6 +649,7 @@ pub async fn ask_keeping(app: &AppHandle, mut payload: Value) -> Option<String> 
     // "" outside a chat's tool call: signal_waiting then says nothing.
     let chat = CHAT.try_with(String::clone).unwrap_or_default();
     name_agent(&mut payload, AGENT.try_with(String::clone).ok().as_deref());
+    name_chat(&mut payload, &chat);
     let _ = app.emit_to(WINDOW_LABEL, "hook", payload);
     let decision = with_card(
         // While Claude uses the computer, the hand gets its mouse back to
@@ -900,6 +910,22 @@ mod tests {
         let mut terminal = json!({ "hook_event_name": "PermissionRequest" });
         name_agent(&mut terminal, Some("agent-2"));
         assert!(terminal.get("agent_id").is_none());
+    }
+
+    /// A card the app itself raises for a chat (an API provider's or a local
+    /// model's command, Codex's, an email) says which, as lumo-hook's do.
+    #[test]
+    fn a_card_says_which_chat_it_is_of() {
+        let mut card = json!({ "hook_event_name": "PermissionRequest", "lumo_island": true, "tool_name": "Bash" });
+        name_chat(&mut card, "");
+        assert!(card.get("lumo_chat").is_none(), "asked outside a chat");
+        name_chat(&mut card, "chat-1");
+        assert_eq!(card["lumo_chat"], "chat-1");
+        name_chat(&mut card, "chat-2");
+        assert_eq!(card["lumo_chat"], "chat-1", "the one it names already");
+        let mut terminal = json!({ "hook_event_name": "PermissionRequest" });
+        name_chat(&mut terminal, "chat-1");
+        assert!(terminal.get("lumo_chat").is_none(), "a session's own card is of no chat");
     }
 
     fn block_on<T>(f: impl std::future::Future<Output = T>) -> T {

@@ -4,7 +4,7 @@
 import { h, svg } from "../views/dom";
 import { ICONS } from "../views/icons";
 import { t } from "../i18n/i18n";
-import { over, round } from "./ui";
+import { noCursor, over, round } from "./ui";
 
 /** How near it goes, and where two taps take it. */
 const MOST = 8;
@@ -28,6 +28,7 @@ export const around = (at: Point, point: Point, from: number, to: number): Point
 
 /** `file`, a picture of this device, over the whole page. */
 export function showPicture(file: Blob, name: string) {
+  noCursor();
   const src = URL.createObjectURL(file);
   const layer = h("div", { class: "rm-over rm-photo", role: "dialog", "aria-label": name });
   const x = round(svg(ICONS.xmark, 17, { stroke: 2.2 }), t("Close"), () => close());

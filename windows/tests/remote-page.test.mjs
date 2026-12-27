@@ -16,6 +16,7 @@ globalThis.localStorage = new Proxy({
 globalThis.window ??= globalThis;
 globalThis.matchMedia ??= () => ({ matches: false, addEventListener() {} });
 window.addEventListener ??= () => {};
+window.removeEventListener ??= () => {};
 document.addEventListener ??= () => {};
 Object.defineProperty(document, "hidden", { value: false, configurable: true });
 
@@ -61,15 +62,22 @@ globalThis.EventSource = class {
 const { Keep } = await import("../src/remote/keep.ts");
 const { disconnected, look, newDraft, Now, onOpened, removeChat, send, start, takeBack } = await import("../src/remote/link.ts");
 const { heights } = await import("../src/remote/fit.ts");
+const { barLeft } = await import("../src/remote/bar.ts");
 const { isRow, modelAt } = await import("../src/remote/models.ts");
 const { routeOf } = await import("../src/remote/route.ts");
 const { frames, nextAfter, taken } = await import("../src/remote/frames.ts");
 const { filling, followed, inside, placed } = await import("../src/remote/screen.ts");
 const { qrModules } = await import("../src/core/qr.ts");
 const { atWork } = await import("../src/remote/home.ts");
+const { field, planRing } = await import("../src/remote/ui.ts");
+const { usageCard } = await import("../src/remote/usage.ts");
+const { followEnd } = await import("../src/remote/follow.ts");
 const { cellsOf, fileAt, shownAs } = await import("../src/remote/made.ts");
+const { places } = await import("../src/remote/press.ts");
 const { around, held } = await import("../src/remote/zoom.ts");
 const { drawTimes, drawTurn } = await import("../src/remote/turns.ts");
+const { buildAsk } = await import("../src/remote/request.ts");
+const { modeOf, pickMode } = await import("../src/remote/permissions.ts");
 const { h } = await import("../src/views/dom.ts");
 
 const flush = async () => {
@@ -234,21 +242,86 @@ test("another model keeps the effort where it has it, and Antigravity's efforts 
 });
 
 test("the page is as tall as the screen in an iPhone's app, and leaves room to the keyboard only while one writes", () => {
-  const phone = { iosApp: true, window: { width: 402, height: 812 }, screen: { width: 402, height: 874 }, sight: 812, writing: false };
-  assert.deepEqual(heights(phone), { whole: 874, page: 874, keyboard: false, bare: false });
+  const phone = { iosApp: true, window: { width: 402, height: 812 }, screen: { width: 402, height: 874 }, sight: 812, writing: false, rest: 812, stays: false, old: 0, early: false };
+  assert.deepEqual(heights(phone), { whole: 874, page: 874, keyboard: false, bare: false, unsure: false });
   // Back from another app, whose keyboard iOS still counts.
   assert.equal(heights({ ...phone, sight: 546 }).page, 874);
-  assert.deepEqual(heights({ ...phone, sight: 478, writing: true }), { whole: 874, page: 478, keyboard: true, bare: false });
+  assert.deepEqual(heights({ ...phone, sight: 478, writing: true }), { whole: 874, page: 478, keyboard: true, bare: false, unsure: false });
   // The cursor in the field, the keyboard not up yet.
   assert.equal(heights({ ...phone, writing: true }).page, 874);
   // Only the bar with the arrows is left over the field: nothing to write with.
   assert.equal(heights({ ...phone, writing: true }).bare, true);
   assert.equal(heights({ ...phone, sight: 764, writing: true }).bare, true);
+  // The field takes the cursor with another app's keyboard still counted: the page waits for its own
+  // before it moves, then goes by what iOS says, and a tap asks for the keyboard again meanwhile.
+  const back = { ...phone, sight: 520, writing: true, old: 520 };
+  assert.deepEqual(heights({ ...back, early: true }), { whole: 874, page: 874, keyboard: false, bare: false, unsure: true });
+  assert.deepEqual(heights(back), { whole: 874, page: 520, keyboard: true, bare: false, unsure: true });
+  assert.deepEqual(heights({ ...back, sight: 478, early: true }), { whole: 874, page: 478, keyboard: true, bare: false, unsure: false });
+  assert.deepEqual(heights({ ...back, sight: 812 }), { whole: 874, page: 874, keyboard: false, bare: true, unsure: false });
+  // The bar over the page with no cursor in it: once it didn't go when asked, the page ends over it.
+  assert.equal(heights({ ...phone, sight: 754 }).page, 874);
+  assert.equal(heights({ ...phone, sight: 754, stays: true }).page, 754);
+  assert.equal(heights({ ...phone, stays: true }).page, 874);
+  assert.equal(heights({ ...phone, sight: 546, stays: true }).page, 874);
   // Lying down iOS says the same screen; beside another app only its window counts.
   assert.equal(heights({ ...phone, window: { width: 874, height: 402 }, sight: 402 }).page, 402);
   assert.equal(heights({ ...phone, window: { width: 320, height: 700 }, sight: 700 }).page, 700);
   // In a browser, its window.
   assert.equal(heights({ ...phone, iosApp: false, window: { width: 402, height: 700 }, sight: 700 }).page, 700);
+});
+
+test("back from another app iOS's bar is sent away, but never from under who writes", (c) => {
+  c.mock.timers.enable({ apis: ["setTimeout"] });
+  const told = [];
+  const make = document.createElement;
+  const body = document.body;
+  document.body = make("body");
+  document.createElement = (tag) => {
+    const el = make(tag);
+    el.focus = () => told.push(`focus ${tag}`);
+    el.blur = () => told.push("blur");
+    return el;
+  };
+  try {
+    let writing = false;
+    let over = 0;
+    const bar = barLeft(() => writing, () => (over += 1));
+    bar.back();
+    // Its focus event right after the page's own: one time back, not two.
+    bar.back();
+    c.mock.timers.tick(300);
+    assert.deepEqual(told, ["focus input", "blur"]);
+    assert.equal(document.body.children.length, 0, "nothing stays on the page");
+    writing = true;
+    c.mock.timers.tick(700);
+    assert.equal(told.length, 2, "someone writes: the bar is theirs");
+    writing = false;
+    c.mock.timers.tick(1500);
+    assert.deepEqual([told.length, over], [4, 1]);
+    // Gone again before the looks: none is left waiting.
+    bar.back();
+    bar.away();
+    c.mock.timers.tick(5000);
+    assert.deepEqual([told.length, over], [4, 1]);
+  } finally {
+    document.createElement = make;
+    document.body = body;
+  }
+});
+
+test("the menu of what is held is never on it: under it, over it with no room there, and a long one is cut for it", () => {
+  const page = { top: 60, bottom: 800 };
+  const clear = ({ y, tall, menuAt, under }) => (under ? menuAt - (y + tall) : y - (menuAt + 150));
+  const near = places({ top: 200, height: 68 }, 150, page);
+  assert.ok(near.under && near.y === 200 && clear(near) > 8);
+  const low = places({ top: 700, height: 68 }, 150, page);
+  assert.ok(!low.under && low.y === 700 && clear(low) > 8);
+  // Room neither under nor over: it goes up as much as the menu needs.
+  const big = places({ top: 150, height: 560 }, 150, page);
+  assert.ok(big.under && big.tall === 560 && big.y < 150 && big.y >= 60 && clear(big) > 8 && big.menuAt + 150 <= 800);
+  const long = places({ top: -900, height: 2500 }, 150, page);
+  assert.ok(long.y === 60 && long.tall < 600 && clear(long) > 8 && long.menuAt + 150 <= 800.01);
 });
 
 test("a device disconnected on the PC keeps nothing", async () => {
@@ -430,4 +503,174 @@ test("the QR code reads back as the address", () => {
     for (const [x, y] of [[0, 0], [m.length - 7, 0], [0, m.length - 7]]) assert.equal(m[y].slice(x, x + 7).join(""), "1111111");
   }
   assert.equal(qrModules("x".repeat(400)), null);
+});
+
+test("a plan's use is that of the limit nearest to its end, and none once it is out of date", () => {
+  const card = usageCard();
+  const now = Date.now();
+  const limit = (usedPct, hours, weekly = false) => ({ weekly, usedPct, resetsAt: now + hours * 3_600_000 });
+  card.sync(null);
+  assert.equal(card.el.hidden, true);
+  card.sync([
+    { id: "claude", name: "Claude", limits: [limit(42, 2), limit(78, 70, true)] },
+    // Its window reset an hour ago, and nothing newer came.
+    { id: "codex", name: "Codex", limits: [limit(90, -1)] },
+  ]);
+  assert.equal(card.el.hidden, false);
+  assert.equal(card.el.textContent, "UsageClaude78%Codex—");
+});
+
+test("the panel of the plans has one Refresh, which waits for the PC and says what brought nothing", async () => {
+  const lumo = document.createElement("div");
+  document.getElementById = () => lumo;
+  const card = usageCard();
+  const plan = (id, refresh) => ({ id, name: id, limits: [], ...(refresh ? { refresh } : {}) });
+  card.sync([plan("claude"), plan("codex", { problem: "Codex did not answer" })]);
+  card.el.querySelector(".rm-use").fire("click");
+  const again = lumo.querySelector(".rm-refresh");
+  lumo.querySelector(".rm-limits").isConnected = true;
+  const said = () => lumo.querySelector(".rm-limits").textContent.includes("did not answer");
+  assert.deepEqual([lumo.querySelectorAll(".rm-refresh").length, again.textContent, again.disabled, said()], [1, "Refresh", false, false]);
+  pc.usage = [200, {}];
+  again.fire("click");
+  assert.deepEqual(asked.at(-1), ["usage", {}]);
+  assert.deepEqual([again.textContent, again.disabled], ["Refreshing…", true]);
+  card.sync([plan("claude", { busy: true }), plan("codex", { problem: "Codex did not answer" })]);
+  await new Promise((resolve) => setTimeout(resolve, 650));
+  assert.equal(again.disabled, true);
+  card.sync([plan("claude", {}), plan("codex", { problem: "Codex did not answer" })]);
+  assert.deepEqual([again.textContent, again.disabled, said()], ["Refresh", false, true]);
+});
+
+const wanted = (extra = {}) => ({
+  id: "r1", agent: "", name: "Bills", aside: "Claude", color: "#fff", chat: "c1", title: "Can I run this?", folder: "", changes: [], tool: "Bash", command: "npm test", tail: "",
+  about: "", warning: "", edit: null, plan: [], questions: [], allow: true, always: "", edits: false, onlyHere: false, ...extra,
+});
+
+test("a request in its chat is answered by a tap on it, once, and the next one takes its place", async () => {
+  let done = 0;
+  const card = buildAsk("h2", () => done++, () => {});
+  const buttons = () => card.answers.querySelectorAll(".rm-bt");
+  card.sync(wanted());
+  assert.deepEqual([card.title.textContent, card.body.textContent, buttons().map((b) => b.textContent)], ["Can I run this?", "Bash npm test", ["Deny", "Allow"]]);
+  assert.deepEqual(asked, [], "showing it answers nothing");
+  pc.decide = [200, {}];
+  const [, yes] = buttons();
+  yes.fire("click");
+  yes.fire("click");
+  await flush();
+  assert.deepEqual(asked.map(([name, body]) => [name, body.request, body.decision]), [["decide", "r1", "allow"]]);
+  assert.equal(done, 1);
+  card.sync(wanted({ id: "r2", command: "npm run build" }));
+  assert.equal(card.answers.classList.contains("busy"), false);
+  buttons()[0].fire("click");
+  await flush();
+  assert.deepEqual([asked.at(-1)[1].request, asked.at(-1)[1].decision], ["r2", "deny"]);
+
+  // Where a device may not answer, it is read here and answered on the PC.
+  Now.hello = { ...Now.hello, answers: false };
+  card.sync(wanted({ id: "r3" }));
+  assert.deepEqual([buttons().length, card.answers.textContent], [0, "Answer this one on the PC."]);
+});
+
+test("a chat's permissions have the PC's modes, and those that ask less only where a device may answer", async () => {
+  const lumo = document.createElement("div");
+  document.getElementById = () => lumo;
+  const modes = { chatPermissionMode: "auto", chatPermissionModeAgy: "" };
+  assert.deepEqual([modeOf("anthropic", modes), modeOf("anthropic", undefined), modeOf(undefined, modes)], ["auto", null, null]);
+  const options = () => lumo.querySelectorAll(".rm-option");
+  const picked = [];
+  pickMode("anthropic", "default", async (mode) => void picked.push(mode));
+  assert.deepEqual(options().map((o) => o.querySelector ? o.childNodes[0].childNodes[0].textContent : ""), ["Ask for approval", "Approve for me", "Run automatically", "Plan only"]);
+  options()[1].fire("click");
+  await flush();
+  assert.deepEqual(picked, ["auto"]);
+
+  lumo.replaceChildren();
+  Now.hello = { ...Now.hello, answers: false };
+  pickMode("claude-code", "default", async () => {});
+  assert.deepEqual(options().map((o) => o.disabled === true), [false, true, false]);
+  assert.match(lumo.textContent, /Modes that ask less are picked on the PC\./);
+});
+
+test("a plan's circle fills with the steps done, and is whole at the end", () => {
+  const ring = planRing();
+  const looks = () => [ring.el.querySelector(".arc").getAttribute("style"), ring.el.className];
+  ring.set(0, 4);
+  assert.deepEqual(looks(), ["stroke-dasharray:0 100", "rm-ring-of none"]);
+  ring.set(1, 4);
+  assert.deepEqual(looks(), ["stroke-dasharray:25 100", "rm-ring-of"]);
+  ring.set(4, 4);
+  assert.deepEqual(looks(), ["stroke-dasharray:100 100", "rm-ring-of full"]);
+});
+
+test("the chat stays at its end while the answer grows, and the least pull lets go of it", async () => {
+  const on = {};
+  // As a browser keeps it: never past the end.
+  const scroll = { at: 0, clientHeight: 600, scrollHeight: 1000, addEventListener: (name, fn) => (on[name] = fn) };
+  Object.defineProperty(scroll, "scrollTop", { get: () => scroll.at, set: (to) => (scroll.at = Math.max(0, Math.min(to, scroll.scrollHeight - scroll.clientHeight))) });
+  const seen = [];
+  const end = followEnd(scroll, (away) => seen.push(away));
+  const grow = (px) => ((scroll.scrollHeight += px), end.keep());
+  const to = (top) => ((scroll.scrollTop = top), on.scroll());
+  const touch = (x, y) => ({ touches: [{ clientX: x, clientY: y }] });
+  const waits = () => new Promise((resolve) => setTimeout(resolve, 170));
+  end.keep();
+  assert.equal(scroll.at, 400);
+  grow(50);
+  assert.equal(scroll.at, 450);
+
+  // The text grew by more than the pull before the page said it moved.
+  to(446);
+  grow(50);
+  assert.equal(scroll.at, 446, "four pixels up, and it stays there");
+  to(447);
+  grow(10);
+  assert.equal(scroll.at, 447, "the finger that settles isn't going back down");
+  grow(100);
+  assert.equal(seen.at(-1), true);
+  to(scroll.scrollHeight);
+  grow(30);
+  assert.equal(scroll.scrollHeight - scroll.clientHeight - scroll.at, 0, "back at the end, it follows again");
+  assert.equal(seen.at(-1), false);
+
+  // The finger is heard before the page moves.
+  on.touchstart(touch(100, 300));
+  on.touchmove(touch(100, 302));
+  grow(20);
+  assert.equal(scroll.at, 660);
+  on.touchmove(touch(100, 304));
+  grow(20);
+  assert.equal(scroll.at, 660, "let go of");
+  to(630);
+  on.touchend();
+  await waits();
+  grow(20);
+  assert.equal(scroll.at, 630);
+
+  // A table slid aside, and a tap that trembled: nothing moved, the end is kept.
+  to(scroll.scrollHeight);
+  const last = scroll.at;
+  on.touchstart(touch(100, 300));
+  on.touchmove(touch(140, 305));
+  grow(20);
+  assert.equal(scroll.at, last + 20);
+  on.touchmove(touch(100, 305));
+  on.touchend();
+  grow(20);
+  await waits();
+  assert.equal(scroll.at, last + 40);
+});
+
+test("the field keeps its room while its words are measured, and the messages over it stay where they are", () => {
+  const { el } = field({ send() {} });
+  const box = el.querySelector(".rm-field");
+  const area = el.querySelector(".rm-write").childNodes.find((one) => one.tagName === "TEXTAREA");
+  box.offsetHeight = 90;
+  let during;
+  Object.defineProperty(area, "scrollHeight", { get: () => ((during = [area.style.height, box.style.height]), 72) });
+  area.value = "Three lines of words";
+  area.fire("input");
+  assert.deepEqual(during, ["auto", "90px"]);
+  assert.deepEqual([area.style.height, box.style.height], ["72px", ""]);
 });

@@ -314,6 +314,53 @@ test("lines: Escape clears the picked point, and with none picked it reaches the
   assert.equal(frame.querySelector(".rc-chart-tip"), null);
 });
 
+test("the values a finger opened stay when it is lifted, until it lands anywhere else; a mouse's go with it", () => {
+  const down = new Set();
+  const { addEventListener } = document;
+  document.addEventListener = (type, fn) => type === "pointerdown" && down.add(fn);
+  document.removeEventListener = (type, fn) => down.delete(fn);
+  const land = (target) => [...down].forEach((fn) => fn({ target }));
+  const finger = { pointerType: "touch", clientX: 0 };
+  const holds = (el) => (el.contains = (at) => at === el || [...el.walk()].includes(at));
+
+  const bars = renderChart(parseChart("bar Speed", "series: Today, PR 239\njson: 131, 119\nchat: 79, 77"), ctx, "k-finger");
+  const tip = () => bars.querySelector(".rc-chart-tip");
+  const [json, chat] = bars.querySelectorAll(".rc-brow");
+  [json, chat].forEach(holds);
+  json.fire("pointerenter", finger);
+  json.fire("pointerleave", finger);
+  assert.equal(tip().find("B")[0].textContent, "json");
+  assert.ok(json.classList.contains("on"));
+  // Another row takes its place.
+  land(chat);
+  chat.fire("pointerenter", finger);
+  assert.equal(tip().find("B")[0].textContent, "chat");
+  assert.ok(!json.classList.contains("on"));
+  land(bars);
+  assert.equal(tip(), null);
+  assert.equal(down.size, 0);
+  // A finger that scrolls the chat only passes by.
+  json.fire("pointerenter", finger);
+  json.fire("pointercancel", finger);
+  assert.equal(tip(), null);
+  json.fire("pointerenter", { pointerType: "mouse" });
+  assert.ok(tip());
+  json.fire("pointerleave", { pointerType: "mouse" });
+  assert.equal(tip(), null);
+
+  const lines = renderChart(parseChart("line T", "x: a b c\nS: 1 2 3"), ctx, "k-finger-lines");
+  const frame = lines.querySelector(".rc-lines");
+  holds(frame);
+  frame.fire("pointerdown", finger);
+  frame.fire("pointerleave", finger);
+  land(frame);
+  assert.ok(frame.querySelector(".rc-chart-tip"));
+  land(lines);
+  assert.equal(frame.querySelector(".rc-chart-tip"), null);
+  document.addEventListener = addEventListener;
+  delete document.removeEventListener;
+});
+
 test("a model's labels reach the page as text only", () => {
   const el = renderChart(parseChart("line <img src=x onerror=alert(1)>", "x: <b>a</b> b\n<script>: 1 2"), ctx, "k-text");
   const texts = el.querySelector(".rc-lines").find("TEXT").map((t) => t.textContent);

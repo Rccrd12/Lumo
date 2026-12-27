@@ -30,7 +30,7 @@ internals.invoke = async (cmd, args) => {
 
 const { buildPrompt } = await import("../src/views/chat.ts");
 const { DEFAULT_SETTINGS, State } = await import("../src/core/state.ts");
-const { loadChats, saveChat, setCompact } = await import("../src/core/chats.ts");
+const { chatPermissionsOf, loadChats, saveChat, setCompact } = await import("../src/core/chats.ts");
 const { alreadyIn, joinChat } = await import("../src/core/chat-merge.ts");
 const { afterStep, madeId, stepOf } = await import("../src/core/remote.ts");
 const { planKey } = await import("../src/core/agent-plan.ts");
@@ -214,6 +214,32 @@ test("a message from a device is asked in its chat, and the page follows the ans
   assert.deepEqual(sent("remote_notify").map((n) => [n.notice.body, n.notice.hereFirst]), [["€636 so far.", false]]);
 });
 
+test("the pieces of an answer go out as they come, even when the browser holds the page's timers", async () => {
+  answers.chat_send = () => new Promise(() => {});
+  const { chat } = (await ask("send", { text: "How much electricity?" })).value;
+  await flush();
+  watch(chat);
+  await ask("snapshot", { chat });
+  calls.length = 0;
+  // The island hidden, or the PC locked: a timer goes off late, if ever.
+  let now = performance.now() + 1000;
+  mock.method(performance, "now", () => now);
+  mock.method(globalThis, "setTimeout", () => 1);
+  try {
+    let text = "";
+    for (const word of "So far €636 over five bills , the highest in July".split(" ")) {
+      text += `${word} `;
+      now += 66;
+      emit("chat-delta", { chat, text });
+    }
+    const pieces = [...told("chat"), ...told("live")];
+    assert.ok(pieces.length >= 5, `${pieces.length} pieces`);
+    assert.ok(told("live").map((s) => s.add).join("").length > text.length / 2);
+  } finally {
+    mock.restoreAll();
+  }
+});
+
 test("what is written while an answer asked from a device goes on is read at its next step", async () => {
   let finish;
   answers.chat_send = () => new Promise((resolve) => (finish = resolve));
@@ -353,6 +379,39 @@ test("a chat's effort is picked on a device, and said beside its model", async (
   assert.deepEqual([(await model()).effort, (await model()).effortName], ["", undefined]);
   await ask("model", { chat: value.chat, provider: "claude-code", model: "claude-opus-5-6", effort: "--danger" });
   assert.equal((await model()).effort, "");
+});
+
+test("what a chat may do without asking is picked on a device, and it is the shield of that chat alone", async () => {
+  answers.chat_send = async () => ({ text: "Hello." });
+  const { chat } = (await ask("send", { text: "Hi" })).value;
+  const shown = async () => (await ask("snapshot", { chat })).value;
+  assert.equal((await shown()).chat.permissions.chatPermissionMode, "default");
+  assert.deepEqual((await ask("mode", { chat, mode: "auto" })).value, { chat });
+  assert.equal((await shown()).chat.permissions.chatPermissionMode, "auto");
+  assert.deepEqual([(await shown()).home.permissions.chatPermissionMode, State.settings.chatPermissionMode], ["default", "default"]);
+  assert.deepEqual(sent("chat_permissions").at(-1), { chatId: chat, permissionMode: "auto", permissionModeAgy: "" });
+  await ask("send", { chat, text: "Again" });
+  assert.equal(sent("chat_send").at(-1).permissionMode, "auto");
+  // Only what the PC offers for who answers it, and only in a chat that is there.
+  assert.ok((await ask("mode", { chat, mode: "off" })).error, "a CLI has no such mode");
+  assert.ok((await ask("mode", { chat, mode: "bypassPermissions" })).error);
+  assert.equal((await ask("mode", { chat: "nope", mode: "plan" })).error, "This chat is no longer there.");
+  assert.equal((await shown()).chat.permissions.chatPermissionMode, "auto");
+});
+
+test("a new chat goes from its first message by the permissions picked before it", async () => {
+  answers.chat_send = async () => ({ text: "Hello." });
+  const { chat } = (await ask("mode", { chat: "", provider: "claude-code", mode: "auto" })).value;
+  assert.equal((await ask("mode", { chat, provider: "claude-code", mode: "plan" })).value.chat, chat);
+  assert.equal((await ask("send", { text: "Hi", as: chat, mode: "plan" })).value.chat, chat);
+  assert.equal(sent("chat_send").at(-1).permissionMode, "plan");
+  // Its name is good once: another new chat is another.
+  const other = (await ask("send", { text: "Hi", as: chat, mode: "plan" })).value.chat;
+  assert.notEqual(other, chat);
+  // Lumo opened again meanwhile: asking for more stays, asking less doesn't come from the message alone.
+  assert.equal(chatPermissionsOf(other).chatPermissionMode, "plan");
+  const third = (await ask("send", { text: "Hi", as: "made-up", mode: "auto" })).value.chat;
+  assert.equal(chatPermissionsOf(third).chatPermissionMode, "default");
 });
 
 test("each provider's models come with the efforts they take", async () => {
@@ -574,6 +633,32 @@ test("a project opens on the page with its chats, its plan and its question, whi
   assert.equal(sent("orchestra_delete").length, 0);
 });
 
+test("a project is made from a device: its name, its goal, its repositories and who works on it", async () => {
+  answers.orchestra_list = [];
+  answers.secret_present = true;
+  answers.github_repo_names = [{ name: "ada/site", private: true, description: "The site" }, { name: "ada/notes", private: false, description: "" }];
+  answers.orchestra_create = ({ project: made }) => ({ ...project(), id: "o2", title: made.title, coordinator: { ...member("coordinator", "Coordinator", "idle", []), chat: "orch-o2-m-coordinator" }, threads: [], plan: [] });
+  State.settings = { ...State.settings, orchestraCoordinator: CLAUDE, orchestraThread: { ...CLAUDE, model: "claude-sonnet-5-6" } };
+
+  const start = (await ask("project")).value;
+  assert.deepEqual([start.coordinator.model, start.thread.model, start.github], ["claude-opus-5-6", "claude-sonnet-5-6", true]);
+  assert.deepEqual((await ask("repos")).value, { repos: [{ name: "ada/site", private: true }, { name: "ada/notes" }] });
+
+  assert.equal((await ask("create", { title: "  " })).error, "Write a name first.");
+  assert.equal(sent("orchestra_create").length, 0);
+  watch();
+  // A folder is never said by a device; what isn't a repository's name goes nowhere.
+  const made = await ask("create", { title: " Site ", goal: "New photos", folder: "C:\\Users", repos: ["ada/site", "../x y", 3], coordinator: null, thread: { ...CLAUDE, effort: "low" } });
+  assert.deepEqual(made.value, { chat: "orch-o2-m-coordinator" });
+  assert.deepEqual(sent("orchestra_create").map((x) => x.project), [
+    { title: "Site", icon: "", color: "", goal: "New photos", folder: "", repos: ["ada/site"], coordinator: CLAUDE, thread: { ...CLAUDE, effort: "low" }, resume: true },
+  ]);
+  // The next one starts from its models, and it is in the list at once.
+  assert.equal(State.settings.orchestraThread.effort, "low");
+  await rest();
+  assert.deepEqual(told("home").at(-1).projects.map((p) => [p.id, p.title]), [["orch-o2-m-coordinator", "Site"]]);
+});
+
 // ── What goes out ─────────────────────────────────────────────────────────────
 
 test("a request is notified once, and taken back when it is answered", () => {
@@ -588,12 +673,90 @@ test("a request is notified once, and taken back when it is answered", () => {
   assert.deepEqual(sent("remote_settled"), [{ tag: "r1" }]);
 });
 
+test("a chat, a project and an agent muted from a device send no notifications, and say so", async () => {
+  answers.orchestra_list = [{ id: "o1", title: "Leases", icon: "", color: "", goal: "", updated: 2, state: "idle", working: 0, asking: "", planDone: 0, planTotal: 0, coordinator: CLAUDE, thread: CLAUDE }];
+  answers.orchestra_open = project();
+  State.chatHistory = [{ role: "user", content: "Hi" }, { role: "assistant", content: "Hello" }];
+  State.tasks = [{ id: "integration_claude", name: "Claude Code", color: "#fff", state: "working", steps: [], sessionCwd: "C:\\dev" }];
+  const chat = State.chatId;
+  await ask("snapshot", { chat: "orch-o1-m-coordinator" });
+  // One of its chats is the whole project.
+  for (const of of [chat, "orch-o1-m-t1", "integration_claude"]) assert.equal((await ask("mute", { of, on: true })).error, null, of);
+  assert.ok((await ask("mute", { of: "nobody", on: true })).error);
+  const { home } = (await ask("snapshot", {})).value;
+  assert.deepEqual(home.projects.map((p) => p.muted), [true]);
+
+  let n = 0;
+  const wants = (extra) => {
+    State.pendingApproval = request({ requestId: `m${++n}`, ...extra });
+    State.notify();
+    return sent("remote_notify").filter((x) => x.notice.tag === `m${n}`).length;
+  };
+  assert.equal(wants({}), 0);
+  assert.equal(wants({ fromChat: true, chat }), 0);
+  assert.equal(wants({ fromChat: true, chat: "orch-o1-m-coordinator" }), 0);
+  assert.equal(wants({ fromChat: true, chat: "another" }), 1);
+  await ask("mute", { of: "integration_claude", on: false });
+  assert.equal(wants({}), 1);
+});
+
 test("nothing leaves the island while it is off or no page is open", () => {
   State.settings.remoteOn = false;
   State.pendingApproval = request();
   State.notify();
   assert.equal(sent("remote_notify").length, 0);
   assert.equal(sent("remote_publish").length, 0);
+});
+
+test("the home of the devices has the use of the plans shown on the PC, asked again as a page opens", async () => {
+  const usage = async () => (await ask("snapshot", {})).value.home.usage;
+  const minute = 60_000;
+  const plan = (five, week) => ({ fiveHour: { usedPct: five, resetsAt: 100 * minute + 400 }, sevenDay: { usedPct: week, resetsAt: 900 * minute - 300 }, updatedAt: 1 });
+  State.planUsage = plan(41.6, 12);
+  State.codexPlanUsage = plan(5, 6);
+  try {
+    assert.equal(await usage(), undefined, "none turned on");
+    Object.assign(State.settings, { showPlanInNotch: true, planRelayInstalled: true });
+    // Whole figures, and the minute of the reset: the page isn't told again of what looks the same.
+    assert.deepEqual(await usage(), [{ id: "claude", name: "Claude", limits: [{ weekly: false, usedPct: 42, resetsAt: 100 * minute }, { weekly: true, usedPct: 12, resetsAt: 900 * minute }], refresh: {} }]);
+    assert.equal(sent("codex_plan_usage").length, 0);
+
+    State.settings.showCodexPlanInNotch = true;
+    assert.deepEqual((await usage()).map((u) => u.id), ["claude", "codex"]);
+    assert.equal(sent("codex_plan_usage").length, 0, "with no page open nothing is asked");
+    watch();
+    assert.equal(sent("codex_plan_usage").length, 1);
+    watch("c1");
+    assert.equal(sent("codex_plan_usage").length, 1, "the same page, on a chat");
+  } finally {
+    State.planUsage = State.codexPlanUsage = null;
+  }
+});
+
+test("Refresh on a device asks every plan shown there at once, and says what brought nothing", async () => {
+  const usage = async () => (await ask("snapshot", {})).value.home.usage.map(({ id, refresh }) => [id, refresh]);
+  Object.assign(State.settings, { showPlanInNotch: true, planRelayInstalled: true, showCodexPlanInNotch: true });
+  State.codexPlanUsage = { sevenDay: { usedPct: 6, resetsAt: Date.now() + 9_000_000 }, updatedAt: Date.now() };
+  // The test before asked Codex: its answer is over.
+  await new Promise((resolve) => setTimeout(resolve, 520));
+  // Put away from the tray: a tap on the device is asked for all the same.
+  State.paused = true;
+  answers.claude_usage_text = () => Promise.reject("C:\\Users\\me\\claude.exe is gone");
+  answers.codex_plan_usage = null;
+  try {
+    assert.equal((await ask("usage")).error, null);
+    assert.equal(sent("claude_usage_text").length, 1);
+    assert.equal(sent("codex_plan_usage").length, 1);
+    assert.deepEqual(await usage(), [["claude", { busy: true }], ["codex", { busy: true }]]);
+    // A second tap, while they are asked.
+    await ask("usage");
+    assert.equal(sent("codex_plan_usage").length, 1);
+    await new Promise((resolve) => setTimeout(resolve, 650));
+    assert.deepEqual(await usage(), [["claude", { problem: "Claude Code did not answer" }], ["codex", { problem: "Codex did not answer" }]]);
+  } finally {
+    State.paused = false;
+    State.codexPlanUsage = null;
+  }
 });
 
 test("an open page hears of what changes, and only of that", () => {

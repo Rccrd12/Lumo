@@ -8,7 +8,6 @@ import { N_, t } from "../i18n/i18n";
 import { fromHere } from "./alone";
 import { IOS } from "./device";
 import { MAX_FILES, upload, type Coming } from "./files";
-import { RISES_MS } from "./fit";
 import type { SentFile } from "./keep";
 import { forget, Now, Refused, Unreached } from "./link";
 import { showPicture } from "./zoom";
@@ -62,6 +61,40 @@ export function planList(steps: RemotePlan): HTMLElement {
   return h("ol", { class: "rm-steps" }, ...steps.map((s) => h("li", { class: s.status }, h("i", {}, s.status === "done" ? svg(ICONS.check, 13, { stroke: 3 }) : null), h("span", { text: s.text }))));
 }
 
+export interface Ring {
+  el: HTMLElement;
+  set(done: number, total: number): void;
+}
+
+/** A circle that fills as a plan goes on, full once every step is done. */
+export function planRing(): Ring {
+  const NS = "http://www.w3.org/2000/svg";
+  const drawing = document.createElementNS(NS, "svg");
+  drawing.setAttribute("viewBox", "0 0 24 24");
+  const [track, arc] = ["track", "arc"].map((cls) => {
+    const c = document.createElementNS(NS, "circle");
+    c.classList.add(cls);
+    for (const [name, value] of Object.entries({ cx: "12", cy: "12", r: "10", pathLength: "100" })) c.setAttribute(name, value);
+    return c;
+  });
+  drawing.append(track, arc);
+  const el = h("i", { class: "rm-ring-of", "aria-hidden": "true" }, drawing, svg(ICONS.check, 13, { stroke: 3 }));
+  return {
+    el,
+    set(done, total) {
+      arc.setAttribute("style", `stroke-dasharray:${total ? (done / total) * 100 : 0} 100`);
+      el.classList.toggle("none", done === 0);
+      el.classList.toggle("full", total > 0 && done === total);
+    },
+  };
+}
+
+/** All that comes after `first` is drawn again; it stays, and what moves in it goes on. */
+export function redraw(first: HTMLElement, ...rest: (Node | string)[]) {
+  while (first.nextSibling) first.nextSibling.remove();
+  first.after(...rest);
+}
+
 /** What each list shows now, by key: an item drawn again only when it changes. */
 const drawn = new WeakMap<HTMLElement, Map<string, { el: HTMLElement; was: string }>>();
 
@@ -93,6 +126,8 @@ export interface Field {
   el: HTMLElement;
   /** `stop`: an answer is being written, and with nothing typed the button stops it. */
   sync(words: string, stop: "" | "stop" | "stopping"): void;
+  /** The shield: what the chat may do without asking, lit where it isn't everything asked; null: it has no such choice. */
+  guard(mode: { name: string; lit: boolean } | null): void;
   put(text: string): void;
   /** Files dropped on the page go with the next message. */
   take(files: Iterable<File>): void;
@@ -117,6 +152,10 @@ interface Waiting {
 /** A tap: no longer, and no further, than this. */
 const TAP_MS = 500;
 const TAP_PX = 10;
+/** A thumb at the foot of the screen slides as it taps, and iOS hears no tap then. */
+const SLIDES_PX = 24;
+/** A finger back this soon after the keyboard was asked is the same one, not another try. */
+const AGAIN_MS = 500;
 
 /**
  * A finger anywhere in `el`, but on its buttons, writes in `area`. iOS opens
@@ -124,31 +163,37 @@ const TAP_PX = 10;
  * sometimes leaves the field the focus without it: a tap there says nothing.
  */
 function easyToOpen(el: HTMLElement, area: HTMLTextAreaElement) {
-  let from: { x: number; y: number; at: number } | null = null;
+  let from: { id: number; x: number; y: number; at: number } | null = null;
   let focused = 0;
-  const others = "button, .rm-att";
+  // The + button's own click on the hidden input comes by here too: taken for a tap on
+  // the field, it gave it the cursor with no keyboard, and iOS's bar of arrows over it.
+  const others = "button, .rm-att, [type=file]";
   area.addEventListener("focus", () => (focused = performance.now()));
   el.addEventListener("touchstart", (e) => {
-    const [one] = e.touches;
-    from = e.touches.length === 1 ? { x: one.clientX, y: one.clientY, at: e.timeStamp } : null;
+    // The hand that holds the phone may touch the screen too: only the fingers here count.
+    const here = [...e.touches].filter((one) => el.contains(one.target as Node));
+    const [one] = here;
+    from = here.length === 1 ? { id: one.identifier, x: one.clientX, y: one.clientY, at: e.timeStamp } : null;
   }, { passive: true });
   el.addEventListener("touchend", (e) => {
     const was = from;
-    const [one] = e.changedTouches;
+    const one = [...e.changedTouches].find((x) => x.identifier === was?.id);
+    if (!was || !one) return;
     from = null;
-    if (!was || e.timeStamp - was.at > TAP_MS || Math.hypot(one.clientX - was.x, one.clientY - was.y) > TAP_PX) return;
-    if ((e.target as Element).closest(others)) return;
+    const slid = Math.hypot(one.clientX - was.x, one.clientY - was.y);
+    const tap = e.timeStamp - was.at <= TAP_MS && slid <= TAP_PX;
+    if (slid > SLIDES_PX || (e.target as Element).closest(others)) return;
     if (document.activeElement === area) {
       // With the focus but no keyboard: asked again. The tap itself still says where to write.
-      const up = document.documentElement.classList.contains("keys-up");
-      if (!IOS || up || performance.now() - focused < RISES_MS) return;
+      if (!tap || !IOS || !document.documentElement.classList.contains("no-keys") || performance.now() - focused < AGAIN_MS) return;
       area.blur();
       area.focus();
       return;
     }
     // On words already there the tap says where to write among them.
-    if (e.target === area && area.value) return;
-    e.preventDefault();
+    if (tap && e.target === area && area.value) return;
+    // Held longer, iOS has something of its own to show: Paste.
+    if (tap) e.preventDefault();
     area.focus();
   });
   // A mouse, beside the field.
@@ -160,26 +205,32 @@ function easyToOpen(el: HTMLElement, area: HTMLTextAreaElement) {
 const NEEDS_PC = N_("Files go only while the PC answers.");
 const NOT_THERE = N_("{name} didn't arrive. Try again.");
 
-export function field(actions: { send: (text: string, files: SentFile[]) => void; stop?: () => void }): Field {
+export function field(actions: { send: (text: string, files: SentFile[]) => void; stop?: () => void; modes?: () => void }): Field {
   const area = h("textarea", { rows: 1, enterkeyhint: TOUCH ? "enter" : "send", autocomplete: "off" }) as HTMLTextAreaElement;
   const btn = h("button", { type: "button", class: "rm-send" }) as HTMLButtonElement;
   const pick = h("input", { type: "file", multiple: true, hidden: true, tabindex: "-1" }) as HTMLInputElement;
-  const clip = h("button", { type: "button", class: "rm-clip", "aria-label": t("Attach files"), title: t("Attach files") }, svg(ICONS.paperclip, 21, { stroke: 1.8 })) as HTMLButtonElement;
+  const clip = h("button", { type: "button", class: "rm-clip", "aria-label": t("Attach files"), title: t("Attach files") }, icon.plus()) as HTMLButtonElement;
+  const shield = h("button", { type: "button", class: "rm-clip rm-shield", onclick: () => actions.modes?.() }, svg(ICONS.shield, 21, { stroke: 1.8 }));
+  let guarded = false;
   const row = h("div", { class: "rm-atts" });
   row.hidden = true;
   const editNote = h("small");
   const again = h("div", { class: "rm-again" }, svg(ICONS.pencil, 17, { stroke: 1.8 }), h("span", {}, h("b", { text: t("Edit your message") }), editNote),
     h("button", { type: "button", class: "rm-again-x", "aria-label": t("Cancel"), title: t("Cancel"), onclick: () => leave() }, svg(ICONS.xmark, 13)));
   again.hidden = true;
-  const box = h("div", { class: "rm-field" }, again, row, h("div", { class: "rm-write" }, clip, pick, area, btn));
+  const box = h("div", { class: "rm-field" }, again, row, h("div", { class: "rm-write" }, clip, pick, shield, area, btn));
   const waiting: Waiting[] = [];
   /** The message being written again, and what was in the field before it. */
   let editing: { send: (text: string) => void; before: string } | null = null;
   let stops = "";
   let shown = "";
   const grow = () => {
+    // Its room is kept meanwhile: given up even for a moment, Safari slides the messages
+    // over it down to fill it, and leaves them there.
+    box.style.height = `${box.offsetHeight}px`;
     area.style.height = "auto";
     area.style.height = `${Math.min(area.scrollHeight, 160)}px`;
+    box.style.height = "";
   };
   const draw = () => {
     const text = area.value.trim();
@@ -191,8 +242,11 @@ export function field(actions: { send: (text: string, files: SentFile[]) => void
     }
     // A file still on its way: the message leaves with all of it.
     btn.disabled = shows === "stop" ? stops === "stopping" : editing ? !text : (!text && !waiting.length) || waiting.some((w) => !w.sent);
+    // Nothing to send: a finger there, a good part of the field, wants to write (remote.css).
+    btn.classList.toggle("none", shows === "send" && !text && (editing != null || !waiting.length));
     row.hidden = !waiting.length || editing != null;
     clip.hidden = editing != null;
+    shield.hidden = !guarded || editing != null;
     again.hidden = editing == null;
     box.classList.toggle("on", stops !== "");
   };
@@ -274,7 +328,7 @@ export function field(actions: { send: (text: string, files: SentFile[]) => void
   clip.addEventListener("click", () => {
     if (Now.phase !== "open" && !fromHere()) return toast(t(NEEDS_PC));
     // iOS gives the cursor back after its panel, without the keyboard.
-    if (TOUCH) area.blur();
+    noCursor();
     pick.click();
   });
   pick.addEventListener("change", () => {
@@ -310,6 +364,16 @@ export function field(actions: { send: (text: string, files: SentFile[]) => void
       stops = stop;
       draw();
     },
+    guard(mode) {
+      guarded = mode != null;
+      shield.hidden = !guarded || editing != null;
+      if (!mode) return;
+      const says = `${t("Permissions")} · ${mode.name}`;
+      shield.classList.toggle("lit", mode.lit);
+      if (shield.title === says) return;
+      shield.title = says;
+      shield.setAttribute("aria-label", says);
+    },
     put,
     take,
     edit(text, note, send) {
@@ -343,7 +407,8 @@ export function over(layer: HTMLElement): () => void {
     setTimeout(() => layer.remove(), 200);
   };
   const key = (e: KeyboardEvent) => {
-    if (e.key === "Escape") close();
+    // One at a time: of a panel over another, that one.
+    if (e.key === "Escape" && [...open].at(-1) === close) close();
   };
   // The finger that opened it may still be down: letting go is no tap on what came under it.
   let own = false;
@@ -360,8 +425,15 @@ export function over(layer: HTMLElement): () => void {
   return close;
 }
 
-/** A panel from below; `done`: the word of its button to close it, where a choice doesn't. */
+/** The keyboard goes: what opens now takes its place, and iOS would leave it over that. */
+export function noCursor() {
+  const at = document.activeElement;
+  if (TOUCH && at?.matches("textarea, input")) (at as HTMLElement).blur();
+}
+
+/** A panel from below; `done`: the word of its button to close it, where a choice doesn't. One with a field takes the cursor after this. */
 export function sheet(title: string, body: HTMLElement, done = ""): { close: () => void } {
+  noCursor();
   const finish = done ? h("button", { type: "button", class: "rm-done", text: done }) : null;
   const panel = h("div", { class: "rm-sheet", role: "dialog", "aria-label": title }, h("div", { class: "rm-sheet-grip" }), h("div", { class: "rm-sheet-top" }, h("h2", { text: title }), finish), body);
   const close = over(h("div", { class: "rm-over" }, panel));

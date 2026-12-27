@@ -7,18 +7,19 @@
 // others write is heard here: the text as it comes, what they are doing, and
 // the files their turns make, kept with the answer (orchestra.rs keep_answer).
 
-import { onEvent, type ChatActivity, type ChatFileEvent } from "../core/bridge";
+import { Bridge, onEvent, type ChatActivity, type ChatFileEvent } from "../core/bridge";
 import { isProjectChat } from "../core/chat-files";
 import { baseName, withReplyFile, type ReplyFile } from "../core/file-names";
 import {
   COORDINATOR, Orchestra, memberByChat, memberOf, membersOf, openCards, planProgress,
   type OrchestraMember, type OrchestraMessage, type OrchestraSnapshot, type OrchestraStep, type OrchestraSummary, type OrchestraThreadNote,
 } from "../core/orchestra-bridge";
-import { ORCHESTRA_ACCENT, orchestraProviders, resolvePick } from "../core/orchestra-picks";
+import { ORCHESTRA_ACCENT, agyLed, orchestraAllowed, orchestraProviders, resolvePick } from "../core/orchestra-picks";
 import { providerDef, type ProviderDef } from "../core/providers";
 import type { SentItem } from "../core/sent";
-import type { RemoteChat, RemoteFile, RemoteMade, RemoteModel, RemoteProject, RemoteProjectRow, RemoteTurn } from "../core/remote";
+import type { RemoteChat, RemoteFile, RemoteMade, RemoteModel, RemoteNewProject, RemoteProject, RemoteProjectRow, RemoteRepos, RemoteTurn } from "../core/remote";
 import { State, type OrchestraPick } from "../core/state";
+import { saveSettings } from "../views/chat-attach";
 import { chatDoor } from "../views/chat-door";
 import { splitFix } from "../views/chat-fix";
 import { THINKING, activityLabel } from "../views/chat-messages";
@@ -341,6 +342,47 @@ export const setMemberModel = (chat: string, pick: OrchestraPick) => inProject(c
 });
 
 export const renameProject = (chat: string, title: string) => inProject(chat, (project) => Orchestra.rename(project, title));
+
+// ── A new one ─────────────────────────────────────────────────────────────────
+
+type Role = "coordinator" | "thread";
+/** Who plays `role` in the next project: as in the last one made. */
+const nextPick = (role: Role) => resolvePick(State.settings[role === "coordinator" ? "orchestraCoordinator" : "orchestraThread"], State.settings, readyProviders, role);
+
+export async function newProject(): Promise<RemoteNewProject> {
+  const model = (role: Role) => {
+    const p = nextPick(role);
+    return host.model(p.provider, p.model, p.effort);
+  };
+  return {
+    coordinator: model("coordinator"), thread: model("thread"),
+    led: agyLed({ provider: "antigravity-cli", model: "", effort: "" }),
+    github: (await Bridge.secretPresent("github-token").catch(() => false)) === true,
+  };
+}
+
+/** The user's GitHub repositories, as New project on the PC offers them. */
+export async function projectRepos(): Promise<RemoteRepos> {
+  const all = await Orchestra.repoNames();
+  return { repos: (Array.isArray(all) ? all : []).map((r) => ({ name: r.name, ...(r.private ? { private: true } : {}) })) };
+}
+
+/** Makes a project, and says its coordinator's chat. Its folder is its own: a device never names one. */
+export async function createProject(asked: { title: string; goal: string; repos: string[]; coordinator: OrchestraPick | null; thread: OrchestraPick | null }): Promise<string | null> {
+  const [coordinator, thread] = (["coordinator", "thread"] as const).map((role) => {
+    const pick = asked[role];
+    return pick && orchestraAllowed(pick.provider, role) ? pick : nextPick(role);
+  });
+  const snap = await Orchestra.create({ title: asked.title, icon: "", color: "", goal: asked.goal, folder: "", repos: asked.repos, coordinator, thread, resume: true });
+  if (!snap) return null;
+  // The next one starts from these models.
+  State.settings = { ...State.settings, orchestraCoordinator: coordinator, orchestraThread: thread };
+  saveSettings();
+  take(snap);
+  summaries = [...summaries.filter((p) => p.id !== snap.id), summaryOf(snap)];
+  host.changed();
+  return chatOf(snap.id, COORDINATOR);
+}
 
 // ── What changes ──────────────────────────────────────────────────────────────
 

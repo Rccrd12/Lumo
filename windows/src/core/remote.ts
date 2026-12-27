@@ -4,7 +4,9 @@
 // Between the two is the server in remote/ (crate lumo-remote), which passes
 // them on as they are.
 
+import type { ChatPermissions } from "./chats";
 import type { ComputerStep } from "./computer-use";
+import type { PlanKind } from "./plan";
 
 /** What the page shows whole when it opens, then again each time it changes. */
 export interface RemoteHome {
@@ -20,6 +22,20 @@ export interface RemoteHome {
   chats: RemoteChatRow[];
   /** The model a new chat starts with. */
   model: RemoteModel;
+  /** What a new chat may do without asking. */
+  permissions?: ChatPermissions;
+  /** The plans whose use the PC's home shows too. */
+  usage?: RemoteUsage[];
+}
+
+/** How much of a plan is used (core/plan.ts). */
+export interface RemoteUsage {
+  id: PlanKind;
+  name: string;
+  /** `group`: the models a limit is for, when the plan has more than one. */
+  limits: { group?: string; weekly: boolean; usedPct: number; resetsAt: number; low?: true }[];
+  /** It can be asked again from here: it is being asked now, or why the last time brought nothing. Absent: it can't. */
+  refresh?: { busy?: true; problem?: string };
 }
 
 /** One agent's session, as a row of the home. */
@@ -36,6 +52,8 @@ export interface RemoteWork {
   at?: number;
   /** It ended on an error. */
   failed?: boolean;
+  /** It sends no notifications. */
+  muted?: true;
 }
 
 /** An agent's session opened: what it did so far, and what it says at the end. */
@@ -69,6 +87,8 @@ export interface RemoteProjectRow {
   /** "3/8": its plan. */
   count: string;
   dot: "waiting" | "working" | null;
+  /** None of its chats sends notifications. */
+  muted?: true;
 }
 
 export interface RemoteChatRow {
@@ -81,6 +101,8 @@ export interface RemoteChatRow {
   line: string;
   /** Its dot (core/chat-marks.ts), when there is something to know. */
   dot: "waiting" | "working" | "error" | "unread" | null;
+  /** It sends no notifications. */
+  muted?: true;
 }
 
 export interface RemoteModel {
@@ -227,6 +249,8 @@ export interface RemoteChat {
   title: string;
   /** Who answers it. */
   model: RemoteModel;
+  /** What it may do without asking (the shield); a project's chats have none. */
+  permissions?: ChatPermissions;
   turns: RemoteTurn[];
   /** The answer being written; null when none is. */
   live: RemoteLive | null;
@@ -334,6 +358,21 @@ export interface RemoteProviders {
 export interface RemoteModels {
   models: { id: string; name: string; older?: boolean; missing?: string; levels?: RemoteLevel[] }[];
 }
+/** What a new project starts from, as New project on the PC does. */
+export interface RemoteNewProject {
+  coordinator: RemoteModel;
+  thread: RemoteModel;
+  /** Antigravity CLI as the coordinator carries out the threads too: they take no model. */
+  led: boolean;
+  /** GitHub is connected: its repositories can be put in the project. */
+  github: boolean;
+}
+export interface RemoteRepos {
+  repos: { name: string; private?: boolean }[];
+}
+/** Whose models are asked for (`models`) before there is a project: its coordinator's, or its threads'. */
+export const newMember = (role: "coordinator" | "thread") => `orch-new-m-${role === "coordinator" ? role : "t1"}`;
+
 /** The efforts of one model, for a local server's, which is asked about each. */
 export interface RemoteLevels {
   levels: RemoteLevel[];

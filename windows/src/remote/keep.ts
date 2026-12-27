@@ -39,6 +39,9 @@ export interface Outgoing {
   provider?: string;
   model?: string;
   effort?: string;
+  /** The id the PC gave the new chat when what it may do without asking was picked, and that mode. */
+  as?: string;
+  mode?: string;
   /** The PC has it: it shows here until the chat does. */
   sent?: boolean;
   /** Why the PC didn't take it. */
