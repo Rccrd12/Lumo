@@ -230,9 +230,9 @@ struct Island {
     state: Mutex<Value>,
     /// The files that came, by name: what is in them is not kept.
     files: Mutex<Vec<String>>,
+    server: OnceLock<std::sync::Weak<Server<Island>>>,
     /// Up to where each page was sent the made-up screen.
     views: Mutex<HashMap<String, Arc<tokio::sync::Mutex<Option<u64>>>>>,
-    server: OnceLock<std::sync::Weak<Server<Island>>>,
 }
 
 impl Island {
