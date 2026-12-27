@@ -817,6 +817,14 @@ for the click. These file tools, an email's attachments and a project's file
 tools never open a network path. A project's coordinator never gets `pc_read` and
 the others.
 
+The logs of your Claude Code sessions (`%USERPROFILE%\.claude\projects`) are
+the exception: they sit beside Claude Code's sign-in, but only Ask for
+approval asks before each reading. In the other modes `pc_read`, `pc_glob` and
+`pc_grep` open them at once, and a command that names them is judged first, on
+Run automatically too: it asks when the check finds it risky, such as one that
+sends them out. Changing them with `pc_write` or `pc_edit`, Claude's notes
+beside them (`memory`) and the rest of `.claude` ask as above.
+
 With these providers and Anthropic's API the picker has an **Effort** slider
 for the models that reason, with the levels the model list says (Anthropic's,
 low to max, sent as `output_config.effort`; OpenRouter's for the models that
