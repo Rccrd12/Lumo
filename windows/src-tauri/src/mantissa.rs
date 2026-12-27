@@ -1340,6 +1340,17 @@ fn theirs() -> Option<(String, String)> {
     ELSEWHERE.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
+/// Where Mantissa answers, when it is on this computer and reads the photos of
+/// a chat ahead (its image encoder is on the processor); never started for it.
+pub async fn reads_ahead(settings: &Settings) -> Option<Url> {
+    if settings.mantissa_url.trim().is_empty() || starting_now() || !serving(settings).await {
+        return None;
+    }
+    let base = Url::parse(&url(settings)).ok().filter(net::is_loopback_url)?;
+    let health = health_at(base.as_str()).await?;
+    (health["read_ahead"] == true).then_some(base)
+}
+
 /// Mantissa as it is now, for Settings and the picker.
 pub async fn status(settings: &Settings) -> Status {
     let found = install(&settings.mantissa_dir);
@@ -1372,7 +1383,8 @@ pub async fn status(settings: &Settings) -> Status {
     Status { installed, state: if on { "on" } else { "off" }, owned: on && mine, seconds: 0, outdated, model, reload_to: 0, error }
 }
 
-fn touch() {
+/// Used now: Lumo doesn't stop it as idle yet.
+pub fn touch() {
     owned(|o| {
         if let Some(own) = o {
             own.last_used = Instant::now();
@@ -1784,6 +1796,8 @@ async fn start(app: &AppHandle, settings: &Settings, asked: bool, mut tick: impl
                 crate::log::line(format!("[mantissa] {at_full} processes at full speed"));
             }
             emit(app, status_of("on", true, 0, &model));
+            // A photo attached while it started is read now.
+            crate::photos_ahead::again(settings.clone());
             watch_idle(app.clone(), at_full);
             return Ok(());
         }

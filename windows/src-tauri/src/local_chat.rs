@@ -447,7 +447,7 @@ fn request_body(model: &str, system: &str, history: &[Value], user: &Value) -> V
 }
 
 /// Whether `path` is a picture a model that sees can be sent.
-fn is_image(path: &str) -> bool {
+pub(crate) fn is_image(path: &str) -> bool {
     let ext = std::path::Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
     matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "gif" | "webp")
 }
