@@ -61,10 +61,12 @@ export function httpsImage(url: string): string | null {
  * The web address of an element's background, which Load images downloads
  * too: its background attribute, else the first url() of background or
  * background-image in its style. null when it has none (or one of data:).
+ * `empty`: the size attributes of an element with nothing in it, which alone
+ * gives its background its size (one with words in it grows with them).
  */
-export function backgroundUrl(attr: string | null, style: string): string | null {
-  // A tracker's address is never downloaded, as a background no more than as a picture.
-  const ok = (u: string | null) => (u && !trackingPixel(u, null, null, "") ? u : null);
+export function backgroundUrl(attr: string | null, style: string, empty: { width: string | null; height: string | null } | null = null): string | null {
+  // A tracker's address or a pixel's is never downloaded, as a background no more than as a picture.
+  const ok = (u: string | null) => (u && !trackingPixel(u, empty?.width ?? null, empty?.height ?? null, empty ? style : "") ? u : null);
   const own = attr?.trim();
   if (own) return ok(httpsImage(own));
   const m = /(?:^|;)\s*background(?:-image)?\s*:[^;]*?url\(\s*(['"]?)([^'")\s]+)\1\s*\)/i.exec(style);
@@ -240,23 +242,46 @@ export function imageSource(src: string, srcset: string): string {
   return (dense.filter((c) => c.x <= 2).pop() ?? dense[0]).url;
 }
 
+/** The pixels in each of CSS's lengths, those that don't hang on the page's size; a font's size is taken as 16 px. */
+const CSS_PX: Record<string, number> = { "": 1, px: 1, pt: 4 / 3, pc: 16, in: 96, cm: 96 / 2.54, mm: 96 / 25.4, q: 96 / 101.6, em: 16, rem: 16, ex: 8, ch: 8 };
+
+/** The sizes in px an element is given for `prop`: its attribute's, then its style's. */
+function sizesOf(attr: string | null, prop: "width" | "height", style: string): { own: number[]; styled: number[] } {
+  // The attribute as a browser reads it: its number, whatever follows, unless a percentage.
+  const own = /^\s*(\d+(?:\.\d*)?|\.\d+)\s*(%?)/.exec(attr ?? "");
+  const styled = [...style.matchAll(new RegExp(`(?:^|;)\\s*${prop}\\s*:\\s*\\+?(\\d+(?:\\.\\d+)?|\\.\\d+)([a-z]*|%)\\s*(?:!\\s*important\\s*)?(?=;|$)`, "gi"))];
+  const px = (n: string, unit: string) => (Number(n) === 0 ? 0 : Number(n) * (CSS_PX[unit.toLowerCase()] ?? NaN));
+  return { own: own ? [px(own[1], own[2])] : [], styled: styled.map((m) => px(m[1], m[2])) };
+}
+
+/** A web address's path as its server reads it: "%6Fpen.gif" is open.gif. */
+function plainPath(path: string): string {
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
+}
+
 /**
  * Whether an image of an email is there to tell its sender it was opened:
- * a picture of 2 × 2 px or less (or 0 wide or tall by its attributes), or
- * one from a service or a path made for that (TRACKER_HOSTS, TRACKER_PATHS).
- * Never loaded. One only hidden by its style is not one: newsletters hide
- * their phone pictures that way and show them from their own CSS. An image
- * like any other can still carry who it was sent to in its address: only not
- * loading it keeps the opening quiet.
+ * a picture of 2 × 2 px or less (or 0 wide or tall), or one from a service
+ * or a path made for that (TRACKER_HOSTS, TRACKER_PATHS). Never loaded. One
+ * its style hides (display: none, max-height: 0) is not one for that:
+ * newsletters hide their phone pictures that way and show them from their own
+ * CSS. An image like any other can still carry who it was sent to in its
+ * address: only not loading it keeps the opening quiet.
  */
 export function trackingPixel(src: string, width: string | null, height: string | null, style: string): boolean {
-  const tiny = (attr: string | null, prop: string) =>
-    /^\s*[0-2](\.\d+)?\s*(px)?\s*$/i.test(attr ?? "") || new RegExp(`(^|;)\\s*${prop}\\s*:\\s*[0-2](\\.\\d+)?(px)?\\s*(!important)?\\s*(;|$)`, "i").test(style);
-  const zero = (attr: string | null) => /^\s*0+(\.0+)?\s*(px)?\s*$/i.test(attr ?? "");
-  if ((tiny(width, "width") && tiny(height, "height")) || zero(width) || zero(height)) return true;
+  const w = sizesOf(width, "width", style);
+  const tall = sizesOf(height, "height", style);
+  const tiny = (s: typeof w) => [...s.own, ...s.styled].some((px) => px < 3);
+  if (tiny(w) && tiny(tall)) return true;
+  const hidden = /(^|;)\s*(display\s*:\s*none|max-height\s*:\s*0)/i.test(style);
+  if ([...w.own, ...tall.own, ...(hidden ? [] : [...w.styled, ...tall.styled])].includes(0)) return true;
   try {
     const u = new URL(httpsImage(src) ?? src.trim());
-    return TRACKER_HOSTS.test(u.hostname) || TRACKER_PATHS.test(u.pathname);
+    return TRACKER_HOSTS.test(u.hostname) || TRACKER_PATHS.test(u.pathname) || TRACKER_PATHS.test(plainPath(u.pathname));
   } catch {
     return false;
   }

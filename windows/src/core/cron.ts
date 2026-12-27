@@ -5,8 +5,12 @@
 // day of the month, month, day of the week), in the computer's own time, as
 // the CLIs read them; what this can't read gives null, never a wrong time.
 
-/** The values a cron field names, between `min` and `max`: `*`, `*\/n`, `a`, `a-b`, `a-b/n` and lists of them. */
-export function cronValues(field: string, min: number, max: number): number[] | null {
+/**
+ * The values a cron field names, between `min` and `max`: `*`, `*\/n`, `a`,
+ * `a-b`, `a-b/n` and lists of them. `last`: the highest that can be named,
+ * when it is past `max` (a week's 7).
+ */
+export function cronValues(field: string, min: number, max: number, last = max): number[] | null {
   const out = new Set<number>();
   for (const part of field.split(",")) {
     const m = /^(\*|(\d+)(?:-(\d+))?)(?:\/(\d+))?$/.exec(part.trim());
@@ -18,12 +22,18 @@ export function cronValues(field: string, min: number, max: number): number[] | 
     if (m[1] !== "*") {
       from = Number(m[2]);
       // "5/15" is 5, 20, 35, 50, as cron reads it.
-      to = m[3] != null ? Number(m[3]) : m[4] ? max : from;
+      to = m[3] != null ? Number(m[3]) : m[4] ? Math.max(max, from) : from;
     }
-    if (from < min || to > max || from > to) return null;
+    if (from < min || to > last || from > to) return null;
     for (let v = from; v <= to; v += step) out.add(v);
   }
   return [...out].sort((a, b) => a - b);
+}
+
+/** The days of the week a cron field names, 0 (Sunday) to 6; 7 is Sunday too, alone or at a range's end (`5-7`). */
+export function cronWeekdays(field: string): number[] | null {
+  const days = cronValues(field, 0, 6, 7);
+  return days && [...new Set(days.map((d) => d % 7))].sort((a, b) => a - b);
 }
 
 /** Every `n` minutes, when the minutes of an hour are evenly spaced all round it (`*\/15`, `7,22,37,52`). */
@@ -43,7 +53,7 @@ export function nextRun(cron: string | undefined, after: number): number | null 
   const hours = cronValues(f[1], 0, 23);
   const days = cronValues(f[2], 1, 31);
   const months = cronValues(f[3], 1, 12);
-  const weekdays = cronValues(f[4].replace(/\b7\b/g, "0"), 0, 6);
+  const weekdays = cronWeekdays(f[4]);
   if (!minutes || !hours || !days || !months || !weekdays) return null;
   const d = new Date(after);
   d.setSeconds(0, 0);

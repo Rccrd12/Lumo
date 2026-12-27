@@ -7,7 +7,7 @@
 
 import { h, svg, clear, dot } from "./dom";
 import { ICONS } from "./icons";
-import { State, type ActiveChatRun, type AgentTask } from "../core/state";
+import { State, needsItsCard, type ActiveChatRun, type AgentTask } from "../core/state";
 import { sessionAside, sessionSubtitle } from "../core/pills";
 import { lastTextStep } from "../core/diff";
 import { BACKGROUND_TEXT, backgroundLine, type BackgroundCounts } from "../core/background";
@@ -389,8 +389,8 @@ export function buildHome(actions: HomeActions, active: (t: AgentTask) => boolea
       ? h("div", { class: "home-line", text: req.questions[0]?.question ?? "" })
       : h("div", { class: "home-line" }, h("code", { text: req.email ? req.email.subject : req.command || req.tool }));
     const ends: HTMLElement[] = [];
-    // An email is read whole before it goes, and a question has options: their card opens.
-    if (req.email || req.questions) {
+    // What one line can't say (an email, a question's options, a plan…) is read first: its card opens.
+    if (needsItsCard(req)) {
       ends.push(h("button", { class: "home-btn acc", text: tl("Open"), onclick: () => actions.openRequest() }));
     } else {
       ends.push(

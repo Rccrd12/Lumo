@@ -9,6 +9,8 @@
 // (freefall's trick: a command runs as soon as it is written). Pure: no
 // clock, no app; computer.rs `streamed` decides whether anything runs.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use serde_json::Value;
 
 /// What the stream said about an `act` call being written.
@@ -119,9 +121,11 @@ struct Piecewise {
 pub struct Lines {
     messages: ActStream,
     calls: Vec<Piecewise>,
-    /// Calls with no id of their own, numbered.
-    unnamed: u64,
 }
+
+/// Calls with no id of their own, numbered: one count for every stream, so
+/// that two of them never share a key (computer.rs `streamed`).
+static UNNAMED: AtomicU64 = AtomicU64::new(0);
 
 impl Lines {
     /// One line of the stream (`data: {…}`); what it says about `act` calls.
@@ -158,10 +162,7 @@ impl Lines {
                 None => {
                     let key = match id {
                         Some(id) => id.to_string(),
-                        None => {
-                            self.unnamed += 1;
-                            format!("act-{}", self.unnamed)
-                        }
+                        None => format!("act-{}", UNNAMED.fetch_add(1, Ordering::Relaxed) + 1),
                     };
                     self.calls.push(Piecewise { index, id: id.unwrap_or("").to_string(), key, ..Piecewise::default() });
                     self.calls.len() - 1
@@ -428,8 +429,12 @@ mod tests {
         // Google's way: a call whole in one chunk, no index; the end with it.
         let whole = data(json!({ "choices": [{ "delta": { "tool_calls": [{ "id": "", "function": { "name": "act", "arguments": "{\"actions\":[{\"action\":\"key\",\"text\":\"Return\"}]}" } }] }, "finish_reason": "stop" }] }));
         let got = l.line(&whole);
-        assert_eq!(got[0], Streamed::Item { key: "act-1".into(), index: 0, item: json!({ "action": "key", "text": "Return" }) });
-        assert_eq!(got[1], Streamed::End { key: "act-1".into() });
+        let Streamed::Item { key, .. } = &got[0] else { panic!("{got:?}") };
+        assert_eq!(got[0], Streamed::Item { key: key.clone(), index: 0, item: json!({ "action": "key", "text": "Return" }) });
+        assert_eq!(got[1], Streamed::End { key: key.clone() });
+        // Another chat's stream: its call isn't this one, though neither has an id.
+        let other = Lines::default().line(&whole);
+        assert!(matches!(&other[0], Streamed::Item { key: k, .. } if k != key), "{other:?}");
         // Arguments as an object, at an index another id had: a new call.
         let mut l = Lines::default();
         l.line(&data(json!({ "choices": [{ "delta": { "tool_calls": [{ "index": 0, "id": "a", "function": { "name": "act", "arguments": "" } }] } }] })));

@@ -1741,7 +1741,40 @@ async fn start(app: &AppHandle, settings: &Settings, asked: bool, mut tick: impl
         let model = plan.model.clone();
         owned(|o| *o = Some(Owned { child, started: Instant::now(), ready: false, last_used: Instant::now(), busy: 0, model, config: wanted }));
     }
-    let model = owned(|o| o.as_ref().map(|own| own.model.clone())).unwrap_or_else(|| plan.model.clone());
+    // Left before it answers (Stop on the question that asked for it), the server goes on starting: it is followed all the same.
+    let _left = Left { app: app.clone(), model: plan.model.clone() };
+    until_up(app, &plan.model, tick).await
+}
+
+/// Held by whoever waits for the server Lumo is starting. Dropped before it
+/// answers, the wait goes on by itself: the server would never be said on,
+/// nor be stopped once idle, with nobody left to see it up.
+struct Left {
+    app: AppHandle,
+    model: String,
+}
+
+impl Drop for Left {
+    fn drop(&mut self) {
+        // Up, ended or stopped: the wait came to its end.
+        if !starting_now() {
+            return;
+        }
+        let (app, model) = (self.app.clone(), self.model.clone());
+        tauri::async_runtime::spawn(async move {
+            let _one = STARTING.lock().await;
+            // Another question may have waited for it meanwhile.
+            if starting_now() {
+                let _ = until_up(&app, &model, |_| {}).await;
+            }
+        });
+    }
+}
+
+/// Waits for Lumo's server to answer, with `model` when it doesn't say which
+/// it runs. `tick` hears each second of the start.
+async fn until_up(app: &AppHandle, model: &str, mut tick: impl FnMut(u64)) -> Result<(), String> {
+    let model = owned(|o| o.as_ref().map(|own| own.model.clone())).unwrap_or_else(|| model.to_string());
     let began = owned(|o| o.as_ref().map(|own| own.started)).unwrap_or_else(Instant::now);
     let mut said = began.elapsed().as_secs();
     tick(said);

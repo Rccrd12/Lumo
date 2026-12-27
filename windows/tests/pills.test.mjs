@@ -229,12 +229,13 @@ test("the end of a session puts a kept pill back as it was, and removes any othe
   State.settings.activeIntegrations = ["agent_copilot"];
   State.loadIntegrationTasks();
   const copilot = State.tasks.find((t) => t.id === "agent_copilot");
-  Object.assign(copilot, { name: "proj", state: "finished", steps: ["a"], pillBadge: "finished" });
+  Object.assign(copilot, { name: "proj", state: "finished", steps: ["a"], pillBadge: "finished", failure: { code: "rate_limit", details: "" }, sessionTitle: "Old one" });
   State.removeTask("agent_copilot");
   assert.deepEqual(
     [copilot.name, copilot.state, copilot.steps, copilot.pillBadge],
     ["Copilot CLI", "idle", [], null],
   );
+  assert.deepEqual([copilot.failure, copilot.sessionTitle], [null, null], "nor why it stopped, nor what the session was called");
   State.upsertExternalAgent("agent_mine", "mine", "#22C55E");
   State.setFocus("agent_mine");
   State.removeTask("agent_mine");

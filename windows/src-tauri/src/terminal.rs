@@ -27,6 +27,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -395,8 +396,37 @@ pub fn changes(before: &HashMap<PathBuf, (u64, Option<SystemTime>)>, after: &Has
     out
 }
 
-/// Where a chat's commands keep their temporary files: beside its folder,
-/// not in it, emptied before each command.
+/// The temporary folders of the commands running now.
+static TEMPS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// One command's own temporary folder, gone with it. Two agents of a chat can
+/// run a command each at the same time, so no folder is shared between them.
+struct Temp(PathBuf);
+
+impl Temp {
+    /// A new one in `chat_dir`; what a run that never ended (Lumo closed
+    /// meanwhile) left there goes first.
+    fn new(chat_dir: &Path) -> std::io::Result<Temp> {
+        static MADE: AtomicU64 = AtomicU64::new(0);
+        let dir = chat_dir.join(format!("{}-{}", std::process::id(), MADE.fetch_add(1, Ordering::Relaxed)));
+        let mut temps = TEMPS.lock().unwrap_or_else(|e| e.into_inner());
+        for left in std::fs::read_dir(chat_dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| !temps.contains(p)) {
+            let _ = if left.is_dir() { std::fs::remove_dir_all(&left) } else { std::fs::remove_file(&left) };
+        }
+        std::fs::create_dir_all(&dir)?;
+        temps.push(dir.clone());
+        Ok(Temp(dir))
+    }
+}
+
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+        TEMPS.lock().unwrap_or_else(|e| e.into_inner()).retain(|p| *p != self.0);
+    }
+}
+
+/// Where a chat's commands keep their temporary folders: beside its folder, not in it.
 fn temp_dir(chat: &str) -> PathBuf {
     crate::platform::local_dir().join("terminal-temp").join(crate::workspace::safe_id(chat))
 }
@@ -432,11 +462,11 @@ pub fn run(chat: &str, command: &str, internet: bool, timeout: u64) -> Ran {
     if let Err(e) = std::fs::create_dir_all(&ws) {
         return Ran::failed(format!("Your folder couldn't be made: {e}"));
     }
-    let temp = temp_dir(chat);
-    let _ = std::fs::remove_dir_all(&temp);
-    if let Err(e) = std::fs::create_dir_all(&temp) {
-        return Ran::failed(format!("The command's temporary folder couldn't be made: {e}"));
-    }
+    let own = match Temp::new(&temp_dir(chat)) {
+        Ok(own) => own,
+        Err(e) => return Ran::failed(format!("The command's temporary folder couldn't be made: {e}")),
+    };
+    let temp = own.0.clone();
     let before = snapshot(&ws);
     let (path_first, read) = runtimes();
     let windows = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
@@ -529,7 +559,7 @@ pub fn run(chat: &str, command: &str, internet: bool, timeout: u64) -> Ran {
     let stdout = collect(out);
     let stderr = collect(err);
     let output = [stdout.trim_end(), stderr.trim_end()].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n");
-    let _ = std::fs::remove_dir_all(&temp);
+    drop(own);
     let changed = changes(&before, &snapshot(&ws));
     Ran {
         code: status,
@@ -597,6 +627,27 @@ mod tests {
         assert!(tail(&"é".repeat(50), 9).ends_with('é'));
         assert_eq!(head("abc", 10), "abc");
         assert_eq!(head("abcdef", 3), "abc\n…");
+    }
+
+    #[test]
+    fn two_commands_of_a_chat_never_share_their_temporary_files() {
+        let chat = std::env::temp_dir().join(format!("lumo-terminal-temps-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&chat);
+        // Left by a Lumo that closed while a command ran.
+        std::fs::create_dir_all(chat.join("old-run")).unwrap();
+        std::fs::write(chat.join("old.tmp"), "x").unwrap();
+        let first = Temp::new(&chat).unwrap();
+        assert!(!chat.join("old-run").exists() && !chat.join("old.tmp").exists());
+        std::fs::write(first.0.join("work.txt"), "first").unwrap();
+        let second = Temp::new(&chat).unwrap();
+        assert_ne!(first.0, second.0);
+        assert!(first.0.join("work.txt").exists(), "the second command's start leaves the first one's files");
+        drop(second);
+        assert!(first.0.join("work.txt").exists(), "and so does its end");
+        let gone = first.0.clone();
+        drop(first);
+        assert!(!gone.exists());
+        let _ = std::fs::remove_dir_all(&chat);
     }
 
     #[test]

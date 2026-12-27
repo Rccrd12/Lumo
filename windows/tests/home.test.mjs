@@ -53,7 +53,7 @@ function resetState() {
   State.listening = [];
 }
 
-function makeHome() {
+function makeHome(extra = {}) {
   const openedChats = [];
   const openedUrls = [];
   const openedSessions = [];
@@ -71,6 +71,7 @@ function makeHome() {
     activityData: emptyActivities,
     activity: () => {},
     blip: () => {},
+    ...extra,
   }, (task) => task.state === "working" || task.state === "thinking");
   return { home, openedChats, openedUrls, openedSessions, openedLists };
 }
@@ -370,4 +371,31 @@ test("an event begun on an earlier day and still under way says its day, not a b
   const ev = (start) => ({ title: "x", start, end: now + 3_600_000, allDay: false, location: "" });
   assert.doesNotMatch(eventWhen(ev(new Date(2026, 10, 11, 20, 0).getTime()), now, "en"), /^\d{1,2}:\d{2}/);
   assert.match(eventWhen(ev(new Date(2026, 10, 12, 11, 30).getTime()), now, "en"), /^11:30/);
+});
+
+test("a request one line can't say is opened from the home, never allowed there", () => {
+  let opened = 0;
+  const { home } = makeHome({ openRequest: () => opened++ });
+  const buttons = (extra) => {
+    State.pendingApproval = { requestId: "r1", sessionId: "s1", pillId: "integration_claude", tool: "Bash", command: "Bash · npm test", ...extra };
+    home.sync();
+    return home.el.find("BUTTON").filter((b) => b.classList.contains("home-btn"));
+  };
+  const words = (extra) => buttons(extra).map((b) => b.textContent);
+  assert.deepEqual(words({}), ["N", "Y"]);
+  for (const [what, extra] of Object.entries({
+    email: { email: { from: "me@x.it", to: ["a@b.it"], cc: [], subject: "Hi", body: "Body", attachments: [] } },
+    question: { questions: [{ question: "Which one?", options: [] }] },
+    "changed email": { change: true, reason: "Moves it to the bin" },
+    plan: { plan: [{ text: "First", status: "pending" }] },
+    click: { computerAt: [10, 20] },
+    "a local model's command": { terminal: { internet: true } },
+    "cut short": { cut: true },
+    unread: { unread: true },
+  })) {
+    assert.deepEqual(words(extra), ["Open"], what);
+  }
+  buttons({ cut: true })[0].fire("click");
+  assert.equal(opened, 1);
+  State.pendingApproval = null;
 });

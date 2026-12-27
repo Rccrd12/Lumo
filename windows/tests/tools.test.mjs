@@ -74,6 +74,26 @@ test("the newest draft wins; a file it leaves out comes from the answer that las
   assert.equal(latestDraft([{ role: "user", content: answer }]), null, "only the AI's answers hand tools over");
 });
 
+test("every file the newest draft still uses comes back, not only its entry", () => {
+  const says = (manifest, files) => ({
+    role: "assistant",
+    content: [`${FENCE}lumo-tool`, JSON.stringify({ name: "Report", entry: "main.py", ...manifest }), FENCE,
+      ...Object.entries(files).flatMap(([name, body]) => [`${FENCE}lumo-file ${name}`, body, FENCE])].join("\n"),
+  });
+  const first = says({}, { "main.py": "import helper", "helper.py": "import table_rows", "table_rows.py": "ROWS = 1", "words.txt": "hello" });
+  const names = (...messages) => latestDraft(messages).files.map((f) => f.name).sort();
+  // Only main.py changed: helper.py, and what helper.py uses in turn, are still the tool's.
+  assert.deepEqual(names(first, says({}, { "main.py": "import helper\nprint(helper)" })), ["helper.py", "main.py", "table_rows.py"]);
+  // Only another file changed: the entry comes back, and with it what it uses.
+  assert.deepEqual(names(first, says({}, { "helper.py": "X = 2" })), ["helper.py", "main.py"]);
+  // Rewritten without them: they stay out.
+  assert.deepEqual(names(first, says({}, { "main.py": "print('alone')" })), ["main.py"]);
+  // Named in the arguments; and the last version given wins.
+  const again = says({}, { "words.txt": "ciao" });
+  const d = latestDraft([first, again, says({ args: ["--words", "words.txt"] }, { "main.py": "print('alone')" })]);
+  assert.deepEqual(d.files.map((f) => [f.name, f.content]), [["main.py", "print('alone')\n"], ["words.txt", "ciao\n"]]);
+});
+
 test("a script already on the computer runs where it is, with no file of its own", () => {
   const d = draftIn(`${FENCE}lumo-tool\n${JSON.stringify({ name: "Backup", entry: "C:\\Scripts\\backup.ps1" })}\n${FENCE}`);
   assert.equal(d.entry, "C:\\Scripts\\backup.ps1");
