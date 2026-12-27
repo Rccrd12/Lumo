@@ -19,6 +19,7 @@ import { pickModel } from "./models";
 import { drop } from "./press";
 import { become } from "./route";
 import { buildScreen } from "./screen";
+import { followEnd } from "./follow";
 import { filesRow } from "./made";
 import { drawTimes, drawTurn, turnBox, type TurnDoes } from "./turns";
 import { bar, dot, eyes, field, icon, keyed, planList, planRing, readWhen, redraw, round, rowText, sheet, toast, whyOf } from "./ui";
@@ -26,8 +27,6 @@ import { bar, dot, eyes, field, icon, keyed, planList, planRing, readWhen, redra
 const WAITS = N_("Goes when the PC is back");
 const ON_THE_PC = N_("This model runs on the PC, which is off");
 const NO_WORD = N_("The PC didn't answer");
-/** This near its end, the chat follows what is written. */
-const NEAR_PX = 90;
 /** "3 min ago" under the messages is said again this often. */
 const TIMES_MS = 30_000;
 
@@ -160,7 +159,7 @@ export function buildChat(back: () => void, left: () => void, go: (to: string) =
     stale = Now.chat;
   };
   let wrote = "";
-  let follows = true;
+  const end = followEnd(scroll, (away) => (toEnd.hidden = !away));
   let asks = "";
   /** Another view had the page: the chat comes back where it was. */
   let away = false;
@@ -169,7 +168,7 @@ export function buildChat(back: () => void, left: () => void, go: (to: string) =
     go,
     async again(turn, text) {
       await ask("again", { chat: Now.chatId, turn: turn.id, was: turn.text, ...(text === undefined ? {} : { text }) });
-      follows = true;
+      end.hold();
     },
     edit(turn, last) {
       const chat = Now.chatId;
@@ -189,7 +188,7 @@ export function buildChat(back: () => void, left: () => void, go: (to: string) =
   const standsIn = (m: Outgoing) => (!fromHere() || m.waits || !has(m.chat) || m.files?.some((f) => !f.file.startsWith(HERE)) ? null : inPlaceOf(m.chat ? Kept.model(m.chat) : nowModel()));
   const input = field({
     send(text, files) {
-      follows = true;
+      end.hold();
       if (Now.chatId) send(Now.chatId, text, undefined, undefined, files);
       else send(null, text, newDraft(), picked ?? undefined, files);
     },
@@ -211,20 +210,10 @@ export function buildChat(back: () => void, left: () => void, go: (to: string) =
     });
   });
   waits.addEventListener("click", () => go(`#/request/${encodeURIComponent(asks)}`));
-  let top = 0;
-  scroll.addEventListener("scroll", () => {
-    // The page turned, or something under it grew: only going up leaves the end.
-    follows = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < NEAR_PX || (follows && scroll.scrollTop >= top);
-    top = scroll.scrollTop;
-    toEnd.hidden = follows;
-  }, { passive: true });
   // A picture or a card that takes its height later, the keyboard coming up: the end stays in sight.
-  new ResizeObserver(() => {
-    if (follows) scroll.scrollTop = scroll.scrollHeight;
-  }).observe(talk);
-  new ResizeObserver(() => {
-    if (follows) scroll.scrollTop = scroll.scrollHeight;
-  }).observe(scroll);
+  const grown = new ResizeObserver(() => end.keep());
+  grown.observe(talk);
+  grown.observe(scroll);
 
   function dropInk() {
     ink?.stop();
@@ -278,7 +267,7 @@ export function buildChat(back: () => void, left: () => void, go: (to: string) =
     const id = Now.chatId;
     if (id !== shown) {
       // Another chat, or a new one: from its end.
-      follows = true;
+      end.hold();
       picked = null;
       shown = id;
       dropInk();
@@ -286,7 +275,7 @@ export function buildChat(back: () => void, left: () => void, go: (to: string) =
       wrote = "";
       unsure();
       input.leave();
-    } else if (away && !follows) scroll.scrollTop = top;
+    } else if (away) end.back();
     away = false;
     const chat = Now.chat;
     const mine = id && Now.phase === "away" ? Kept.owns.get(id) : undefined;
@@ -367,8 +356,7 @@ export function buildChat(back: () => void, left: () => void, go: (to: string) =
     if (locked.textContent !== no) locked.textContent = no;
     input.el.hidden = Now.gone || no !== "";
     input.sync(Now.phase === "away" && !fromHere() ? t("Write for later…") : isNew ? t("Ask me anything…") : works ? t("Write while it works…") : t("Go on…"), chat?.live && !works && (Now.phase === "open" || here) ? (chat.live.stopping ? "stopping" : "stop") : "");
-    if (follows) scroll.scrollTop = scroll.scrollHeight;
-    toEnd.hidden = follows;
+    end.keep();
   }
 
   document.addEventListener("visibilitychange", () => {

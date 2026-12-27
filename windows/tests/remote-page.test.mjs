@@ -69,6 +69,7 @@ const { qrModules } = await import("../src/core/qr.ts");
 const { atWork } = await import("../src/remote/home.ts");
 const { planRing } = await import("../src/remote/ui.ts");
 const { usageCard } = await import("../src/remote/usage.ts");
+const { followEnd } = await import("../src/remote/follow.ts");
 const { cellsOf, fileAt, shownAs } = await import("../src/remote/made.ts");
 const { places } = await import("../src/remote/press.ts");
 const { around, held } = await import("../src/remote/zoom.ts");
@@ -495,4 +496,62 @@ test("a plan's circle fills with the steps done, and is whole at the end", () =>
   assert.deepEqual(looks(), ["stroke-dasharray:25 100", "rm-ring-of"]);
   ring.set(4, 4);
   assert.deepEqual(looks(), ["stroke-dasharray:100 100", "rm-ring-of full"]);
+});
+
+test("the chat stays at its end while the answer grows, and the least pull lets go of it", async () => {
+  const on = {};
+  // As a browser keeps it: never past the end.
+  const scroll = { at: 0, clientHeight: 600, scrollHeight: 1000, addEventListener: (name, fn) => (on[name] = fn) };
+  Object.defineProperty(scroll, "scrollTop", { get: () => scroll.at, set: (to) => (scroll.at = Math.max(0, Math.min(to, scroll.scrollHeight - scroll.clientHeight))) });
+  const seen = [];
+  const end = followEnd(scroll, (away) => seen.push(away));
+  const grow = (px) => ((scroll.scrollHeight += px), end.keep());
+  const to = (top) => ((scroll.scrollTop = top), on.scroll());
+  const touch = (x, y) => ({ touches: [{ clientX: x, clientY: y }] });
+  const waits = () => new Promise((resolve) => setTimeout(resolve, 170));
+  end.keep();
+  assert.equal(scroll.at, 400);
+  grow(50);
+  assert.equal(scroll.at, 450);
+
+  // The text grew by more than the pull before the page said it moved.
+  to(446);
+  grow(50);
+  assert.equal(scroll.at, 446, "four pixels up, and it stays there");
+  to(447);
+  grow(10);
+  assert.equal(scroll.at, 447, "the finger that settles isn't going back down");
+  grow(100);
+  assert.equal(seen.at(-1), true);
+  to(scroll.scrollHeight);
+  grow(30);
+  assert.equal(scroll.scrollHeight - scroll.clientHeight - scroll.at, 0, "back at the end, it follows again");
+  assert.equal(seen.at(-1), false);
+
+  // The finger is heard before the page moves.
+  on.touchstart(touch(100, 300));
+  on.touchmove(touch(100, 302));
+  grow(20);
+  assert.equal(scroll.at, 660);
+  on.touchmove(touch(100, 304));
+  grow(20);
+  assert.equal(scroll.at, 660, "let go of");
+  to(630);
+  on.touchend();
+  await waits();
+  grow(20);
+  assert.equal(scroll.at, 630);
+
+  // A table slid aside, and a tap that trembled: nothing moved, the end is kept.
+  to(scroll.scrollHeight);
+  const last = scroll.at;
+  on.touchstart(touch(100, 300));
+  on.touchmove(touch(140, 305));
+  grow(20);
+  assert.equal(scroll.at, last + 20);
+  on.touchmove(touch(100, 305));
+  on.touchend();
+  grow(20);
+  await waits();
+  assert.equal(scroll.at, last + 40);
 });
