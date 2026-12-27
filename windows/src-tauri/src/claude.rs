@@ -910,6 +910,7 @@ pub async fn send(
     let _mail = (!mail.is_empty()).then(crate::mail::agent_turn);
     let mode = crate::tools::chat_mode(mode);
     let asking = crate::tools::Asking::for_api(mode);
+    crate::tools::turn_begins(chat.id(), mode);
     let sandbox_high = sandbox != "low";
     let use_computer = computer && mode != "plan" && cfg!(windows);
     let grid = crate::computer::uses_grid(chat::ANTHROPIC, model);

@@ -1198,6 +1198,7 @@ async fn send_turn(
     let tools = profile::pick(&all, &loaded);
     let web = web && tools.iter().any(|(id, _, _)| crate::web_search::NAMES.contains(&id.as_str()));
     let asking = crate::tools::Asking::for_local(mode);
+    crate::tools::turn_begins(chat.id(), mode);
     let sandbox_high = sandbox != "low";
     let workspace = tools.iter().any(|(id, _, _)| id == crate::workspace::COPY);
     let terminal = tools.iter().any(|(id, _, _)| id == crate::terminal::RUN);

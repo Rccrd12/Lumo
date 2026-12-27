@@ -366,6 +366,7 @@ pub async fn send(
     let web = matches!(p.id, "openai" | "google") || tauri::async_runtime::spawn_blocking(crate::web_search::enabled).await.unwrap_or(false);
     let mode = crate::tools::chat_mode(mode);
     let asking = crate::tools::Asking::for_api(mode);
+    crate::tools::turn_begins(chat.id(), mode);
     let sandbox_high = sandbox != "low";
     let use_computer = computer && mode != "plan" && cfg!(windows);
     let grid = crate::computer::uses_grid(p.id, model);

@@ -817,13 +817,20 @@ for the click. These file tools, an email's attachments and a project's file
 tools never open a network path. A project's coordinator never gets `pc_read` and
 the others.
 
-The logs of your Claude Code sessions (`%USERPROFILE%\.claude\projects`) are
-the exception: they sit beside Claude Code's sign-in, but only Ask for
-approval asks before each reading. In the other modes `pc_read`, `pc_glob` and
-`pc_grep` open them at once, and a command that names them is judged first, on
-Run automatically too: it asks when the check finds it risky, such as one that
-sends them out. Changing them with `pc_write` or `pc_edit`, Claude's notes
-beside them (`memory`) and the rest of `.claude` ask as above.
+The logs of your Claude Code sessions (all of `%USERPROFILE%\.claude\projects`
+but Claude's notes, `memory`) are the exception: they sit beside Claude Code's
+sign-in, but only Ask for approval asks before each reading. In the other
+modes `pc_read`, `pc_glob` and `pc_grep` open them at once, and a command that
+names them, in a variable or with `Join-Path` too, is judged first, on Run
+automatically too: it asks when the check finds it risky, such as one that
+sends them out. Changing them with `pc_write` or `pc_edit`, Claude's notes and
+the rest of `.claude` ask as above.
+
+Another mode picked on the shield while an answer is written, here or on
+another device, holds from the answer's next step; Plan only then asks for
+what the answer would still change. Each card of these tools leaves a line in
+`%LOCALAPPDATA%\com.rccrd12.lumo\lumo.log` with why it asked, in Lumo's own
+words and never with the command or the file's name.
 
 With these providers and Anthropic's API the picker has an **Effort** slider
 for the models that reason, with the levels the model list says (Anthropic's,
