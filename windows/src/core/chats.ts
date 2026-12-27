@@ -7,6 +7,7 @@ import { cleanChecklists, type ChatChecklists } from "./checklists";
 import { clipUnits } from "./clip";
 import type { ComputerRecap, ComputerRecapStep } from "./computer-use";
 import { movedSent, type SentItem } from "./sent";
+import { outsideSourceOf, type OutsideSource } from "./outside";
 import { cleanCommands, type RanCommand } from "./terminal";
 import { readReplyFiles, type ReplyFile } from "./file-names";
 import type { TokenSpeed } from "./state";
@@ -505,16 +506,19 @@ export function moveSentPaths(id: string, moved: ReadonlyMap<string, string>) {
 
 /**
  * The problem said under an answer: its kind and the CLI's words (Rust's
- * ChatWarning), said in the island's language when shown; or, saved by the
- * 0.22.2 betas, the words already written.
+ * ChatWarning), or a text from outside that gave the AI orders and its words
+ * (core/outside.ts), said in the island's language when shown; or, saved by
+ * the 0.22.2 betas, the words already written.
  */
-export type AnswerWarning = { kind: "malformed" | "error" | "interrupted"; message: string } | { line: string; detail: string };
+export type AnswerWarning = { kind: "malformed" | "error" | "interrupted" | `outside-${OutsideSource}`; message: string } | { line: string; detail: string };
 
 /** A saved answer's warning (SavedTurn.warning), when it is one. */
 export function savedWarning(w: unknown): AnswerWarning | undefined {
   const o = w as { kind?: unknown; message?: unknown; line?: unknown; detail?: unknown } | null | undefined;
   if (!o) return undefined;
   if ((o.kind === "malformed" || o.kind === "error" || o.kind === "interrupted") && typeof o.message === "string") return { kind: o.kind, message: o.message };
+  const outside = typeof o.kind === "string" ? outsideSourceOf(o.kind) : null;
+  if (outside && typeof o.message === "string") return { kind: `outside-${outside}`, message: o.message };
   return typeof o.line === "string" && typeof o.detail === "string" ? { line: o.line, detail: o.detail } : undefined;
 }
 

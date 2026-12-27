@@ -83,6 +83,7 @@ import { Ink, inkWorks } from "./ink";
 import { agyContextWindow, drawNewUsage, lastContextReport } from "./usage-panel";
 import { drawShareGrid, type ShareItem, type ShareKind, type ShareKindId } from "./share-panel";
 import { invoke } from "@tauri-apps/api/core";
+import { outsideWarningOf } from "../core/outside";
 import { MAX_COMMANDS, ranCommandOf } from "../core/terminal";
 import { Bridge, isDialogOpen, onEvent, type AgentWebTabs, type BrowserTab, type ChatActivity, type ChatAgentEvent, type ChatSignalEvent, type ChatContext, type ChatFileEvent, type ExplorerFolder, type OpenWindow, type ScreenContext, type ScreenDisplay, type ScreenShot } from "../core/bridge";
 import { activeModel, chatEffortOf, effortFor, hasPermissions, isApiProvider, isCliProvider, localCapsOf, usesLumoTools, parsePermissionMode, parseSandboxLevel, permissionModesFor, providerDef, storedPermissionMode, withPermissionMode, modelFor, onChatModel, withModel, type ProviderId, type ProviderDef } from "../core/providers";
@@ -3636,6 +3637,15 @@ export function buildPrompt(
     if (commands.length > MAX_COMMANDS) commands.shift();
   });
 
+  // An email, a page or a file the answer read gave the AI orders (outside.rs): a quiet line under it.
+  void onEvent<unknown>("chat-outside", (raw) => {
+    const chat = (raw as { chat?: unknown } | null)?.chat;
+    const warning = outsideWarningOf(raw);
+    if (typeof chat !== "string" || !warning || orchestra.turnWarning(chat, warning)) return;
+    const run = runs.get(chat);
+    if (run) run.outside ??= warning;
+  });
+
   void onEvent<{ chat: string; activity: ChatActivity }>("chat-activity", ({ chat, activity }) => {
     if (orchestra.activity(chat, activity)) {
       // A project's member went back to its tools or its reasoning: what it
@@ -4905,7 +4915,7 @@ export function buildPrompt(
           at: Date.now(),
           stopped: reply.stopped || undefined,
           kept: reply.kept,
-          warning: reply.warning,
+          warning: reply.warning ?? run.outside,
           fix: reply.fix,
           turn: reply.turns != null ? reply.turns - 1 : undefined,
           commands: run.commands?.length ? run.commands : undefined,
@@ -4917,6 +4927,7 @@ export function buildPrompt(
         });
         run.commands = undefined;
         run.touched = undefined;
+        run.outside = undefined;
       } else if (!midDelivered) {
         giveBack();
       }

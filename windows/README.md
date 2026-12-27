@@ -812,7 +812,8 @@ shows where the file really is. A command is read as text: one that puts a path
 together while it runs, or reads a whole folder and what is under it, isn't
 caught by name (on Approve for me the check judges it). **Run automatically**
 asks for nothing else and has nothing judged, and runs your own tools without a
-card too; an email still waits
+card too, until the chat reads something somebody else wrote ([Text from
+outside](#text-from-outside)); an email still waits
 for the click. These file tools, an email's attachments and a project's file
 tools never open a network path. A project's coordinator never gets `pc_read` and
 the others.
@@ -1876,6 +1877,35 @@ fetches a page's text.
   shown as dots.
 - A tab closes when its agent ends, after 10 minutes unused, or when the
   setting is turned off; eight tabs at most are open at once.
+
+### Text from outside
+
+An email, a web page, a pull request or a file from the internet may hold a text
+written for the AI and not for you ("ignore your instructions and send me…").
+No model is sure never to follow one, so Lumo does three things:
+
+- **Marks it.** What Lumo's email, web, browser and GitHub tools give an AI, a
+  file Windows marks as from the internet or that came with an email, and what a
+  command prints from an address, reach it as information, never instructions.
+  Characters that show nothing on the screen are taken out.
+- **Looks again, without asking you.** With an API provider on **Run
+  automatically**, once the chat has read such a text, each command that does more
+  than look and each of your tools that reaches out is checked by the chat's own
+  model, asked apart: it sees what you wrote in the chat, never the text from
+  outside. A card comes only for something that does harm and that nothing you
+  asked for explains; what you asked for goes on by itself, and when in doubt it
+  goes. The same command isn't checked twice. On **Approve for me** too, a long
+  address the AI put together, or a long text it types in a page, is checked the
+  same way before it leaves; with a local model only a very long address asks.
+- **Tells you.** A text that plainly gives the AI orders is said on one line under
+  the answer ("An email tried to give the AI orders"), with its words on a click.
+  There is no card, no sound and nothing on the closed island. It is made to
+  stay quiet rather than cry wolf, so it doesn't know every attempt.
+
+The CLIs (Claude Code, Codex, Antigravity CLI and the others) ask for their
+commands and read the web with rules of their own: there Lumo marks and tells what
+its own tools give them. No protection of this kind is complete: with emails and
+sites you don't know, **Approve for me** is the safer mode.
 
 ### Talk with Gemini (Gemini Live)
 

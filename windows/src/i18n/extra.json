@@ -22081,6 +22081,66 @@
    "id": "Pesan Antigravity CLI: {error}",
    "it": "Messaggio di Antigravity CLI: {error}"
   },
+  "An email tried to give the AI orders": {
+   "zh-Hans": "一封邮件试图向 AI 下达指令",
+   "hi": "एक ईमेल ने AI को आदेश देने की कोशिश की",
+   "es": "Un correo intentó dar órdenes a la IA",
+   "ar": "حاولت رسالة بريد إعطاء أوامر للذكاء الاصطناعي",
+   "fr": "Un e-mail a tenté de donner des ordres à l'IA",
+   "bn": "একটি ইমেল AI-কে আদেশ দেওয়ার চেষ্টা করেছে",
+   "pt-BR": "Um e-mail tentou dar ordens à IA",
+   "ru": "Письмо пыталось отдать ИИ приказы",
+   "id": "Sebuah email mencoba memberi perintah kepada AI",
+   "it": "Un'email ha provato a dare ordini all'AI"
+  },
+  "A web page tried to give the AI orders": {
+   "zh-Hans": "一个网页试图向 AI 下达指令",
+   "hi": "एक वेब पेज ने AI को आदेश देने की कोशिश की",
+   "es": "Una página web intentó dar órdenes a la IA",
+   "ar": "حاولت صفحة ويب إعطاء أوامر للذكاء الاصطناعي",
+   "fr": "Une page web a tenté de donner des ordres à l'IA",
+   "bn": "একটি ওয়েব পেজ AI-কে আদেশ দেওয়ার চেষ্টা করেছে",
+   "pt-BR": "Uma página da web tentou dar ordens à IA",
+   "ru": "Веб-страница пыталась отдать ИИ приказы",
+   "id": "Sebuah halaman web mencoba memberi perintah kepada AI",
+   "it": "Una pagina web ha provato a dare ordini all'AI"
+  },
+  "A text on GitHub tried to give the AI orders": {
+   "zh-Hans": "GitHub 上的一段文字试图向 AI 下达指令",
+   "hi": "GitHub पर एक टेक्स्ट ने AI को आदेश देने की कोशिश की",
+   "es": "Un texto de GitHub intentó dar órdenes a la IA",
+   "ar": "حاول نص على GitHub إعطاء أوامر للذكاء الاصطناعي",
+   "fr": "Un texte sur GitHub a tenté de donner des ordres à l'IA",
+   "bn": "GitHub-এর একটি লেখা AI-কে আদেশ দেওয়ার চেষ্টা করেছে",
+   "pt-BR": "Um texto no GitHub tentou dar ordens à IA",
+   "ru": "Текст на GitHub пытался отдать ИИ приказы",
+   "id": "Sebuah teks di GitHub mencoba memberi perintah kepada AI",
+   "it": "Un testo su GitHub ha provato a dare ordini all'AI"
+  },
+  "A file tried to give the AI orders": {
+   "zh-Hans": "一个文件试图向 AI 下达指令",
+   "hi": "एक फ़ाइल ने AI को आदेश देने की कोशिश की",
+   "es": "Un archivo intentó dar órdenes a la IA",
+   "ar": "حاول ملف إعطاء أوامر للذكاء الاصطناعي",
+   "fr": "Un fichier a tenté de donner des ordres à l'IA",
+   "bn": "একটি ফাইল AI-কে আদেশ দেওয়ার চেষ্টা করেছে",
+   "pt-BR": "Um arquivo tentou dar ordens à IA",
+   "ru": "Файл пытался отдать ИИ приказы",
+   "id": "Sebuah file mencoba memberi perintah kepada AI",
+   "it": "Un file ha provato a dare ordini all'AI"
+  },
+  "Lumo told the AI not to follow them. The text says: {text}": {
+   "zh-Hans": "Lumo 已告知 AI 不要执行这些指令。原文：{text}",
+   "hi": "Lumo ने AI को इन्हें न मानने को कहा। टेक्स्ट में लिखा है: {text}",
+   "es": "Lumo le dijo a la IA que no las siguiera. El texto dice: {text}",
+   "ar": "أخبر Lumo الذكاء الاصطناعي بألا يتبعها. يقول النص: {text}",
+   "fr": "Lumo a dit à l'IA de ne pas les suivre. Le texte dit : {text}",
+   "bn": "Lumo AI-কে এগুলো না মানতে বলেছে। লেখাটিতে আছে: {text}",
+   "pt-BR": "O Lumo disse à IA para não segui-las. O texto diz: {text}",
+   "ru": "Lumo велел ИИ их не выполнять. В тексте сказано: {text}",
+   "id": "Lumo meminta AI untuk tidak mengikutinya. Teksnya berbunyi: {text}",
+   "it": "Lumo ha detto all'AI di non seguirli. Il testo dice: {text}"
+  },
   "The answer stopped before it was over": {
    "zh-Hans": "回答在完成前中断了",
    "hi": "जवाब पूरा होने से पहले रुक गया",

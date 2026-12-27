@@ -393,6 +393,7 @@ pub async fn send(
         all.extend(crate::computer::api_tools());
     }
     crate::pc_tools::turn_model(chat.id(), p.id, model);
+    crate::outside::turn(chat.id(), turn.first, &query, matches!(context, Some(ChatContext::File { .. })) || !images.is_empty());
     let mut tools = crate::tools::tools_for_mode(all, mode);
     // Agents of its own, with the chat's tools but none that start more (api_agents.rs).
     let launch = Launch { p, model: model.to_string(), effort: effort.to_string(), key: key.clone(), tools: crate::api_agents::sub_tools(&tools), asking, sandbox_high, budget: Default::default() };

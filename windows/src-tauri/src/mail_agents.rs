@@ -842,6 +842,7 @@ async fn save_attachment(app: &AppHandle, input: &serde_json::Value) -> Result<c
 /// in the inbox, until Lumo starts again.
 pub(crate) fn saved_text(saved: &crate::files::DroppedFile, chat: &str) -> String {
     let path = crate::files::adopt(&[crate::files::Adopt { chat: chat.to_string(), path: saved.path.clone(), name: Some(saved.name.clone()) }]).remove(0);
+    crate::outside::saved_from_mail(&path);
     format!("Saved {} ({}) with the files attached to the chat: {}. Read it from there.", saved.name, size_text(saved.size as usize), path)
 }
 
@@ -930,6 +931,9 @@ pub async fn serve(app: &AppHandle, request: &serde_json::Value) -> serde_json::
             Err(e) => refuse(e),
         };
     }
+    let chat = request.get("chat").and_then(|v| v.as_str()).unwrap_or("");
+    // What other people wrote goes to the AI as such (outside.rs).
+    let marked = |text: &str| crate::outside::marked(crate::outside::Source::Mail, text);
     let count = input.get("count").and_then(|v| v.as_u64()).map_or(DEFAULT_COUNT, |n| n as usize);
     let folder = input.get("folder").and_then(|v| v.as_str()).map(str::trim).filter(|f| !f.is_empty());
     let answer = match tool {
@@ -940,7 +944,7 @@ pub async fn serve(app: &AppHandle, request: &serde_json::Value) -> serde_json::
                 if found.is_empty() {
                     if unread_only { format!("No unread email in {place}.") } else { format!("No email in {place}.") }
                 } else {
-                    format!("{} newest emails in {place}, newest first:\n{}", found.len(), list_text(&found, LIST_CHARS))
+                    format!("{} newest emails in {place}, newest first:\n{}", found.len(), marked(&list_text(&found, LIST_CHARS)))
                 }
             })
         }
@@ -950,7 +954,7 @@ pub async fn serve(app: &AppHandle, request: &serde_json::Value) -> serde_json::
                 if found.is_empty() {
                     format!("No email matches {query}.")
                 } else {
-                    format!("{} emails match, newest first:\n{}", found.len(), list_text(&found, LIST_CHARS))
+                    format!("{} emails match, newest first:\n{}", found.len(), marked(&list_text(&found, LIST_CHARS)))
                 }
             })
         }
@@ -959,9 +963,9 @@ pub async fn serve(app: &AppHandle, request: &serde_json::Value) -> serde_json::
             if crate::outlook::is_id(&id) {
                 crate::outlook::read(id, FULL_CHARS)
                     .await
-                    .map(|(f, files)| read_text(&f, files.iter().map(|x| (x.name.as_str(), x.mime, x.size)).collect()))
+                    .map(|(f, files)| marked(&read_text(&f, files.iter().map(|x| (x.name.as_str(), x.mime, x.size)).collect())))
             } else {
-                read(app, &id).await.map(|(f, files)| read_text(&f, files.iter().map(|x| (x.name.as_str(), x.mime.as_str(), x.file_size())).collect()))
+                read(app, &id).await.map(|(f, files)| marked(&read_text(&f, files.iter().map(|x| (x.name.as_str(), x.mime.as_str(), x.file_size())).collect())))
             }
         }
         "mail_folders" => folders_anywhere(app).await,
@@ -972,12 +976,16 @@ pub async fn serve(app: &AppHandle, request: &serde_json::Value) -> serde_json::
             } else {
                 save_attachment(app, &input).await
             };
-            let chat = request.get("chat").and_then(|v| v.as_str()).unwrap_or("");
             saved.map(|saved| saved_text(&saved, chat))
         }
         _ => Err(format!("Lumo has no email tool called {tool}.")),
     };
     match answer {
+        Ok(text) if tool != "mail_folders" && tool != "mail_attachment" => {
+            // An API provider's call names its chat in the call's own scope (pipe.rs CHAT).
+            let chat = if chat.is_empty() { crate::pipe::CHAT.try_with(String::clone).unwrap_or_default() } else { chat.to_string() };
+            json!({ "text": crate::outside::read(app, &chat, crate::outside::Source::Mail, text) })
+        }
         Ok(text) => json!({ "text": text }),
         Err(e) => refuse(e),
     }

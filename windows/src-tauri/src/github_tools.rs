@@ -178,6 +178,8 @@ pub async fn call(name: &str, input: &Value) -> (String, bool) {
         _ => Err(format!("Unknown GitHub tool: {name}")),
     };
     match res {
+        // Titles, descriptions and comments may be anybody's (outside.rs).
+        Ok(text) if [PRS, PR_VIEW, ISSUES].contains(&name) => (crate::outside::marked(crate::outside::Source::GitHub, &text), false),
         Ok(text) => (text, false),
         Err(err) => (err, true),
     }

@@ -844,6 +844,7 @@ pub fn workspace_delete(chat: String, reason: Option<String>) {
     crate::terminal::forget(&chat);
     crate::pc_tools::forget(&chat);
     crate::tools::forget_chat(&chat);
+    crate::outside::forget(&chat);
     let reason = if reason.as_deref() == Some("left") { "left Past chats" } else { "chat deleted" };
     // Its files are saved a last time in its backup, kept for the days picked (backup.rs)…
     crate::backup::chat_deleted(&chat, reason);

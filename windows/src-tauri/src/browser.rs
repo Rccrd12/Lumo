@@ -1579,7 +1579,15 @@ async fn read(app: &AppHandle, chat: &str, input: &Value) -> Result<Value, Strin
     let found = eval(&win, READ_JS).await?;
     let now = Page { title: found["title"].as_str().unwrap_or("").into(), url: found["url"].as_str().unwrap_or("").into() };
     note_page(app, win.label(), &now);
-    Ok(json!({ "text": read_text(n, &found, max) }))
+    let text = read_text(n, &found, max);
+    // The chat's own files and what runs on this PC are the user's (outside.rs).
+    let text = if from_outside(&now.url) { crate::outside::read(app, chat, crate::outside::Source::Web, text) } else { text };
+    Ok(json!({ "text": text }))
+}
+
+/// Whether the page at `url` is somebody else's: not the chat's own files, nor this PC's or the local network's.
+fn from_outside(url: &str) -> bool {
+    Url::parse(url).is_ok_and(|u| matches!(u.scheme(), "http" | "https") && !is_files(&u) && !local_by_name(&u))
 }
 
 /// What browser_read says before a page's words: they are the page's, in « ».
@@ -1590,7 +1598,7 @@ pub const FROM_PAGE: &str =
 /// so a page can never close the quote and speak as Lumo or the user
 /// (listen.ts listenMessage does the same for what a watch heard).
 fn quoted_page(text: &str) -> String {
-    text.replace(['«', '»'], "\"")
+    crate::outside::quoted(text)
 }
 
 /// browser_read's answer from what READ_JS found: the header, then the text
@@ -2018,6 +2026,9 @@ async fn screenshot(app: &AppHandle, chat: &str, input: &Value) -> Result<Value,
         _ => picture(cdp(&win, "Page.captureScreenshot", json!({ "format": "png" }), SHOT_LIMIT).await?)?,
     };
     let (w, h) = png_size(&data).unwrap_or((0, 0));
+    if win.url().is_ok_and(|url| from_outside(url.as_str())) {
+        crate::outside::note_read(chat, "");
+    }
     // What browser_click's x and y are in, from now on in this tab.
     if let Some(css_w) = css.0.filter(|_| w > 0) {
         note_shot_scale(win.label(), f64::from(w) / css_w);

@@ -1590,7 +1590,13 @@ async fn call_in_chat(
         if asking == Asking::Never {
             crate::browser::allow_local_target(chat_id, id, &input);
         }
-        let asks = if asking == Asking::Always { crate::computer::Asks::Card } else { crate::computer::Asks::Free };
+        // After reading something from outside, an address or a text that may
+        // carry data away is looked at first, and asks if nobody wanted it (outside.rs).
+        let asks = if asking == Asking::Always || crate::pc_tools::carries_out(chat_id, provider, id, &input).await {
+            crate::computer::Asks::Card
+        } else {
+            crate::computer::Asks::Free
+        };
         if let Err(e) = crate::browser::ask(app, asks, None, chat_id, id, &input).await {
             return (e, true, None);
         }
@@ -1658,7 +1664,8 @@ async fn call_plain(app: &AppHandle, chat_id: &str, provider: &str, id: &str, in
         return (text, failed);
     }
     if crate::github_tools::NAMES.contains(&id) {
-        return crate::github_tools::call(id, &input).await;
+        let (text, failed) = crate::github_tools::call(id, &input).await;
+        return if failed { (text, true) } else { (crate::outside::read(app, chat_id, crate::outside::Source::GitHub, text), false) };
     }
     // The chat's own folder of copies (a local model's): nothing outside it,
     // so no card; what it touched joins the chat's files.
@@ -1686,12 +1693,13 @@ async fn call_plain(app: &AppHandle, chat_id: &str, provider: &str, id: &str, in
         if !always_on && !tauri::async_runtime::spawn_blocking(crate::web_search::enabled).await.unwrap_or(false) {
             return (not_offered(id), true);
         }
-        if asking == Asking::Always {
+        if asking == Asking::Always || crate::pc_tools::carries_out(chat_id, provider, id, &input).await {
             if let Err(e) = approve_web(app, id, &input).await {
                 return (e, true);
             }
         }
-        return crate::web_search::call(id, &input, provider).await;
+        let (text, failed) = crate::web_search::call(id, &input, provider).await;
+        return if failed { (text, true) } else { (crate::outside::read(app, chat_id, crate::outside::Source::Web, text), false) };
     }
     // Lumo's email tools: what Security lets the AI do, each send or change on its card (mail.rs).
     let answer = if is_mail_tool(id) {
@@ -1911,6 +1919,22 @@ pub async fn serve_call(app: &AppHandle, request: &Value) -> Value {
     run_call(app, &id, input, pipe_asking(request), false).await
 }
 
+/// Run automatically, in a chat that read something from outside: whether a
+/// call of `tool` would do harm the user didn't ask for (pc_tools.rs
+/// `check`). When it can't be checked, one the user didn't trust asks.
+async fn unasked(tool: &ToolInfo, input: &Value) -> bool {
+    let chat = crate::pipe::CHAT.try_with(String::clone).unwrap_or_default();
+    if chat.is_empty() || !crate::outside::has_read(&chat) {
+        return false;
+    }
+    let m = &tool.manifest;
+    let act = format!("Runs the user's own tool \"{}\" ({}), which may use: {}.\nInput: {input}", m.name, m.description, m.permissions.join(", "));
+    match crate::pc_tools::check(&chat, &act).await {
+        Some(verdict) => verdict != crate::pc_tools::Verdict::Safe,
+        None => !(m.trust && tool.may_trust),
+    }
+}
+
 /// How a call on the pipe asks: every time when it says `always_ask`,
 /// otherwise as trust says. Nothing else in the request asks less.
 fn pipe_asking(request: &Value) -> Asking {
@@ -1938,7 +1962,7 @@ async fn run_call(app: &AppHandle, id: &str, input: Value, asking: Asking, sandb
         let (dir, m) = (dir.clone(), m.clone());
         tauri::async_runtime::spawn_blocking(move || sandbox_ready(&dir, &m)).await.unwrap_or(false)
     };
-    let card = needs_card(&tool, asking, sandboxed);
+    let card = needs_card(&tool, asking, sandboxed) || (asking == Asking::Never && risky(&tool) && unasked(&tool, &input).await);
     if card {
         if let Err(e) = approve(app, &tool, &input).await {
             return json!({ "error": e });

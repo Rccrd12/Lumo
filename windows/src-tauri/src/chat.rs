@@ -988,6 +988,9 @@ pub(crate) fn confirm_mid_turn(app: &AppHandle, chat_id: &str, ids: &[String]) -
         Some((prefix, items))
     });
     let Some((prefix, items)) = taken else { return Vec::new() };
+    for m in &items {
+        crate::outside::user_said(chat_id, &m.text);
+    }
     let payload: Vec<Value> = items.iter().map(|m| json!({ "id": m.id, "text": m.text, "at": m.at })).collect();
     let _ = app.emit_to(WINDOW_LABEL, "chat-mid-turn", json!({ "chat": chat_id, "prefix": prefix, "items": payload }));
     items

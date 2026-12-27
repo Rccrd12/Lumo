@@ -1133,6 +1133,7 @@ async fn send_turn(
         return Err(t("Pick a model above the chat box first."));
     }
     let turn = chat.begin(server.id);
+    crate::outside::turn(chat.id(), turn.first, &query, matches!(context, Some(ChatContext::File { .. })) || !shared.is_empty());
     // The chat's plan, when it isn't done: said with the question.
     let open_plan = if caps.tools == Some(false) { None } else { crate::island_tools::open_plan(chat.id()) };
     // The tools, unless the server says the model takes none.
