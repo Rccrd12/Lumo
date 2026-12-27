@@ -1367,7 +1367,10 @@ impl Subagents {
             Some("user") if !top_level(v) => self.results_of(v),
             Some("user") => self.agent_results(v),
             Some("stream_event") if !top_level(v) => self.writing(v),
-            Some("control_response") => self.stop_answered(&v["response"]),
+            Some("control_response") => {
+                mode_refused(&v["response"]);
+                self.stop_answered(&v["response"]);
+            }
             Some("tool_progress") => self.progress(v),
             Some("keep_alive") => self.beat(),
             Some("result") => self.due(),
@@ -2193,6 +2196,83 @@ fn agent_stopper<W: Write + Send + 'static>(stdin: &Arc<Mutex<W>>, link: &AgentL
     })
 }
 
+// ── The shield, while it answers ──────────────────────────────────────────────
+//
+// `--permission-mode` is the mode a chat's Claude Code starts in. Another one
+// picked on the shield while it answers, or works between two messages, goes
+// to it as a `set_permission_mode` request, as the Agent SDK sends: it holds
+// from its next step, and a message that brings no other change finds it in
+// the mode it asks for.
+
+/// A chat's Claude Code that runs, and the permission mode it is in.
+struct Shield<W> {
+    stdin: std::sync::Weak<Mutex<W>>,
+    mode: &'static str,
+}
+
+type ChatShield = Arc<Mutex<Shield<std::process::ChildStdin>>>;
+
+/// Each chat's, while its Claude Code runs (a turn's too, out of LIVES then).
+static SHIELDS: Mutex<Option<HashMap<String, ChatShield>>> = Mutex::new(None);
+
+fn shields<T>(f: impl FnOnce(&mut HashMap<String, ChatShield>) -> T) -> T {
+    f(SHIELDS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new))
+}
+
+/// Asks Claude Code to go on in `mode`: one of `permission_mode`'s, never one
+/// that lets everything through.
+fn set_mode_line(mode: &'static str) -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let request = format!("{MODE_REQUEST}{}", NEXT.fetch_add(1, Ordering::SeqCst));
+    format!("{}\n", json!({ "type": "control_request", "request_id": request, "request": { "subtype": "set_permission_mode", "mode": mode } }))
+}
+
+/// How the ids of the `set_permission_mode` requests begin.
+const MODE_REQUEST: &str = "lumo-mode-";
+
+/// Claude Code's answer to a `set_permission_mode` it didn't take, in the log:
+/// it stays in its mode until the next message, which starts it in the new one.
+fn mode_refused(response: &Value) {
+    if response["subtype"] == "error" && response["request_id"].as_str().is_some_and(|r| r.starts_with(MODE_REQUEST)) {
+        crate::log::line(format!("[chat] Claude Code kept its permission mode: {}", response["error"].as_str().unwrap_or("no reason given")));
+    }
+}
+
+impl<W: Write> Shield<W> {
+    /// Its Claude Code goes on in the mode `raw` names (`permission_mode`):
+    /// whether it was asked to, nothing being asked when it is in it already.
+    fn hold(&mut self, raw: &str) -> bool {
+        let mode = permission_mode(raw);
+        if mode == self.mode {
+            return false;
+        }
+        let Some(stdin) = self.stdin.upgrade() else { return false };
+        if write_stdin(&stdin, &set_mode_line(mode)).is_err() {
+            return false;
+        }
+        self.mode = mode;
+        true
+    }
+}
+
+/// The chat `chat_id`'s Claude Code goes on in the mode its shield says now,
+/// if one runs. The mode is read with the shield held, so of two picks in a
+/// row the last always wins. Blocking: it writes on a pipe.
+fn follow(chat_id: &str) {
+    let Some(shield) = shields(|all| all.get(chat_id).cloned()) else { return };
+    let mut shield = shield.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(now) = chat::chat_permissions(chat_id).map(|p| p.mode).filter(|m| !m.is_empty()) else { return };
+    if shield.hold(&now) {
+        crate::log::line(format!("[chat] Claude Code in chat {chat_id} goes on in {}", shield.mode));
+    }
+}
+
+/// The shield of the chat `chat_id` picked another mode: its Claude Code goes
+/// on in it from its next step. Off the caller's thread, the window's.
+pub fn shield_changed(chat_id: String) {
+    std::thread::spawn(move || follow(&chat_id));
+}
+
 /// Writes `text` whole on a chat's Claude Code's stdin: an error once it is gone.
 fn write_stdin(stdin: &Mutex<impl Write>, text: &str) -> std::io::Result<()> {
     let mut pipe = stdin.lock().unwrap_or_else(|e| e.into_inner());
@@ -2929,6 +3009,8 @@ struct Live {
     /// The chat it answers in, and the number its stopper has there.
     chat: String,
     stopper: u64,
+    /// The permission mode it is in (`SHIELDS`).
+    shield: ChatShield,
 }
 
 impl Drop for Live {
@@ -2938,6 +3020,12 @@ impl Drop for Live {
         }
         // Ended (idle, closed, killed or gone by itself): its agents with it.
         chat_agents::forget_stopper_of(&self.chat, self.stopper);
+        // Only its own: the chat may have started another since.
+        shields(|all| {
+            if all.get(&self.chat).is_some_and(|s| Arc::ptr_eq(s, &self.shield)) {
+                all.remove(&self.chat);
+            }
+        });
         self.link.ended();
     }
 }
@@ -3107,6 +3195,11 @@ fn live_key(exe: &std::path::Path, args: &[String]) -> String {
     parts.join("\n")
 }
 
+/// The permission mode `args` start Claude Code in.
+fn mode_in(args: &[String]) -> &'static str {
+    permission_mode(args.iter().skip_while(|a| *a != "--permission-mode").nth(1).map_or("", String::as_str))
+}
+
 /// The arguments of a chat's Claude Code: `args`, taking its messages as stream-json.
 fn live_args(mut args: Vec<String>) -> Vec<String> {
     args.push("--input-format".into());
@@ -3215,6 +3308,8 @@ fn live_for(
     if let Some(mut live) = lives(|all| all.remove(chat_id)) {
         let alive = matches!(live.child.try_wait(), Ok(None));
         if alive && live.key == key && live.session.as_deref() == session {
+            // Started in this mode, it may have been asked for another since.
+            live.shield.lock().unwrap_or_else(|e| e.into_inner()).hold(mode_in(args));
             return Ok(live);
         }
         // Another model, mode or session: this one goes (Drop ends it). Lumo
@@ -3237,6 +3332,9 @@ fn live_for(
     let link = AgentLink { chat: chat_id.to_string(), ..AgentLink::new(tell.clone()) };
     // From now on the island may stop one of its agents, in a turn or between two.
     let stopper = chat_agents::register_stopper(chat_id, PROVIDER, agent_stopper(&stdin, &link));
+    // And have it go on in another mode.
+    let shield = Arc::new(Mutex::new(Shield { stdin: Arc::downgrade(&stdin), mode: mode_in(args) }));
+    shields(|all| all.insert(chat_id.to_string(), shield.clone()));
     Ok(Live {
         child,
         stdin,
@@ -3251,6 +3349,7 @@ fn live_for(
         link,
         chat: chat_id.to_string(),
         stopper,
+        shield,
     })
 }
 
@@ -3387,6 +3486,8 @@ fn live_turn(
         write_stdin(&live.stdin, &line).map_err(|e| e.to_string())?;
     }
     let Some(rx) = live.rx.take() else { return Err("no stdout".into()) };
+    // The shield moved while Claude Code was starting: it goes on in that mode.
+    follow(chat_id);
     let mut asked = 0u64;
     let stdin = live.stdin.clone();
     let link = live.link.clone();
@@ -5571,6 +5672,49 @@ mod tests {
         // Its agents gone too: nothing to stop.
         drop(link);
         assert!(stop("a1b2").is_ok());
+    }
+
+    #[test]
+    fn a_mode_picked_while_claude_code_answers_goes_to_it_once() {
+        let stdin = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let mut shield = Shield { stdin: Arc::downgrade(&stdin), mode: mode_in(&args("", "", "default", None, "", &[])) };
+        let asked = || {
+            let written = String::from_utf8(std::mem::take(&mut *stdin.lock().unwrap())).unwrap();
+            written.lines().map(|l| serde_json::from_str::<Value>(l).unwrap()).collect::<Vec<_>>()
+        };
+        // In it already: nothing to ask.
+        assert!(!shield.hold("default") && asked().is_empty());
+        assert!(shield.hold("auto") && !shield.hold("auto"));
+        let requests = asked();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0]["type"], "control_request");
+        assert_eq!(requests[0]["request"], json!({ "subtype": "set_permission_mode", "mode": "auto" }));
+        assert!(requests[0]["request_id"].as_str().unwrap().starts_with(MODE_REQUEST));
+        // Back to asking, or to planning only, at once too.
+        assert!(shield.hold("plan") && shield.hold("default"));
+        let requests = asked();
+        assert_eq!(requests.iter().map(|r| r["request"]["mode"].as_str().unwrap()).collect::<Vec<_>>(), ["plan", "default"]);
+        assert_ne!(requests[0]["request_id"], requests[1]["request_id"]);
+        // Nothing is ever let through wholesale: what isn't a mode of the shield asks.
+        shield.hold("auto");
+        asked();
+        assert!(shield.hold("bypassPermissions"));
+        assert_eq!(asked()[0]["request"]["mode"], "default");
+        for mode in ["dontAsk", "off", "turbo", ""] {
+            assert!(!shield.hold(mode), "{mode} asks, as it does already");
+        }
+        // Its Claude Code gone: nothing is written, nor said to be.
+        drop(stdin);
+        assert!(!shield.hold("auto") && shield.mode == "default");
+    }
+
+    #[test]
+    fn the_mode_claude_code_starts_in_is_read_from_its_arguments() {
+        for mode in ["default", "auto", "plan"] {
+            assert_eq!(mode_in(&live_args(args("opus", "high", mode, None, "", &[]))), mode);
+        }
+        assert_eq!(mode_in(&[]), "default");
+        assert_eq!(mode_in(&["--permission-mode".to_string()]), "default");
     }
 
     #[test]

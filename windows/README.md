@@ -1139,10 +1139,13 @@ Claude Code's own run never shows up as a session in the island: only its
 permission requests do, as a card over the chat.
 
 **The shield** next to the screen button (with Claude Code, Antigravity CLI, Codex, Copilot CLI and Cursor CLI; the local models and the API providers have their own four modes, above)
-says what the CLI may do without a card, from the next message on: **Ask every
+says what the CLI may do without a card: **Ask every
 time** (the default), **Auto** (the AI decides what is safe to do without
 asking, and asks for the rest: Claude Code's own auto mode) or **Plan only**
-(it reads and plans, and changes nothing). With Antigravity CLI the modes are
+(it reads and plans, and changes nothing). With Claude Code another mode picked
+while it answers, here or on another device, holds from its next step (a
+`set_permission_mode` request, as the Agent SDK sends it); the other CLIs take
+it with the next message. With Antigravity CLI the modes are
 agy's own, **Accept edits** among them, and agy asks on Lumo's card for what
 its mode doesn't let through. It lights up while it may do more than ask. Claude Code never
 gets a mode that lets every action through: Lumo never passes it
