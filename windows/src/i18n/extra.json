@@ -15343,29 +15343,17 @@
    "id": "hanya pulau yang tertutup; tetap melebar saat ada yang perlu ditampilkan",
    "it": "solo l'isola chiusa; si allarga comunque quando ha qualcosa da dire"
   },
-  "Wide (default)": {
-   "zh-Hans": "宽（默认）",
-   "hi": "चौड़ी (डिफ़ॉल्ट)",
-   "es": "Ancha (predeterminado)",
-   "ar": "عريضة (افتراضي)",
-   "fr": "Large (par défaut)",
-   "bn": "চওড়া (ডিফল্ট)",
-   "pt-BR": "Larga (padrão)",
-   "ru": "Широкая (по умолчанию)",
-   "id": "Lebar (bawaan)",
-   "it": "Ampia (predefinita)"
-  },
-  "Mid-width": {
-   "zh-Hans": "中等",
-   "hi": "मध्यम",
-   "es": "Media",
-   "ar": "متوسطة",
-   "fr": "Moyenne",
-   "bn": "মাঝারি",
-   "pt-BR": "Média",
-   "ru": "Средняя",
-   "id": "Sedang",
-   "it": "Media"
+  "Mid-width (default)": {
+   "zh-Hans": "中等（默认）",
+   "hi": "मध्यम (डिफ़ॉल्ट)",
+   "es": "Media (predeterminado)",
+   "ar": "متوسطة (افتراضي)",
+   "fr": "Moyenne (par défaut)",
+   "bn": "মাঝারি (ডিফল্ট)",
+   "pt-BR": "Média (padrão)",
+   "ru": "Средняя (по умолчанию)",
+   "id": "Sedang (bawaan)",
+   "it": "Media (predefinita)"
   },
   "Short": {
    "zh-Hans": "短",

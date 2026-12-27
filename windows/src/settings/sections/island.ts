@@ -66,8 +66,8 @@ export function islandSection(): HTMLElement {
   });
   // How wide the closed island is, the rest of the island as it is.
   const compactW = select([
-    ["normal", t("Wide (default)")],
-    ["narrower", t("Mid-width")],
+    ["normal", t("Wide")],
+    ["narrower", t("Mid-width (default)")],
     ["narrow", t("Short")],
     ["lumo", t("Just Lumo")],
   ], ["narrower", "narrow", "lumo"].includes(settings.islandCompactWidth) ? settings.islandCompactWidth : "normal", (v) => {

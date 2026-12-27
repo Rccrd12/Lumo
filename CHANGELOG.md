@@ -19,6 +19,7 @@
 - **Text typed in Windows 11's Notepad arrives as it was sent**: it came out garbled while the AI was told it had been typed. Lumo now reads it back, and says so when it isn't there
 - **Chat backups** no longer shows an empty card while the backups are counted: it says it is reading them
 - **GitHub**: a request that fails is tried again later and later instead of every few seconds, and a problem is one line in the log
+- **A quieter island for new users**: Lumo starts with **Glow only** along its edge and a **Mid-width** closed island, 216 px instead of 288. An island already installed stays as it is; both are in the wardrobe and in **Settings → Island → Closed island width**
 - **Many small fixes**: a request too long for its line on the home shows **Open**, "Write it over the original" checks that neither file changed meanwhile, two agents of a chat no longer share a temporary folder, a pill with nothing heard for 30 minutes comes to rest, more tracking pixels are recognised, `1h20m30` is a timer and `5-7` a range of days, and several things that stayed stuck until Lumo restarted no longer do
 
 ## Windows 0.26.0 — December 22, 2026
