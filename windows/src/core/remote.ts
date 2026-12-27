@@ -287,6 +287,8 @@ export interface RemoteComputer {
   steps: ComputerStep[];
   /** What it says of its plan, or "". */
   says: string;
+  /** The look of its mouse picked in the wardrobe; none: the dark arrow. */
+  cursor?: string;
 }
 
 export interface RemoteQueued {

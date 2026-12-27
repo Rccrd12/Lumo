@@ -166,6 +166,10 @@ impl App for Lumo {
                 crate::computer::pause_from_afar(&self.handle, what == "pause");
                 return Ok(json!({}));
             }
+            // Stop too, then the island ends the answer.
+            if what == "stop" && !matches!(shows_screen(&self.handle, body["chat"].as_str().unwrap_or_default()), Sight::Off) {
+                crate::computer::stop(&self.handle);
+            }
             if !READY.load(Ordering::SeqCst) {
                 return Err(Refusal::Away);
             }
@@ -201,8 +205,8 @@ impl App for Lumo {
         })
     }
 
-    fn screen<'a>(&'a self, chat: String, after: u64) -> Shown<'a> {
-        Box::pin(crate::computer_live::next(move || shows_screen(&self.handle, &chat), after))
+    fn screen<'a>(&'a self, chat: String, view: String, after: u64) -> Shown<'a> {
+        Box::pin(crate::computer_live::next(move || shows_screen(&self.handle, &chat), view, after))
     }
 
     fn made<'a>(&'a self, chat: String, file: String) -> Given<'a, Made> {

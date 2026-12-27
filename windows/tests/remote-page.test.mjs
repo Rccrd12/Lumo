@@ -2,7 +2,7 @@
 // messages that wait for it, what it keeps, its addresses, and the QR code
 // Settings shows for it.
 
-import { after, beforeEach, test } from "node:test";
+import { after, beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { installFakeDom } from "./fakedom.mjs";
 
@@ -38,7 +38,7 @@ const looks = [];
 const screens = (query, signal) => new Promise((resolve, reject) => {
   const say = (about, bytes = 1) => resolve({ ok: true, status: 200, headers: { get: () => JSON.stringify(about) }, blob: async () => ({ size: bytes, about }) });
   signal.addEventListener("abort", () => reject(new Error("aborted")));
-  looks.push({ chat: query.get("chat"), after: Number(query.get("after")), signal, say });
+  looks.push({ chat: query.get("chat"), after: Number(query.get("after")), view: query.get("view"), signal, say, lose: () => reject(new Error("lost")) });
 });
 globalThis.createImageBitmap = async (blob) => ({ of: blob.about.n, close() {} });
 const streams = [];
@@ -65,11 +65,11 @@ const { heights } = await import("../src/remote/fit.ts");
 const { barLeft } = await import("../src/remote/bar.ts");
 const { isRow, modelAt } = await import("../src/remote/models.ts");
 const { routeOf } = await import("../src/remote/route.ts");
-const { frames, nextAfter, taken } = await import("../src/remote/frames.ts");
-const { filling, followed, inside, placed } = await import("../src/remote/screen.ts");
+const { frames, pace, taken } = await import("../src/remote/frames.ts");
+const { buildScreen, filling, followed, inside, isTap, placed } = await import("../src/remote/screen.ts");
 const { qrModules } = await import("../src/core/qr.ts");
 const { atWork } = await import("../src/remote/home.ts");
-const { field, planRing } = await import("../src/remote/ui.ts");
+const { field, onTap, planRing } = await import("../src/remote/ui.ts");
 const { usageCard } = await import("../src/remote/usage.ts");
 const { followEnd } = await import("../src/remote/follow.ts");
 const { cellsOf, fileAt, shownAs } = await import("../src/remote/made.ts");
@@ -402,53 +402,221 @@ test("an answer says how long ago it came, and says it again as time goes by", (
 
 // ── The PC's screen ───────────────────────────────────────────────────────────
 
-test("the next picture is asked for before the last has come, and each is drawn once and in order", async () => {
+/** Follows the screen, with what it drew and the words it got. */
+function following(chat = "c1") {
   looks.length = 0;
-  const drawn = [];
-  const dark = [];
+  const [drawn, dark] = [[], []];
   const live = frames({ shot: (shot, picture) => drawn.push([shot.n, picture?.of ?? null]), dark: (why) => dark.push(why) });
-  live.follow("c1");
+  live.follow(chat);
+  return { live, drawn, dark };
+}
+/** The PC's answer to the ask `look`. */
+const says = async (look, about, bytes) => {
+  look.say({ t: Date.now(), ...about }, bytes);
+  await flush();
+};
+
+test("many pictures are on their way at the same time, and each is drawn once and in order", async () => {
+  const { live, drawn, dark } = following();
   // The first is the whole screen, alone.
   assert.deepEqual(looks.map((l) => [l.chat, l.after]), [["c1", 0]]);
-  looks[0].say({ n: 100 });
-  await flush();
-  assert.deepEqual(looks.slice(1).map((l) => l.after), [100, 101]);
+  assert.ok(looks[0].view.length > 4 && looks[0].view.length <= 40);
+  await says(looks[0], { n: 100, after: 0 });
+  assert.equal(looks.length, 4);
+  assert.ok(looks.every((l) => l.view === looks[0].view), "the PC knows by it what it sent here");
   // The later one comes first: it is made over a picture the page hasn't.
-  looks[2].say({ n: 102 });
-  await flush();
+  await says(looks[2], { n: 107, after: 103 });
   assert.deepEqual(drawn, [[100, 100]]);
-  looks[1].say({ n: 101 });
-  await flush();
-  assert.deepEqual(drawn, [[100, 100], [101, 101], [102, 102]]);
-  assert.deepEqual(looks.slice(3).map((l) => l.after), [102, 103]);
-  // One that holds more than was asked for: what the other brings is there already.
-  looks[3].say({ n: 104 });
-  await flush();
-  looks[4].say({ n: 104 });
-  await flush();
-  // Only the mouse moved: no picture.
-  looks.at(-2).say({ n: 105 }, 0);
-  await flush();
-  assert.deepEqual(drawn.slice(3), [[104, 104], [105, null]]);
+  await says(looks[1], { n: 103, after: 100 });
+  assert.deepEqual(drawn, [[100, 100], [103, 103], [107, 107]]);
+  // Only the mouse moved: no picture. Then nothing at all, for a while.
+  await says(looks[3], { n: 108, after: 107 }, 0);
+  await says(looks[4], {}, 0);
+  assert.deepEqual(drawn.slice(3), [[108, null]]);
+  assert.equal(looks.length, 8, "as many as before are on their way");
+  // Too far behind, it gets the whole screen again.
+  await says(looks[5], { n: 300, after: 0 });
+  assert.deepEqual(drawn.at(-1), [300, 300]);
 
   // Paused at the PC: a word, and nothing is drawn.
-  looks.at(-1).say({ state: "paused" }, 0);
-  await flush();
+  await says(looks[6], { state: "paused", t: undefined }, 0);
   assert.deepEqual(dark, ["paused"]);
+  const [asks, going] = [looks.length, looks.slice(7)];
   live.follow(null);
-  assert.ok(looks.filter((l) => l.after >= 105).some((l) => l.signal.aborted));
-  const asks = looks.length;
+  assert.ok(going.length > 0 && going.every((l) => l.signal.aborted));
   await flush();
   assert.equal(looks.length, asks, "followed no more, nothing is asked");
 });
 
+test("a picture lost on the way: what comes after it is asked for again, from what the page has", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const { live, drawn, dark } = following();
+    await says(looks[0], { n: 10, after: 0 });
+    looks[1].lose();
+    await flush();
+    assert.deepEqual(dark, [null], "once, it may be a moment");
+    assert.ok(looks.slice(2).every((l) => l.signal.aborted), "they would be made over the lost one");
+    const asks = looks.length;
+    mock.timers.tick(700);
+    assert.equal(looks.length, asks + 1);
+    assert.equal(looks.at(-1).after, 10);
+    assert.notEqual(looks.at(-1).view, looks[0].view, "the PC begins again from there");
+    looks.at(-1).lose();
+    await flush();
+    assert.deepEqual(dark, [null, "lost"]);
+    mock.timers.tick(700);
+    await says(looks.at(-1), { n: 14, after: 10 });
+    assert.deepEqual(drawn, [[10, 10], [14, 14]]);
+
+    // One that never comes isn't waited for forever.
+    const [first, second] = looks.slice(-3);
+    await says(second, { n: 18, after: 16 });
+    mock.timers.tick(2500);
+    await flush();
+    assert.ok(first.signal.aborted);
+    assert.equal(looks.at(-1).after, 14);
+    live.follow(null);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
 test("a picture waits only for the ones before it", () => {
-  assert.equal(nextAfter(7, new Set()), 7);
-  assert.equal(nextAfter(7, new Set([7, 8])), 9);
-  const late = { after: 9, shot: { n: 10 } };
+  const late = { shot: { after: 9 } };
   assert.equal(taken([late], 8), undefined);
   assert.equal(taken([late], 9), late);
   assert.equal(taken([late], 12), late, "too old by now, it is let go");
+  const whole = { shot: { after: 0 } };
+  assert.equal(taken([late, whole], 8), whole, "the whole screen needs none");
+});
+
+test("more pictures are asked for while they come in time, and fewer when they queue on the way", () => {
+  const rate = pace(8);
+  assert.equal(rate.asks, 3);
+  // The two clocks differ by an hour: only what is later than the quickest counts.
+  for (let i = 0; i < 10; i++) rate.came(3_600_000 + (i % 3) * 20);
+  assert.equal(rate.asks, 8);
+  rate.came(3_600_000 + 200);
+  assert.equal(rate.asks, 8, "a little late is nothing");
+  for (let i = 0; i < 20; i++) rate.came(3_600_000 + 900);
+  assert.equal(rate.asks, 2);
+  // Another network, slower: after a while that is its quickest.
+  for (let i = 0; i < 400; i++) rate.came(3_600_000 + 900);
+  assert.equal(rate.asks, 8);
+  assert.equal(pace(2).asks, 2);
+});
+
+test("a tap may slide, not last, and is of one finger", () => {
+  const finger = (to, more = {}) => ({ from: [100, 100], at: to, since: 1000, paired: false, drags: false, ...more });
+  assert.ok(isTap(finger([118, 108]), 1200, false), "a thumb slides");
+  assert.ok(!isTap(finger([130, 100]), 1200, false));
+  assert.ok(isTap(finger([108, 104]), 1200, true));
+  assert.ok(!isTap(finger([118, 108]), 1200, true), "near, it moved the picture");
+  assert.ok(!isTap(finger([100, 100]), 3000, false), "a hand that holds the phone");
+  assert.ok(!isTap(finger([100, 100], { paired: true }), 1200, false), "two fingers make it bigger");
+});
+
+test("full screen, with the buttons hidden, whatever a finger does brings them back", (c) => {
+  c.mock.timers.enable({ apis: ["setTimeout"] });
+  let clock = 10_000;
+  const [now, heard, had] = [performance.now, {}, Object.getOwnPropertyDescriptor(globalThis, "location")];
+  const [listens, byId] = [document.addEventListener, document.getElementById];
+  performance.now = () => clock;
+  const pass = (ms) => {
+    clock += ms;
+    c.mock.timers.tick(ms);
+  };
+  Object.defineProperty(globalThis, "location", { value: { hash: "#/screen/c1" }, configurable: true });
+  globalThis.ResizeObserver ??= class { observe() {} };
+  document.addEventListener = (name, fn) => (heard[name] = fn);
+  document.getElementById = () => document.createElement("div");
+  const phase = Now.phase;
+  Object.getPrototypeOf(document.createElement("canvas")).getContext ??= () => null;
+  try {
+    const screen = buildScreen(() => {});
+    const page = document.createElement("div");
+    page.append(screen.el);
+    // Paused at the PC no picture is asked for, here.
+    Object.assign(Now, { phase: "open", heard: true });
+    const work = (paused) => screen.sync({ id: "c1", title: "", turns: [], queued: [], live: { text: "", steps: [] }, computer: { agent: "Claude", color: "#fff", paused, steps: [], says: "" } });
+    work(true);
+    const room = screen.el.querySelector(".rm-window");
+    room.setPointerCapture = () => {};
+    const finger = (type, more = {}) => room.fire(type, { pointerId: 1, isPrimary: true, clientX: 100, clientY: 100, timeStamp: clock, ...more });
+    const tap = (more = {}, long = 60) => {
+      finger("pointerdown", { ...more, clientX: 100 });
+      finger("pointermove", more);
+      pass(long);
+      finger("pointerup", more);
+    };
+    const bare = () => page.classList.contains("bare");
+    const hide = () => {
+      pass(2000);
+      tap();
+      pass(300);
+      assert.ok(bare(), "one tap hides them");
+      pass(2000);
+    };
+    assert.ok(page.classList.contains("full"));
+    for (const [what, does] of [
+      ["a tap", () => tap()],
+      ["a tap that slides", () => tap({ clientX: 160 })],
+      ["a finger that stays", () => tap({}, 3000)],
+      ["a tap after one whose end never came", () => {
+        finger("pointerdown", { pointerId: 7 });
+        pass(500);
+        tap();
+      }],
+      ["a tap with the hand there", () => {
+        finger("pointerdown", { pointerId: 7 });
+        pass(500);
+        tap({ isPrimary: false });
+      }],
+      ["the page seen again", () => heard.visibilitychange()],
+    ]) {
+      hide();
+      does();
+      assert.ok(!bare(), what);
+      pass(2000);
+      assert.ok(!bare(), `${what}, and they stay`);
+      finger("pointercancel", { pointerId: 7 });
+    }
+    // In a hurry, again and again: they come back with the first, and stay.
+    hide();
+    for (let i = 0; i < 5; i++) {
+      tap();
+      assert.ok(!bare(), `tap ${i + 1}`);
+      pass(150);
+    }
+    pass(400);
+    assert.ok(!bare());
+  } finally {
+    performance.now = now;
+    Now.phase = phase;
+    [document.addEventListener, document.getElementById] = [listens, byId];
+    if (had) Object.defineProperty(globalThis, "location", had);
+    else delete globalThis.location;
+  }
+});
+
+test("a button of the live screen presses as the finger lifts, once", () => {
+  const btn = document.createElement("button");
+  let pressed = 0;
+  onTap(btn, () => pressed++);
+  const say = (type, more = {}) => btn.fire(type, { pointerType: "touch", pointerId: 4, clientX: 50, clientY: 50, ...more });
+  say("pointerdown");
+  say("pointerup", { clientX: 66, clientY: 58 });
+  assert.equal(pressed, 1, "though it slid a little");
+  say("click");
+  assert.equal(pressed, 1, "the click of the same tap");
+  say("pointerdown");
+  say("pointerup", { clientX: 90 });
+  assert.equal(pressed, 1, "the finger went away from it");
+  say("pointerdown");
+  say("pointercancel");
+  say("pointerup");
+  assert.equal(pressed, 1);
 });
 
 test("the screen shows whole, or nearer with the mouse in sight", () => {

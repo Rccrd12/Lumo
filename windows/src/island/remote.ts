@@ -29,6 +29,7 @@ import { formatSize } from "../core/screen";
 import { MAX_THUMB, type SentItem } from "../core/sent";
 import { TERMINAL_TEXT } from "../core/terminal";
 import { isWorkshopChat } from "../core/tools";
+import { DEFAULT_COMPUTER_CURSOR, parseComputerCursor } from "../character/wardrobe";
 import { atWork } from "../views/home";
 import { AGY, fileDetail } from "../views/chat-attach";
 import { chatDoor, type AgainRefused } from "../views/chat-door";
@@ -382,7 +383,11 @@ function turnOf(m: ChatMessage | SavedTurn): RemoteTurn {
 function computerOf(id: string, device: boolean): RemoteComputer | null {
   const c = State.computer;
   if (!c || c.stopped || c.chat == null || shownChat(c.chat) !== id || !device || !State.settings.remoteComputer) return null;
-  return { agent: c.agent, color: c.color, paused: c.paused && !c.afar, ...(c.paused && c.afar ? { held: true } : {}), steps: c.steps.map(({ text, status }) => ({ text, status })), says: c.explanation ?? "" };
+  const look = parseComputerCursor(State.settings.computerCursor);
+  return {
+    agent: c.agent, color: c.color, paused: c.paused && !c.afar, ...(c.paused && c.afar ? { held: true } : {}), steps: c.steps.map(({ text, status }) => ({ text, status })), says: c.explanation ?? "",
+    ...(look === DEFAULT_COMPUTER_CURSOR ? {} : { cursor: look }),
+  };
 }
 
 function chat(id: string): RemoteChat | null {

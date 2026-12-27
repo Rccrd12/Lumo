@@ -105,6 +105,8 @@ mod reminders;
 mod remote;
 mod sandbox;
 mod screen;
+mod screen_follow;
+mod screen_shrink;
 mod secrets;
 mod selection;
 mod session_rules;

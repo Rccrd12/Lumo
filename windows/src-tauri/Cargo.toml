@@ -77,6 +77,11 @@ windows = { version = "0.62", features = [
   # windows, GDI copies a display, WIC writes the PNG.
   "Win32_Graphics_Dwm",
   "Win32_Graphics_Gdi",
+  # The screen as it changes, for the device that watches the AI at work (screen_follow.rs).
+  "Win32_Graphics_Direct3D",
+  "Win32_Graphics_Direct3D11",
+  "Win32_Graphics_Dxgi",
+  "Win32_Graphics_Dxgi_Common",
   "Win32_Graphics_Imaging",
   # Lumo from other devices (remote.rs): this PC's addresses on the home
   # network, and the user's first name for its greeting.

@@ -353,6 +353,10 @@ test("the work on the PC's screen shows on the device that asked for it, and Sto
   assert.deepEqual(await seen(), { agent: "Claude", color: "#d97757", paused: false, steps, says: "One row a bill." });
   // Paused from the device, it isn't the PC's pause: the screen stays on there. Then with Esc at the PC.
   const now = State.computer;
+  // With the mouse picked in the wardrobe.
+  State.settings.computerCursor = "lucciola";
+  assert.equal((await seen()).cursor, "lucciola");
+  delete State.settings.computerCursor;
   State.computer = { ...now, paused: true, afar: true };
   assert.deepEqual([(await seen()).paused, (await seen()).held], [false, true]);
   State.computer = { ...now, paused: true };

@@ -27,6 +27,36 @@ export function round(icon: SVGElement, name: string, run: () => void, cls = "rm
   return h("button", { class: cls, type: "button", "aria-label": name, title: name, onclick: run }, icon) as HTMLButtonElement;
 }
 
+/** The click a browser still makes of a tap already taken comes within this. */
+const ECHO_MS = 700;
+
+/**
+ * `run` on a tap on `btn`, as soon as the finger is lifted. A click isn't
+ * enough where the page changes many times a second: iOS makes none of a
+ * finger that slid a little, nor when something came up under it meanwhile.
+ */
+export function onTap(btn: HTMLElement, run: () => void) {
+  let from: { id: number; x: number; y: number } | null = null;
+  let taken = -Infinity;
+  btn.addEventListener("pointerdown", (e) => (from = e.pointerType === "mouse" ? null : { id: e.pointerId, x: e.clientX, y: e.clientY }));
+  btn.addEventListener("pointercancel", () => (from = null));
+  btn.addEventListener("pointerup", (e) => {
+    const was = from;
+    if (was?.id !== e.pointerId) return;
+    from = null;
+    if ((btn as HTMLButtonElement).disabled || Math.hypot(e.clientX - was.x, e.clientY - was.y) > SLIDES_PX) return;
+    taken = performance.now();
+    run();
+  });
+  // Its click would land on what is there now.
+  btn.addEventListener("touchend", (e) => {
+    if (performance.now() - taken < ECHO_MS && e.cancelable) e.preventDefault();
+  });
+  btn.addEventListener("click", () => {
+    if (performance.now() - taken > ECHO_MS) run();
+  });
+}
+
 export const icon = {
   back: () => svg(ICONS.chevronLeft, 22, { stroke: 2.2 }),
   plus: () => svg(ICONS.plus, 20),
@@ -155,7 +185,7 @@ interface Waiting {
 const TAP_MS = 500;
 const TAP_PX = 10;
 /** A thumb at the foot of the screen slides as it taps, and iOS hears no tap then. */
-const SLIDES_PX = 24;
+export const SLIDES_PX = 24;
 /** A finger back this soon after the keyboard was asked is the same one, not another try. */
 const AGAIN_MS = 500;
 

@@ -10,6 +10,7 @@ use lumo_remote::server::{Asked, Frame, Given, Made, Shown, Watched};
 use lumo_remote::{Refusal, Rights, Server};
 use serde_json::{json, Value};
 use std::path::PathBuf;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tokio::net::TcpListener;
@@ -163,7 +164,7 @@ const STEP: Duration = Duration::from_secs(4);
 
 /// The made-up screen, and how often it changes.
 const SCREEN: (usize, usize) = (960, 540);
-const TICK_MS: u64 = 66;
+const TICK_MS: u64 = 50;
 /// A line comes up in its window every this many ticks, up to `LINES`.
 const TICKS_PER_LINE: u64 = 14;
 const LINES: u64 = 22;
@@ -230,6 +231,8 @@ struct Island {
     /// The files that came, by name: what is in them is not kept.
     files: Mutex<Vec<(String, Vec<u8>)>>,
     server: OnceLock<std::sync::Weak<Server<Island>>>,
+    /// Up to where each page was sent the made-up screen.
+    views: Mutex<HashMap<String, Arc<tokio::sync::Mutex<Option<u64>>>>>,
 }
 
 impl Island {
@@ -333,7 +336,7 @@ impl Island {
                 turn["at"] = json!(now - (3 + 41 * i as u64) * 60_000);
             }
         }
-        Self { lang, rights: Rights { answer: !on("LUMO_NO_ANSWERS"), confirm: on("LUMO_CONFIRM"), alone: on("LUMO_ALONE") }, state: Mutex::new(state), files: Mutex::default(), server: OnceLock::new() }
+        Self { lang, rights: Rights { answer: !on("LUMO_NO_ANSWERS"), confirm: on("LUMO_CONFIRM"), alone: on("LUMO_ALONE") }, state: Mutex::new(state), files: Mutex::default(), views: Mutex::default(), server: OnceLock::new() }
     }
 
     fn home(&self) -> Value {
@@ -743,9 +746,13 @@ impl lumo_remote::App for Island {
             Ok(picture())
         })
     }
-    fn screen<'a>(&'a self, chat: String, after: u64) -> Shown<'a> {
+    fn screen<'a>(&'a self, chat: String, view: String, after: u64) -> Shown<'a> {
         Box::pin(async move {
             let word = |word: &str| Frame { about: json!({ "state": word }), picture: Vec::new() };
+            // One ask of a page after the other, each from where the last one arrived.
+            let place = self.views.lock().unwrap().entry(view).or_default().clone();
+            let mut sent = place.lock().await;
+            let after = sent.unwrap_or(after);
             loop {
                 let now = self.chat(&chat);
                 if !now["computer"].is_object() {
@@ -773,8 +780,9 @@ impl lumo_remote::App for Island {
                 // The mouse goes round where the lines are.
                 let round = seen as f64 / 18.0;
                 let pointer = [(480.0 + 330.0 * round.cos()) as u64, (270.0 + 190.0 * (round * 1.7).sin()) as u64];
+                *sent = Some(n);
                 return Frame {
-                    about: json!({ "n": n, "w": SCREEN.0, "h": SCREEN.1, "at": at, "pointer": pointer, "clicks": seen / 40 }),
+                    about: json!({ "n": n, "after": if whole { 0 } else { after }, "t": lumo_remote::now_ms(), "w": SCREEN.0, "h": SCREEN.1, "at": at, "pointer": pointer, "clicks": seen / 40 }),
                     picture: at.map_or_else(Vec::new, |at| desktop(tick, at)),
                 };
             }
