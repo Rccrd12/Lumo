@@ -23,6 +23,7 @@ import { fromHere } from "./alone";
 import { buildChat } from "./chat";
 import { buildConnect } from "./connect";
 import { AS_APP, IOS, IPAD, refreshNotifications, register } from "./device";
+import { barLeft } from "./bar";
 import { GONE_MS, heights, RISES_MS } from "./fit";
 import { atWork, buildHome, type View } from "./home";
 import { Kept } from "./kept";
@@ -213,8 +214,8 @@ const sight = window.visualViewport;
 const root = document.documentElement;
 const writes = () => document.activeElement?.matches("#lumo :is(textarea, input:not([type=file]))") === true;
 
-/** The keyboard was seen here: who writes with a real one keeps the cursor without it. */
-let keys = false;
+/** Written with no keyboard on the screen: a real one is connected, and the cursor stays. */
+let real = false;
 /** It came up for the field that has the cursor now. */
 let rose = false;
 let bared: ReturnType<typeof setTimeout> | undefined;
@@ -225,8 +226,11 @@ let bared: ReturnType<typeof setTimeout> | undefined;
  * field, and a tap there opens nothing. The cursor goes too.
  */
 function noKeys(bare: boolean) {
-  if (!bare && writes()) keys = rose = true;
-  if (bare && keys && IOS && !IPAD) {
+  if (!bare && writes()) {
+    rose = true;
+    real = false;
+  }
+  if (bare && !real && IOS && !IPAD) {
     bared ??= setTimeout(() => {
       bared = undefined;
       // As it is now: a busy page hears late that the keyboard came.
@@ -238,15 +242,31 @@ function noKeys(bare: boolean) {
   }
 }
 
+/** The most in sight with nobody writing, by the width of the page: a phone is turned. */
+const rests = new Map<number, number>();
+let stays = false;
+const left = barLeft(writes, () => {
+  stays = true;
+  fit();
+});
+/** Back from another app, or from a panel of iOS's own. */
+const returned = () => {
+  stays = false;
+  if (IOS && !document.hidden) left.back();
+};
+
 const room = () => heights({
   iosApp: IOS && AS_APP,
   window: { width: window.innerWidth, height: window.innerHeight },
   screen: { width: screen.width, height: screen.height },
   sight: sight?.height ?? 0,
   writing: writes(),
+  rest: rests.get(window.innerWidth) ?? 0,
+  stays,
 });
 
 function fit() {
+  if (!writes() && !document.hidden) rests.set(window.innerWidth, Math.max(sight?.height ?? 0, rests.get(window.innerWidth) ?? 0));
   const { whole, page, keyboard, bare } = room();
   root.style.height = `${whole}px`;
   app.style.height = `${page}px`;
@@ -267,6 +287,10 @@ function refit() {
 }
 for (const name of ["resize", "scroll"]) sight?.addEventListener(name, fit);
 for (const name of ["resize", "orientationchange", "pageshow", "focus"]) window.addEventListener(name, refit);
+for (const name of ["pageshow", "focus"]) window.addEventListener(name, returned);
+document.addEventListener("keydown", () => {
+  if (writes() && room().bare) real = true;
+}, true);
 // Not at once: iOS takes the cursor away in the middle of a tap, and a page that
 // moved under the finger loses it.
 for (const name of ["focusin", "focusout"]) document.addEventListener(name, () => setTimeout(refit));
@@ -284,6 +308,8 @@ document.addEventListener("focusin", () => {
 document.addEventListener("visibilitychange", () => {
   // Another app's keyboard would be taken for the page's own.
   if (document.hidden && writes()) (document.activeElement as HTMLElement).blur();
+  if (document.hidden) left.away();
+  else returned();
   refit();
 });
 

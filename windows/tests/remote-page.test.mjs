@@ -61,6 +61,7 @@ globalThis.EventSource = class {
 const { Keep } = await import("../src/remote/keep.ts");
 const { disconnected, look, newDraft, Now, onOpened, removeChat, send, start, takeBack } = await import("../src/remote/link.ts");
 const { heights } = await import("../src/remote/fit.ts");
+const { barLeft } = await import("../src/remote/bar.ts");
 const { isRow, modelAt } = await import("../src/remote/models.ts");
 const { routeOf } = await import("../src/remote/route.ts");
 const { frames, nextAfter, taken } = await import("../src/remote/frames.ts");
@@ -238,7 +239,7 @@ test("another model keeps the effort where it has it, and Antigravity's efforts 
 });
 
 test("the page is as tall as the screen in an iPhone's app, and leaves room to the keyboard only while one writes", () => {
-  const phone = { iosApp: true, window: { width: 402, height: 812 }, screen: { width: 402, height: 874 }, sight: 812, writing: false };
+  const phone = { iosApp: true, window: { width: 402, height: 812 }, screen: { width: 402, height: 874 }, sight: 812, writing: false, rest: 812, stays: false };
   assert.deepEqual(heights(phone), { whole: 874, page: 874, keyboard: false, bare: false });
   // Back from another app, whose keyboard iOS still counts.
   assert.equal(heights({ ...phone, sight: 546 }).page, 874);
@@ -248,11 +249,55 @@ test("the page is as tall as the screen in an iPhone's app, and leaves room to t
   // Only the bar with the arrows is left over the field: nothing to write with.
   assert.equal(heights({ ...phone, writing: true }).bare, true);
   assert.equal(heights({ ...phone, sight: 764, writing: true }).bare, true);
+  // The bar over the page with no cursor in it: once it didn't go when asked, the page ends over it.
+  assert.equal(heights({ ...phone, sight: 754 }).page, 874);
+  assert.equal(heights({ ...phone, sight: 754, stays: true }).page, 754);
+  assert.equal(heights({ ...phone, stays: true }).page, 874);
+  assert.equal(heights({ ...phone, sight: 546, stays: true }).page, 874);
   // Lying down iOS says the same screen; beside another app only its window counts.
   assert.equal(heights({ ...phone, window: { width: 874, height: 402 }, sight: 402 }).page, 402);
   assert.equal(heights({ ...phone, window: { width: 320, height: 700 }, sight: 700 }).page, 700);
   // In a browser, its window.
   assert.equal(heights({ ...phone, iosApp: false, window: { width: 402, height: 700 }, sight: 700 }).page, 700);
+});
+
+test("back from another app iOS's bar is sent away, but never from under who writes", (c) => {
+  c.mock.timers.enable({ apis: ["setTimeout"] });
+  const told = [];
+  const make = document.createElement;
+  const body = document.body;
+  document.body = make("body");
+  document.createElement = (tag) => {
+    const el = make(tag);
+    el.focus = () => told.push(`focus ${tag}`);
+    el.blur = () => told.push("blur");
+    return el;
+  };
+  try {
+    let writing = false;
+    let over = 0;
+    const bar = barLeft(() => writing, () => (over += 1));
+    bar.back();
+    // Its focus event right after the page's own: one time back, not two.
+    bar.back();
+    c.mock.timers.tick(300);
+    assert.deepEqual(told, ["focus input", "blur"]);
+    assert.equal(document.body.children.length, 0, "nothing stays on the page");
+    writing = true;
+    c.mock.timers.tick(700);
+    assert.equal(told.length, 2, "someone writes: the bar is theirs");
+    writing = false;
+    c.mock.timers.tick(1500);
+    assert.deepEqual([told.length, over], [4, 1]);
+    // Gone again before the looks: none is left waiting.
+    bar.back();
+    bar.away();
+    c.mock.timers.tick(5000);
+    assert.deepEqual([told.length, over], [4, 1]);
+  } finally {
+    document.createElement = make;
+    document.body = body;
+  }
 });
 
 test("the menu of what is held is never on it: under it, over it with no room there, and a long one is cut for it", () => {
