@@ -16,12 +16,13 @@ globalThis.localStorage = {
 };
 let answers = {};
 const plainInvoke = internals.invoke;
-// The chat view and the devices both hear an answer's pieces.
-const deltas = [];
+// The chat view and the devices both hear an answer's pieces, and what it does.
+const both = { "chat-delta": [], "chat-activity": [] };
 internals.invoke = async (cmd, args) => {
-  if (cmd === "plugin:event|listen" && args.event === "chat-delta") {
-    deltas.push(args.handler);
-    return plainInvoke(cmd, { ...args, handler: (e) => deltas.forEach((fn) => fn(e)) });
+  if (cmd === "plugin:event|listen" && both[args.event]) {
+    const heard = both[args.event];
+    heard.push(args.handler);
+    return plainInvoke(cmd, { ...args, handler: (e) => heard.forEach((fn) => fn(e)) });
   }
   const result = await plainInvoke(cmd, args);
   if (cmd in answers) return typeof answers[cmd] === "function" ? answers[cmd](args) : answers[cmd];
@@ -238,6 +239,57 @@ test("the pieces of an answer go out as they come, even when the browser holds t
   } finally {
     mock.restoreAll();
   }
+});
+
+test("what an answer is doing shows again after its text, even when the page got the chat whole in between", async () => {
+  answers.chat_send = () => new Promise(() => {});
+  const { chat } = (await ask("send", { text: "Why is it slow to start?" })).value;
+  await flush();
+  watch(chat);
+  // The page, as src/remote/link.ts keeps it.
+  let page;
+  const open = async () => {
+    calls.length = 0;
+    page = (await ask("snapshot", { chat })).value.chat.live;
+    calls.length = 0;
+  };
+  const hears = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    for (const { name, value } of sent("remote_publish")) {
+      if (name === "chat") page = value.live;
+      else if (name === "live") page = afterStep(page, value);
+    }
+    calls.length = 0;
+  };
+  const command = { chat, activity: { kind: "command", detail: "" } };
+  const step = "Running a command";
+  await open();
+  emit("chat-activity", command);
+  await hears();
+  assert.equal(page.label, step);
+
+  // Another app and back while it writes: the page opens again with no words, then the same command runs.
+  emit("chat-delta", { chat, text: "I read the logs." });
+  await open();
+  assert.equal(page.label, "");
+  emit("chat-activity", command);
+  await hears();
+  assert.deepEqual(page, { text: "I read the logs.", label: step, stopping: false });
+
+  // The same when its plan changes with its text, which sends the chat whole.
+  emit("chat-delta", { chat, text: "I read the logs. The memory is a lead." });
+  State.plans = [{ key: planKey("chat", chat), pillId: "chat", agent: "Claude Code", color: "#fff", project: "Chat", steps: [{ text: "Read the logs", status: "done" }, { text: "Read the code", status: "active" }], createdAt: 1, updatedAt: 1 }];
+  State.notify();
+  await hears();
+  assert.equal(page.label, "");
+  emit("chat-activity", command);
+  await hears();
+  assert.equal(page.label, step);
+
+  // And the words go when it writes again.
+  emit("chat-delta", { chat, text: "I read the logs. The memory is a lead. Done." });
+  await hears();
+  assert.equal(page.label, "");
 });
 
 test("what is written while an answer asked from a device goes on is read at its next step", async () => {
