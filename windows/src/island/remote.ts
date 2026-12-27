@@ -773,6 +773,9 @@ async function answerTo(island: Pick<Island, "answered">, what: string, body: Bo
       return {};
     case "mode":
       return setMode(id, body);
+    case "keys":
+      void Bridge.log(`keyboard late on another device, ${word(body, "text").replace(/[^\x20-\x7e]/g, "").slice(0, 1000)}`);
+      return {};
     case "rename":
     case "delete": {
       if (isProjectChat(id)) {

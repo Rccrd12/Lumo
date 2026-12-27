@@ -2092,6 +2092,9 @@ whether each Allow, and each mode that asks less, is confirmed with Face ID, a
 fingerprint or Windows Hello (off by default; it needs Tailscale). At home the connection is as private as
 your Wi-Fi; with Tailscale it is encrypted end to end.
 
+**After an update** of Lumo a page left open on a device opens again by itself as
+soon as nothing is being written or answered on it, so it is always the PC's own.
+
 **The PC has to be on.** **Keep the PC awake** (on by default, only while the
 switch above is on) stops it from going to sleep while it is plugged in; the
 screen still turns off.
@@ -2380,7 +2383,8 @@ windows/
 ### Log
 
 `%LOCALAPPDATA%\com.rccrd12.lumo\lumo.log` — hook events, permission decisions, poller
-problems. It stays on your machine. The weekly recap's history sits beside it in
+problems, and what an iPhone's page heard when a tap on the field brought no keyboard
+(never what you write). It stays on your machine. The weekly recap's history sits beside it in
 `recap.json`.
 
 ### How it works

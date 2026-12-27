@@ -6,10 +6,12 @@ import { ICONS } from "../views/icons";
 import type { RemotePlan } from "../core/remote";
 import { N_, t } from "../i18n/i18n";
 import { fromHere } from "./alone";
+import { askKeys, clearBar, Hold } from "./bar";
 import { IOS } from "./device";
 import { MAX_FILES, upload, type Coming } from "./files";
 import type { SentFile } from "./keep";
 import { forget, Now, Refused, Unreached } from "./link";
+import { tapped } from "./story";
 import { showPicture } from "./zoom";
 
 /** Lumo's eyes: open, small beside an answer, or closed when the PC is away. */
@@ -168,33 +170,64 @@ function easyToOpen(el: HTMLElement, area: HTMLTextAreaElement) {
   // The + button's own click on the hidden input comes by here too: taken for a tap on
   // the field, it gave it the cursor with no keyboard, and iOS's bar of arrows over it.
   const others = "button, .rm-att, [type=file]";
-  area.addEventListener("focus", () => (focused = performance.now()));
+  /** The field had the cursor and no keyboard: this tap took it away, to give it back as the finger is lifted. */
+  let asks = false;
+  const release = () => {
+    asks = false;
+    if (!Hold.on) return;
+    Hold.on = false;
+    Hold.over();
+  };
+  area.addEventListener("focus", () => {
+    // Asked again by the page itself (main.ts): a finger then is a try of its own.
+    if (!Hold.retries) focused = performance.now();
+  });
   el.addEventListener("touchstart", (e) => {
     // The hand that holds the phone may touch the screen too: only the fingers here count.
     const here = [...e.touches].filter((one) => el.contains(one.target as Node));
     const [one] = here;
     from = here.length === 1 ? { id: one.identifier, x: one.clientX, y: one.clientY, at: e.timeStamp } : null;
+    // Another finger: this is no tap.
+    if (!from) return release();
+    if (!IOS || (e.target as Element).closest(others)) return;
+    const root = document.documentElement.classList;
+    if (document.activeElement === area) {
+      if (!root.contains("no-keys")) return;
+      tapped();
+      if (performance.now() - focused < AGAIN_MS) return;
+      // Now, not with the focus: iOS must hear that the cursor went before it is asked again.
+      asks = Hold.on = true;
+      area.blur();
+      return;
+    }
+    tapped();
+    // What it still holds of another app, or of before, would answer for this keyboard.
+    if (root.contains("unsettled")) clearBar();
   }, { passive: true });
+  el.addEventListener("touchcancel", () => {
+    from = null;
+    release();
+  });
   el.addEventListener("touchend", (e) => {
     const was = from;
     const one = [...e.changedTouches].find((x) => x.identifier === was?.id);
     if (!was || !one) return;
     from = null;
+    const again = asks;
     const slid = Math.hypot(one.clientX - was.x, one.clientY - was.y);
     const tap = e.timeStamp - was.at <= TAP_MS && slid <= TAP_PX;
-    if (slid > SLIDES_PX || (e.target as Element).closest(others)) return;
-    if (document.activeElement === area) {
-      // With the focus but no keyboard: asked again. The tap itself still says where to write.
-      if (!tap || !IOS || !document.documentElement.classList.contains("no-keys") || performance.now() - focused < AGAIN_MS) return;
-      area.blur();
-      area.focus();
-      return;
-    }
-    // On words already there the tap says where to write among them.
-    if (tap && e.target === area && area.value) return;
+    if (slid > SLIDES_PX || (e.target as Element).closest(others)) return release();
+    if (document.activeElement === area) return;
+    const words = tap && e.target === area && area.value !== "";
+    // On words already there the tap itself says where to write among them. On an iPhone it
+    // is not left to it to open the keyboard: with the page changing meanwhile it may not.
+    if (words && !IOS) return;
     // Held longer, iOS has something of its own to show: Paste.
-    if (tap) e.preventDefault();
-    area.focus();
+    if (tap && !words) e.preventDefault();
+    if (again) askKeys(area);
+    else area.focus();
+    // Once it has the cursor back: the page didn't move meanwhile.
+    release();
   });
   // A mouse, beside the field.
   el.addEventListener("click", (e) => {

@@ -12,6 +12,8 @@ use crate::devices::Devices;
 use crate::passkey::tests::Authenticator;
 use crate::server::{App, Asked, Frame, Given, Made, Refusal, Rights, Server, Shown, Watched};
 
+const PAGE: &str = r#"<script type="module" src="/assets/remote-1.js"></script><link rel="stylesheet" href="/assets/remote-C_x-9.css">"#;
+
 #[derive(Default)]
 struct Fake {
     rights: Mutex<Rights>,
@@ -22,7 +24,11 @@ struct Fake {
 
 impl App for Fake {
     fn asset(&self, path: &str) -> Option<Vec<u8>> {
-        ["remote.html", "assets/remote-1.js", "remote/sw.js"].contains(&path).then(|| path.as_bytes().to_vec())
+        match path {
+            "remote.html" => Some(PAGE.as_bytes().to_vec()),
+            "assets/remote-1.js" | "remote/sw.js" => Some(path.as_bytes().to_vec()),
+            _ => None,
+        }
     }
     fn ask<'a>(&'a self, what: &'static str, body: Value) -> Asked<'a> {
         Box::pin(async move {
@@ -297,10 +303,14 @@ fn the_page_is_served_and_nothing_else_of_the_app() {
     live(async {
         let run = Run::start().await;
         let (status, head, body) = run.get("/", "").await;
-        assert_eq!((status, body.as_str()), (200, "remote.html"));
+        assert_eq!((status, body.as_str()), (200, PAGE));
         assert!(head.contains("Content-Security-Policy: default-src 'none'") && head.contains("Cache-Control: no-cache"));
         assert!(head.contains("Content-Type: text/html; charset=utf-8"));
         assert_eq!(run.get("/sw.js", "").await.2, "remote/sw.js");
+        // A connected device hears what it is made of now; one that isn't, nothing.
+        let iphone = run.pair("iPhone", "").await;
+        assert_eq!(serde_json::from_str::<Value>(&run.get("/api/hello", &iphone).await.2).unwrap()["page"], json!(["remote-1.js", "remote-C_x-9.css"]));
+        assert!(!run.get("/api/hello", "").await.2.contains("remote-1"));
         assert!(run.get("/assets/remote-1.js", "").await.1.contains("immutable"));
         for other in ["/index.html/x", "/remote.html", "/settings.html", "/assets/../remote.html", "/assets/%2e%2e/remote.html", "/assets/", "/sounds/a.wav"] {
             assert_eq!(run.get(other, "").await.0, 404, "{other}");
@@ -319,7 +329,7 @@ fn nobody_gets_in_without_the_number() {
             assert_eq!(run.get(path, "").await.0, 401);
             assert_eq!(run.get(path, "Cookie: lumo=0000000000000000000000000000000000000000000000000000000000000000\r\n").await.0, 401);
         }
-        for path in ["send", "stop", "pause", "resume", "model", "mode", "rename", "delete", "decide", "mute", "project", "repos", "create", "usage", "push", "passkey", "leave"] {
+        for path in ["send", "stop", "pause", "resume", "model", "mode", "keys", "rename", "delete", "decide", "mute", "project", "repos", "create", "usage", "push", "passkey", "leave"] {
             assert_eq!(run.post(&format!("/api/{path}"), "", json!({ "text": "hi" })).await.0, 401, "{path}");
         }
         assert!(run.asked().is_empty());
