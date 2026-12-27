@@ -250,6 +250,9 @@ pub struct Settings {
     /// Google by themselves, with the keys made for them (remote.rs AI_KEYS).
     /// Off until the user turns it on.
     pub remote_alone: bool,
+    /// The providers ("anthropic", "google") they ask with this PC's own key
+    /// instead: the user picks it there, one by one.
+    pub remote_alone_pc_keys: Vec<String>,
     /// Those keys open on a device only after its Face ID, fingerprint or Windows Hello.
     pub remote_alone_confirm: bool,
     /// A local model's chat is compacted by itself before a question, once
@@ -528,6 +531,7 @@ impl Default for Settings {
             remote_computer: false,
             remote_awake: true,
             remote_alone: false,
+            remote_alone_pc_keys: Vec::new(),
             remote_alone_confirm: false,
             chat_auto_compact: true,
             chat_token_speed: true,
@@ -978,6 +982,7 @@ mod tests {
   "remoteComputer": true,
   "remoteAwake": false,
   "remoteAlone": true,
+  "remoteAlonePcKeys": ["anthropic"],
   "remoteAloneConfirm": true,
   "chatAutoCompact": false,
   "chatTokenSpeed": false,
@@ -1630,6 +1635,7 @@ mod tests {
                 "remoteComputer",
                 "remoteAwake",
                 "remoteAlone",
+                "remoteAlonePcKeys",
                 "remoteAloneConfirm",
                 "chatAutoCompact",
                 "chatTokenSpeed",

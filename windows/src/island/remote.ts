@@ -21,7 +21,7 @@ import { failureWords } from "../core/failure";
 import { baseName, type ReplyFile } from "../core/file-names";
 import { sessionAside } from "../core/pills";
 import { planFinished, planKey, planProgress, type PlanStep } from "../core/agent-plan";
-import { activeModel, apiCaps, asksLess, effortFor, effortsFor, hasPermissions, isApiProvider, permissionModesFor, providerDef, visibleProviders, withPermissionMode, PROVIDERS, type ProviderDef } from "../core/providers";
+import { activeModel, apiCaps, asksLess, awayKey, AWAY_KEYS, effortFor, effortsFor, hasPermissions, isApiProvider, permissionModesFor, providerDef, visibleProviders, withPermissionMode, PROVIDERS, type ProviderDef } from "../core/providers";
 import { groupByEffort, variantFor } from "../core/effort-groups";
 import { defaultOrchestrator, isOrchestratorRow, offersOrchestrator, orchestratorModel, orchestratorName } from "../core/orchestrator";
 import { agentAt, madeId, stepOf, type KeptChat, type KeptProvider, type KeptTurn, type RemoteAgent, type RemoteChange, type RemoteChat, type RemoteComputer, type RemoteEmail, type RemoteFile, type RemoteHits, type RemoteHome, type RemoteLevel, type RemoteLevels, type RemoteMade, type RemoteMerge, type RemoteModel, type RemoteModels, type RemotePlan, type RemoteRequest, type RemoteTurn, type RemoteWhole, type RemoteWork } from "../core/remote";
@@ -571,23 +571,22 @@ async function modelsOf(p: ProviderDef, ask = Bridge.chatModels): Promise<Remote
 // there meanwhile (src/remote/sync.ts). remote.rs adds the keys, which never
 // come through here, and lets only a device it may ask.
 
-/** Who a device can ask by itself, by the name of the key made for the devices. */
-const AWAY_KEYS: Record<string, string> = { anthropic: "remote-anthropic-key", google: "remote-google-key" };
 /** A provider's list of models isn't asked again before this. */
 const LIST_FOR_MS = 600_000;
 const lists = new Map<string, { at: number; models: RemoteModels["models"] }>();
 
 async function awayProviders(): Promise<KeptProvider[]> {
-  const all = await Promise.all(Object.entries(AWAY_KEYS).map(async ([id, key]): Promise<KeptProvider | null> => {
+  const all = await Promise.all(Object.keys(AWAY_KEYS).map(async (id): Promise<KeptProvider | null> => {
+    const key = awayKey(id, State.settings.remoteAlonePcKeys);
     if (!(await Bridge.secretPresent(key))) return null;
     const p = providerDef(id);
     const wanted = activeModel({ ...State.settings, chatProvider: p.id });
-    let list = lists.get(id);
+    let list = lists.get(key);
     if (!list || Date.now() - list.at > LIST_FOR_MS) {
-      // With the devices' own key: this PC may have none there.
+      // With the devices' key: this PC may have none there.
       const models = await modelsOf(p, Bridge.remoteModels).catch(() => list?.models ?? []);
       list = { at: Date.now(), models };
-      lists.set(id, list);
+      lists.set(key, list);
     }
     const { models } = list;
     if (!models.length) return { id, name: t(p.name), color: p.accent, first: wanted, models: [{ id: wanted, name: nameOf(id, wanted) }] };

@@ -29873,17 +29873,17 @@
    "id": "Kunci untuk perangkat",
    "it": "Chiavi per i dispositivi"
   },
-  "Make new ones with their own spending limit: they stay on your devices.": {
-   "zh-Hans": "请新建带有独立消费限额的密钥：它们会保存在你的设备上。",
-   "hi": "खर्च की अलग सीमा वाली नई कुंजियाँ बनाएँ: वे आपके डिवाइस पर रहती हैं।",
-   "es": "Crea claves nuevas con su propio límite de gasto: se quedan en tus dispositivos.",
-   "ar": "أنشئ مفاتيح جديدة لها حدّ إنفاق خاص: فهي تبقى على أجهزتك.",
-   "fr": "Crée-en de nouvelles avec leur propre plafond : elles restent sur tes appareils.",
-   "bn": "নিজস্ব খরচের সীমা দিয়ে নতুন কী বানান: সেগুলো আপনার ডিভাইসে থাকে।",
-   "pt-BR": "Crie novas com um limite de gastos próprio: elas ficam nos seus dispositivos.",
-   "ru": "Создайте новые со своим лимитом расходов: они хранятся на устройствах.",
-   "id": "Buat yang baru dengan batas belanja sendiri: kunci ini tersimpan di perangkatmu.",
-   "it": "Creane di nuove con un loro limite di spesa: restano sui tuoi dispositivi."
+  "Make new ones with their own spending limit, or use this PC's.": {
+   "zh-Hans": "新建带有独立消费限额的密钥，或使用这台电脑的密钥。",
+   "hi": "खर्च की अलग सीमा वाली नई कुंजियाँ बनाएँ, या इस PC की इस्तेमाल करें।",
+   "es": "Crea claves nuevas con su propio límite de gasto, o usa las de este PC.",
+   "ar": "أنشئ مفاتيح جديدة لها حدّ إنفاق خاص، أو استخدم مفاتيح هذا الحاسوب.",
+   "fr": "Crée-en de nouvelles avec leur propre plafond, ou utilise celles de ce PC.",
+   "bn": "নিজস্ব খরচের সীমা দিয়ে নতুন কী বানান, অথবা এই পিসির কী ব্যবহার করুন।",
+   "pt-BR": "Crie novas com um limite de gastos próprio, ou use as deste PC.",
+   "ru": "Создайте новые со своим лимитом расходов или используйте ключи этого ПК.",
+   "id": "Buat yang baru dengan batas belanja sendiri, atau pakai kunci PC ini.",
+   "it": "Creane di nuove con un loro limite di spesa, o usa quelle del PC."
   },
   "It works. Your devices get it the next time they open Lumo.": {
    "zh-Hans": "可用。设备下次打开 Lumo 时会收到它。",
@@ -29896,6 +29896,30 @@
    "ru": "Работает. Устройства получат его при следующем открытии Lumo.",
    "id": "Berfungsi. Perangkatmu menerimanya saat Lumo dibuka berikutnya.",
    "it": "Funziona. I dispositivi la ricevono la prossima volta che aprono Lumo."
+  },
+  "Use this PC's": {
+   "zh-Hans": "使用这台电脑的",
+   "hi": "इस PC की इस्तेमाल करें",
+   "es": "Usar la de este PC",
+   "ar": "استخدام مفتاح هذا الحاسوب",
+   "fr": "Utiliser celle de ce PC",
+   "bn": "এই পিসিরটি ব্যবহার করুন",
+   "pt-BR": "Usar a deste PC",
+   "ru": "Взять ключ этого ПК",
+   "id": "Pakai milik PC ini",
+   "it": "Usa quella del PC"
+  },
+  "With this PC's key. If you lose a device, change it here too.": {
+   "zh-Hans": "使用这台电脑的密钥。如果设备丢失，这里的密钥也要更换。",
+   "hi": "इस PC की कुंजी से। डिवाइस खो जाए तो इसे यहाँ भी बदलें।",
+   "es": "Con la clave de este PC. Si pierdes un dispositivo, cámbiala también aquí.",
+   "ar": "بمفتاح هذا الحاسوب. إذا فقدت جهازًا، فغيّره هنا أيضًا.",
+   "fr": "Avec la clé de ce PC. Si tu perds un appareil, change-la ici aussi.",
+   "bn": "এই পিসির কী দিয়ে। ডিভাইস হারালে এখানেও এটি বদলান।",
+   "pt-BR": "Com a chave deste PC. Se perder um dispositivo, troque-a aqui também.",
+   "ru": "С ключом этого ПК. Если потеряете устройство, смените его и здесь.",
+   "id": "Dengan kunci PC ini. Jika perangkat hilang, ganti juga di sini.",
+   "it": "Con la chiave del PC. Se perdi un dispositivo, cambiala anche qui."
   },
   "Ask for Face ID when Lumo opens": {
    "zh-Hans": "打开 Lumo 时要求面容 ID",

@@ -7,7 +7,7 @@ import { chatWhen } from "../../core/chat-dates";
 import { QR_QUIET, qrModules, qrPath } from "../../core/qr";
 import { N_, t } from "../../i18n/i18n";
 import { h } from "../../views/dom";
-import { providerDef } from "../../core/providers";
+import { AWAY_KEYS, awayKey, providerDef } from "../../core/providers";
 import { accentDot, errorText, group, sectionHead, setting, statusDot, wideSetting } from "../parts";
 import { CHAT_STRINGS } from "./chat";
 import { save, select, settings, toggle, whileShown } from "../store";
@@ -53,8 +53,10 @@ export const DEVICES = {
   aloneHint: N_("Your devices keep the chats and ask the AI with your key."),
   aloneNeeds: N_("It needs Tailscale, which you turn on above."),
   keys: N_("Keys for the devices"),
-  keysHint: N_("Make new ones with their own spending limit: they stay on your devices."),
+  keysHint: N_("Make new ones with their own spending limit, or use this PC's."),
   keyWorks: N_("It works. Your devices get it the next time they open Lumo."),
+  pcKey: N_("Use this PC's"),
+  pcKeyOn: N_("With this PC's key. If you lose a device, change it here too."),
   face: N_("Ask for Face ID when Lumo opens"),
   faceHint: N_("Or for a fingerprint or Windows Hello. Only with the PC off."),
   pc: N_("The PC"),
@@ -62,24 +64,45 @@ export const DEVICES = {
   awakeHint: N_("Plugged in, it doesn't go to sleep. The screen still turns off."),
 };
 
-/** Who the devices can ask by themselves, with the key made for them (remote.rs AI_KEYS). */
+/** Who the devices can ask by themselves (providers.ts AWAY_KEYS). */
 const AWAY_AIS = [
-  { id: "anthropic", name: "Claude", key: "remote-anthropic-key", placeholder: "sk-ant-…", where: "platform.claude.com" },
-  { id: "google", name: "Google AI", key: "remote-google-key", placeholder: "AIza…", where: "aistudio.google.com" },
+  { id: "anthropic", name: "Claude", placeholder: "sk-ant-…", where: "platform.claude.com" },
+  { id: "google", name: "Google AI", placeholder: "AIza…", where: "aistudio.google.com" },
 ];
 
-/** One of those keys: typed here once, kept in the Credential Manager. */
+/** The key they ask one of them with: made for them and typed here once, kept in the Credential Manager, or this PC's own once picked. */
 function keyRow(ai: (typeof AWAY_AIS)[number]): HTMLElement {
+  const own = AWAY_KEYS[ai.id];
+  const pcs = awayKey(ai.id, [ai.id]);
+  const picked = () => settings.remoteAlonePcKeys.includes(ai.id);
+  const pick = (on: boolean) => {
+    settings.remoteAlonePcKeys = [...settings.remoteAlonePcKeys.filter((id) => id !== ai.id), ...(on ? [ai.id] : [])];
+    return save();
+  };
   const input = h("input", { type: "password", autocomplete: "off", spellcheck: "false", "aria-label": ai.name, style: "flex:1 1 auto;min-width:0" }) as HTMLInputElement;
   const light = statusDot(false);
   const from = t("Key from {site}", { site: ai.where });
   const hint = h("span", { text: from });
   const saveBtn = h("button", { type: "button", text: CHAT_STRINGS.save });
   const removeBtn = h("button", { type: "button", class: "danger", text: CHAT_STRINGS.remove });
-  const show = (present: boolean) => {
+  const pcBtn = h("button", { type: "button", text: t(DEVICES.pcKey) });
+  /** What is there now: this PC's key once picked, the devices' own, or none yet. */
+  const show = async () => {
+    const [has, pcHas] = await Promise.all([own, pcs].map(async (key) => (await Bridge.secretPresent(key)) === true));
+    const pc = pcHas && picked();
+    const present = pc || (has && !picked());
     input.placeholder = present ? CHAT_STRINGS.stored : ai.placeholder;
     light.style.background = present ? "#22c55e" : "#f4505e";
+    hint.textContent = pc ? t(DEVICES.pcKeyOn) : from;
+    input.hidden = saveBtn.hidden = pc;
     removeBtn.hidden = !present;
+    pcBtn.hidden = present || !pcHas;
+  };
+  /** Asks for the models, which only a key that works opens. */
+  const tried = async () => {
+    await show();
+    await Bridge.remoteModels(ai.id);
+    hint.textContent = t(DEVICES.keyWorks);
   };
   const wrong = (err: unknown) => {
     light.style.background = "#f5a524";
@@ -88,29 +111,37 @@ function keyRow(ai: (typeof AWAY_AIS)[number]): HTMLElement {
   saveBtn.addEventListener("click", async () => {
     const value = input.value.trim();
     if (!value) return;
-    hint.textContent = from;
     try {
-      await Bridge.secretSet(ai.key, value);
+      await Bridge.secretSet(own, value);
       input.value = "";
-      show(true);
-      await Bridge.remoteModels(ai.id);
-      hint.textContent = t(DEVICES.keyWorks);
+      if (picked()) await pick(false);
+      await tried();
+    } catch (err) {
+      wrong(err);
+    }
+  });
+  pcBtn.addEventListener("click", async () => {
+    try {
+      await pick(true);
+      await tried();
     } catch (err) {
       wrong(err);
     }
   });
   removeBtn.addEventListener("click", async () => {
     try {
-      await Bridge.secretClear(ai.key);
-      hint.textContent = from;
-      show(false);
+      // This PC's own stays where it is: the devices only stop having it.
+      if (picked()) await pick(false);
+      else await Bridge.secretClear(own);
+      await show();
     } catch (err) {
       wrong(err);
     }
   });
-  show(false);
-  void Bridge.secretPresent(ai.key).then((present) => show(present === true));
-  return wideSetting(h("span", { class: "with-dot" }, accentDot(providerDef(ai.id).accent), ai.name, light), hint, input, saveBtn, removeBtn);
+  removeBtn.hidden = pcBtn.hidden = true;
+  input.placeholder = ai.placeholder;
+  void show();
+  return wideSetting(h("span", { class: "with-dot" }, accentDot(providerDef(ai.id).accent), ai.name, light), hint, input, saveBtn, removeBtn, pcBtn);
 }
 
 const TAILSCALE_SITE = "https://tailscale.com/download";

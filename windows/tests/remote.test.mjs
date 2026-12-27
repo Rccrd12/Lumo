@@ -813,6 +813,18 @@ test("a device is told which chats to keep, then each one whole, and never where
   assert.notEqual((await ask("keep")).value.chats[0].was, was);
 });
 
+test("a device asks with this PC's own key only where it was picked", async () => {
+  answers.secret_present = ({ key }) => key === "anthropic-api-key";
+  answers.remote_models = [{ id: "claude-opus-5-6", label: "Claude Opus 5.6", reasoning: ["high"] }];
+  assert.deepEqual((await ask("keep")).value.providers, []);
+  State.settings.remoteAlonePcKeys = ["anthropic"];
+  try {
+    assert.deepEqual((await ask("keep")).value.providers.map((p) => p.id), ["anthropic"]);
+  } finally {
+    State.settings.remoteAlonePcKeys = [];
+  }
+});
+
 test("what was said on the device goes on in its chat, once, and the chat keeps its model", async () => {
   answers.chat_files_adopt = ({ items }) => items.map((x) => x.path.replace("inbox", `inbox\\chats\\${x.chat}`));
   saveChat(past());

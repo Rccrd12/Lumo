@@ -460,6 +460,8 @@ export interface Settings {
   remoteAwake: boolean;
   /** The devices keep the chats and ask Claude or Google by themselves while this PC is off. Off until the user turns it on. */
   remoteAlone: boolean;
+  /** The providers they ask with this PC's own key, picked in Settings, instead of one made for them (providers.ts awayKey). */
+  remoteAlonePcKeys: string[];
   /** The keys for that open on a device only after its Face ID, fingerprint or Windows Hello. */
   remoteAloneConfirm: boolean;
   /** A local model's chat compacts itself before a question once its context is over 80 % (settings.rs). */
@@ -660,6 +662,7 @@ export const DEFAULT_SETTINGS: Settings = {
   remoteComputer: false,
   remoteAwake: true,
   remoteAlone: false,
+  remoteAlonePcKeys: [],
   remoteAloneConfirm: false,
   chatAutoCompact: true,
   chatTokenSpeed: true,
