@@ -67,7 +67,7 @@ const { frames, nextAfter, taken } = await import("../src/remote/frames.ts");
 const { filling, followed, inside, placed } = await import("../src/remote/screen.ts");
 const { qrModules } = await import("../src/core/qr.ts");
 const { atWork } = await import("../src/remote/home.ts");
-const { planRing } = await import("../src/remote/ui.ts");
+const { field, planRing } = await import("../src/remote/ui.ts");
 const { usageCard } = await import("../src/remote/usage.ts");
 const { followEnd } = await import("../src/remote/follow.ts");
 const { cellsOf, fileAt, shownAs } = await import("../src/remote/made.ts");
@@ -554,4 +554,17 @@ test("the chat stays at its end while the answer grows, and the least pull lets 
   grow(20);
   await waits();
   assert.equal(scroll.at, last + 40);
+});
+
+test("the field keeps its room while its words are measured, and the messages over it stay where they are", () => {
+  const { el } = field({ send() {} });
+  const box = el.querySelector(".rm-field");
+  const area = el.querySelector(".rm-write").childNodes.find((one) => one.tagName === "TEXTAREA");
+  box.offsetHeight = 90;
+  let during;
+  Object.defineProperty(area, "scrollHeight", { get: () => ((during = [area.style.height, box.style.height]), 72) });
+  area.value = "Three lines of words";
+  area.fire("input");
+  assert.deepEqual(during, ["auto", "90px"]);
+  assert.deepEqual([area.style.height, box.style.height], ["72px", ""]);
 });

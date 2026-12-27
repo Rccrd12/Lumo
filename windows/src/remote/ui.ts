@@ -221,8 +221,12 @@ export function field(actions: { send: (text: string, files: SentFile[]) => void
   let stops = "";
   let shown = "";
   const grow = () => {
+    // Its room is kept meanwhile: given up even for a moment, Safari slides the messages
+    // over it down to fill it, and leaves them there.
+    box.style.height = `${box.offsetHeight}px`;
     area.style.height = "auto";
     area.style.height = `${Math.min(area.scrollHeight, 160)}px`;
+    box.style.height = "";
   };
   const draw = () => {
     const text = area.value.trim();
