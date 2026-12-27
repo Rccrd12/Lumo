@@ -615,6 +615,12 @@ export const Bridge = {
   mantissaQwenContext: () => call<MantissaQwenContext>("mantissa_qwen_context"),
   /** Qwen4's context changed: true when it reloads now (progress: `mantissa-server` events), false when its next start takes it. */
   mantissaSetQwenContext: (context: number) => callOrThrow<boolean>("mantissa_set_qwen_context", { context }),
+  /**
+   * The pictures waiting in the chat's attachments, for Mantissa to read before
+   * they are sent; `sent`: the ones said before go with their question
+   * (photos_ahead.rs, core/photos-ahead.ts).
+   */
+  mantissaPictures: (paths: string[], sent: boolean) => call<void>("mantissa_pictures", { paths, sent }),
   /** Settings → Local models → Download: resolves once the model is there (progress: `local-pull` events). */
   localPull: (provider: "ollama" | "lmstudio", model: string) => callOrThrow<void>("local_pull", { provider, model }),
   /** Copies a dropped file into the inbox. */

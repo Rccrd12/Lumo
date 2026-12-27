@@ -1635,6 +1635,17 @@ fn pdf_part(path: &str, pdf: PdfAs) -> Option<FilePart> {
     (text.is_some() || !parts.is_empty()).then_some(FilePart::Pdf { parts, text })
 }
 
+/// The data URL a picture goes to the model as; None for any other file, or one not sent.
+pub(crate) fn picture_url(path: &str) -> Option<String> {
+    if !crate::local_chat::is_image(path) {
+        return None;
+    }
+    match file_part(path, PdfAs::Text)? {
+        FilePart::Image(part) => part["image_url"]["url"].as_str().map(String::from),
+        _ => None,
+    }
+}
+
 /// Images → image_url data URL, text/code → inline text, a PDF as `pdf`
 /// says. Other binary files go by name only.
 fn file_part(path: &str, pdf: PdfAs) -> Option<FilePart> {

@@ -109,6 +109,7 @@ import { agyHeadless } from "../core/terms";
 import { OPENROUTER_STALE_MS, USAGE_TEXT, agyContextLine, usageLine, type ChatUsage, type SeenUsage, type UsageLine } from "../core/chat-usage";
 import { PREVIEW_STRINGS, SCREEN_STRINGS, withSelection, emptyScreen, filePreview, itemPreview, keepShots, afterSent, autoShare, folderPicks, foldersByThemselves, nextScreen, noImagesReason, screenItems, screenLabel, screenPayload, seesImages, short, screenWaits, shotPaths, tabPicks, tabsByThemselves, windowPicks, withFolders, withTabs, withWindows, withoutItem, type ExplorerPeek, type PickEntry, type PendingScreen, type PreviewBlock, type ScreenItem } from "../core/screen";
 import { MAX_PASTE_BYTES, PASTE_STRINGS, pasteAction, pastedFiles, pastedName } from "../core/paste";
+import { picturesFor, picturesGo, picturesWaiting } from "../core/photos-ahead";
 import { closePicture } from "./picture";
 import type { ViewHost } from "./views";
 import { N_, language, t, tc, tl, tn } from "../i18n/i18n";
@@ -4417,6 +4418,7 @@ export function buildPrompt(
       let attached: OrchestraAttached | undefined;
       if (attaching && to != null) {
         preparing = true;
+        picturesGo();
         try {
           attached = await projectAttachments(to, text);
         } finally {
@@ -4541,6 +4543,7 @@ export function buildPrompt(
     let context: ChatContext | null;
     let screenContext: ScreenContext | null;
     preparing = true;
+    if (!auto) picturesGo();
     try {
       // An edited question replaces the one it came from, and what followed it.
       // Edit just clicked: what went with the question is back in the attachments first.
@@ -5880,6 +5883,8 @@ export function buildPrompt(
       const moreFiles = State.moreFiles;
       const files = [...(file ? [file] : []), ...moreFiles];
       const items = screenItems(screen);
+      // Mantissa reads a photo while its question is typed; a question on its way takes them first.
+      if (!preparing) picturesWaiting(picturesFor(usageScope().settings.chatProvider, files, screen.shots));
       const pictures = files.map((f) => (PICTURE_FILE.test(f.name) ? filePicturesHere.get(f.path) ?? "" : ""));
       const attached = files.length + items.length;
       const filesKey = [

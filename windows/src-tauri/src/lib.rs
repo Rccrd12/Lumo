@@ -97,6 +97,7 @@ mod pc_status;
 mod pc_tools;
 mod pdf_pages;
 mod pdf_text;
+mod photos_ahead;
 mod pipe;
 mod plan_usage;
 mod platform;
@@ -1090,6 +1091,13 @@ async fn mantissa_status(shared: State<'_, Shared>, model: Option<String>) -> Re
     Ok(mantissa::status(&settings).await)
 }
 
+/// The pictures waiting in the chat's attachments, for Mantissa to read before
+/// they are sent (photos_ahead.rs). Not async: said in the order they changed.
+#[tauri::command]
+fn mantissa_pictures(app: AppHandle, paths: Vec<String>, sent: bool) {
+    photos_ahead::set(&app, paths, sent);
+}
+
 /// Settings → Local models → Mantissa → Start now (or Restart, with the
 /// settings of now), and Start Mantissa under `model` in the picker.
 #[tauri::command]
@@ -1926,6 +1934,7 @@ pub fn run() {
             mantissa_install,
             mantissa_find,
             mantissa_status,
+            mantissa_pictures,
             mantissa_start,
             mantissa_stop,
             mantissa_drafting,

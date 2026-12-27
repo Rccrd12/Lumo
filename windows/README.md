@@ -933,7 +933,12 @@ chat's model picker, **Start Mantissa** under its model starts it without a
 question to send, and **Stop Mantissa** stops the one Lumo started. The chat
 reads its real context and offers the model's reasoning levels (Inkling Off to
 Max, Qwen4 Off, Low, High and Max); on Auto Inkling reasons at Medium and
-Qwen4 as Mantissa's default. Settings, chats and projects from before the
+Qwen4 as Mantissa's default. A photo or a screenshot in the attachments is read
+while you type its question, when Mantissa reads pictures on the processor
+(Mistral 5 Nano, 10 to 60 seconds a photo): sent once it is read, the answer
+doesn't wait for it. Taking it out stops the reading; a Mantissa on another
+computer gets a picture only when you send it, as does one that doesn't say it
+reads ahead (`photos_ahead.rs`). Settings, chats and projects from before the
 engine was called Mantissa move to it by themselves the first time Lumo opens.
 Answers stream in as they are
 written, and the `<think>` blocks of reasoning models stay hidden. Local
