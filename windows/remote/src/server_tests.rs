@@ -43,7 +43,8 @@ impl App for Fake {
     fn file<'a>(&'a self, name: String, bytes: Vec<u8>) -> Asked<'a> {
         Box::pin(async move { Ok(json!({ "file": "f1", "name": name, "size": bytes.len() })) })
     }
-    fn screen<'a>(&'a self, chat: String, after: u64) -> Shown<'a> {
+    fn screen<'a>(&'a self, chat: String, view: String, after: u64) -> Shown<'a> {
+        self.asked.lock().unwrap().push(("screen".into(), json!(view)));
         Box::pin(async move { Frame { about: json!({ "n": after + 1, "chat": chat }), picture: vec![0xFF, 0xD8, 0, 13, 10, 13, 10, 0xD9] } })
     }
     fn alone(&self) -> Value {
@@ -233,6 +234,15 @@ fn the_screen_goes_only_to_a_connected_device() {
         assert!(head.contains("\r\nLumo-Frame: {\"chat\":\"c1\",\"n\":5}\r\n") || head.contains("\r\nLumo-Frame: {\"n\":5,\"chat\":\"c1\"}\r\n"), "{head}");
         assert_eq!(body.chars().map(|c| c as u32).collect::<Vec<_>>(), [0xFF, 0xD8, 0, 13, 10, 13, 10, 0xD9]);
         assert_eq!(run.get("/api/screen?after=4", &cookie).await.0, 400);
+        // A page's name is its device's: another can't go on in its place. Too long, it has none.
+        let other = run.pair("Tablet", "").await;
+        for (who, view) in [(&cookie, "abc".into()), (&other, "abc".into()), (&cookie, "x".repeat(41))] {
+            assert_eq!(run.get(&format!("/api/screen?chat=c1&view={view}"), who).await.0, 200);
+        }
+        let views: Vec<Value> = run.asked().into_iter().filter(|(what, _)| what == "screen").map(|(_, view)| view).collect();
+        let [none, first, second, long] = &views[..] else { panic!("{views:?}") };
+        assert!(none == "" && long == "" && first != second);
+        assert!([first, second].iter().all(|v| v.as_str().unwrap().ends_with("/abc")));
         // Only looked at: nothing is asked this way.
         assert_eq!(run.post("/api/screen", &cookie, json!({ "chat": "c1" })).await.0, 404);
     });

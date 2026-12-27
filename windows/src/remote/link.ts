@@ -46,6 +46,8 @@ export const Now = {
   /** The chat on screen, and what the PC said of it: null while it hasn't, or once it is deleted. */
   chatId: null as string | null,
   chat: null as RemoteChat | null,
+  /** The PC said it since the chat came on screen; until then it is as this device last had it. */
+  heard: false,
   /** The PC says that chat isn't there. */
   gone: false,
   /** The agent on screen, with no chat; null as above. */
@@ -320,6 +322,7 @@ function takeAgent(agent: RemoteAgent | null) {
 
 function takeChat(chat: RemoteChat | null) {
   const id = Now.chatId!;
+  Now.heard = true;
   Now.chat = alone ? alone.over(id, chat) : chat;
   // One begun here is on its way to the PC.
   Now.gone = !Now.chat && !Now.outbox.some((m) => m.draft === id);
@@ -379,7 +382,7 @@ function settled({ lang, images }: Pick<Hello, "lang" | "images">) {
 /** The chat on screen is `id` now, or the agent `agent` (null: none). */
 export function look(id: string | null, agent: string | null = null) {
   if (id === Now.chatId && agent === Now.agentId) return;
-  Object.assign(Now, { chatId: id, gone: false, agentId: agent, agent: null, agentGone: false });
+  Object.assign(Now, { chatId: id, heard: false, gone: false, agentId: agent, agent: null, agentGone: false });
   // As it was last seen, until the PC says.
   Now.chat = id ? alone?.shown(id) ?? Keep.chats().find((c) => c.id === id) ?? null : null;
   if (Now.hello?.paired && !document.hidden) open();

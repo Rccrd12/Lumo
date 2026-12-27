@@ -669,16 +669,18 @@ button.rm-row:active { transform: scale(0.975); }
 /* What scrolls fades out before it, not under it. */
 .rm-screen:not([hidden]) ~ .rm-scroll { margin-top: -6px; }
 .rm-view { position: relative; }
-.rm-window { position: relative; overflow: hidden; border-radius: 22px 22px 0 0; background: #000; cursor: pointer; outline: none; }
+.rm-window { position: relative; overflow: hidden; border-radius: 22px 22px 0 0; background: #000; cursor: pointer; outline: none; touch-action: none; }
+/* Nothing scrolls under a finger here: one that slides a little still presses. */
+#lumo .rm-screen :is(.rm-now, .rm-hold, .rm-stop, .rm-screen-top .rm-round) { touch-action: none; }
 .rm-window:focus-visible { box-shadow: inset 0 0 0 2px var(--light); }
 .rm-stage { position: absolute; top: 0; left: 0; transition: filter 0.25s; }
 .rm-stage.glide { transition: filter 0.25s, transform 0.4s cubic-bezier(0.2, 0.7, 0.2, 1), width 0.4s cubic-bezier(0.2, 0.7, 0.2, 1), height 0.4s cubic-bezier(0.2, 0.7, 0.2, 1); }
 .rm-stage canvas { display: block; width: 100%; height: 100%; }
 .dark .rm-stage { filter: blur(9px) brightness(0.45); }
-.rm-mouse { position: absolute; width: 20px; height: 20px; margin: -1px 0 0 -1px; transition: left 0.09s linear, top 0.09s linear; filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.6)); }
-.rm-mouse svg { display: block; overflow: visible; }
-.rm-mouse path { fill: var(--who); stroke: #fff; stroke-width: 3; paint-order: stroke; stroke-linejoin: round; }
-.rm-ring { position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; border-radius: 50%; border: 3px solid var(--who); animation: rm-ring 0.55s ease-out both; }
+/* The mouse and its clicks as they are on the PC (views/cursor.ts, computer.css .ring). */
+.rm-mouse { position: absolute; width: 0; height: 0; transition: left 0.09s linear, top 0.09s linear; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.45)); }
+.rm-mouse canvas { display: block; }
+.rm-ring { position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; border-radius: 50%; border: 3px solid #ffe09e; box-shadow: 0 0 12px rgba(255, 224, 158, 0.55); animation: rm-ring 0.55s ease-out both; }
 @keyframes rm-ring { from { opacity: 1; transform: scale(0.15); } to { opacity: 0; transform: scale(1); } }
 .rm-veil { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
 .rm-veil b { padding: 0 20px; font: 600 16px/1.35 var(--rm-font); color: var(--ink); text-align: center; text-wrap: balance; }
@@ -738,7 +740,7 @@ button.rm-row:active { transform: scale(0.975); }
 .full .rm-screen { flex: 1; min-height: 0; margin: 0; border-radius: 0; background: none; box-shadow: none; display: flex; flex-direction: column; }
 .full .rm-view { flex: 1; min-height: 0; animation: rm-grows 0.26s cubic-bezier(0.2, 0.8, 0.2, 1); }
 @keyframes rm-grows { from { opacity: 0.3; transform: scale(0.94); } }
-.full .rm-window { height: 100%; border-radius: 0; touch-action: none; }
+.full .rm-window { height: 100%; border-radius: 0; }
 .full .rm-window :is(.rm-on-air, .rm-grow) { display: none; }
 .full .rm-screen-top {
   position: absolute;
@@ -767,7 +769,8 @@ button.rm-row:active { transform: scale(0.975); }
 .rm-mine small svg { width: 14px; height: 14px; }
 .rm-captions .rm-row { margin: 0; pointer-events: auto; background: #2b2417; }
 .full .rm-screen-row { padding: 10px 14px 0; }
-.full.bare :is(.rm-screen-top, .rm-captions, .rm-screen-row, .rm-comp) { display: none; }
+/* Nothing over the picture but the way out. */
+.full.bare :is(.rm-captions, .rm-screen-row, .rm-comp) { display: none; }
 .keys-up .full .rm-screen-row { padding-top: 8px; }
 /* A phone lying down: the messages beside the screen, or as big as the page the plan, Stop and the field on one line. */
 @media (orientation: landscape) and (max-height: 520px) {

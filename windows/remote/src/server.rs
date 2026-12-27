@@ -113,9 +113,10 @@ pub trait App: Send + Sync + 'static {
     /// Keeps a file a device sends for its next message; the answer names it
     /// for that message, and never says where it is.
     fn file<'a>(&'a self, name: String, bytes: Vec<u8>) -> Asked<'a>;
-    /// The screen the AI of `chat` works on, for a device that has it up to `after`:
-    /// answers when something changed, or after a while.
-    fn screen<'a>(&'a self, chat: String, after: u64) -> Shown<'a>;
+    /// The screen the AI of `chat` works on, for the page `view` of a device, which had it up to
+    /// `after` when it began: answers when something changed, or after a while. The page asks for
+    /// more than one at a time, and each goes on from the one before it.
+    fn screen<'a>(&'a self, chat: String, view: String, after: u64) -> Shown<'a>;
     /// What a device asks the AIs with while this PC is off: the keys made
     /// for the devices, and Lumo's instructions. Asked only with `Rights::alone`.
     fn alone(&self) -> Value;
@@ -593,7 +594,9 @@ impl<A: App> Server<A> {
                 let chat = call.request.query("chat").filter(|c| !c.is_empty() && c.len() <= 100);
                 let Some(chat) = chat else { return failed(400, "request").into() };
                 let after = call.request.query("after").and_then(|n| n.parse().ok()).unwrap_or(0);
-                let frame = self.app.screen(chat, after).await;
+                // Each device has its own, whatever name another gives itself.
+                let view = call.request.query("view").filter(|v| !v.is_empty() && v.len() <= 40).map_or_else(String::new, |v| format!("{}/{v}", device.id));
+                let frame = self.app.screen(chat, view, after).await;
                 Response::new(200, "image/jpeg", frame.picture).header("Cache-Control", "no-store").header("Lumo-Frame", frame.about.to_string()).into()
             }
             "keep" if self.keeps(call) => self.keep(call).await.into(),
