@@ -59,11 +59,9 @@
 // what follows. A press anywhere, the field included, closes it; a press on
 // the field brings it back only once the field had lost the focus.
 //
-// Beside the attachments' title, "Chat files": the files that went with a
-// question of this chat, and those Claude Code or Antigravity CLI read, edited
-// or created while answering it (core/chat-files.ts), kept with the chat. They
-// cannot be taken back: a click opens one (a picture in its preview), a right
-// click offers Open, Open file location and Copy path.
+// Beside the attachments' title, "Chat files" (views/chat-files-panel.ts): the
+// files that went with a question of this chat and those the AI read, edited or
+// created while answering it.
 //
 // Ctrl+V in the text field attaches an image or a file copied in File
 // Explorer the same way as the paperclip; text pastes as usual (core/paste.ts).
@@ -76,7 +74,7 @@
 import { h, svg, clear, gentleWheel } from "./dom";
 import { keepChatPlace } from "./chat-place";
 import { ICONS } from "./icons";
-import { scheduledLine, writeClipboard } from "./markdown";
+import { scheduledLine } from "./markdown";
 import { forgetCardsFrom } from "./rich/index";
 import { Ink, inkWorks } from "./ink";
 import { agyContextWindow, drawNewUsage, lastContextReport } from "./usage-panel";
@@ -102,7 +100,7 @@ import { PICTURE_NAME, comingBack, joinScreen, leaveScreen, movedSent, restored,
 import { messageScope, nextMessage } from "../core/checklists";
 import { withReplyFile } from "../core/file-names";
 import { setFileLinkHost } from "./file-links";
-import { addChatFile, chatCopies, chatFiles, dropChatFiles, inboxCopies, isProjectChat, keptCopies, moveChatPaths, noteSentCopies, filesByKind, removeChatFile, rewindChatFiles, samePath, withdrawAttached, type ChatFile } from "../core/chat-files";
+import { addChatFile, chatCopies, chatFiles, dropChatFiles, inboxCopies, isProjectChat, keptCopies, moveChatPaths, noteSentCopies, rewindChatFiles, samePath, withdrawAttached } from "../core/chat-files";
 import { agyQuotaRefreshable, agyQuotaUsed, refreshAgyQuotaNow, refreshAntigravityPlanUsage, refreshClaudePlanOnline } from "./usage";
 import { agyHeadless } from "../core/terms";
 import { OPENROUTER_STALE_MS, USAGE_TEXT, agyContextLine, usageLine, type ChatUsage, type SeenUsage, type UsageLine } from "../core/chat-usage";
@@ -124,8 +122,9 @@ import { buildPlanStrip } from "./plan-strip";
 import { planAskSteps } from "./plan-ask";
 import { planKey } from "../core/agent-plan";
 import { SLASH_STRINGS, lumoCommand, slashCommands, slashMatches, slashQuery, toolAsk, toolCommand, type SlashAction, type SlashCommand } from "../core/slash";
-import { AGY, CHAT_FILE_KINDS, COMPUTER_ICON, PICTURE_FILE, attachGroup, attachRow, chatFileRow, fileDetail, saveSettings } from "./chat-attach";
+import { AGY, COMPUTER_ICON, PICTURE_FILE, attachGroup, attachRow, fileDetail, saveSettings } from "./chat-attach";
 import { splitFix } from "./chat-fix";
+import { buildFilesPanel } from "./chat-files-panel";
 import { buildPermissionsPanel, keptPermissions } from "./chat-permissions";
 import { orchestratorName, parseOrchestrator } from "../core/orchestrator";
 import { cliModelName } from "../core/model-names";
@@ -608,7 +607,7 @@ export function buildPrompt(
     if (picker.isOpen) coverLog();
     body.classList.toggle("picking", picker.isOpen);
     if (picker.isOpen) {
-      closeFiles();
+      filesPanel.close();
       closeHistory();
       closeScreen();
       permissions.close();
@@ -648,19 +647,31 @@ export function buildPrompt(
   const historyEl = h("div", { class: "picker history" },
     h("div", { class: "history-head" }, h("div", { class: "picker-title", text: tl(STRINGS.pastChats) }), historySearch),
     historyList);
-  // The attachments: what goes with the next question, one row each. Their
-  // title and "Chat files" beside it switch between the two lists.
+  // The attachments: what goes with the next question, one row each.
+  // How many wait shows inside their own button.
   const filesCount = h("span", { class: "files-count" });
   const removeAllBtn = h("button", { class: "files-clear", text: tl(STRINGS.removeAll) });
   const filesList = h("div", { class: "picker-list files-list" });
-  // How many wait shows inside the attachments' own button.
-  const attachTab = h("button", { class: "picker-title files-tab on" }, h("span", { text: tl(STRINGS.attachments) }), filesCount);
-  const chatFilesTab = h("button", { class: "picker-title files-tab", text: tl(STRINGS.chatFiles) });
-  const chatFilesList = h("div", { class: "picker-list files-list chat-files-list" });
-  chatFilesList.style.display = "none";
-  const filesEl = h("div", { class: "picker files-panel" },
-    h("div", { class: "files-head" }, attachTab, chatFilesTab, removeAllBtn),
-    filesList, chatFilesList);
+  /** The attachments' "Computer" folder, kept open across redraws. */
+  let computerOpen = false;
+  // Their list and, behind the title beside theirs, the chat's files.
+  const filesPanel = buildFilesPanel(filesBtn, { list: filesList, count: filesCount, removeAll: removeAllBtn }, {
+    chat: () => filesChat(),
+    closeOthers: () => {
+      if (picker.isOpen) picker.close();
+      closeHistory();
+      closeScreen();
+      permissions.close();
+      closeUsage();
+      closeListening();
+    },
+    toggled: (open) => {
+      if (open) coverLog();
+      body.classList.toggle("filing", open);
+      panelChanged();
+    },
+    preview: (blocks) => openPreview(blocks, null),
+  });
   // The screen button's menu, then the preview of a screenshot.
   const screenTitle = h("div", { class: "picker-title" });
   const screenList = h("div", { class: "picker-list" });
@@ -722,7 +733,7 @@ export function buildPrompt(
     },
     back: () => openTools(),
   });
-  body.append(forge.head, chipRow, log, picker.el, historyEl, filesEl, listening.el, screenEl, permissions.el, usagePanel, slashEl, queueEl, holdEl, askEl, planAsk, listenAsk, heardBar, modelRow, bar, toEnd);
+  body.append(forge.head, chipRow, log, picker.el, historyEl, filesPanel.el, listening.el, screenEl, permissions.el, usagePanel, slashEl, queueEl, holdEl, askEl, planAsk, listenAsk, heardBar, modelRow, bar, toEnd);
   // Its rail (or its reader) over the left side, its member's header and conversation where the chat's are.
   body.insertBefore(orchestra.doc, body.firstChild);
   body.insertBefore(orchestra.rail, orchestra.doc);
@@ -774,7 +785,7 @@ export function buildPrompt(
     if (picker.isOpen && !inside(picker.el, modelBtn)) picker.close();
     orchestra.closeModelMenu(target);
     if (body.classList.contains("browsing") && !inside(historyEl, historyBtn)) closeHistory();
-    if (body.classList.contains("filing") && !inside(filesEl, filesBtn)) closeFiles();
+    if (filesPanel.isOpen && !inside(filesPanel.el, filesBtn)) filesPanel.close();
     if (body.classList.contains("screening") && !inside(screenEl, screenBtn)) closeScreen();
     if (permissions.isOpen && !inside(permissions.el, permBtn)) permissions.close();
     if (body.classList.contains("metering") && !inside(usagePanel, usageEl)) closeUsage();
@@ -1316,7 +1327,7 @@ export function buildPrompt(
     screen = joinScreen(screen, again.screen);
     // A screenshot kept with the chat shows its small picture until its own is read.
     for (const shot of again.screen.shots) {
-      void chatPicture(shot.path).then((src) => {
+      void filesPanel.picture(shot.path).then((src) => {
         if (!src || !screen.shots.some((x) => x.path === shot.path && x.preview !== src)) return;
         screen = { ...screen, shots: screen.shots.map((x) => (x.path === shot.path ? { ...x, preview: src } : x)) };
         State.notify();
@@ -1360,7 +1371,7 @@ export function buildPrompt(
       return;
     }
     if (item.path && (item.kind === "shot" || PICTURE_NAME.test(item.label))) {
-      const image = (await chatPicture(item.path)) ?? item.thumb ?? "";
+      const image = (await filesPanel.picture(item.path)) ?? item.thumb ?? "";
       if (image) {
         openPreview(item.kind === "shot" ? [plain({ image })] : filePreview({ name: item.label, path: item.path }, image), null, true);
         return;
@@ -1398,8 +1409,7 @@ export function buildPrompt(
     const dropped = dropAfter(State.chatId, kept);
     drawAsk();
     renderedCount = -1;
-    presenceAsked = "";
-    drawChatFiles();
+    filesPanel.recheck();
     await dropped;
   }
 
@@ -1468,170 +1478,31 @@ export function buildPrompt(
     panelChanged();
   }
 
-  function openFiles() {
-    if (picker.isOpen) picker.close();
-    closeHistory();
-    closeScreen();
-    permissions.close();
-    closeUsage();
-    closeListening();
-    coverLog();
-    body.classList.add("filing");
-    filesBtn.classList.add("open");
-    panelChanged();
-    if (filesTab === "chat") drawChatFiles();
-  }
-
-  // ── The chat's files ──────────────────────────────────────────────────────
-
-  /** Which list the panel shows: what waits, or the chat's files. */
-  let filesTab: "attached" | "chat" = "attached";
-  /** The folders of both lists the user opened ("Computer", a kind of the chat's files), kept open across redraws. */
-  const openGroups = new Set<string>();
-  /** The chat's files known to be gone, by path, and the list they were asked for. */
-  let missingFiles = new Set<string>();
-  let presenceAsked = "";
-  /** The chat's pictures, small on their rows and big in their previews. */
-  const chatPictures = new Map<string, Promise<string | null>>();
-  const chatPicturesHere = new Map<string, string>();
-
-  function showFilesTab(tab: "attached" | "chat") {
-    filesTab = tab;
-    attachTab.classList.toggle("on", tab === "attached");
-    chatFilesTab.classList.toggle("on", tab === "chat");
-    filesList.style.display = tab === "attached" ? "" : "none";
-    chatFilesList.style.display = tab === "chat" ? "" : "none";
-    removeAllBtn.style.display = tab === "attached" ? "" : "none";
-    if (tab === "chat") drawChatFiles();
-  }
-
-  function chatPicture(path: string): Promise<string | null> {
-    let asked = chatPictures.get(path);
-    if (!asked) {
-      asked = Bridge.chatFilePreview(path).catch(() => null);
-      chatPictures.set(path, asked);
-      void asked.then((src) => {
-        if (!src || chatPictures.get(path) !== asked) return;
-        chatPicturesHere.set(path, src);
-        drawChatFiles();
-      });
-    }
-    return asked;
-  }
-
-  /** Whose files the panel lists: the chat's, or in a project the member's on screen. */
+  /** Whose files, agents and watches are on screen: the chat's, or in a project the member's. */
   function filesChat(): string {
     return (orchestra.inProject() ? orchestra.memberChat() : null) ?? State.chatId;
-  }
-
-  /** The chat's files, newest first; asked again each time, so a new one shows at once. */
-  function drawChatFiles() {
-    if (filesTab !== "chat" || !body.classList.contains("filing")) return;
-    const files = chatFiles(filesChat());
-    // Which are still there: asked once each time the list or the chat changes.
-    const asking = `${filesChat()}\n${files.map((f) => f.path).join("\n")}`;
-    if (asking !== presenceAsked) {
-      presenceAsked = asking;
-      const paths = files.map((f) => f.path);
-      void Bridge.chatFilesPresent(paths).then((present) => {
-        if (presenceAsked !== asking || !present) return;
-        missingFiles = new Set(paths.filter((_, i) => present[i] === false));
-        drawChatFiles();
-      });
-    }
-    clear(chatFilesList);
-    for (const file of files) {
-      if (!missingFiles.has(file.path) && PICTURE_FILE.test(file.name)) void chatPicture(file.path);
-    }
-    // A folder for each of what happened to them: a file attached and read is in both.
-    for (const { kind, files: inKind } of filesByKind(files)) {
-      const rows = inKind.map((file) => chatFileRow(file, missingFiles.has(file.path), chatPicturesHere.get(file.path), () => void openChatFile(file), () => [
-        { kind: "item", label: t(STRINGS.openFile), run: () => void openChatFile(file) },
-        { kind: "item", label: t(STRINGS.openLocation), run: () => void revealChatFile(file) },
-        { kind: "sep" },
-        { kind: "item", label: t(STRINGS.copyPath), run: () => void writeClipboard(file.path) },
-        { kind: "sep" },
-        { kind: "item", label: t(STRINGS.removeFromContext), run: () => forgetChatFile(file) },
-      ], () => forgetChatFile(file)));
-      const def = CHAT_FILE_KINDS[kind];
-      const key = `chat\t${kind}`;
-      chatFilesList.append(attachGroup(
-        { label: t(def.label), detail: "", tile: `chat-file-${kind}`, icon: def, rows },
-        openGroups.has(key),
-        (open) => (open ? openGroups.add(key) : openGroups.delete(key)),
-      ));
-    }
-    if (files.length === 0) {
-      chatFilesList.append(h("div", { class: "files-empty" },
-        h("span", { class: "files-empty-icon" }, svg(ICONS.folder, 16, { stroke: 1.6 })),
-        h("div", { class: "files-empty-title", text: t(STRINGS.noChatFiles) }),
-        h("div", { class: "files-empty-hint", text: t(STRINGS.chatFilesHint) })));
-    }
   }
 
   /** A question that did not go: its files leave the chat's list (they go again with the next one). */
   function unsend(run: Run, sent: readonly { path: string }[]) {
     if (sent.length === 0) return;
     withdrawAttached(run.chatId, sent.map((f) => f.path), run.turn);
-    if (State.chatId === run.chatId) drawChatFiles();
-  }
-
-  /** Its ×: out of the chat's list and context; the AI is told with the next question. */
-  function forgetChatFile(file: ChatFile) {
-    removeChatFile(filesChat(), file);
-    void Bridge.chatForgetFile(filesChat(), file.name, file.path);
-    presenceAsked = "";
-    Sound.play("pop");
-    drawChatFiles();
-  }
-
-  /** Gone since: the row says so. */
-  function lostChatFile(file: ChatFile) {
-    missingFiles.add(file.path);
-    Sound.play("error");
-    drawChatFiles();
-  }
-
-  /** A picture shows in its preview; any other file opens in its app (a program only in File Explorer). */
-  async function openChatFile(file: ChatFile) {
-    if (PICTURE_FILE.test(file.name) && !missingFiles.has(file.path)) {
-      const image = await chatPicture(file.path);
-      if (image) {
-        openPreview(filePreview(file, image), null);
-        return;
-      }
-    }
-    const done = await Bridge.chatFileOpen(file.path);
-    if (done === "missing") lostChatFile(file);
+    if (State.chatId === run.chatId) filesPanel.sync();
   }
 
   // The files an answer names or made, as buttons and cards (views/file-links.ts).
   setFileLinkHost({
     // A project member's: its chat's files, and those its answers name (shared too).
     known: () => [...chatFiles(filesChat()).map((f) => f.path), ...(orchestra.inProject() ? orchestra.knownFiles() : [])],
-    showChatFiles: () => {
-      openFiles();
-      showFilesTab("chat");
-    },
+    showChatFiles: () => filesPanel.open("chat"),
   });
-
-  async function revealChatFile(file: ChatFile) {
-    const done = await Bridge.chatFileReveal(file.path);
-    if (done === "missing") lostChatFile(file);
-  }
-
-  function closeFiles() {
-    body.classList.remove("filing");
-    filesBtn.classList.remove("open");
-    panelChanged();
-  }
 
   // ── Listening ─────────────────────────────────────────────────────────────
 
   function openListening() {
     if (picker.isOpen) picker.close();
     closeHistory();
-    closeFiles();
+    filesPanel.close();
     closeScreen();
     permissions.close();
     closeUsage();
@@ -1976,7 +1847,7 @@ export function buildPrompt(
   function openScreen() {
     if (picker.isOpen) picker.close();
     closeHistory();
-    closeFiles();
+    filesPanel.close();
     permissions.close();
     closeUsage();
     closeListening();
@@ -2194,7 +2065,7 @@ export function buildPrompt(
   function openPreview(blocks: PreviewBlock[], onRemove: (() => void) | null, toChat = false) {
     if (picker.isOpen) picker.close();
     closeHistory();
-    closeFiles();
+    filesPanel.close();
     permissions.close();
     closeUsage();
     closeListening();
@@ -2224,12 +2095,12 @@ export function buildPrompt(
     remove?.addEventListener("click", () => {
       closeScreen();
       onRemove?.();
-      openFiles();
+      filesPanel.open();
       input.focus();
     });
     close.addEventListener("click", () => {
       closeScreen();
-      if (!toChat) openFiles();
+      if (!toChat) filesPanel.open();
       input.focus();
     });
     screenList.append(items, h("div", { class: "screen-actions" }, remove, close));
@@ -2779,7 +2650,7 @@ export function buildPrompt(
     parkedUi[shownSlot] = { screen, text: input.value };
     if (picker.isOpen) picker.close();
     closeHistory();
-    closeFiles();
+    filesPanel.close();
     closeScreen();
     permissions.close();
     closeUsage();
@@ -2938,17 +2809,11 @@ export function buildPrompt(
     if (body.classList.contains("screening")) closeScreen();
     else openScreen();
   });
-  filesBtn.addEventListener("click", () => {
-    if (body.classList.contains("filing")) closeFiles();
-    else openFiles();
-  });
   listenBtn.addEventListener("click", () => {
     if (body.classList.contains("hearing")) closeListening();
     else openListening();
   });
   removeAllBtn.addEventListener("click", () => removeAll());
-  attachTab.addEventListener("click", () => showFilesTab("attached"));
-  chatFilesTab.addEventListener("click", () => showFilesTab("chat"));
   historyBtn.addEventListener("click", () => {
     if (orchestra.inProject() && !body.classList.contains("browsing")) {
       orchestra.toggleMenu();
@@ -2963,7 +2828,7 @@ export function buildPrompt(
 
   function openHistory() {
     if (picker.isOpen) picker.close();
-    closeFiles();
+    filesPanel.close();
     closeScreen();
     permissions.close();
     closeUsage();
@@ -3275,7 +3140,7 @@ export function buildPrompt(
     addChatFile(chat, kind, path, undefined, undefined, runs.get(chat)?.turn);
     // A project member's: under its answer when it comes (views/orchestra.ts).
     if (orchestra.turnFile(chat, kind, path)) {
-      if (chat === filesChat()) drawChatFiles();
+      if (chat === filesChat()) filesPanel.sync();
       return;
     }
     // A file of the computer, or a copy changed or made in the chat's folder
@@ -3283,7 +3148,7 @@ export function buildPrompt(
     // made from nothing stays "created": there is no original to put it back over.
     const run = runs.get(chat);
     if (run && kind !== "read") run.touched = withReplyFile(run.touched ?? [], path, kind);
-    if (chat === filesChat()) drawChatFiles();
+    if (chat === filesChat()) filesPanel.sync();
   });
 
   // The model at work on an answer (antigravity_cli.rs emit_model): the closed island names it.
@@ -4531,7 +4396,7 @@ export function buildPrompt(
     // What went with it is in the chat's files at once, not only once answered.
     if (sent.length) {
       for (const f of sent) addChatFile(run.chatId, "attached", f.path, f.name, Date.now(), run.turn);
-      if (State.chatId === run.chatId) drawChatFiles();
+      if (State.chatId === run.chatId) filesPanel.sync();
     }
     State.stateOverride = "thinking";
     drawIslandActivity();
@@ -5686,7 +5551,7 @@ export function buildPrompt(
         renderedCount = -1;
         chatPlace.opened();
         drawIslandActivity();
-        drawChatFiles();
+        filesPanel.sync();
       }
       const run = answering();
       // An email's button asked something: it goes at once (after this draw).
@@ -5744,8 +5609,8 @@ export function buildPrompt(
         if (computerRows.length > 0) {
           filesList.append(attachGroup(
             { label: t(STRINGS.computer), detail: t(STRINGS.computerHint), tile: "attach-computer", icon: COMPUTER_ICON, rows: computerRows },
-            openGroups.has("computer"),
-            (open) => (open ? openGroups.add("computer") : openGroups.delete("computer")),
+            computerOpen,
+            (open) => (computerOpen = open),
           ));
         }
         // A dropped, pasted or picked file: its × takes it out before it is sent.
