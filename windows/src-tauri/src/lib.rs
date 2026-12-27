@@ -1084,9 +1084,8 @@ async fn mantissa_status(shared: State<'_, Shared>, model: Option<String>) -> Re
 /// The pictures waiting in the chat's attachments, for Mantissa to read before
 /// they are sent (photos_ahead.rs). Not async: said in the order they changed.
 #[tauri::command]
-fn mantissa_pictures(shared: State<'_, Shared>, paths: Vec<String>, sent: bool) {
-    let settings = shared.settings.lock().unwrap().clone();
-    photos_ahead::set(settings, paths, sent);
+fn mantissa_pictures(app: AppHandle, paths: Vec<String>, sent: bool) {
+    photos_ahead::set(&app, paths, sent);
 }
 
 /// Settings → Local models → Mantissa → Start now (or Restart, with the

@@ -20,6 +20,7 @@ use std::time::Duration;
 
 use reqwest::Url;
 use serde_json::{json, Value};
+use tauri::{AppHandle, Manager};
 
 use crate::settings::Settings;
 use crate::{mantissa, net};
@@ -80,15 +81,19 @@ fn waiting<R>(f: impl FnOnce(&mut Waiting) -> R) -> R {
 }
 
 /// What the chat's attachments hold now (`Waiting::set`), said to Mantissa in the background.
-pub fn set(settings: Settings, paths: Vec<String>, sent: bool) {
+pub fn set(app: &AppHandle, paths: Vec<String>, sent: bool) {
     waiting(|w| w.set(paths, sent));
-    again(settings);
+    again(app);
 }
 
 /// Says to Mantissa what it doesn't know yet: the attachments changed, or it just started.
-pub fn again(settings: Settings) {
+pub fn again(app: &AppHandle) {
     if waiting(|w| w.any_new() || !w.told.is_empty()) {
-        tauri::async_runtime::spawn(async move { tell(&settings).await });
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let settings = app.state::<crate::Shared>().settings.lock().unwrap().clone();
+            tell(&settings).await;
+        });
     }
 }
 

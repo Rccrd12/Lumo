@@ -1233,6 +1233,10 @@ fn owned_ended() -> bool {
 }
 
 fn emit(app: &AppHandle, status: Status) {
+    if status.state == "on" {
+        // A photo attached while it started, or loaded its model again, is read now.
+        crate::photos_ahead::again(app);
+    }
     let _ = app.emit(EVENT, status);
 }
 
@@ -1796,8 +1800,6 @@ async fn start(app: &AppHandle, settings: &Settings, asked: bool, mut tick: impl
                 crate::log::line(format!("[mantissa] {at_full} processes at full speed"));
             }
             emit(app, status_of("on", true, 0, &model));
-            // A photo attached while it started is read now.
-            crate::photos_ahead::again(settings.clone());
             watch_idle(app.clone(), at_full);
             return Ok(());
         }
