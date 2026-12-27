@@ -319,7 +319,7 @@ fn nobody_gets_in_without_the_number() {
             assert_eq!(run.get(path, "").await.0, 401);
             assert_eq!(run.get(path, "Cookie: lumo=0000000000000000000000000000000000000000000000000000000000000000\r\n").await.0, 401);
         }
-        for path in ["send", "stop", "pause", "resume", "model", "mode", "rename", "delete", "decide", "mute", "project", "repos", "create", "usage", "push", "passkey", "leave"] {
+        for path in ["send", "stop", "pause", "resume", "model", "mode", "keys", "rename", "delete", "decide", "mute", "project", "repos", "create", "usage", "push", "passkey", "leave"] {
             assert_eq!(run.post(&format!("/api/{path}"), "", json!({ "text": "hi" })).await.0, 401, "{path}");
         }
         assert!(run.asked().is_empty());

@@ -608,6 +608,10 @@ impl lumo_remote::App for Island {
                     self.change(&id, |c| c["model"] = with_effort(at, &effort));
                     Ok(json!({}))
                 }
+                "keys" => {
+                    println!("keys {}", body["text"]);
+                    Ok(json!({}))
+                }
                 "mode" => {
                     println!("mode {} {}", body["mode"], body["chat"]);
                     if id.is_empty() {

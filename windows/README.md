@@ -2379,7 +2379,8 @@ windows/
 ### Log
 
 `%LOCALAPPDATA%\com.rccrd12.lumo\lumo.log` — hook events, permission decisions, poller
-problems. It stays on your machine. The weekly recap's history sits beside it in
+problems, and what an iPhone's page heard when a tap on the field brought no keyboard
+(never what you write). It stays on your machine. The weekly recap's history sits beside it in
 `recap.json`.
 
 ### How it works

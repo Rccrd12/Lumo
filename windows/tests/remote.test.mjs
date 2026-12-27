@@ -399,6 +399,11 @@ test("what a chat may do without asking is picked on a device, and it is the shi
   assert.equal((await shown()).chat.permissions.chatPermissionMode, "auto");
 });
 
+test("why a phone's keyboard didn't come goes in the log, on one line and in plain letters", async () => {
+  await ask("keys", { text: "never: 0 down textarea,\n1 cursor \u202e" });
+  assert.deepEqual(sent("log_line").at(-1), { message: "keyboard late on another device, never: 0 down textarea,1 cursor " });
+});
+
 test("a new chat goes from its first message by the permissions picked before it", async () => {
   answers.chat_send = async () => ({ text: "Hello." });
   const { chat } = (await ask("mode", { chat: "", provider: "claude-code", mode: "auto" })).value;

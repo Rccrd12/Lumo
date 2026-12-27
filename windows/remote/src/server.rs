@@ -695,6 +695,11 @@ impl<A: App> Server<A> {
                 }
                 self.asked("merge", json!({ "chat": body["chat"], "as": body["as"], "from": body["from"], "turns": body["turns"], "on": body["on"], "device": device.name })).await
             }
+            // Why a phone's keyboard didn't come, for this PC's log.
+            "keys" => {
+                let Some(said) = text(&body, "text").filter(|t| !t.is_empty()) else { return failed(400, "request") };
+                self.asked("keys", json!({ "text": said.chars().take(1000).collect::<String>() })).await
+            }
             "decide" => self.decide(call, &device, body).await,
             "passkey" => self.passkey(call, &device, &body),
             "push" => {
