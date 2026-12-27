@@ -85,10 +85,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { outsideWarningOf } from "../core/outside";
 import { MAX_COMMANDS, ranCommandOf } from "../core/terminal";
 import { Bridge, isDialogOpen, onEvent, type AgentWebTabs, type BrowserTab, type ChatActivity, type ChatAgentEvent, type ChatSignalEvent, type ChatContext, type ChatFileEvent, type ExplorerFolder, type OpenWindow, type ScreenContext, type ScreenDisplay, type ScreenShot } from "../core/bridge";
-import { activeModel, chatEffortOf, effortFor, hasPermissions, isApiProvider, isCliProvider, localCapsOf, usesLumoTools, parsePermissionMode, parseSandboxLevel, permissionModesFor, providerDef, storedPermissionMode, withPermissionMode, modelFor, onChatModel, withModel, type ProviderId, type ProviderDef } from "../core/providers";
+import { activeModel, chatEffortOf, effortFor, isApiProvider, isCliProvider, localCapsOf, usesLumoTools, parsePermissionMode, providerDef, storedPermissionMode, modelFor, onChatModel, withModel, type ProviderId } from "../core/providers";
 import { Sound } from "../core/sound";
 import { State, planAskInChat, type ActiveChatRun, type ChatMessage, type Settings } from "../core/state";
-import { chatModelOf, chatName, chatNamedBy, chatPermissionsOf, chatTitle, cleanRecap, compactOf, deleteChat, joinOwnAnswer, loadChats, NAME_CHARS, nameChat, namingExchanges, newChatId, permissionsFor, saveChat, searchChats, setChatPermissions, setChatModel, setCompact, type ChatHit, type SavedChat } from "../core/chats";
+import { chatModelOf, chatName, chatNamedBy, chatTitle, cleanRecap, compactOf, deleteChat, joinOwnAnswer, loadChats, NAME_CHARS, nameChat, namingExchanges, newChatId, permissionsFor, saveChat, searchChats, setChatModel, setCompact, type ChatHit, type SavedChat } from "../core/chats";
 import { cleanSpeed, cliOf, moveSentPaths, onChatsLeft, onChatsStored, setChatCli } from "../core/chats";
 import { chatBackups } from "../core/chat-backup";
 import { agentAsk, applyAgent, applyBrowserTabs, applyComputerTurns, applySignal, browserChats, browserOf, batchEntries, countAgents, durationText, forgetChat, isFinal, islandAgentsLine, looksOf, newAgentStore, noteSignal, openCount, permissionMatch, restoreAgents, rewindAgents, sealAgents, setIslandAgents, stallOf, talkWaits, waitingTalk, withAgents, type ComputerTurns, type AgentBatch, type ChatAgents, type PendingCard, type TalkEntry } from "../core/chat-agents";
@@ -99,7 +99,6 @@ import { GROUP_WORDS, chatGroup, chatWhen, type ChatGroup } from "../core/chat-d
 import { DOT_COLORS, chatDot, clearMark, loadMarks, markChat, needsUser, pruneMarks, type ChatDot, type ChatMarks } from "../core/chat-marks";
 import type { AgentsPeek } from "../core/compact";
 import { PICTURE_NAME, comingBack, joinScreen, leaveScreen, movedSent, restored, sentAgain, sentItems, type SentItem } from "../core/sent";
-import type { ChatPermissions } from "../core/chats";
 import { messageScope, nextMessage } from "../core/checklists";
 import { withReplyFile } from "../core/file-names";
 import { setFileLinkHost } from "./file-links";
@@ -112,7 +111,7 @@ import { MAX_PASTE_BYTES, PASTE_STRINGS, pasteAction, pastedFiles, pastedName } 
 import { picturesFor, picturesGo, picturesWaiting } from "../core/photos-ahead";
 import { closePicture } from "./picture";
 import type { ViewHost } from "./views";
-import { N_, language, t, tc, tl, tn } from "../i18n/i18n";
+import { N_, language, t, tl, tn } from "../i18n/i18n";
 import { LIVE_STRINGS } from "../live/strings";
 import { COMPACT_TEXT, compactNews, compactNotice, compactTimer, parseDuration, takeTimers } from "../core/compact";
 import { LISTEN_COLOR, LISTEN_STRINGS, activeWatches, answersInChat, firedTitle, listenMessage, listeningLine, onNetwork, takeListens, untilText, watchColor, watchLabel, type ListenAsk, type ListenFired, type ListenWatch } from "../core/listen";
@@ -127,6 +126,7 @@ import { planKey } from "../core/agent-plan";
 import { SLASH_STRINGS, lumoCommand, slashCommands, slashMatches, slashQuery, toolAsk, toolCommand, type SlashAction, type SlashCommand } from "../core/slash";
 import { AGY, CHAT_FILE_KINDS, COMPUTER_ICON, PICTURE_FILE, attachGroup, attachRow, chatFileRow, fileDetail, saveSettings } from "./chat-attach";
 import { splitFix } from "./chat-fix";
+import { buildPermissionsPanel, keptPermissions } from "./chat-permissions";
 import { orchestratorName, parseOrchestrator } from "../core/orchestrator";
 import { cliModelName } from "../core/model-names";
 import { KeptRows, setChildren } from "./kept-rows";
@@ -136,7 +136,7 @@ import { lendChats, type AgainRefused } from "./chat-door";
 import { shownSoFar } from "./chat-messages";
 import { buildOrchestra } from "./orchestra";
 import { Orchestra, type OrchestraAttached } from "../core/orchestra-bridge";
-import { AUTO_COMPACT_PCT, COMPACT_ICON, COMPACT_STRINGS, FILLED_ICONS, HOLD_TEXT, MAX_LISTEN_ASKS, RESTART_ON_EDIT, SANDBOX_TEXT, STRINGS, effortLabel, modeText } from "./chat-strings";
+import { AUTO_COMPACT_PCT, COMPACT_ICON, COMPACT_STRINGS, FILLED_ICONS, HOLD_TEXT, MAX_LISTEN_ASKS, RESTART_ON_EDIT, STRINGS, effortLabel } from "./chat-strings";
 
 // ── Usage ring ────────────────────────────────────────────────────────────────
 
@@ -611,7 +611,7 @@ export function buildPrompt(
       closeFiles();
       closeHistory();
       closeScreen();
-      closePermissions();
+      permissions.close();
       closeUsage();
       closeListening();
     }
@@ -665,9 +665,21 @@ export function buildPrompt(
   const screenTitle = h("div", { class: "picker-title" });
   const screenList = h("div", { class: "picker-list" });
   const screenEl = h("div", { class: "picker screen-panel" }, screenTitle, screenList);
-  const permList = h("div", { class: "picker-list" });
-  const permHead = h("div", { class: "picker-title", text: t(STRINGS.permissions) });
-  const permEl = h("div", { class: "picker permissions" }, permHead, permList);
+  // What the chat may do without asking, behind the shield.
+  const permissions = buildPermissionsPanel(permBtn, {
+    closeOthers: () => {
+      if (picker.isOpen) picker.close();
+      closeHistory();
+      closeScreen();
+      closeUsage();
+      closeListening();
+    },
+    toggled: (open) => {
+      if (open) coverLog();
+      body.classList.toggle("authorizing", open);
+      panelChanged();
+    },
+  });
   const usageTitle = h("div", { class: "picker-title" });
   const usageList = h("div", { class: "picker-list usage-list" });
   const usagePanel = h("div", { class: "picker usage-panel usage-new" }, usageTitle, usageList);
@@ -710,7 +722,7 @@ export function buildPrompt(
     },
     back: () => openTools(),
   });
-  body.append(forge.head, chipRow, log, picker.el, historyEl, filesEl, listening.el, screenEl, permEl, usagePanel, slashEl, queueEl, holdEl, askEl, planAsk, listenAsk, heardBar, modelRow, bar, toEnd);
+  body.append(forge.head, chipRow, log, picker.el, historyEl, filesEl, listening.el, screenEl, permissions.el, usagePanel, slashEl, queueEl, holdEl, askEl, planAsk, listenAsk, heardBar, modelRow, bar, toEnd);
   // Its rail (or its reader) over the left side, its member's header and conversation where the chat's are.
   body.insertBefore(orchestra.doc, body.firstChild);
   body.insertBefore(orchestra.rail, orchestra.doc);
@@ -764,7 +776,7 @@ export function buildPrompt(
     if (body.classList.contains("browsing") && !inside(historyEl, historyBtn)) closeHistory();
     if (body.classList.contains("filing") && !inside(filesEl, filesBtn)) closeFiles();
     if (body.classList.contains("screening") && !inside(screenEl, screenBtn)) closeScreen();
-    if (body.classList.contains("authorizing") && !inside(permEl, permBtn)) closePermissions();
+    if (permissions.isOpen && !inside(permissions.el, permBtn)) permissions.close();
     if (body.classList.contains("metering") && !inside(usagePanel, usageEl)) closeUsage();
     if (body.classList.contains("hearing") && !inside(listening.el, listenBtn)) closeListening();
     // The field too: a press on it closes the commands (see the field's mousedown).
@@ -1018,7 +1030,7 @@ export function buildPrompt(
     if (picker.isOpen) picker.close();
     closeHistory();
     closeScreen();
-    closePermissions();
+    permissions.close();
     closeListening();
     askContextQuietly();
     drawUsageMenu();
@@ -1139,7 +1151,7 @@ export function buildPrompt(
     modelName.title = modelName.textContent;
     modelBtn.classList.toggle("open", picker.isOpen);
     drawSend();
-    drawPermButton();
+    permissions.sync();
   }
 
   /**
@@ -1448,182 +1460,6 @@ export function buildPrompt(
     if (shown.back.length) editStrip.append(h("div", { class: "edit-strip-hint", text: t(STRINGS.comeBackHint) }));
   }
 
-  // ── Permissions ───────────────────────────────────────────────────────────
-  //
-  // What Claude Code or Antigravity CLI may do without a card, from the next
-  // message on: each turn starts the CLI again with that mode. A local model,
-  // and a provider called by its API, whose actions are Lumo's tools run on
-  // this computer, have a fourth mode; local models also have the sandbox's
-  // level behind the chip in the title.
-
-  /** What the panel shows with a local model: the modes, or the sandbox's levels. */
-  let permView: "modes" | "sandbox" = "modes";
-
-  function drawPermissions() {
-    clear(permList);
-    const p = providerDef(State.settings.chatProvider);
-    if (p.urlField !== null && permView === "sandbox") {
-      drawSandbox(p);
-      return;
-    }
-    drawPermHead(p);
-    const current = parsePermissionMode(storedPermissionMode(chatPermissions(), p.id), p.id);
-    for (const mode of permissionModesFor(p.id)) {
-      const on = mode === current;
-      const text = modeText(p, mode);
-      const row = h(
-        "button",
-        { class: on ? "picker-model perm-row on" : "picker-model perm-row", style: `--accent:${p.accent}` },
-        h(
-          "span",
-          { class: "perm-text" },
-          h("span", { class: "picker-model-name", text: t(text.name) }),
-          h("span", { class: "perm-note", text: t(text.note) }),
-        ),
-        on ? svg(ICONS.check, 11, { stroke: 2.2 }) : null,
-      );
-      row.addEventListener("click", () => {
-        // The stored mode, not the one shown: one mode serves every provider
-        // but Antigravity CLI, which keeps its own, and a CLI shows a local
-        // model's "off" as "default". It is this chat's alone: another chat,
-        // and a new one, keep theirs (Settings → Security's default for a new one).
-        const own = chatPermissions();
-        if (storedPermissionMode(own, p.id) !== mode) {
-          const next = withPermissionMode(own, p.id, mode);
-          setChatPermissions(State.chatId, next);
-          void Bridge.chatPermissions(State.chatId, next);
-          Sound.play("blip");
-        }
-        closePermissions();
-        State.notify();
-      });
-      permList.append(row);
-    }
-  }
-
-  /**
-   * What chat `id` may do without asking, from its first question on: a chat
-   * that never had the shield picked keeps the default it was asked with, so
-   * a later change in Settings → Security goes for new chats only.
-   */
-  function keptPermissions(id: string): ChatPermissions {
-    const own = chatPermissionsOf(id);
-    if (own) return own;
-    const now = permissionsFor(id, State.settings);
-    setChatPermissions(id, now);
-    return now;
-  }
-
-  /**
-   * What the chat on screen may do without asking: what was picked in it,
-   * else Settings → Security → Default permissions, which a new chat starts with.
-   */
-  function chatPermissions() {
-    return permissionsFor(State.chatId, State.settings);
-  }
-
-  /** The panel's title: with a local model, the sandbox's chip beside it. */
-  function drawPermHead(p: ProviderDef) {
-    clear(permHead);
-    if (p.urlField === null) {
-      permHead.className = "picker-title";
-      permHead.textContent = t(STRINGS.permissions);
-      return;
-    }
-    const level = SANDBOX_TEXT[parseSandboxLevel(State.settings.localSandbox)];
-    const chip = h(
-      "button",
-      { class: "sandbox-chip" },
-      h("span", { text: t(STRINGS.sandbox) }),
-      h("span", { class: "sandbox-level", style: `color:${level.color}`, text: tc(level.name) }),
-      svg(ICONS.chevronRight, 9, { stroke: 2.2 }),
-    );
-    chip.addEventListener("click", () => {
-      permView = "sandbox";
-      drawPermissions();
-    });
-    permHead.className = "picker-title perm-head";
-    permHead.append(h("span", { text: t(STRINGS.permissions) }), chip);
-  }
-
-  /** The sandbox's levels, under a way back to the modes. */
-  function drawSandbox(p: ProviderDef) {
-    clear(permHead);
-    const back = h("button", { class: "perm-back" }, svg(ICONS.chevronLeft, 10, { stroke: 2.2 }), h("span", { text: t(STRINGS.isolate) }));
-    back.addEventListener("click", () => {
-      permView = "modes";
-      drawPermissions();
-    });
-    permHead.className = "picker-title perm-head";
-    permHead.append(back);
-    const current = parseSandboxLevel(State.settings.localSandbox);
-    for (const level of ["low", "high"] as const) {
-      const on = level === current;
-      const row = h(
-        "button",
-        { class: on ? "picker-model perm-row on" : "picker-model perm-row", style: `--accent:${p.accent}` },
-        h(
-          "span",
-          { class: "perm-text" },
-          h("span", { class: "picker-model-name", text: tc(SANDBOX_TEXT[level].name) }),
-          h("span", { class: "perm-note", text: t(SANDBOX_TEXT[level].note) }),
-        ),
-        on ? svg(ICONS.check, 11, { stroke: 2.2 }) : null,
-      );
-      row.addEventListener("click", () => {
-        if (State.settings.localSandbox !== level) {
-          State.settings = { ...State.settings, localSandbox: level };
-          saveSettings();
-          Sound.play("blip");
-        }
-        permView = "modes";
-        drawPermissions();
-        State.notify();
-      });
-      permList.append(row);
-    }
-  }
-
-  function closePermissions() {
-    if (!body.classList.contains("authorizing")) return;
-    body.classList.remove("authorizing");
-    permBtn.classList.remove("open");
-    panelChanged();
-  }
-
-  /** The shield: shown for the CLIs, the model servers and the API providers, lit when they may do more than ask. */
-  function drawPermButton() {
-    const cli = hasPermissions(State.settings.chatProvider);
-    permBtn.hidden = !cli;
-    if (!cli) closePermissions();
-    const mode = parsePermissionMode(storedPermissionMode(chatPermissions(), State.settings.chatProvider), State.settings.chatProvider);
-    permBtn.classList.toggle("lit", mode !== "default");
-    permBtn.title = `${t(STRINGS.permissions)} · ${t(modeText(providerDef(State.settings.chatProvider), mode).name)}`;
-    permBtn.setAttribute("aria-label", permBtn.title);
-  }
-
-  permBtn.addEventListener("click", () => {
-    if (body.classList.contains("authorizing")) {
-      closePermissions();
-      return;
-    }
-    openPermissions();
-  });
-
-  function openPermissions() {
-    if (picker.isOpen) picker.close();
-    closeHistory();
-    closeScreen();
-    closeUsage();
-    closeListening();
-    permView = "modes";
-    drawPermissions();
-    coverLog();
-    body.classList.add("authorizing");
-    permBtn.classList.add("open");
-    panelChanged();
-  }
-
   // ── New chat, past chats, attach ──────────────────────────────────────────
 
   function closeHistory() {
@@ -1636,7 +1472,7 @@ export function buildPrompt(
     if (picker.isOpen) picker.close();
     closeHistory();
     closeScreen();
-    closePermissions();
+    permissions.close();
     closeUsage();
     closeListening();
     coverLog();
@@ -1797,7 +1633,7 @@ export function buildPrompt(
     closeHistory();
     closeFiles();
     closeScreen();
-    closePermissions();
+    permissions.close();
     closeUsage();
     coverLog();
     body.classList.add("hearing");
@@ -2141,7 +1977,7 @@ export function buildPrompt(
     if (picker.isOpen) picker.close();
     closeHistory();
     closeFiles();
-    closePermissions();
+    permissions.close();
     closeUsage();
     closeListening();
     coverLog();
@@ -2359,7 +2195,7 @@ export function buildPrompt(
     if (picker.isOpen) picker.close();
     closeHistory();
     closeFiles();
-    closePermissions();
+    permissions.close();
     closeUsage();
     closeListening();
     if (body.classList.contains("screening")) closeScreen();
@@ -2728,7 +2564,7 @@ export function buildPrompt(
     void checkChatModel(c.id);
     if (picker.isOpen) picker.close();
     closeScreen();
-    closePermissions();
+    permissions.close();
     // What was written and attached in it before, as it was left.
     restoreDraft(c.id);
     closeHistory();
@@ -2860,7 +2696,7 @@ export function buildPrompt(
     parkDraft(wasEditing);
     State.startChat();
     closeScreen();
-    closePermissions();
+    permissions.close();
     restoreDraft(State.chatId);
     void Bridge.chatReset(State.chatId);
     if (picker.isOpen) picker.close();
@@ -2945,7 +2781,7 @@ export function buildPrompt(
     closeHistory();
     closeFiles();
     closeScreen();
-    closePermissions();
+    permissions.close();
     closeUsage();
     closeListening();
     editing = null;
@@ -3129,7 +2965,7 @@ export function buildPrompt(
     if (picker.isOpen) picker.close();
     closeFiles();
     closeScreen();
-    closePermissions();
+    permissions.close();
     closeUsage();
     closeListening();
     historySearch.value = "";
@@ -5567,7 +5403,7 @@ export function buildPrompt(
         openScreen();
         break;
       case "permissions":
-        openPermissions();
+        permissions.open();
         break;
       case "timer":
         setInput("/timer ");
