@@ -348,6 +348,23 @@ test("the values a finger opened stay when it is lifted, until it lands anywhere
   json.fire("pointerleave", { pointerType: "mouse" });
   assert.equal(tip(), null);
 
+  // One series: its values are in the rows, and only a finger opens them, with the unit.
+  const one = renderChart(parseChart("bar Speed", "unit: token/s\nStrata: 49,1\nMantissa: 93,1"), ctx, "k-finger-one");
+  const oneTip = () => one.querySelector(".rc-chart-tip");
+  const [first, last] = one.querySelectorAll(".rc-brow");
+  [first, last].forEach(holds);
+  last.fire("pointerenter", { pointerType: "mouse" });
+  assert.ok(last.classList.contains("on"));
+  assert.equal(oneTip(), null);
+  last.fire("pointerleave", { pointerType: "mouse" });
+  last.fire("pointerenter", finger);
+  last.fire("pointerleave", finger);
+  assert.equal(oneTip().find("B")[0].textContent, "Mantissa");
+  assert.deepEqual(oneTip().find("EM").map((e) => e.textContent), ["93.1 token/s"]);
+  land(one);
+  assert.equal(oneTip(), null);
+  assert.ok(!last.classList.contains("on"));
+
   const lines = renderChart(parseChart("line T", "x: a b c\nS: 1 2 3"), ctx, "k-finger-lines");
   const frame = lines.querySelector(".rc-lines");
   holds(frame);

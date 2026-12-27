@@ -1137,8 +1137,13 @@ button.rm-row:active { transform: scale(0.975); }
   .rm-answer .rc-chart .rc-head:not(:has(.rc-title)) > .rc-kind { flex: 1 1 0; }
   .rm-answer .rc-chart .rc-head:has(.rc-chart-legend, .rc-chart-unit) > .rc-title { flex-basis: calc(100% - 40px); }
   .rm-answer .rc-chart .rc-head:has(.rc-chart-legend, .rc-chart-unit) > .md-copy { order: 1; }
-  .rm-answer .rc-chart :is(.rc-chart-legend, .rc-chart-unit) { order: 2; flex: 1 1 0; max-width: none; flex-wrap: wrap; row-gap: 3px; }
+  /* Never beside the name and its button, where a sliver of room is left. */
+  .rm-answer .rc-chart :is(.rc-chart-legend, .rc-chart-unit) { order: 2; flex: 1 1 3em; max-width: none; flex-wrap: wrap; row-gap: 3px; }
   .rm-answer .rc-chart .rc-chart-view { order: 3; }
+  /* No room between two bars where a tap finds neither. */
+  .rm-answer .rc-bars { row-gap: 0; padding-block: 7.5px 9.5px; }
+  .rm-answer .rc-brow { padding-block: 2.5px; }
+  .rm-answer .rc-chart-tip b { white-space: normal; overflow-wrap: anywhere; }
   /* A finger along the lines reads them. */
   .rm-answer .rc-lines { touch-action: pan-y; }
   /* A quiz's answers one under the other, and the button that goes on under why. */
