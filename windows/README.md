@@ -156,7 +156,7 @@ Quit. The look of 0.17, with the ring of light and the tabs, is gone since
 | Click the small island | It opens |
 | Click Lumo | It gets annoyed for a moment |
 | Rest the pointer on Lumo for two seconds | Hearts |
-| Right-click Lumo | The wardrobe: it picks the light along the island's edge (**Full light**, **Soft light**, **Line only**, **Glow only**) and Claude's mouse for computer use |
+| Right-click Lumo | The wardrobe: it picks the light along the island's edge (**Full light**, **Soft light**, **Line only**, **Glow only**, the default) and Claude's mouse for computer use |
 | Drag a file onto the island | Lumo turns into a box, swallows it, then offers to answer questions about it |
 | Click a file in the session ticker | Its diff opens in the island; ↗ opens the file in VS Code, ‹ or `Esc` goes back |
 | Drag the island by its top bar (the closed island from anywhere, or `Alt` + drag anywhere) | Picks it up; let go and it docks on the nearest edge of the screen under the mouse: top, bottom, or upright on the left or right side, centred when dropped near the middle of the edge, anywhere else along it up to its end. Dropped near a corner, it docks in that corner, top or bottom, and stays against it closed or open (the gap from the edge in Settings applies to the side too: with none it touches both edges). **Put the island back in the centre** (tray menu or Settings) brings it home to the top |

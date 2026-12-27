@@ -466,7 +466,7 @@ impl Default for Settings {
             screen: "primary".into(),
             island_zoom: crate::island::DEFAULT_ZOOM,
             island_edge_gap: "light".into(),
-            island_compact_width: "normal".into(),
+            island_compact_width: "narrower".into(),
             island_dock: "top".into(),
             island_offset: 0.0,
             island_float: 0.0,
@@ -579,7 +579,7 @@ impl Default for Settings {
             language: String::new(),
             update_check_on_open: true,
             update_beta: false,
-            island_edge_light: "full".into(),
+            island_edge_light: "glow".into(),
             home_activities: true,
             google_calendars: BTreeMap::new(),
             agent_progress_summaries: true,
@@ -677,7 +677,8 @@ fn parse(bytes: &[u8]) -> Option<Settings> {
 type LegacyDefault = (&'static str, fn() -> Value);
 
 /// The defaults Lumo had before the first start's became more private
-/// (Settings → Security): a settings.json from before lacks a key only when
+/// (Settings → Security) and its island narrower when closed, with the glow
+/// alone along its edge: a settings.json from before lacks a key only when
 /// it was written before the setting existed, and what the user had then was
 /// this, so it stays. Only a Lumo starting with no settings.json at all gets
 /// `Settings::default()`.
@@ -687,6 +688,8 @@ const LEGACY_DEFAULTS: &[LegacyDefault] = &[
     ("outlookStart", || Value::Bool(false)),
     ("aiMailAccess", || Value::String("read".into())),
     ("aiGithubAccess", || Value::String("none".into())),
+    ("islandCompactWidth", || Value::String("normal".into())),
+    ("islandEdgeLight", || Value::String("full".into())),
 ];
 
 /// Settings from the fields of a settings.json that does not load as a whole.
@@ -1276,10 +1279,20 @@ mod tests {
     }
 
     #[test]
-    fn the_edge_light_is_full_until_one_is_picked() {
+    fn the_first_start_has_the_glow_alone_and_a_file_from_before_keeps_the_full_light() {
+        assert_eq!(Settings::default().island_edge_light, "glow");
         assert_eq!(parse(&custom_with("islandEdgeLight", None)).unwrap().island_edge_light, "full");
-        assert_eq!(Settings::default().island_edge_light, "full");
         assert_eq!(parse(CUSTOM.as_bytes()).unwrap().island_edge_light, "soft");
+        // A Lumo already installed has the old default written in its file: it stays.
+        assert_eq!(parse(&custom_with("islandEdgeLight", Some(json!("full")))).unwrap().island_edge_light, "full");
+    }
+
+    #[test]
+    fn the_first_start_has_a_mid_width_closed_island_and_a_file_from_before_keeps_the_wide_one() {
+        assert_eq!(Settings::default().island_compact_width, "narrower");
+        assert_eq!(parse(&custom_with("islandCompactWidth", None)).unwrap().island_compact_width, "normal");
+        assert_eq!(parse(CUSTOM.as_bytes()).unwrap().island_compact_width, "narrow");
+        assert_eq!(parse(&custom_with("islandCompactWidth", Some(json!("normal")))).unwrap().island_compact_width, "normal");
     }
 
     #[test]
