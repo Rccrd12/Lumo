@@ -2,7 +2,7 @@
 // into it, so the place can be found again once the log was laid out at
 // another size. The island closing narrows the chat to its small size, where
 // every line wraps again, and opening widens it back: the browser's scroll
-// anchoring alone can lose the place on the way (views/chat.ts keeps it).
+// anchoring alone can lose the place on the way (views/chat-place.ts keeps it).
 
 export interface ReadPlace {
   /** The child indexes from the log down to the element at its top. */

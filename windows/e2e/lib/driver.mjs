@@ -39,12 +39,13 @@ export class Driver {
     this.sid = null;
   }
 
-  /** Lumo's windows by the page they show: { island, settings, … }. */
+  /** Lumo's windows by the page they show: { island, settings, … }; one whose page is still loading is left out. */
   async windows() {
     const found = {};
     for (const handle of await this.call("GET", this.s("/window/handles"))) {
       await this.call("POST", this.s("/window"), { handle });
       const url = await this.js("return location.pathname");
+      if (!url) continue; // no page yet: launch() asks again
       const name = url === "/" || url === "/index.html" ? "island" : url.replace(/^\//, "").replace(/\.html$/, "");
       found[name] = handle;
     }
