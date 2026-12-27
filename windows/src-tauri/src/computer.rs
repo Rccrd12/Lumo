@@ -1018,11 +1018,26 @@ impl Drop for OtherTurn {
 
 /// How Lumo asks for the action of another agent's turn now: as the turn
 /// started, or stricter if the chat's mode asks more since (that chat's own,
-/// chat.rs chat_permissions, else the settings').
+/// chat.rs chat_permissions, else the settings'). The chat's own model, which
+/// Lumo calls itself, was started in no mode: it goes by the chat's now.
 fn asks_now(app: &AppHandle, other: &Other) -> Asks {
     let settings = app.state::<crate::Shared>().settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let mode = crate::chat::with_permissions(settings, crate::chat::chat_permissions(&other.chat).as_ref()).permission_mode_for(other.provider);
-    other.started.stricter(Asks::of(&mode))
+    if other.agent.is_empty() { Asks::of(&mode) } else { other.started.stricter(Asks::of(&mode)) }
+}
+
+/// How Lumo asks for an act of the chat's Claude Code, which asks for its own
+/// actions: nothing, unless its turn began in Auto, act let through without a
+/// card (`act_without_card`), and the shield says another mode since. Claude
+/// Code still lets act through then, so Lumo asks for it.
+fn act_asks(chat: &str) -> Asks {
+    if !acts_freely(chat) {
+        return Asks::Free;
+    }
+    match crate::chat::chat_permissions(chat) {
+        Some(p) if !p.mode.is_empty() => Asks::of(crate::claude_code::permission_mode(&p.mode)),
+        _ => Asks::Free,
+    }
 }
 
 
@@ -2390,14 +2405,17 @@ pub async fn serve(app: &AppHandle, request: &Value) -> Value {
     let Some(_done) = crate::computer_turns::call_start() else {
         return refuse(BUSY_TEXT);
     };
-    // Another agent's turn: Lumo asks, or refuses, itself.
-    let ask = match &other {
-        Some(o) if !only_looks(&tool) => match asks_now(app, o) {
-            Asks::LookOnly => return refuse(PLAN_TEXT),
-            Asks::Free => None,
-            Asks::Card => Some(o.agent),
-        },
-        _ => None,
+    // Another agent's turn: Lumo asks, or refuses, itself. So it does for
+    // Claude Code's act, once Auto was left while it answers.
+    let asks = match &other {
+        Some(o) if !only_looks(&tool) => asks_now(app, o),
+        None if batch => act_asks(&chat),
+        _ => Asks::Free,
+    };
+    let ask = match asks {
+        Asks::LookOnly => return refuse(PLAN_TEXT),
+        Asks::Free => None,
+        Asks::Card => Some(other.as_ref().map_or("", |o| o.agent)),
     };
     let start = match begin_acting(app, &chat) {
         Ok(start) => start,
@@ -2590,6 +2608,11 @@ pub fn act_without_card(chat: &str, on: bool) {
     }
 }
 
+/// Whether the chat's Claude Code was let do act without a card (`act_without_card`).
+fn acts_freely(chat: &str) -> bool {
+    EARLY_CHATS.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|c| c == chat)
+}
+
 /// Whether an act of `chat` may start while it is written: as a call would
 /// go now without a card, a wait or a refusal. Claude Code's when it lets
 /// act through (`act_without_card`); another agent's when Lumo would ask
@@ -2597,7 +2620,7 @@ pub fn act_without_card(chat: &str, on: bool) {
 fn may_start_early(app: &AppHandle, chat: &str) -> bool {
     let free = match other_of(chat) {
         Some(other) => asks_now(app, &other) == Asks::Free,
-        None => EARLY_CHATS.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|c| c == chat),
+        None => acts_freely(chat) && act_asks(chat) == Asks::Free,
     };
     free && app.state::<crate::Shared>().settings.lock().unwrap().chat_computer_use
         && TURN.load(Ordering::SeqCst) > 0
@@ -4438,11 +4461,32 @@ mod tests {
         for acts in ["left_click", "type", "key", "scroll", "left_click_drag", "mouse_move", "double_click"] {
             assert!(!only_looks(acts), "{acts}");
         }
-        // Asking more counts at once, asking less from the next turn.
+        // Another agent's: asking more counts at once, asking less from the next turn.
         assert_eq!(Asks::Free.stricter(Asks::Card), Asks::Card, "Ask every time picked mid-turn: a card for the next action");
         assert_eq!(Asks::Card.stricter(Asks::Free), Asks::Card, "Auto picked mid-turn: from the next turn");
         assert_eq!(Asks::Free.stricter(Asks::LookOnly), Asks::LookOnly);
         assert_eq!(Asks::LookOnly.stricter(Asks::Free), Asks::LookOnly);
+    }
+
+    #[test]
+    fn act_let_through_in_auto_asks_once_auto_is_left() {
+        let chat = "act-shield";
+        let picks = |mode: &str| crate::chat::set_chat_permissions(chat, crate::chat::permissions_of(Some(mode), None));
+        // Its turn didn't begin in Auto: Claude Code asks for act itself.
+        act_without_card(chat, false);
+        picks("default");
+        assert_eq!(act_asks(chat), Asks::Free);
+        // It did: nothing asks, until the shield says another mode.
+        act_without_card(chat, true);
+        picks("auto");
+        assert_eq!(act_asks(chat), Asks::Free);
+        for (mode, asks) in [("default", Asks::Card), ("off", Asks::Card), ("plan", Asks::LookOnly), ("auto", Asks::Free), ("", Asks::Free)] {
+            picks(mode);
+            assert_eq!(act_asks(chat), asks, "{mode}");
+        }
+        crate::chat::set_chat_permissions(chat, None);
+        assert_eq!(act_asks(chat), Asks::Free);
+        act_without_card(chat, false);
     }
 
     #[test]

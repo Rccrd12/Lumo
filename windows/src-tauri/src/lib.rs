@@ -1166,11 +1166,14 @@ fn chat_close(chat_id: String) {
     antigravity_cli::close(&chat_id);
 }
 
-/// The shield picked another mode in chat `chat_id`: from now on its turns,
-/// and a computer use turn of it still at work, go by it (computer.rs).
+/// The shield picked another mode in chat `chat_id`: from now on its turns go
+/// by it, and so does the answer being written, from its next step (tools.rs
+/// `asking_now`, claude_code.rs `follow`, computer.rs `asks_now`). The other
+/// CLIs take it with the next message.
 #[tauri::command]
 fn chat_permissions(chat_id: String, permission_mode: Option<String>, permission_mode_agy: Option<String>) {
     chat::set_chat_permissions(&chat_id, chat::permissions_of(permission_mode.as_deref(), permission_mode_agy.as_deref()));
+    claude_code::shield_changed(chat_id);
 }
 
 /// The chat's Stop button: ends the answer being written. `chat_send` then

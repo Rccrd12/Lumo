@@ -29,6 +29,7 @@
 // its command line when tool.json gives `args` ("--count", "{count}"); what it
 // prints is its answer. It may write in LUMO_TOOL_WORK (and TEMP points there).
 
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -1513,6 +1514,7 @@ pub async fn call_for_chat(
     asking: Asking,
     sandbox_high: bool,
 ) -> (String, bool, Option<String>) {
+    let asking = asking_now(chat_id, provider, asking);
     crate::chat_agents::signal(app, chat_id);
     // A member of an orchestra (orchestra.rs): its own tools run there; a file
     // another thread is changing is refused; the messages that came for it
@@ -1799,6 +1801,34 @@ impl Asking {
             _ => Asking::Risky,
         }
     }
+
+    /// How a turn begun in mode `began` asks once the shield says `now`, picked
+    /// while it answers. Plan only comes too late to take the turn's tools
+    /// away: what they change asks.
+    fn after(self, local: bool, began: &str, now: &str) -> Asking {
+        match now {
+            _ if now.is_empty() || now == began => self,
+            "plan" => Asking::Always,
+            _ if local => Asking::for_local(now),
+            _ => Asking::for_api(now),
+        }
+    }
+}
+
+/// The permission mode each chat's turn began in (claude.rs, openai_compat.rs, local_chat.rs).
+static BEGAN: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+
+/// A turn of `chat` begins, its shield on `mode`.
+pub fn turn_begins(chat: &str, mode: &str) {
+    BEGAN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(chat.to_string(), chat_mode(mode).to_string());
+}
+
+/// How `chat` asks now: as its turn began, or as its shield says since,
+/// picked on the island or on another device while it answers.
+fn asking_now(chat: &str, provider: &str, began: Asking) -> Asking {
+    let Some(mode) = BEGAN.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|all| all.get(chat).cloned()) else { return began };
+    let Some(now) = crate::chat::chat_permissions(chat) else { return began };
+    began.after(crate::local_chat::is_local(provider), &mode, if now.mode.is_empty() { "" } else { chat_mode(&now.mode) })
 }
 
 /// What a tool may do that reaches past its own folder, of what it declares.
@@ -1850,6 +1880,9 @@ fn chat_allowed(chat: &str, id: &str, review: &str) -> bool {
 /// The chat is gone: the tools it was allowed go with it.
 pub fn forget_chat(chat: &str) {
     CHAT_ALLOWED.lock().unwrap_or_else(|e| e.into_inner()).retain(|(c, _, _)| c != chat);
+    if let Some(all) = BEGAN.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        all.remove(chat);
+    }
 }
 
 /// The user's go-ahead for one call that needs a card: the click on Claude
@@ -2554,6 +2587,24 @@ mod tests {
         assert_eq!(Asking::for_api("off"), Asking::Never);
         assert_eq!(Asking::for_api("auto"), Asking::Risky);
         assert_eq!(Asking::for_api("plan"), Asking::Risky);
+        // Another mode picked while the answer is written holds from its next call.
+        let (chat, api) = ("asking-now", crate::chat::ANTHROPIC);
+        let picks = |mode: &str| crate::chat::set_chat_permissions(chat, crate::chat::permissions_of(Some(mode), None));
+        assert_eq!(asking_now(chat, api, Asking::Risky), Asking::Risky, "no turn began");
+        picks("auto");
+        turn_begins(chat, "auto");
+        assert_eq!(asking_now(chat, api, Asking::Risky), Asking::Risky);
+        for (mode, asks) in [("off", Asking::Never), ("default", Asking::Always), ("plan", Asking::Always), ("auto", Asking::Risky), ("", Asking::Risky)] {
+            picks(mode);
+            assert_eq!(asking_now(chat, api, Asking::Risky), asks, "{mode}");
+        }
+        picks("off");
+        assert_eq!(asking_now(chat, "ollama", Asking::Risky), Asking::Sandboxed);
+        picks("plan");
+        turn_begins(chat, "plan");
+        assert_eq!(asking_now(chat, api, Asking::Risky), Asking::Risky, "a turn on Plan only keeps its reads");
+        forget_chat(chat);
+        crate::chat::set_chat_permissions(chat, None);
         // Local models keep Sandboxed for "off".
         assert_eq!(Asking::for_local("off"), Asking::Sandboxed);
         let untrusted = reviewed("x.py", &["network", "write", "system"], "caution", false);
