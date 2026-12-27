@@ -6,6 +6,7 @@
 import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { installFakeDom } from "./fakedom.mjs";
+import { internals } from "./tauri.mjs";
 
 installFakeDom();
 const mem = new Map();
@@ -17,7 +18,7 @@ globalThis.localStorage = {
 
 const { backupOf, chatBackups } = await import("../src/core/chat-backup.ts");
 const { cliOf, compactOf, loadChats, onChatsStored, restoreChat, saveChat, setChatCli, setCompact } = await import("../src/core/chats.ts");
-const { folderOf, restorable } = await import("../src/settings/sections/chat.ts");
+const { chatBackupsSection, chatFilesSection, folderOf, restorable } = await import("../src/settings/sections/chat.ts");
 
 const chat = (id, title = id) => ({ id, title, updatedAt: 1, provider: "claude-code", session: null, turns: [{ role: "user", content: title }] });
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -82,4 +83,34 @@ test("only a backup with something to give back is listed", () => {
   assert.equal(restorable(b({ chat: null }), new Set()), false, "files only, all still there");
   assert.equal(folderOf("mwuxdk6g-eexiqq"), "mwuxdk6g-eexiqq");
   assert.equal(folderOf("a/b c"), "a_b_c");
+});
+
+test("the list says it is reading, and never waits for the size on the disk", async () => {
+  const plainInvoke = internals.invoke;
+  let list;
+  let size;
+  internals.invoke = (cmd, args) => {
+    if (cmd === "backup_list") return new Promise((resolve) => (list = resolve));
+    if (cmd === "backup_on_disk") return new Promise((resolve) => (size = resolve));
+    return plainInvoke(cmd, args);
+  };
+  try {
+    const files = chatFilesSection();
+    const card = chatBackupsSection();
+    const labels = () => card.find(".setting-label").map((l) => l.textContent);
+    const hints = () => files.find(".setting-hint").map((l) => l.textContent);
+    await wait(0);
+    assert.deepEqual(labels(), ["Reading the backups…"]);
+    list({ root: "D:\\backup", chatsDir: "D:\\chats", chats: [
+      { folder: "gone", chat: backupOf(chat("gone", "A deleted chat")), savedAt: 1, files: 0, bytes: 0, missing: 0, deletedAt: 5 },
+    ] });
+    await wait(0);
+    assert.deepEqual(labels(), ["A deleted chat"], "the size is still being counted");
+    assert.ok(hints().includes("D:\\backup"));
+    size(2048);
+    await wait(0);
+    assert.ok(hints().some((l) => l.startsWith("D:\\backup · one folder per chat")));
+  } finally {
+    internals.invoke = plainInvoke;
+  }
 });

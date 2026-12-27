@@ -612,6 +612,8 @@ export const Bridge = {
   backupChat: (chat: string, data: string) => callOrThrow<void>("backup_chat", { chat, data }),
   /** Settings → Chat: where the backups are and what each holds. */
   backupList: () => call<ChatBackups>("backup_list"),
+  /** What the backups take on the disk that the chats' own files don't: every file is opened, it can take many seconds. */
+  backupOnDisk: () => call<number>("backup_on_disk"),
   /** The files of a chat's backup that its folder lost go back in it; the conversation, for Past chats. */
   backupRestore: (folder: string) => callOrThrow<BackupRestored>("backup_restore", { folder }),
   /** File Explorer on the backups' folder, or on one chat's. */
@@ -1501,8 +1503,6 @@ export interface ChatBackup {
 export interface ChatBackups {
   root: string;
   chatsDir: string;
-  /** What the backups take on the disk that the chats' own files don't. */
-  onDisk: number;
   chats: ChatBackup[];
 }
 

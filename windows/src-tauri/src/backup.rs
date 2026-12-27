@@ -455,8 +455,6 @@ pub struct ChatBackup {
 pub struct Backups {
     pub root: String,
     pub chats_dir: String,
-    /// What the backups take on the disk that the chats' files don't (backup.rs, platform::disk_usage).
-    pub on_disk: u64,
     pub chats: Vec<ChatBackup>,
 }
 
@@ -490,13 +488,19 @@ fn list_in(root: &Path, chats: &Path) -> Vec<ChatBackup> {
 #[tauri::command(async)]
 pub fn backup_list() -> Backups {
     let root = root();
-    let on_disk = crate::platform::disk_usage(&walk(&root).into_iter().map(|(_, p, _)| p).collect::<Vec<_>>());
     Backups {
         root: root.to_string_lossy().to_string(),
         chats_dir: chats_dir().to_string_lossy().to_string(),
-        on_disk,
         chats: list_in(&root, &chats_dir()),
     }
+}
+
+/// What the backups take on the disk that the chats' files don't
+/// (platform::disk_usage). Every file of every backup is opened for it, which
+/// can take many seconds: asked apart, so the list never waits for it.
+#[tauri::command(async)]
+pub fn backup_on_disk() -> u64 {
+    crate::platform::disk_usage(&walk(&root()).into_iter().map(|(_, p, _)| p).collect::<Vec<_>>())
 }
 
 #[derive(Serialize, Debug, PartialEq)]
