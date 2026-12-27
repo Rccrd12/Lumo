@@ -259,7 +259,7 @@ impl Island {
                     { "group": "Gemini", "weekly": false, "usedPct": 8, "resetsAt": now + 3 * hour }, { "group": "Gemini", "weekly": true, "usedPct": 20, "resetsAt": now + 90 * hour },
                     { "group": "Claude and GPT", "weekly": true, "usedPct": 55, "resetsAt": now + 90 * hour }] }],
             "open": {
-                "c1": { "id": "c1", "title": "Electricity bills", "model": model(0), "live": null, "queued": [], "plan": plan(5), "planAt": now - 100 * 60_000, "turns": [
+                "c1": { "id": "c1", "title": "Electricity bills", "model": model(0), "live": null, "queued": [], "plan": plan(5), "turns": [
                     { "role": "user", "text": "How much did we spend on electricity this year? The sheet is in Documents", "files": [sent("bills")], "id": "0" },
                     { "role": "assistant", "text": ANSWER, "made": [made("chart", "created"), made("sheet", "created"), made("summary", "created"), made("script", "edited"), made("report", "created"), { "id": "gone", "name": "draft.txt", "kind": "created", "size": null }] },
                     { "role": "user", "text": "And how much does the meter say now?", "files": [sent("photo")], "id": "2" },
@@ -395,10 +395,7 @@ impl Island {
             // A step of its plan behind, now and then.
             if i % (words / 5 + 1) == 0 {
                 let done = i / (words / 5 + 1);
-                self.change(&id, |c| {
-                    c["plan"] = plan(done);
-                    c["planAt"] = json!(lumo_remote::now_ms());
-                });
+                self.change(&id, |c| c["plan"] = plan(done));
             }
             tokio::time::sleep(Duration::from_millis(45)).await;
             if said.elapsed() < beat {

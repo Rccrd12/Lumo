@@ -38,25 +38,22 @@ type Piece =
   /** `by`: who can answer it from here instead, `why` it isn't sent. */
   | { kind: "out"; key: string; text: string; files: RemoteFile[]; why: string; waits: boolean; by: RemoteModel | null; tried: boolean }
   /** Under what was said here: where it goes, or the question once more. */
-  | { kind: "under"; key: string; again: boolean }
-  /** The plan its AI follows, under the question it is for. */
-  | { kind: "plan"; key: string; plan: RemotePlan; open: boolean; works: boolean };
+  | { kind: "under"; key: string; again: boolean };
 
+/** Every step of a plan done: it leaves the chat once the answer is over, and More has it. */
 const over = (plan: RemotePlan) => plan.every((s) => s.status === "done");
 /** The step to name: the one under way, else the next, else the last. */
 const stepOf = (plan: RemotePlan) => (plan.find((s) => s.status === "active") ?? plan.find((s) => s.status === "pending") ?? plan[plan.length - 1]).text;
-const doneOf = (plan: RemotePlan) => plan.filter((s) => s.status === "done").length;
-const placeOf = (plan: RemotePlan) => t("{done} of {total}", { done: doneOf(plan), total: plan.length });
-
-/** The place in `turns` of the question a plan is for: the last one asked before it moved on. -1: none here. */
-export const planUnder = (turns: readonly RemoteTurn[], at: number) => turns.reduce((found, turn, i) => (turn.role === "user" && (turn.at ?? 0) <= at ? i : found), -1);
 
 interface Rail {
   el: HTMLElement;
-  sync(chat: string | null, project: RemoteProject | undefined): void;
+  /** `plan`: what the chat's AI follows now, or none. */
+  sync(chat: string | null, project: RemoteProject | undefined, plan: RemotePlan): void;
+  /** All the steps of the plan, moving on as it does. */
+  open(plan: RemotePlan): void;
 }
 
-/** Over the messages: the chats of the project `chat` is in, its coordinator's and its threads', and its plan. */
+/** Over the messages: the chats of the project `chat` is in, its coordinator's and its threads', and the plan. */
 function buildRail(): Rail {
   const row = h("div", { class: "rm-members", role: "tablist" });
   const ring = planRing();
@@ -67,14 +64,15 @@ function buildRail(): Rail {
   let shown: RemotePlan = [];
   /** The steps in the sheet, while it is open. */
   const steps = h("div");
-  planned.addEventListener("click", () => {
-    steps.replaceChildren(planList(shown));
+  const open = (plan: RemotePlan) => {
+    steps.replaceChildren(planList(plan));
     sheet(t("The plan"), steps, t("Done"));
-  });
+  };
+  planned.addEventListener("click", () => open(shown));
   return {
     el,
-    sync(chat, project) {
-      const plan = project?.plan ?? [];
+    open,
+    sync(chat, project, plan) {
       const own = chat && isProjectChat(chat) ? chat.slice(0, chat.lastIndexOf("-") + 1) : "";
       if (own !== of) {
         of = own;
@@ -102,8 +100,9 @@ function buildRail(): Rail {
       shown = plan;
       planned.hidden = !plan.length;
       if (plan.length) {
-        ring.set(doneOf(plan), plan.length);
-        redraw(ring.el, h("b", { text: placeOf(plan) }), h("span", { text: stepOf(plan) }), icon.next());
+        const done = plan.filter((s) => s.status === "done").length;
+        ring.set(done, plan.length);
+        redraw(ring.el, h("b", { text: t("{done} of {total}", { done, total: plan.length }) }), h("span", { text: stepOf(plan) }), icon.next());
       }
       row.hidden = !of || !row.children.length;
       el.hidden = row.hidden && !plan.length;
@@ -112,25 +111,6 @@ function buildRail(): Rail {
 }
 type Member = RemoteProject["members"][number];
 
-type Todo = Extract<Piece, { kind: "plan" }>;
-/** How each plan in the chat is drawn again. */
-const todos = new WeakMap<HTMLElement, (p: Todo) => void>();
-
-/** The plan in the chat: how far it is, and its steps, which a tap folds. */
-function todoBox(fold: () => void): HTMLElement {
-  const ring = planRing();
-  const head = h("button", { type: "button", class: "rm-todo-head", onclick: fold }, ring.el);
-  const el = h("div", {}, head);
-  todos.set(el, ({ plan, open, works }) => {
-    el.className = works ? "rm-todo" : "rm-todo still";
-    head.setAttribute("aria-expanded", String(open));
-    ring.set(doneOf(plan), plan.length);
-    redraw(ring.el, rowText(t("The plan"), placeOf(plan), open || over(plan) ? "" : stepOf(plan)), svg(open ? ICONS.chevronUp : ICONS.chevronDown, 15, { stroke: 2 }));
-    redraw(head, ...(open ? [planList(plan)] : []));
-  });
-  return el;
-}
-
 /** `left`: the chat on the page was deleted from it. */
 export function buildChat(back: () => void, left: () => void, go: (to: string) => void): View {
   // The bar: the chat's name and who answers it, which a tap changes.
@@ -138,7 +118,8 @@ export function buildChat(back: () => void, left: () => void, go: (to: string) =
   const model = h("button", { class: "rm-model", type: "button" });
   const backBtn = round(icon.back(), t("Back"), back, "rm-round rm-back");
   const more = round(icon.more(), t("More"), () => {
-    if (Now.chatId) offerChoices(Now.chatId, (choices) => drop(more, choices), left);
+    const plan = Now.chat?.plan ?? [];
+    if (Now.chatId) offerChoices(Now.chatId, (choices) => drop(more, [...(plan.length ? [{ icon: ICONS.checkCircle, text: t("The plan"), run: () => rail.open(plan) }] : []), ...choices]), left);
   });
   more.setAttribute("aria-haspopup", "menu");
   const greeting = hero();
@@ -181,8 +162,6 @@ export function buildChat(back: () => void, left: () => void, go: (to: string) =
   let wrote = "";
   let follows = true;
   let asks = "";
-  /** The plan's steps are in sight; untouched, those of a plan that was over when its chat was opened aren't. */
-  let steps: boolean | null = null;
   /** Another view had the page: the chat comes back where it was. */
   let away = false;
 
@@ -252,13 +231,13 @@ export function buildChat(back: () => void, left: () => void, go: (to: string) =
     ink = null;
   }
 
-  /** The answer being written, `heard` while who writes it is; `turns`: the messages before it, already on the page, the last one in `turnEl`. */
-  function drawLive(chat: RemoteChat | null, turns: RemoteTurn[], turnEl: Element | undefined, heard: boolean) {
+  /** The answer being written, `heard` while who writes it is; `turns`: the messages before it, already on the page. */
+  function drawLive(chat: RemoteChat | null, turns: RemoteTurn[], heard: boolean) {
     const now = heard ? chat?.live ?? null : null;
     if (!now?.text) {
       // Just finished: what isn't uncovered yet goes on in its place among the messages.
       const last = turns[turns.length - 1];
-      const into = last?.role === "assistant" && !last.failed ? turnEl?.querySelector<HTMLElement>(".rm-answer") : null;
+      const into = last?.role === "assistant" && !last.failed ? pieces.children[turns.length - 1]?.querySelector<HTMLElement>(".rm-answer") : null;
       // What comes with its end is written on too, even the whole of it: a short answer, or a PC slow to say it.
       if (!ink && into && early && before && (last.at !== before.at || last.text !== before.text) && chat && !chat.live && inkWorks()) ink = new Ink(() => {});
       if (into && ink && (ink.behind || (wrote && last.text.length > wrote.length))) {
@@ -305,7 +284,6 @@ export function buildChat(back: () => void, left: () => void, go: (to: string) =
       dropInk();
       writing.replaceChildren();
       wrote = "";
-      steps = null;
       unsure();
       input.leave();
     } else if (away && !follows) scroll.scrollTop = top;
@@ -321,13 +299,6 @@ export function buildChat(back: () => void, left: () => void, go: (to: string) =
       ...Now.outbox.filter((m) => (id ? m.chat === id || m.draft === id : m.chat == null && m.draft === Now.draft))
         .map((m): Piece => ({ kind: "out", key: m.key, text: m.text, files: (m.files ?? []).map((f) => ({ name: f.name, ...(f.thumb ? { thumb: f.thumb } : {}) })), why: m.why ?? "", waits: Now.phase === "away", by: m.why ? null : standsIn(m), tried: m.tried === true })),
     ];
-    // While the PC's screen is here its own plan is there.
-    const plan = chat?.computer ? [] : chat?.plan ?? [];
-    const under = plan.length ? planUnder(turns, chat!.planAt ?? Infinity) : -1;
-    if (under >= 0) {
-      steps ??= !over(plan);
-      list.splice(under + 1, 0, { kind: "plan", key: `${id} plan`, plan, open: steps, works: chat!.live != null });
-    }
     const isNew = !id && !list.length;
     greeting.el.hidden = !isNew;
     if (isNew) greeting.sync();
@@ -344,12 +315,8 @@ export function buildChat(back: () => void, left: () => void, go: (to: string) =
       model.dataset.shows = shows;
       model.replaceChildren(...(on ? [dot(on.color), h("span", { text: says }), icon.down()] : []));
     }
-    keyed<Piece>(pieces, list, (p) => p.key, (p) => (p.kind === "turn" ? turnBox() : p.kind === "plan" ? todoBox(() => {
-      steps = !steps;
-      sync();
-    }) : h("div")), (el, p) => {
+    keyed<Piece>(pieces, list, (p) => p.key, (p) => (p.kind === "turn" ? turnBox() : h("div")), (el, p) => {
       if (p.kind === "turn") return drawTurn(el, p, does);
-      if (p.kind === "plan") return todos.get(el)!(p);
       if (p.kind === "under") {
         el.className = "rm-under-here";
         const once = h("button", { type: "button", class: "rm-link", text: t("Try again"), onclick: () => again(Now.chatId!) });
@@ -380,13 +347,13 @@ export function buildChat(back: () => void, left: () => void, go: (to: string) =
       el.replaceChildren(...said, ...(p.waits ? [h("div", { class: "rm-wait" }, icon.clock(), h("span", { text: t(WAITS) }))] : []));
     });
     const here = id != null && writes(id);
-    // The plan may be among them.
-    const turnEl = pieces.children[turns.length - (under >= 0 && under < turns.length - 1 ? 0 : 1)];
-    drawLive(chat, turns, turnEl, Now.phase !== "away" || here);
+    drawLive(chat, turns, Now.phase !== "away" || here);
     drawTimes(pieces);
     watched.sync(chat);
     const works = !watched.el.hidden;
-    rail.sync(id, chat?.project);
+    // Over the PC's screen its own steps are in sight already.
+    const plan = chat?.project?.plan ?? chat?.plan ?? [];
+    rail.sync(id, chat?.project, works || (!chat?.project && !chat?.live && over(plan)) ? [] : plan);
     // Its own request: answered from here, one tap away.
     const request = id && Now.phase === "open" ? Now.home?.requests.find((r) => r.chat === id) : undefined;
     waits.hidden = !request;

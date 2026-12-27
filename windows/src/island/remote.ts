@@ -400,10 +400,10 @@ function chat(id: string): RemoteChat | null {
   }
   if (look.problem) turns.push({ role: "assistant", text: look.problem, failed: true, ...(question ? { id: question } : {}) });
   const computer = computerOf(id, look.device);
-  const plan = State.plans.find((p) => p.key === planKey("chat", id));
+  const plan = State.plans.find((p) => p.key === planKey("chat", id))?.steps;
   return {
     id, title: look.title || t("Chat"), model: modelOf(chatDoor!.settings(id)), turns, live: look.run, queued: look.queued,
-    ...(computer ? { computer } : {}), ...(plan?.steps.length ? { plan: planShown(plan.steps), planAt: plan.updatedAt } : {}),
+    ...(computer ? { computer } : {}), ...(plan?.length ? { plan: planShown(plan) } : {}),
   };
 }
 

@@ -253,8 +253,6 @@ export interface RemoteChat {
   computer?: RemoteComputer;
   /** The plan its AI follows, or the last one it followed. */
   plan?: RemotePlan;
-  /** When that plan last moved on (epoch ms): it shows under the question asked before. */
-  planAt?: number;
   /** The project it is a chat of. */
   project?: RemoteProject;
 }

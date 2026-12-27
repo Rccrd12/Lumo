@@ -1993,9 +1993,8 @@ From there you can:
 - hold one of your messages to **Copy** or **Edit** it, and ask the last
   question again with the arrow under its answer. An edited message goes in
   place of the one it was, and what came after it goes, as on the PC;
-- see the plan an AI follows to answer: its steps are in the chat, under your
-  question, and move on as it works, while a circle fills with those done. A
-  tap on **Plan** folds them;
+- see the plan an AI follows to answer: its step is over the chat, beside a
+  circle that fills with the steps done, and a tap opens them all;
 - see how much of your plans is used, on the home, with the same numbers as the
   pills turned on on the PC. A tap shows each limit and when it resets;
 - open and save the files an answer made or changed, from the cards under it

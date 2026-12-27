@@ -487,8 +487,6 @@ test("a chat shows the plan its AI follows, and not another's", async () => {
   ];
   assert.deepEqual((await ask("snapshot", { chat: "c1" })).value.chat.plan, [{ text: "Read", status: "done" }, { text: "Skip", status: "done" }, { text: "Add", status: "active" }]);
   assert.equal("plan" in (await ask("snapshot", { chat: "c2" })).value.chat, false);
-  // Under which question it goes, the page tells by when it moved on.
-  assert.equal((await ask("snapshot", { chat: "c1" })).value.chat.planAt, 1);
 
   // A step done is told to the page that has the chat.
   watch("c1");
