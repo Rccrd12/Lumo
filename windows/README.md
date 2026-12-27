@@ -2048,12 +2048,13 @@ file.
 **The PC's screen, live.** With **Start using the computer** on (Settings →
 Other devices → What they may do, off by default), ask from the device for
 something that needs the PC: while the AI works, its screen is over the chat,
-live, with its mouse and its clicks.
+live, with its clicks and its mouse, in the look picked in the wardrobe.
 
 - A tap gives it the page, all of it in sight; turn the phone and it is as big
   as the phone. Two fingers, two taps or the button on top bring it nearer: it
-  then follows the mouse, and one finger moves it. One more tap hides the
-  buttons.
+  then follows the mouse, and one finger moves it. One more tap hides
+  everything but the way back. You only look: a tap there clicks nothing on
+  the PC.
 - **Write while it works**: the AI reads your message before its next move, and
   drops the one it was about to make. The message says when it was read.
 - **Pause**, the button beside Stop, stops the mouse at once: a click the AI
@@ -2069,8 +2070,12 @@ Only the devices that have that chat open see the screen, only while the AI
 uses it for a question asked from a device, and only the monitor it works on.
 Lumo's own windows are in the picture, except for a moment at each screenshot
 the AI takes. The pictures go from the PC straight to the device and are kept
-nowhere. Up to 15 a second, each only what changed since the last: with a
-still screen, nothing goes.
+nowhere. Up to 20 a second, each only what changed since the last: with a
+still screen, nothing goes. The page asks for several at a time, so a slow way
+there and back (a phone away from home) doesn't make them fewer; when they
+queue on the way it asks for less, and what you see stays near what happens.
+The PC reads only the part of the screen that changed too; where Windows doesn't
+let it (a turned or HDR screen) each is a screenshot, and fewer go.
 
 **Tailscale** is optional. At home the Wi-Fi is enough, but it is a plain http
 page, and browsers keep notifications, Face ID and pages that open offline for
