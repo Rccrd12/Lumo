@@ -417,6 +417,201 @@ fn wildcards(command: &str) -> Vec<String> {
     tokens(&read).into_iter().filter(|w| w.contains(['*', '?', '['])).collect()
 }
 
+/// PowerShell's commands whose arguments name properties, processes or values
+/// to compare, never files: `Select-Object *`, `Where-Object Name -like '*x*'`.
+const NAMES_NO_FILE: &[&str] = &[
+    "select-object", "select", "format-list", "fl", "format-table", "ft", "format-wide", "fw", "sort-object", "sort", "group-object", "group",
+    "measure-object", "measure", "get-member", "gm", "where-object", "where", "?", "get-process", "gps", "ps", "get-service", "gsv",
+];
+
+/// How a piece of a PowerShell command is read.
+#[derive(Clone, Copy, PartialEq)]
+enum Reading {
+    /// A statement's first word comes next.
+    Start,
+    /// `$a * 2`: no file is named by a `*`.
+    Expression,
+    /// `gc *`: a command's arguments, files for all Lumo knows.
+    Files,
+    /// The arguments of one of NAMES_NO_FILE.
+    NoFile,
+    /// Select-String's: a text to look for, and files.
+    Search,
+}
+
+/// What an open bracket goes back to when it closes.
+struct Open {
+    close: char,
+    reading: Reading,
+    /// It is `$(…)` in a text between double quotes, and whether that text names no file.
+    quoted: bool,
+    text: bool,
+    /// It was opened in a table (`@{ a = 1 }`).
+    table: bool,
+}
+
+/// `-like` and the others whose right side is a text to compare with.
+fn compares(word: &str) -> bool {
+    let word = word.to_lowercase();
+    ["like", "notlike", "match", "notmatch", "replace", "split"].iter().any(|op| word == *op || word.strip_prefix(['c', 'i']) == Some(op))
+}
+
+/// The PowerShell `command` without the wildcards that stand for no file: a
+/// `*` that multiplies (`$tokens / $seconds * 1000`), and those of what
+/// NAMES_NO_FILE is given, of a text to compare with (`-like '*x*'`) and of
+/// the one Select-String looks for. Everywhere else they stay, and are looked
+/// at as a file's; a command this can't follow to its end stays as it is.
+fn without_operators(command: &str) -> String {
+    let as_it_is = || command.to_string();
+    // Not followed: comments, here-strings, `--%`, and the typographic quotes and dashes PowerShell reads as plain ones.
+    if command.contains(['#', '\u{2013}', '\u{2014}', '\u{2015}', '\u{2018}', '\u{2019}', '\u{201A}', '\u{201B}', '\u{201C}', '\u{201D}', '\u{201E}'])
+        || ["@\"", "@'", "--%"].iter().any(|s| command.contains(s))
+        // A command that gives names of its own: `select` may be anything.
+        || tokens(command).iter().any(|w| ["function", "filter", "set-alias", "new-alias", "sal", "nal"].contains(&w.as_str()) || w.contains("alias:") || w.contains("function:"))
+    {
+        return as_it_is();
+    }
+    let chars: Vec<char> = command.chars().collect();
+    let word_at = |from: usize| chars[from..].iter().take_while(|c| !c.is_whitespace() && !";|&(){}\"'`,".contains(**c)).collect::<String>();
+    // With its text given by name, or arguments kept in a variable, the first one may be a file.
+    let search_by_name = command.to_lowercase().contains("-patt") || command.split('@').skip(1).any(|after| !after.starts_with(['(', '{']));
+    let mut out = String::with_capacity(command.len());
+    let mut open: Vec<Open> = Vec::new();
+    let mut reading = Reading::Start;
+    let mut table = false;
+    // In a text between double quotes; `text`: one that names no file.
+    let (mut quoted, mut text) = (false, false);
+    // What comes next, if quoted, is a text to compare with.
+    let mut compared = false;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let next = chars.get(i + 1).copied();
+        let wild = matches!(c, '*' | '?' | '[');
+        if c == '$' && next == Some('{') {
+            // `${a name}`: whatever is in it is the name.
+            let Some(end) = chars[i..].iter().position(|&c| c == '}') else { return as_it_is() };
+            out.extend(&chars[i..=i + end]);
+            if !quoted && reading == Reading::Start {
+                reading = Reading::Expression;
+            }
+            i += end + 1;
+            continue;
+        }
+        if quoted {
+            if c == '`' {
+                out.push(c);
+                out.extend(next);
+                i += 2;
+                continue;
+            }
+            out.push(if text && wild { ' ' } else { c });
+            i += 1;
+            if c == '"' {
+                quoted = false;
+            } else if c == '$' && next == Some('(') {
+                out.push('(');
+                i += 1;
+                open.push(Open { close: ')', reading, quoted, text, table });
+                (reading, quoted, table) = (Reading::Start, false, false);
+            }
+            continue;
+        }
+        if c.is_whitespace() && !matches!(c, '\n' | '\r') {
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        if c == '`' {
+            // At a line's end it only goes on; anywhere else it hides what a word is.
+            if !matches!(next, Some('\n' | '\r')) {
+                return as_it_is();
+            }
+            out.push(' ');
+            i += 2;
+            continue;
+        }
+        let compared_now = std::mem::take(&mut compared);
+        // A word of its own in an expression (`foreach ($f in …)`) begins something else.
+        if reading == Reading::Expression && c.is_alphabetic() && i > 0 && (chars[i - 1].is_whitespace() || matches!(chars[i - 1], ')' | '}' | ']' | '"' | '\'')) {
+            reading = Reading::Start;
+        }
+        if reading == Reading::Start && !matches!(c, '\n' | '\r' | ';' | '|' | '&' | ')' | '}') {
+            // In a table the word is a name, up to its `=`.
+            let word = word_at(i);
+            let word = if table { word.split('=').next().unwrap_or_default().to_string() } else { word };
+            let after = chars.get(i + word.chars().count()).copied();
+            // `7 * 3`, not the command of `7z a x *`.
+            let digits = word.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.');
+            let number = c.is_ascii_digit() && (digits.is_empty() || digits.strip_prefix(['*', '/', '+', '%']).is_some_and(|d| d.is_empty() || d.starts_with(|c: char| c == '$' || c.is_ascii_digit())));
+            if number || matches!(c, '$' | '(' | '[' | '{' | '"' | '\'' | '@') {
+                reading = Reading::Expression;
+            } else {
+                if word.is_empty() {
+                    return as_it_is();
+                }
+                let name = word.to_lowercase();
+                let whole = after.is_none_or(|c| c.is_whitespace() || matches!(c, ';' | '|' | ')' | '}' | '{'));
+                reading = match name.as_str() {
+                    n if whole && NAMES_NO_FILE.contains(&n) => Reading::NoFile,
+                    "select-string" | "sls" if whole => Reading::Search,
+                    _ => Reading::Files,
+                };
+                compared = reading == Reading::Search && !search_by_name;
+                out.push_str(&word);
+                i += word.chars().count();
+                continue;
+            }
+        }
+        let names_no_file = reading == Reading::NoFile || compared_now;
+        match c {
+            '\'' => {
+                let Some(end) = chars[i + 1..].iter().position(|&c| c == '\'') else { return as_it_is() };
+                out.extend(chars[i..=i + 1 + end].iter().map(|c| if names_no_file && matches!(c, '*' | '?' | '[') { ' ' } else { *c }));
+                i += end + 2;
+                continue;
+            }
+            '"' => (quoted, text) = (true, names_no_file),
+            '(' | '{' => {
+                open.push(Open { close: if c == '(' { ')' } else { '}' }, reading, quoted: false, text: false, table });
+                reading = Reading::Start;
+                table = c == '{' && i > 0 && chars[i - 1] == '@';
+            }
+            ')' | '}' => {
+                let Some(back) = open.pop().filter(|o| o.close == c) else { return as_it_is() };
+                (reading, quoted, text, table) = (back.reading, back.quoted, back.text, back.table);
+            }
+            ';' | '|' | '\n' | '\r' => reading = Reading::Start,
+            // `& $program *`: a command, whatever its name is written as.
+            '&' => reading = Reading::Files,
+            // What is put in a variable, or in a table, is read anew: `$x = gc *`.
+            '=' if table || reading == Reading::Expression => reading = Reading::Start,
+            '-' if matches!(reading, Reading::Expression | Reading::Search) => {
+                let word: String = chars[i + 1..].iter().take_while(|c| c.is_alphabetic()).collect();
+                compared = if reading == Reading::Search { word.to_lowercase().starts_with("patt") } else { compares(&word) };
+                out.push(c);
+                out.push_str(&word);
+                i += 1 + word.chars().count();
+                continue;
+            }
+            '*' if reading == Reading::Expression => {
+                out.push(' ');
+                i += 1;
+                continue;
+            }
+            _ if wild && names_no_file => {
+                out.push(' ');
+                i += 1;
+                continue;
+            }
+            _ => {}
+        }
+        out.push(c);
+        i += 1;
+    }
+    if quoted || !open.is_empty() { as_it_is() } else { out }
+}
+
 /// The most names looked at to see what a wildcard stands for: past that, the command asks.
 const MAX_WILD: usize = 20_000;
 
@@ -458,12 +653,16 @@ fn wildcard_reaches_secret(path: &Path) -> bool {
 /// Whether `command`, run in `cwd`, names a file of keys or passwords
 /// (live.rs): it always asks. By its name, by any other Windows has for it (a
 /// short 8.3 name, a link), by a wildcard, or because it runs among them.
-pub fn names_secret(command: &str, cwd: &Path) -> bool {
+fn names_secret(shell: Shell, command: &str, cwd: &Path) -> bool {
     if crate::live::is_sensitive_folder(cwd) {
         return true;
     }
     let lists = only_lists(command);
-    let patterns = if lists { Vec::new() } else { wildcards(command) };
+    let patterns = match shell {
+        _ if lists => Vec::new(),
+        Shell::PowerShell => wildcards(&without_operators(command)),
+        Shell::Cmd => wildcards(command),
+    };
     if patterns.iter().filter_map(|w| file_of(w, cwd)).any(|p| wildcard_reaches_secret(&p)) {
         return true;
     }
@@ -1174,7 +1373,7 @@ async fn run_call(app: &AppHandle, chat_id: &str, input: &Value, asking: Asking)
     let background = input.get("background").and_then(Value::as_bool) == Some(true);
     let timeout = timeout_of(input);
     let (line, at) = (command.clone(), cwd.clone());
-    let checked = tauri::async_runtime::spawn_blocking(move || (names_secret(&line, &at), looks_only(&line, &at), scripts_of(&line, &at))).await;
+    let checked = tauri::async_runtime::spawn_blocking(move || (names_secret(shell, &line, &at), looks_only(&line, &at), scripts_of(&line, &at))).await;
     let Ok((secret, looks, scripts)) = checked else { return ("The command couldn't be checked.".into(), true) };
     let mut by_name = false;
     let card = match command_step(asking, secret, allowed(chat_id, Kind::Command), looks) {
@@ -2284,9 +2483,9 @@ mod tests {
             assert!(!looks_only(judged, &nowhere), "{judged}");
         }
         assert!(looks_only("nvidia-smi --query-gpu=name --format=csv", &nowhere));
-        assert!(names_secret("type %USERPROFILE%\\.ssh\\id_ed25519", &nowhere));
-        assert!(names_secret("cmd /c \"copy C:\\Users\\me\\.aws\\credentials out.txt\"", &nowhere));
-        assert!(!names_secret("llama-server -m model.gguf --port 8080", &nowhere));
+        assert!(secret_in_any("type %USERPROFILE%\\.ssh\\id_ed25519", &nowhere));
+        assert!(secret_in_any("cmd /c \"copy C:\\Users\\me\\.aws\\credentials out.txt\"", &nowhere));
+        assert!(!secret_in_any("llama-server -m model.gguf --port 8080", &nowhere));
         assert!(names_network(r"copy a.txt \\server\share") && names_network(r#"type "\\server\my share\a.txt""#));
         assert!(names_network("type //server/share/a.txt") && names_network(r"tool --out=\\server\share\a.txt") && names_network(r"type \\?\UNC\server\share\a.txt"));
         for local in [r"copy a.txt C:\share", "curl https://example.com//x", r#"findstr /r "\\d+\\.\\d" a.txt"#, "node -e \"1 //two\"", r"type \\?\C:\a.txt", "cmd //c dir"] {
@@ -2349,7 +2548,7 @@ mod tests {
             // Its short name, where the drive gives one, and only that part of it.
             if let Some(short) = short_name(&file) {
                 assert!(guarded(&short, false), "{}", short.display());
-                assert!(names_secret(&format!("type \"{}\"", short.display()), &dir));
+                assert!(secret_in_any(&format!("type \"{}\"", short.display()), &dir));
                 assert_eq!(plain(Path::new(&shown_on_card(&short, true))), plain(&real(&file)), "the card says which file it is");
             }
         }
@@ -2358,7 +2557,7 @@ mod tests {
         let made = Command::new(system32("cmd.exe")).args(["/d", "/c", "mklink", "/J"]).arg(&link).arg(&ssh).stdout(Stdio::null()).stderr(Stdio::null()).status();
         if made.is_ok_and(|s| s.success()) {
             assert!(guarded(&link.join("id_ed25519"), false));
-            assert!(names_secret(r"type docs\id_ed25519", &dir));
+            assert!(secret_in_any(r"type docs\id_ed25519", &dir));
             let _ = std::fs::remove_dir(&link);
         }
         // Lumo's data and Windows' folders with `\\?\` in front.
@@ -2371,6 +2570,51 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// `names_secret` in cmd and in PowerShell, which must say the same of it.
+    fn secret_in_any(command: &str, cwd: &Path) -> bool {
+        let (cmd, powershell) = (names_secret(Shell::Cmd, command, cwd), names_secret(Shell::PowerShell, command, cwd));
+        assert_eq!(cmd, powershell, "{command}");
+        cmd
+    }
+
+    #[test]
+    fn a_star_that_is_no_file_doesnt_ask() {
+        let dir = scratch("star");
+        std::fs::create_dir_all(dir.join(".ssh")).unwrap();
+        std::fs::write(dir.join(".ssh").join("id_rsa"), "x").unwrap();
+        std::fs::create_dir_all(dir.join(".claude")).unwrap();
+        std::fs::write(dir.join(".env"), "x").unwrap();
+        for fine in [
+            // It multiplies.
+            "[math]::Round($tok / $sec * 1000, 1)", "2 * 3", "1..10 | % { $_ * 2 }", "$x = $a * 2; $y = ($x + 1) * 3", "\"$([math]::Round($n / $t * 1000, 1)) tok/s\"",
+            "$r = gc bench.jsonl | ConvertFrom-Json; $r | ForEach-Object { $_.tokens / $_.ms * 1000 }", "[pscustomobject]@{ rate = $t / $s * 1000; n = 3 }", "@{r=$t / $s * 1000}",
+            // It names properties or processes.
+            "Get-Process | Select-Object *", "Get-Process | select * | fl *", "Get-Process *claude*",
+            // It is in a text to compare with, or to look for.
+            "Get-Process | Where-Object Name -like '*claude*'", "Get-Process | ? { $_.Name -notlike \"*claude*\" -and $_.Id -gt 3 * 2 }", "$x -replace '.*', 'a'", "$x -split '*'",
+            "gc notes.txt | sls '.*'", "gc notes.txt | Select-String -Pattern '.*'",
+        ] {
+            assert!(!names_secret(Shell::PowerShell, fine, &dir), "{fine}");
+        }
+        for asks in [
+            "gc *", "gc '*'", "gc * | select *", "% { gc * }", "gc (ls .ss*)", "2 * 3; gc *", "2 * 3\ngc *", "$x = gc *", "foreach ($f in gci *) { gc $f }", "& $cmd *", "& { gc * }",
+            "return gc *", "select * (gc *)", "@{ a = gc * }", "Get-Process | select Name, @{ n='a'; e={ gc * } }", "7z a x.7z *", "$x -like '*a*'; gc *", "'x' -replace 'x', '.ss*\\id*' | gc",
+            "sls '.*' *", "sls '.*' '.ss*\\id*'", "sls -Path .ss*\\id* '.*'", "sls '.ss*\\id*' -Pattern '.'", "function select { gc $args }; select *",
+        ] {
+            assert!(names_secret(Shell::PowerShell, asks, &dir), "{asks}");
+        }
+        assert!(names_secret(Shell::Cmd, "powershell -Command \"gc *\"", &dir));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_command_that_cant_be_followed_stays_as_it_is() {
+        for left in ["$a # \"\n2 * 3", "$a * (2", "$a * 2)", "$a * \"x", "$a `* 2", "@'\n2 * 3\n'@", "tool --% 2 * 3", "\u{201C}a\u{201D} * 2"] {
+            assert_eq!(without_operators(left), left);
+        }
+        assert_eq!(without_operators("$a * 2; gc * | select *"), "$a   2; gc * | select  ");
+    }
+
     #[test]
     fn a_command_among_keys_or_with_a_wildcard_that_reaches_them_asks() {
         let dir = scratch("wild");
@@ -2380,14 +2624,14 @@ mod tests {
         std::fs::write(dir.join("src").join("a.ts"), "x").unwrap();
         for asks in ["gc .ss*/id*", "type .ss?\\id_rsa", "type .s*\\*", "gci .ss* | gc", "powershell -Command \"gc .ss*\\id*\"",
             "ls (gc .ss*\\id*)", "type .s\"s\"h\\id_rsa", "type .s^sh\\id_rsa", "tool --file=.ss*\\id_rsa"] {
-            assert!(names_secret(asks, &dir), "{asks}");
+            assert!(secret_in_any(asks, &dir), "{asks}");
         }
-        assert!(names_secret("type id*", &dir.join(".ssh")), "run in the folder of keys");
+        assert!(secret_in_any("type id*", &dir.join(".ssh")), "run in the folder of keys");
         // A project that only has such a name is one like the others.
         std::fs::create_dir_all(dir.join("password-manager")).unwrap();
-        assert!(!names_secret("npm test .", &dir.join("password-manager")));
+        assert!(!secret_in_any("npm test .", &dir.join("password-manager")));
         for fine in ["type src\\*.ts", "dir *", "gci .s*", "sqlite3 a.db \"select * from t\"", "python -c \"print(2 * 3)\"", "git status", "type src\\a.ts"] {
-            assert!(!names_secret(fine, &dir), "{fine}");
+            assert!(!secret_in_any(fine, &dir), "{fine}");
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
