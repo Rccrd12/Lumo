@@ -994,6 +994,21 @@ pub(crate) fn short(text: &str) -> String {
     format!("{}…", cut.trim_end())
 }
 
+/// The most of a model's own words for what it does.
+const MAX_PHRASE: usize = 160;
+
+/// A model's own words for what it does ("Look for the two broken parts in the
+/// code"), whole as far as they are reasonable: the island's line ends in "…"
+/// where it has no room, a phone's goes on under itself. A longer one ends at
+/// a word.
+pub(crate) fn phrase(text: &str) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let Some((end, next)) = line.char_indices().nth(MAX_PHRASE - 1).filter(|_| line.chars().count() > MAX_PHRASE) else { return line };
+    let cut = &line[..end];
+    let words = if next == ' ' { cut } else { cut.rsplit_once(' ').map_or(cut, |(words, _)| words) };
+    format!("{}…", words.trim_end_matches([' ', ',', ';', ':', '(', '-']))
+}
+
 /// The last part of a path, Windows or Unix.
 pub(crate) fn file_name(path: &str) -> String {
     short(path.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or(""))
@@ -1105,7 +1120,7 @@ fn activity_for(name: &str, input: &Value) -> Activity {
         "Grep" | "Glob" => Activity::new("search", short(&field(&["pattern"]))),
         "LS" => Activity::new("search", ""),
         // What the command is for, as Claude Code describes it ("Watch the PR's checks").
-        "Bash" | "PowerShell" => Activity::new("command", short(&field(&["description"]))),
+        "Bash" | "PowerShell" => Activity::new("command", phrase(&field(&["description"]))),
         "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => Activity::new("edit", file_name(&field(&["file_path", "notebook_path"]))),
         "WebSearch" | "web_search" => Activity::new("web", ""),
         "WebFetch" | "web_fetch" => match host(&field(&["url"])) {
@@ -4683,6 +4698,13 @@ mod tests {
         assert_eq!(a("mcp__lumo__browser_screenshot", json!({ "tab": 1 })), Activity::new("web", ""));
         assert_eq!(a("ToolSearch", json!({})), Activity::new("tool", "Tool Search"));
         assert_eq!(a("", json!({})), Activity::thinking());
+
+        // What a command is for is read whole; one too long for that ends at a word.
+        let whole = "Look for the two broken parts in the code of the 2.2.0 drafts on GitHub (read only), then in the log";
+        assert_eq!(a("Bash", json!({ "description": whole })).detail, whole);
+        let cut = a("Bash", json!({ "description": "word (and more) ".repeat(20) })).detail;
+        assert!(cut.chars().count() <= MAX_PHRASE && cut.ends_with("more)…"), "{cut}");
+        assert_eq!(phrase(&"é".repeat(400)).chars().count(), MAX_PHRASE);
 
         let long = a("Grep", json!({"pattern": "a".repeat(200)}));
         assert_eq!(long.detail.chars().count(), MAX_DETAIL);

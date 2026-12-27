@@ -182,12 +182,10 @@ pub fn activity(id: &str, input: &Value) -> crate::claude_code::Activity {
         READ => crate::claude_code::Activity::new("read", named()),
         WRITE | EDIT => crate::claude_code::Activity::new("edit", named()),
         GLOB | GREP => {
-            let pattern: String = input.get("pattern").and_then(Value::as_str).unwrap_or("").trim().chars().take(80).collect();
-            crate::claude_code::Activity::new("search", pattern)
+            crate::claude_code::Activity::new("search", crate::claude_code::short(input.get("pattern").and_then(Value::as_str).unwrap_or("")))
         }
         RUN => {
-            let reason: String = input.get("reason").and_then(Value::as_str).unwrap_or("").trim().chars().take(80).collect();
-            crate::claude_code::Activity::new("command", reason)
+            crate::claude_code::Activity::new("command", crate::claude_code::phrase(input.get("reason").and_then(Value::as_str).unwrap_or("")))
         }
         _ => crate::claude_code::Activity::new("tool", crate::claude_code::pretty_tool(id)),
     }

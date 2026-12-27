@@ -20,7 +20,7 @@ use serde_json::{json, Value};
 
 use tauri::AppHandle;
 
-use crate::chat::{self, Chat, ChatContext, ChatReply, ModelInfo};
+use crate::chat::{self, Chat, ChatContext, ChatReply, ModelInfo, News};
 use crate::chat_usage::{self, ChatUsage};
 use crate::i18n::{t, tf};
 use crate::{net, secrets};
@@ -427,13 +427,18 @@ pub async fn send(
             // Each request is news (the first, a retry, the round after the tools).
             events.signal(app);
             let before = said.join("\n\n");
-            let show = |text: &str| {
-                let text = text.trim_start();
+            let show = |news: News<'_>| {
+                let text = match news {
+                    News::Text(text) => text.trim_start(),
+                    News::Doing(activity) => return events.activity(app, activity),
+                };
                 let all = if before.is_empty() { text.to_string() } else if text.is_empty() { before.clone() } else { format!("{before}\n\n{text}") };
-                if !all.is_empty() {
+                let mut had = shown.lock().unwrap_or_else(|p| p.into_inner());
+                // The same text again is no news: it would take away what the answer is doing.
+                if !all.is_empty() && *had != all {
                     events.delta(app, &all);
                 }
-                *shown.lock().unwrap_or_else(|p| p.into_inner()) = all;
+                *had = all;
             };
             // A whole answer tells nothing until it comes (a reasoning model:
             // minutes): alive all the same.
@@ -646,6 +651,16 @@ pub async fn send(
 
     chat.commit_with_rounds(&turn, user, kept, json!({ "role": "assistant", "content": text }), &plain, &text);
     Ok(ChatReply { computer, ..ChatReply::answer(text, None) })
+}
+
+/// What the island says while the model writes a call of `name`: its input
+/// isn't all there yet, the tool alone says enough.
+fn calling(name: &str) -> crate::claude_code::Activity {
+    if name == crate::api_agents::RUN {
+        crate::claude_code::Activity::new("subtask", "")
+    } else {
+        tool_activity(name, &Value::Null)
+    }
 }
 
 /// The island says which tool runs, in place of Thinking….
@@ -1095,9 +1110,9 @@ fn request_shape(body: &Value) -> String {
 /// together as the whole answer would be (`choices[0].message`, its
 /// `finish_reason`, `usage`), with what the provider adds kept as it came:
 /// Gemini's thought signatures on the tool calls, OpenRouter's reasoning
-/// details, which the next request must send back unchanged. `on_text` gets
+/// details, which the next request must send back unchanged. `on_news` gets
 /// the answer's text so far, at most 15 times a second and once more at the
-/// end; `on_chunk`, every piece of the stream that comes, even one that adds
+/// end, and what the model does while it writes none; `on_chunk`, every piece of the stream that comes, even one that adds
 /// nothing to the text (reasoning, a tool call's arguments): the chat's sign
 /// of life (chat_agents.rs), so a model that thinks for long isn't taken for stuck.
 async fn stream_post(
@@ -1106,10 +1121,10 @@ async fn stream_post(
     key: &str,
     body: &Value,
     usage: &mut Option<ChatUsage>,
-    on_text: impl FnMut(&str),
+    on_news: impl FnMut(News<'_>),
     on_chunk: impl Fn(),
 ) -> Result<Value, (u16, String)> {
-    stream_post_with_retries(p, endpoint, key, body, usage, on_text, on_chunk, &NETWORK_RETRIES).await
+    stream_post_with_retries(p, endpoint, key, body, usage, on_news, on_chunk, &NETWORK_RETRIES).await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1119,13 +1134,13 @@ async fn stream_post_with_retries(
     key: &str,
     body: &Value,
     usage: &mut Option<ChatUsage>,
-    mut on_text: impl FnMut(&str),
+    mut on_news: impl FnMut(News<'_>),
     on_chunk: impl Fn(),
     retries: &[Duration],
 ) -> Result<Value, (u16, String)> {
     let mut tries = 0;
     loop {
-        match stream_post_once(p, endpoint, key, body, usage, &mut on_text, &on_chunk).await {
+        match stream_post_once(p, endpoint, key, body, usage, &mut on_news, &on_chunk).await {
             Ok(v) => return Ok(v),
             Err(SendErr::Retryable { message, wait, .. }) if tries < retries.len() => {
                 let delay = wait.unwrap_or(retries[tries]);
@@ -1145,7 +1160,7 @@ async fn stream_post_once(
     key: &str,
     body: &Value,
     usage: &mut Option<ChatUsage>,
-    mut on_text: impl FnMut(&str),
+    mut on_news: impl FnMut(News<'_>),
     on_chunk: impl Fn(),
 ) -> Result<Value, SendErr> {
     let mut body = body.clone();
@@ -1214,6 +1229,14 @@ async fn stream_post_once(
         while let Some(end) = pending.iter().position(|b| *b == b'\n') {
             let line: Vec<u8> = pending.drain(..=end).collect();
             unsent |= answer.line(String::from_utf8_lossy(&line).trim_end()).map_err(|e| SendErr::Fatal(0, format!("{}: {e}", p.name)))?;
+            if let Some(doing) = answer.doing.take() {
+                // What was written goes before what is done next, in order.
+                if std::mem::take(&mut unsent) {
+                    last = Instant::now();
+                    on_news(News::Text(without_half_tag(&progressive_filter(&answer.content))));
+                }
+                on_news(News::Doing(doing));
+            }
         }
         if pending.len() > MAX_EVENT {
             return Err(SendErr::Fatal(0, t("The server's answer is too large.")));
@@ -1222,7 +1245,7 @@ async fn stream_post_once(
             unsent = false;
             last = Instant::now();
             // Never the start of a reasoning tag the next piece may close (`<thi`).
-            on_text(without_half_tag(&progressive_filter(&answer.content)));
+            on_news(News::Text(without_half_tag(&progressive_filter(&answer.content))));
         }
         if answer.done {
             break;
@@ -1230,7 +1253,7 @@ async fn stream_post_once(
     }
     // A last line without its newline.
     answer.line(String::from_utf8_lossy(&pending).trim_end()).map_err(|e| SendErr::Fatal(0, format!("{}: {e}", p.name)))?;
-    on_text(&progressive_filter(&answer.content));
+    on_news(News::Text(&progressive_filter(&answer.content)));
     // Closed with neither `[DONE]` nor a finish_reason: the answer stopped
     // halfway. A tool call may be cut short in it: nothing runs then.
     let halfway = !answer.done && answer.finish_reason.is_none();
@@ -1262,6 +1285,10 @@ struct Assembly {
     extra: serde_json::Map<String, Value>,
     finish_reason: Option<String>,
     usage: Option<Value>,
+    /// What the model just began that shows no text, until it is told.
+    doing: Option<crate::claude_code::Activity>,
+    /// It reasons, and that was told: its pieces are many.
+    reasons: bool,
     /// Something came: an answer that ends with nothing at all is cut short.
     heard: bool,
     /// `[DONE]` came.
@@ -1336,6 +1363,7 @@ impl Assembly {
         }
         let Some(delta) = choice.get("delta").and_then(Value::as_object) else { return Ok(false) };
         let mut grew = false;
+        let mut reasoned = false;
         for (k, v) in delta {
             match k.as_str() {
                 "role" => {}
@@ -1346,7 +1374,7 @@ impl Assembly {
                     }
                 }
                 // Only for the island's "Thinking…": never sent back.
-                "reasoning" | "reasoning_content" => {}
+                "reasoning" | "reasoning_content" => reasoned |= v.as_str().is_some_and(|more| !more.is_empty()),
                 "refusal" => {
                     if let Some(more) = v.as_str() {
                         let joined = format!("{}{more}", self.extra.get("refusal").and_then(Value::as_str).unwrap_or_default());
@@ -1377,6 +1405,8 @@ impl Assembly {
                             // A name sent again whole with each piece is said once.
                             if call["function"]["name"].as_str() != Some(name) {
                                 append(&mut call["function"], "name", name);
+                                self.doing = Some(calling(call["function"]["name"].as_str().unwrap_or_default()));
+                                self.reasons = false;
                             }
                         }
                         match piece.pointer("/function/arguments") {
@@ -1392,11 +1422,17 @@ impl Assembly {
                 }
                 "reasoning_details" => {
                     for piece in v.as_array().into_iter().flatten() {
+                        reasoned = true;
                         self.reasoning_detail(piece);
                     }
                 }
                 _ => merge(self.extra.entry(k.clone()).or_insert(Value::Null), v),
             }
+        }
+        if grew {
+            self.reasons = false;
+        } else if reasoned && self.doing.is_none() && !std::mem::replace(&mut self.reasons, true) {
+            self.doing = Some(crate::claude_code::Activity::thinking());
         }
         Ok(grew)
     }
@@ -1681,6 +1717,28 @@ mod tests {
     }
 
     #[test]
+    fn what_the_model_does_after_its_text_is_told_once_as_it_begins() {
+        use crate::claude_code::Activity;
+        let mut answer = Assembly::default();
+        let mut told = Vec::new();
+        for delta in [
+            json!({ "reasoning": "Hm" }),
+            json!({ "reasoning": "m.", "reasoning_details": [{ "type": "reasoning.text", "text": "m." }] }),
+            json!({ "content": "I read the logs." }),
+            json!({ "content": "", "reasoning": "Which ones?" }),
+            json!({ "tool_calls": [{ "index": 0, "id": "c", "function": { "name": "pc_run", "arguments": "" } }] }),
+            json!({ "tool_calls": [{ "index": 0, "function": { "arguments": "{\"command\":\"dir\"}" } }] }),
+        ] {
+            let grew = answer.event(&json!({ "choices": [{ "delta": delta }] })).unwrap();
+            if grew {
+                told.push(Ok(answer.content.clone()));
+            }
+            told.extend(answer.doing.take().map(Err));
+        }
+        assert_eq!(told, [Err(Activity::thinking()), Ok("I read the logs.".to_string()), Err(Activity::thinking()), Err(Activity::new("command", ""))]);
+    }
+
+    #[test]
     fn a_stream_of_reasoning_alone_is_still_a_sign_of_life() {
         // No text shows while the model reasons: each piece that comes says it is at work all the same.
         use crate::net::tests::serve_once;
@@ -1690,7 +1748,7 @@ mod tests {
         let endpoint = Url::parse(&u).unwrap();
         let signals = std::cell::Cell::new(0);
         let mut shown = String::new();
-        let answer = rt.block_on(stream_post(p("openai"), &endpoint, "k", &json!({ "model": "m" }), &mut None, |t| shown = t.to_string(), || signals.set(signals.get() + 1)));
+        let answer = rt.block_on(stream_post(p("openai"), &endpoint, "k", &json!({ "model": "m" }), &mut None, |n| if let News::Text(t) = n { shown = t.to_string() }, || signals.set(signals.get() + 1)));
         assert!(answer.is_ok());
         assert_eq!(shown, "", "no text ever showed");
         assert!(signals.get() >= 1);

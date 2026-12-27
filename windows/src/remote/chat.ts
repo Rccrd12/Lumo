@@ -6,7 +6,7 @@
 import { h, svg } from "../views/dom";
 import { ICONS } from "../views/icons";
 import { renderAnswer } from "../views/context-card";
-import { Ink, inkWorks } from "../views/ink";
+import { Ink, inkWorks, QUIET } from "../views/ink";
 import { isProjectChat } from "../core/chat-files";
 import type { ChatPermissions } from "../core/chats";
 import { asksLess, withPermissionMode } from "../core/providers";
@@ -161,6 +161,10 @@ export function buildChat(back: () => void, left: () => void, go: (to: string) =
   let early = false;
   /** The last message while the answer had no words yet; null when none is awaited. */
   let before: RemoteTurn | null = null;
+  /** The text the answer stopped at, the wait before it counts as a pause, and whether it does. */
+  let lulled: string | null = null;
+  let lullTimer: ReturnType<typeof setTimeout> | undefined;
+  let idle = false;
   /** The chat as it was when the PC last said nothing of it: kept here, or before the page was put away. */
   let stale: RemoteChat | null = null;
   const unsure = () => {
@@ -283,10 +287,28 @@ export function buildChat(back: () => void, left: () => void, go: (to: string) =
       wrote = now.text;
     }
     live.hidden = !now;
+    lull(now && !now.label && !now.stopping ? now.text : null);
     if (!now) return;
     writing.hidden = !now.text;
-    const words = now.stopping ? t("Stopping…") : now.label;
+    const words = now.stopping ? t("Stopping…") : now.label || (idle ? t("Thinking…") : "");
     if (doing.textContent !== words) doing.textContent = words;
+  }
+
+  /**
+   * The answer writes and has stopped at `text`, with nothing said of what it
+   * does (not every AI says that it prepares a tool): after a moment it is
+   * thinking, and the eyes are never left with no words. null: that is said.
+   */
+  function lull(text: string | null) {
+    if (text === lulled) return;
+    lulled = text;
+    idle = false;
+    clearTimeout(lullTimer);
+    if (text === null) return;
+    lullTimer = setTimeout(() => {
+      idle = true;
+      doing.textContent = t("Thinking…");
+    }, QUIET);
   }
 
   function sync() {
