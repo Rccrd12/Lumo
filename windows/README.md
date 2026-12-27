@@ -52,7 +52,10 @@ each time it opens, and when a newer version is out the island says so for a
 few seconds and Settings opens on Updates with it; **Check when Lumo opens**
 turns that off. When there is a newer one, **Update
 now** downloads the installer you installed Lumo with into a temporary folder,
-with a progress bar in Settings. A `Lumo-Windows-X.Y.Z-setup.exe` runs without
+with a progress bar in Settings. A connection that drops on the way is tried
+again by itself, up to four times in about 15 seconds; if GitHub still can't be
+reached, Settings says so and keeps the button to try once more, and `lumo.log`
+has the reason. A `Lumo-Windows-X.Y.Z-setup.exe` runs without
 any window (`/S /UPDATE /R`). A `Lumo-Windows-X.Y.Z.msi` runs through `msiexec`
 with its own progress bar (`/passive`), after Windows asks for an
 administrator's consent, since the .msi installs for every user. Either way
