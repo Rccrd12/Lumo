@@ -287,6 +287,17 @@ pub fn command_step(asking: Asking, secret: bool, chat_allowed: bool, looks: boo
     }
 }
 
+/// `step` for a command on the sessions' logs (`logs`), which `command_step`
+/// takes as any other: what it does with them is always judged, on Run
+/// automatically too, whatever the chat read before. `check` leans to letting
+/// a command go, and lets most go when the model can't answer.
+fn on_logs(step: Step, logs: bool) -> Step {
+    match step {
+        Step::Run | Step::Check if logs => Step::Judge,
+        step => step,
+    }
+}
+
 /// The chats' kinds of calls that go without a card ("Allow for this session"), until Lumo quits.
 static ALLOWED: Mutex<Option<HashSet<(String, Kind)>>> = Mutex::new(None);
 
@@ -1921,16 +1932,15 @@ async fn run_call(app: &AppHandle, chat_id: &str, input: &Value, asking: Asking)
     let Ok((secret, logs, more, looks, scripts)) = checked.await else { return ("The command couldn't be checked.".into(), true) };
     let mut by_name = false;
     let outside = crate::outside::has_read(chat_id);
-    let card = match command_step(asking, secret, allowed(chat_id, Kind::Command), looks, outside) {
+    let card = match on_logs(command_step(asking, secret, allowed(chat_id, Kind::Command), looks, outside), logs) {
         Step::Card { keep } => Some((reason.clone(), keep)),
         // Another computer: the user's word each time, but on Run automatically.
         _ if asking != Asking::Never && names_network(&command) => Some((reason.clone(), false)),
-        Step::Run if !logs => {
+        Step::Run => {
             by_name = asking != Asking::Never;
             None
         }
-        // The sessions' logs: what a command does with them is always judged.
-        Step::Judge | Step::Run => {
+        Step::Judge => {
             let judged = judged_as(&command, &scripts);
             if judged_safe(chat_id, &cwd, &judged) {
                 None
@@ -3591,6 +3601,20 @@ mod tests {
         assert_eq!(activity(GLOB, &json!({ "pattern": "**/*.rs" })), crate::claude_code::Activity::new("search", "**/*.rs"));
         assert_eq!(activity(GREP, &json!({ "pattern": "fn main" })), crate::claude_code::Activity::new("search", "fn main"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_command_on_the_sessions_logs_is_judged_whatever_the_chat_read_before() {
+        for asking in [Asking::Never, Asking::Risky] {
+            for (looks, outside) in [(false, false), (false, true), (true, false), (true, true)] {
+                assert_eq!(on_logs(command_step(asking, false, false, looks, outside), true), Step::Judge, "{asking:?} {looks} {outside}");
+            }
+        }
+        // A card stays one, and what isn't on the logs goes as before.
+        assert_eq!(on_logs(Step::Card { keep: false }, true), Step::Card { keep: false });
+        for step in [Step::Card { keep: true }, Step::Judge, Step::Check, Step::Run] {
+            assert_eq!(on_logs(step, false), step);
+        }
     }
 
     #[test]
