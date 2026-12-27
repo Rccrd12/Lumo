@@ -1,5 +1,5 @@
 // The look at GitHub when Lumo opens (Settings → Updates → Check when Lumo
-// opens): one request, a note on the island when a newer Lumo is out, and
+// opens): one request (two with Beta versions on), a note on the island when a newer Lumo is out, and
 // Settings → Updates ready with it, Update now included, when opened next.
 // With Beta versions on, a newer beta build is said the same way.
 // Nothing is downloaded or installed without a click there.

@@ -369,17 +369,18 @@ fn asset_url(release: &Release, name: &str) -> Option<String> {
         .filter(|u| Url::parse(u).is_ok_and(|u| is_release_download(&u)))
 }
 
-/// The beta channel's build in GitHub's list, when one is published.
+/// The beta channel's build among `releases`, when one is published: the newest,
+/// as the list and the beta asked for by its tag (fetch_releases) may differ.
 fn beta_build(releases: &[Release], mine: Option<&Version>, kind: Kind) -> Option<BetaInfo> {
-    let release = releases.iter().find(|r| r.tag_name == BETA_TAG && !r.draft)?;
     // Its version is in its installers' names (scripts/pack.mjs); a beta's has a pre-release.
-    let (version, raw) = release
-        .assets
+    let (version, raw, release) = releases
         .iter()
-        .filter_map(|a| {
+        .filter(|r| r.tag_name == BETA_TAG && !r.draft)
+        .flat_map(|r| r.assets.iter().map(move |a| (r, a)))
+        .filter_map(|(r, a)| {
             let (middle, k) = installer_middle(&a.name)?;
             let version = parse_version(middle).filter(|v| v.is_beta())?;
-            (k == kind && installer_kind(&a.name).is_some()).then(|| (version, middle.to_string()))
+            (k == kind && installer_kind(&a.name).is_some()).then(|| (version, middle.to_string(), r))
         })
         .max_by(|a, b| a.0.cmp(&b.0))?;
     let manifest = beta_manifest(release.body.as_deref().unwrap_or(""));
@@ -484,15 +485,16 @@ fn user_agent(app: &AppHandle) -> String {
 }
 
 /// Settings → Updates → Check for updates, and the check when Lumo opens. Asks GitHub for the repository's
-/// releases (one anonymous request, nothing about this computer in it) and
-/// compares the newest Windows one with this build; with `beta`, the beta
-/// channel's build too.
+/// releases (one anonymous request, two with `beta`, nothing about this
+/// computer in them) and compares the newest Windows one with this build; with
+/// `beta`, the beta channel's build too.
 #[tauri::command]
 pub async fn update_check(app: AppHandle, beta: Option<bool>) -> Result<UpdateInfo, String> {
     let current = app.package_info().version.to_string();
-    let releases = fetch_releases(&app).await?;
+    let beta = beta == Some(true);
+    let releases = fetch_releases(&app, beta).await?;
     let kind = installed_kind();
-    let info = compare(&current, releases, kind, beta == Some(true))?;
+    let info = compare(&current, releases, kind, beta)?;
     log::line(format!(
         "update check: current {} latest {} newer {} beta {} ({kind:?})",
         info.current,
@@ -504,9 +506,30 @@ pub async fn update_check(app: AppHandle, beta: Option<bool>) -> Result<UpdateIn
 }
 
 /// GitHub's list of the repository's releases, with the SHA-256 of each
-/// installer kept for the download that may follow (remember_digests).
-async fn fetch_releases(app: &AppHandle) -> Result<Vec<Release>, String> {
-    let url = Url::parse(&format!("https://api.github.com/repos/{UPDATE_REPO}/releases?per_page=30"))
+/// installer kept for the download that may follow (remember_digests). With
+/// `beta`, the beta is also asked for by its tag: the list can miss one just
+/// published, and it sorts the beta by its tag's old commit, further down with
+/// every release.
+async fn fetch_releases(app: &AppHandle, beta: bool) -> Result<Vec<Release>, String> {
+    let body = ask_github(app, "releases?per_page=30").await?;
+    let mut releases: Vec<Release> = serde_json::from_slice(&body)
+        .map_err(|_| t("GitHub's answer could not be read."))?;
+    if beta {
+        // No beta published is a 404: then, as with any error, what the list has is enough.
+        let direct = ask_github(app, &format!("releases/tags/{BETA_TAG}")).await;
+        match direct.map(|body| serde_json::from_slice::<Release>(&body)) {
+            Ok(Ok(release)) => releases.push(release),
+            Ok(Err(err)) => log::line(format!("update check: the beta's release could not be read: {err}")),
+            Err(err) => log::line(format!("update check: no beta by its tag: {err}")),
+        }
+    }
+    remember_digests(&releases);
+    Ok(releases)
+}
+
+/// GitHub's answer about this repository at `path`, asked anonymously.
+async fn ask_github(app: &AppHandle, path: &str) -> Result<Vec<u8>, String> {
+    let url = Url::parse(&format!("https://api.github.com/repos/{UPDATE_REPO}/{path}"))
         .map_err(|e| e.to_string())?;
     let client = net::client(&url, Duration::from_secs(20))?;
     let response = client
@@ -527,11 +550,7 @@ async fn fetch_releases(app: &AppHandle) -> Result<Vec<Release>, String> {
     if !status.is_success() {
         return Err(tf("GitHub answered with an error ({status}).", &[("status", status.as_str())]));
     }
-    let body = net::read_capped(response, net::MAX_BODY).await?;
-    let releases: Vec<Release> = serde_json::from_slice(&body)
-        .map_err(|_| t("GitHub's answer could not be read."))?;
-    remember_digests(&releases);
-    Ok(releases)
+    net::read_capped(response, net::MAX_BODY).await
 }
 
 /// One install at a time: a second click while downloading does nothing.
@@ -559,7 +578,7 @@ pub async fn update_install(app: AppHandle, url: String) -> Result<(), String> {
     if let (Some(offered), Some(current)) = (installer_version(&url), current) {
         // Back from a beta: the releases GitHub lists say which is the newest.
         if current.is_beta() && !offered.is_beta() && newest_release().is_none() {
-            fetch_releases(&app).await?;
+            fetch_releases(&app, false).await?;
         }
         if !may_install(&current, &offered, newest_release().as_ref()) {
             return Err(t("That version is not newer than the one installed."));
@@ -614,12 +633,13 @@ async fn download_and_run(app: &AppHandle, url: Url) -> Result<(), String> {
         .to_string();
     let kind = installer_kind(&file_name)
         .ok_or_else(|| t("Only installers from Lumo's GitHub releases can be installed."))?;
+    let beta = installer_version(&url).is_some_and(|v| v.is_beta());
     // What GitHub says the file is, before anything is downloaded: asked again
     // when this run of Lumo has not read it yet. No SHA-256, no install.
     let mut expected = match expected_digest(&url) {
         Some(d) => d,
         None => {
-            fetch_releases(app).await?;
+            fetch_releases(app, beta).await?;
             expected_digest(&url).ok_or_else(|| {
                 log::line(format!("update: GitHub gave no SHA-256 for {file_name}, not installed"));
                 t("GitHub gave no SHA-256 for this installer, so Lumo did not install it.")
@@ -695,7 +715,7 @@ async fn download_and_run(app: &AppHandle, url: Url) -> Result<(), String> {
     // read its SHA-256: GitHub is asked once more before giving up.
     let got = crate::platform::sha256_hex(&bytes);
     if got.as_deref() != Some(expected.as_str()) {
-        let again = match fetch_releases(app).await {
+        let again = match fetch_releases(app, beta).await {
             Ok(_) => expected_digest(&url).filter(|d| *d != expected),
             Err(_) => None,
         };
@@ -1058,6 +1078,20 @@ mod tests {
 
         let msi = compare("0.18.0", releases(), Kind::Msi, true).unwrap().beta.unwrap();
         assert!(msi.asset_url.unwrap().ends_with("/windows-beta/Lumo-Windows-0.18.1-312.msi"));
+    }
+
+    #[test]
+    fn the_newest_beta_wins_when_the_list_is_behind() {
+        // The list without the beta, or still with the one before: the beta asked for by its tag, last, is offered.
+        let stable = || release("windows-v0.18.0", &["Lumo-Windows-0.18.0-setup.exe"]);
+        let offered = |releases| compare("0.18.0", releases, Kind::Setup, true).unwrap().beta.unwrap();
+        assert_eq!(offered(vec![stable(), beta("0.18.1-312", BETA_BODY)]).version, "0.18.1-312");
+        let b = offered(vec![beta("0.18.1-99", ""), stable(), beta("0.18.1-312", BETA_BODY)]);
+        assert_eq!(b.version, "0.18.1-312");
+        assert!(b.asset_url.unwrap().ends_with("/windows-beta/Lumo-Windows-0.18.1-312-setup.exe"));
+        assert_eq!(b.included.len(), 1, "with its own notes");
+        // And the other way round.
+        assert_eq!(offered(vec![beta("0.18.1-312", ""), stable(), beta("0.18.1-99", "")]).version, "0.18.1-312");
     }
 
     #[test]
