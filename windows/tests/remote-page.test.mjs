@@ -464,6 +464,28 @@ test("a plan's use is that of the limit nearest to its end, and none once it is 
   assert.equal(card.el.textContent, "UsageClaude78%Codex—");
 });
 
+test("the panel of the plans has one Refresh, which waits for the PC and says what brought nothing", async () => {
+  const lumo = document.createElement("div");
+  document.getElementById = () => lumo;
+  const card = usageCard();
+  const plan = (id, refresh) => ({ id, name: id, limits: [], ...(refresh ? { refresh } : {}) });
+  card.sync([plan("claude"), plan("codex", { problem: "Codex did not answer" })]);
+  card.el.querySelector(".rm-use").fire("click");
+  const again = lumo.querySelector(".rm-refresh");
+  lumo.querySelector(".rm-limits").isConnected = true;
+  const said = () => lumo.querySelector(".rm-limits").textContent.includes("did not answer");
+  assert.deepEqual([lumo.querySelectorAll(".rm-refresh").length, again.textContent, again.disabled, said()], [1, "Refresh", false, false]);
+  pc.usage = [200, {}];
+  again.fire("click");
+  assert.deepEqual(asked.at(-1), ["usage", {}]);
+  assert.deepEqual([again.textContent, again.disabled], ["Refreshing…", true]);
+  card.sync([plan("claude", { busy: true }), plan("codex", { problem: "Codex did not answer" })]);
+  await new Promise((resolve) => setTimeout(resolve, 650));
+  assert.equal(again.disabled, true);
+  card.sync([plan("claude", {}), plan("codex", { problem: "Codex did not answer" })]);
+  assert.deepEqual([again.textContent, again.disabled, said()], ["Refresh", false, true]);
+});
+
 test("a plan's circle fills with the steps done, and is whole at the end", () => {
   const ring = planRing();
   const looks = () => [ring.el.querySelector(".arc").getAttribute("style"), ring.el.className];

@@ -685,7 +685,7 @@ test("the home of the devices has the use of the plans shown on the PC, asked ag
     assert.equal(await usage(), undefined, "none turned on");
     Object.assign(State.settings, { showPlanInNotch: true, planRelayInstalled: true });
     // Whole figures, and the minute of the reset: the page isn't told again of what looks the same.
-    assert.deepEqual(await usage(), [{ id: "claude", name: "Claude", limits: [{ weekly: false, usedPct: 42, resetsAt: 100 * minute }, { weekly: true, usedPct: 12, resetsAt: 900 * minute }] }]);
+    assert.deepEqual(await usage(), [{ id: "claude", name: "Claude", limits: [{ weekly: false, usedPct: 42, resetsAt: 100 * minute }, { weekly: true, usedPct: 12, resetsAt: 900 * minute }], refresh: {} }]);
     assert.equal(sent("codex_plan_usage").length, 0);
 
     State.settings.showCodexPlanInNotch = true;
@@ -697,6 +697,32 @@ test("the home of the devices has the use of the plans shown on the PC, asked ag
     assert.equal(sent("codex_plan_usage").length, 1, "the same page, on a chat");
   } finally {
     State.planUsage = State.codexPlanUsage = null;
+  }
+});
+
+test("Refresh on a device asks every plan shown there at once, and says what brought nothing", async () => {
+  const usage = async () => (await ask("snapshot", {})).value.home.usage.map(({ id, refresh }) => [id, refresh]);
+  Object.assign(State.settings, { showPlanInNotch: true, planRelayInstalled: true, showCodexPlanInNotch: true });
+  State.codexPlanUsage = { sevenDay: { usedPct: 6, resetsAt: Date.now() + 9_000_000 }, updatedAt: Date.now() };
+  // The test before asked Codex: its answer is over.
+  await new Promise((resolve) => setTimeout(resolve, 520));
+  // Put away from the tray: a tap on the device is asked for all the same.
+  State.paused = true;
+  answers.claude_usage_text = () => Promise.reject("C:\\Users\\me\\claude.exe is gone");
+  answers.codex_plan_usage = null;
+  try {
+    assert.equal((await ask("usage")).error, null);
+    assert.equal(sent("claude_usage_text").length, 1);
+    assert.equal(sent("codex_plan_usage").length, 1);
+    assert.deepEqual(await usage(), [["claude", { busy: true }], ["codex", { busy: true }]]);
+    // A second tap, while they are asked.
+    await ask("usage");
+    assert.equal(sent("codex_plan_usage").length, 1);
+    await new Promise((resolve) => setTimeout(resolve, 650));
+    assert.deepEqual(await usage(), [["claude", { problem: "Claude Code did not answer" }], ["codex", { problem: "Codex did not answer" }]]);
+  } finally {
+    State.paused = false;
+    State.codexPlanUsage = null;
   }
 });
 

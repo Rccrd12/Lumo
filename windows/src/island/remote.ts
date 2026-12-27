@@ -35,7 +35,7 @@ import { chatDoor, type AgainRefused } from "../views/chat-door";
 import { failedParts, warningWords } from "../views/chat-messages";
 import { mutedNow, setMuted } from "../core/muted";
 import { effortLabel } from "../views/chat-strings";
-import { plansForDevices, refreshPlansForDevices } from "../views/usage";
+import { plansForDevices, refreshPlansForDevices, refreshPlansNow } from "../views/usage";
 import { N_, t } from "../i18n/i18n";
 import { answerQueued } from "./hooks";
 import type { Island } from "./island";
@@ -763,6 +763,11 @@ async function answerTo(island: Pick<Island, "answered">, what: string, body: Bo
       changed();
       return {};
     }
+    // How it goes, and what comes, the home says.
+    case "usage":
+      refreshPlansNow();
+      if (watched.pages) publish();
+      return {};
     case "models":
       return models(body);
     case "project":

@@ -91,8 +91,42 @@ export function plansForDevices(): RemoteUsage[] {
       id, name: PILL_NAME[id],
       limits: buckets?.map((b) => limit(b.w, b.window === "weekly", antigravityGroupName(b.group)))
         ?? [...(u?.fiveHour ? [limit(u.fiveHour, false)] : []), ...(u?.sevenDay ? [limit(u.sevenDay, true)] : [])],
+      ...refreshOf(id),
     };
   });
+}
+
+/** Where `kind`'s Refresh stands, in its card's words. Claude Code's own may name a folder of this PC: not said. */
+function refreshOf(kind: PlanKind): Pick<RemoteUsage, "refresh"> {
+  if (kind === "claude" && !claudePlanAsked()) return {};
+  const [busy, problem] = kind === "claude" ? [claudeRefresh.busy, claudeRefresh.error && !askAnthropicOn(State.settings) ? t("Claude Code did not answer") : claudeRefresh.error]
+    : kind === "codex" ? [codexRefresh.busy, codexRefresh.failed && t("Codex did not answer")]
+    : !agyHeadless() && !agyQuotaRefreshable() ? [false, AGY_QUOTA_TEXT.whenOpened]
+    : [antigravityRefresh.busy, antigravityRefresh.failed && t("Antigravity CLI did not answer")];
+  if (!asking(kind)) awaited.delete(kind);
+  return { refresh: busy || awaited.has(kind) ? { busy: true } : problem ? { problem } : {} };
+}
+
+const asking = (kind: PlanKind) => (kind === "claude" ? onlineInFlight : kind === "codex" ? codexInFlight : antigravityInFlight);
+/** Already being asked when Refresh was tapped on a device, which waits for it. */
+const awaited = new Set<PlanKind>();
+
+/** A device asks: Lumo paused on the PC doesn't keep the answer from it. */
+let fromDevice = false;
+const resting = () => State.paused && !fromDevice;
+
+/** Refresh on a device: every plan shown there is asked at once, as with Refresh on its card. */
+export function refreshPlansNow(): void {
+  fromDevice = true;
+  try {
+    for (const kind of PLAN_KINDS.filter(planOn)) {
+      if (asking(kind)) awaited.add(kind);
+      else if (kind === "claude") refreshClaudePlanOnline(true);
+      else refreshPlanUsage(kind, true);
+    }
+  } finally {
+    fromDevice = false;
+  }
 }
 
 /** A device's page is open: the plans it shows are asked again as with the island open, Codex's and agy's only as it opens (`opens`). */
@@ -187,7 +221,7 @@ function askClaudePlan(): Promise<unknown> {
  * every 3 minutes unless `force` (the card's Refresh).
  */
 export function refreshClaudePlanOnline(force = false): void {
-  if (!claudePlanAsked() || State.paused || onlineInFlight) return;
+  if (!claudePlanAsked() || resting() || onlineInFlight) return;
   if (!force && Date.now() - onlineAt < onlineEvery()) return;
   onlineInFlight = true;
   onlineAt = Date.now();
@@ -253,7 +287,7 @@ let codexRefresh: { busy: boolean; failed: boolean } = { busy: false, failed: fa
  * Codex's own service.
  */
 export function refreshCodexPlanUsage(force = false): void {
-  if (codexInFlight || State.paused || (!force && !codexIsStale(State.codexPlanUsage))) return;
+  if (codexInFlight || resting() || (!force && !codexIsStale(State.codexPlanUsage))) return;
   codexInFlight = true;
   const started = Date.now();
   if (force) {
@@ -341,7 +375,7 @@ export function refreshAntigravityPlanUsage(force = false): void {
     openAgyForQuota(force);
     return;
   }
-  if (antigravityInFlight || State.paused || (!force && !codexIsStale(State.antigravityPlanUsage))) return;
+  if (antigravityInFlight || resting() || (!force && !codexIsStale(State.antigravityPlanUsage))) return;
   antigravityInFlight = true;
   const started = Date.now();
   if (force) {
@@ -382,7 +416,7 @@ export function agyOpenWanted(u: AntigravityPlanUsage | null, usedAt: number, op
  */
 function openAgyForQuota(force: boolean): Promise<boolean> | null {
   const s = State.settings;
-  if (!s.agyQuotaBackground || !s.agyPlanRelayInstalled || antigravityInFlight || State.paused) return null;
+  if (!s.agyQuotaBackground || !s.agyPlanRelayInstalled || antigravityInFlight || resting()) return null;
   if (!force && !agyOpenWanted(State.antigravityPlanUsage, agyUsedAt, agyOpenedAt)) return null;
   agyOpenedAt = Date.now();
   antigravityInFlight = true;

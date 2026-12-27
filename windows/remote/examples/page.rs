@@ -253,7 +253,7 @@ impl Island {
                 { "id": "c4", "title": "A present for Marta", "at": now - 80 * hour, "color": "#4285f4", "line": "Gemini", "dot": null }],
             "model": model(0),
             "usage": [
-                { "id": "claude", "name": "Claude", "limits": [{ "weekly": false, "usedPct": 42, "resetsAt": now + 2 * hour + 1_860_000 }, { "weekly": true, "usedPct": 78, "resetsAt": now + 74 * hour }] },
+                { "id": "claude", "name": "Claude", "limits": [{ "weekly": false, "usedPct": 42, "resetsAt": now + 2 * hour + 1_860_000 }, { "weekly": true, "usedPct": 78, "resetsAt": now + 74 * hour }], "refresh": {} },
                 { "id": "codex", "name": "Codex", "limits": [{ "weekly": false, "usedPct": 12, "resetsAt": now + 4 * hour }, { "weekly": true, "usedPct": 31, "resetsAt": now + 120 * hour }] },
                 { "id": "antigravity", "name": "Antigravity", "limits": [
                     { "group": "Gemini", "weekly": false, "usedPct": 8, "resetsAt": now + 3 * hour }, { "group": "Gemini", "weekly": true, "usedPct": 20, "resetsAt": now + 90 * hour },
@@ -606,6 +606,30 @@ impl lumo_remote::App for Island {
                     println!("{what} {id} {}", body["title"]);
                     self.tell("home", &self.home(), None);
                     self.tell("chat", &self.chat(&id), Some(&id));
+                    Ok(json!({}))
+                }
+                // Each plan asked again: a few points more, and one that doesn't answer.
+                "usage" => {
+                    let set = |at: usize, refresh: Value| self.state.lock().unwrap()["usage"][at]["refresh"] = refresh;
+                    for at in 0..3 {
+                        set(at, json!({ "busy": true }));
+                    }
+                    self.tell("home", &self.home(), None);
+                    if let Some(server) = self.server.get().and_then(|s| s.upgrade()) {
+                        tokio::spawn(async move {
+                            let me = &server.app;
+                            for at in 0..3 {
+                                tokio::time::sleep(Duration::from_millis(900)).await;
+                                let mut s = me.state.lock().unwrap();
+                                s["usage"][at]["refresh"] = if at == 1 { json!({ "problem": "Codex did not answer" }) } else { json!({}) };
+                                if at == 0 {
+                                    s["usage"][at]["limits"][0]["usedPct"] = json!(47);
+                                }
+                                drop(s);
+                                me.tell("home", &me.home(), None);
+                            }
+                        });
+                    }
                     Ok(json!({}))
                 }
                 "mute" => {

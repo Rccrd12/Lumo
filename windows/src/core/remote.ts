@@ -31,6 +31,8 @@ export interface RemoteUsage {
   name: string;
   /** `group`: the models a limit is for, when the plan has more than one. */
   limits: { group?: string; weekly: boolean; usedPct: number; resetsAt: number; low?: true }[];
+  /** It can be asked again from here: it is being asked now, or why the last time brought nothing. Absent: it can't. */
+  refresh?: { busy?: true; problem?: string };
 }
 
 /** One agent's session, as a row of the home. */

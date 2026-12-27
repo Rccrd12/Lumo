@@ -1996,7 +1996,8 @@ From there you can:
 - see the plan an AI follows to answer: its step is over the chat, beside a
   circle that fills with the steps done, and a tap opens them all;
 - see how much of your plans is used, on the home, with the same numbers as the
-  pills turned on on the PC. A tap shows each limit and when it resets;
+  pills turned on on the PC. A tap shows each limit and when it resets, and
+  **Refresh** at the end asks every plan again, as Refresh on its card does;
 - open and save the files an answer made or changed, from the cards under it
   (below), and the photos and files you sent;
 - see the pictures an answer brings from the web, on the same terms as on the
