@@ -1,6 +1,6 @@
 # Changelog
 
-## Windows 0.27.0 — December 27, 2026
+## Windows 0.27.0 — December 28, 2026
 
 - **Lumo on your phone, your tablet or another computer**: **Settings → Other devices** (off by default) opens Lumo as a full-screen page in the browser, to add to the Home screen. A device connects with six digits, on the home Wi-Fi or through Tailscale, and **Disconnect** cuts it off at once. From there you open the PC's chats or start one, send photos and files, answer the agents' requests, read and send an email that waits, and follow agents, projects, plans and usage. Tailscale is optional: it adds use away from home, notifications and Face ID
 - **The files an answer made, on the phone too**: they open and save from the cards under the answer, and so do the photos and files you sent. The shield beside the + picks what a chat may do without asking, a chat or a project can be muted, and a tap on a chart's bar shows its value
@@ -17,6 +17,7 @@
 - **A restored chat answers again**: a question sent as a screenshot or a file alone made Claude refuse every message after it ("user messages must have non-empty content")
 - **Your files are safer**: uninstalling keeps the chats' files unless you ask to delete the app's data, and changing the backups' folder moves all of them or none
 - **Text typed in Windows 11's Notepad arrives as it was sent**: it came out garbled while the AI was told it had been typed. Lumo now reads it back, and says so when it isn't there
+- **Code and cards in the answers**: a command written on the opening line of a code block shows as code instead of an empty block, code in a steps card takes the card's whole width, and a sentence with a colon in it is no longer taken for a card's field
 - **Chat backups** no longer shows an empty card while the backups are counted: it says it is reading them
 - **GitHub**: a request that fails is tried again later and later instead of every few seconds, and a problem is one line in the log
 - **A quieter island for new users**: Lumo starts with **Glow only** along its edge and a **Mid-width** closed island, 216 px instead of 288. An island already installed stays as it is; both are in the wardrobe and in **Settings → Island → Closed island width**
