@@ -13,7 +13,7 @@ Lumo for Windows is a Tauri app (`windows/`), a fork of a macOS app by Louis Rai
 - `windows/screenshots/` — reference screenshots of the shipped views.
 - `windows/e2e/` — end-to-end tests of the real app (real mouse, real `lumo-hook`), run on every PR by `.github/workflows/windows-e2e.yml`; see `windows/e2e/README.md`.
 - `docs/AGENTS.md` — the hook payload protocol for agents.
-- `README.md` — short, for people who have never seen Lumo: one sentence, the videos in `docs/media/`, install, privacy in brief. Details go in `windows/README.md`, not here. `windows/dev/readme-media.mjs` records the island's videos again, `windows/dev/readme-hero.mjs` the main one on a real desktop.
+- `README.md` — short, for people who have never seen Lumo: one sentence, the videos in `docs/media/`, install, privacy in brief. Details go in `windows/README.md`, not here. The videos are animated WebP (50 fps, 1520 px wide: a GIF's 256 colours break the glow into bands), recorded on a real desktop with a Lumo of its own and invented chats, never the user's. `windows/dev/readme-hero.mjs` records a take like the main one, `windows/dev/readme-media.mjs` the island alone in a browser.
 
 ## Build
 ```

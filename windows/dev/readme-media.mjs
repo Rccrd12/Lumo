@@ -1,5 +1,8 @@
-// Records the README's videos of the island (docs/media/home.gif, plan.gif,
-// chat.gif) from the real island in a browser: dev/look-preview.html with a
+// Records short videos of the island (docs/media/home.gif, plan.gif, chat.gif)
+// from the real island in a browser, with no desktop: the README's videos until
+// 0.27.0. Today's (docs/media/*.webp) are recorded on a real Windows desktop
+// with a Lumo of its own, so what this writes is not in the README unless its
+// links change. It opens dev/look-preview.html with a
 // pretend Claude Code, a drawn mouse pointer, and Playwright's recording.
 // Not part of the app, and not one of its dependencies: it needs Playwright
 // with Chromium (`npx playwright install chromium` once) and ffmpeg on PATH.
@@ -7,8 +10,7 @@
 //   npm run dev                      (in another terminal)
 //   node dev/readme-media.mjs        (from windows/; LUMO_DEV_URL for another port)
 //
-// docs/media/hero.gif is recorded on a real Windows desktop instead, with a
-// Lumo of its own: dev/readme-hero.mjs.
+// dev/readme-hero.mjs records on a real desktop.
 
 import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
