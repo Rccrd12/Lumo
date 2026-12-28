@@ -138,6 +138,8 @@ export function buildScreen(goTo: (to: string) => void): Screen {
   const arrow = h("canvas") as HTMLCanvasElement;
   const mouse = h("div", { class: "rm-mouse", hidden: true }, arrow);
   const stage = h("div", { class: "rm-stage" }, canvas, mouse);
+  // Where the picture may go: all the room but, where they would cover it, what the buttons on top take.
+  const pane = h("div", { class: "rm-pane" }, stage);
   const why = h("b");
   const veil = h("div", { class: "rm-veil" }, eyes("small"), why);
   const air = h("span", { text: t(TEXT.live) });
@@ -147,7 +149,7 @@ export function buildScreen(goTo: (to: string) => void): Screen {
   const mine = h("div", { class: "rm-mine" });
   const asks = h("button", { type: "button", class: "rm-row hot" });
   const captions = h("div", { class: "rm-captions" }, words, mine, asks);
-  const room = h("div", { class: "rm-window", role: "button", tabindex: "0", "aria-label": t(TEXT.bigger) }, stage, veil, chip, h("div", { class: "rm-grow" }, svg(ICONS.expand, 16, { stroke: 2 })));
+  const room = h("div", { class: "rm-window", role: "button", tabindex: "0", "aria-label": t(TEXT.bigger) }, pane, veil, chip, h("div", { class: "rm-grow" }, svg(ICONS.expand, 16, { stroke: 2 })));
   const who = h("span");
   const nearer = round(svg(ICONS.expand, 18, { stroke: 2 }), "", () => {});
   const smaller = round(svg(ICONS.chevronDown, 20, { stroke: 2.2 }), t(TEXT.smaller), () => {});
@@ -242,7 +244,7 @@ export function buildScreen(goTo: (to: string) => void): Screen {
   // Where it points is where the mouse is.
   arrow.setAttribute("style", `width:${MOUSE_PX}px;height:${MOUSE_PX}px;margin:${(-CURSOR_TIP / CURSOR_GRID) * MOUSE_PX}px`);
 
-  const space = (): Point => [room.clientWidth, room.clientHeight];
+  const space = (): Point => [pane.clientWidth, pane.clientHeight];
 
   /** The picture where it goes in its room; `glide`: it moves there. */
   function place(glide = false) {
@@ -264,7 +266,7 @@ export function buildScreen(goTo: (to: string) => void): Screen {
     place();
   }
   const sizes = new ResizeObserver(fit);
-  sizes.observe(room);
+  sizes.observe(pane);
   sizes.observe(document.getElementById("lumo")!);
 
   function drawVeil() {
@@ -326,7 +328,7 @@ export function buildScreen(goTo: (to: string) => void): Screen {
   let typing = false;
 
   const spot = (e: PointerEvent): Point => {
-    const page = room.getBoundingClientRect();
+    const page = pane.getBoundingClientRect();
     return [e.clientX - page.left, e.clientY - page.top];
   };
   room.addEventListener("pointerdown", (e) => {

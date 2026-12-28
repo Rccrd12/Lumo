@@ -2129,7 +2129,7 @@ something that needs the PC: while the AI works, its screen is over the chat,
 live, with its clicks and its mouse, in the look picked in the wardrobe.
 
 - A tap gives it the page, all of it in sight; turn the phone and it is as big
-  as the phone. Two fingers, two taps or the button on top bring it nearer: it
+  as the phone, between the buttons and never under them. Two fingers, two taps or the button on top bring it nearer: it
   then follows the mouse, and one finger moves it. One more tap hides
   everything but the way back; any touch brings it all back, and so do another
   app and a picture that stops coming. You only look: a tap there clicks
