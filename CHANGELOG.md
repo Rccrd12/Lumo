@@ -1,10 +1,6 @@
 # Changelog
 
-## Windows 0.27.1 — December 28, 2026
-
-- **The installer 0.27.0 never had**: its build stopped at the check for known vulnerabilities, for `zbus`, a Linux library that is in the list of dependencies but not in the app on Windows. It is updated to 5.19.1, and everything in 0.27.0 below comes with this version
-
-## Windows 0.27.0 — December 27, 2026
+## Windows 0.27.0 — December 28, 2026
 
 - **Lumo on your phone, your tablet or another computer**: **Settings → Other devices** (off by default) opens Lumo as a full-screen page in the browser, to add to the Home screen. A device connects with six digits, on the home Wi-Fi or through Tailscale, and **Disconnect** cuts it off at once. From there you open the PC's chats or start one, send photos and files, answer the agents' requests, read and send an email that waits, and follow agents, projects, plans and usage. Tailscale is optional: it adds use away from home, notifications and Face ID
 - **The files an answer made, on the phone too**: they open and save from the cards under the answer, and so do the photos and files you sent. The shield beside the + picks what a chat may do without asking, a chat or a project can be muted, and a tap on a chart's bar shows its value
