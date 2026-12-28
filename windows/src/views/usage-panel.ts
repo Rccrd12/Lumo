@@ -1,6 +1,6 @@
 // The chat's usage menu (concepts/redesign, Usage A): the context as one bar
 // split by what fills it, with its legend, then each limit of the plan as a
-// bar with when it resets (views/chat.ts drawUsageMenu).
+// bar with when it resets (views/chat-usage-ring.ts).
 
 import { h } from "./dom";
 import { contextBar, contextLegend } from "./context-card";

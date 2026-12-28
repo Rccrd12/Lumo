@@ -37,9 +37,8 @@
 // with the paperclip.
 //
 // With Settings → Chat → "Show remaining usage in the chat" on, a small ring
-// just left of the model button fills with what the provider has used — the most
-// used of its limits, in the plan's colours — and opens a menu with each limit,
-// its bar and when it resets (core/chat-usage.ts).
+// just left of the model button says what the provider has used, and opens a
+// menu with each limit (views/chat-usage-ring.ts).
 //
 // With "Always share the folder open in File Explorer" on (Settings → Chat),
 // that folder goes with every message by itself; its × in the attachments
@@ -77,15 +76,14 @@ import { ICONS } from "./icons";
 import { scheduledLine } from "./markdown";
 import { forgetCardsFrom } from "./rich/index";
 import { Ink, inkWorks } from "./ink";
-import { agyContextWindow, drawNewUsage, lastContextReport } from "./usage-panel";
 import { drawShareGrid, type ShareItem, type ShareKind, type ShareKindId } from "./share-panel";
 import { invoke } from "@tauri-apps/api/core";
 import { outsideWarningOf } from "../core/outside";
 import { MAX_COMMANDS, ranCommandOf } from "../core/terminal";
 import { Bridge, isDialogOpen, onEvent, type AgentWebTabs, type BrowserTab, type ChatActivity, type ChatAgentEvent, type ChatSignalEvent, type ChatContext, type ChatFileEvent, type ExplorerFolder, type OpenWindow, type ScreenContext, type ScreenDisplay, type ScreenShot } from "../core/bridge";
-import { activeModel, chatEffortOf, effortFor, isApiProvider, isCliProvider, localCapsOf, usesLumoTools, parsePermissionMode, providerDef, storedPermissionMode, modelFor, onChatModel, withModel, type ProviderId } from "../core/providers";
+import { activeModel, chatEffortOf, effortFor, isCliProvider, localCapsOf, usesLumoTools, parsePermissionMode, providerDef, storedPermissionMode, modelFor, onChatModel, withModel, type ProviderId } from "../core/providers";
 import { Sound } from "../core/sound";
-import { State, planAskInChat, type ActiveChatRun, type ChatMessage, type Settings } from "../core/state";
+import { State, planAskInChat, type ActiveChatRun, type ChatMessage } from "../core/state";
 import { chatModelOf, chatName, chatNamedBy, chatTitle, cleanRecap, compactOf, deleteChat, joinOwnAnswer, loadChats, NAME_CHARS, nameChat, namingExchanges, newChatId, permissionsFor, saveChat, searchChats, setChatModel, setCompact, type ChatHit, type SavedChat } from "../core/chats";
 import { cleanSpeed, cliOf, moveSentPaths, onChatsLeft, onChatsStored, setChatCli } from "../core/chats";
 import { chatBackups } from "../core/chat-backup";
@@ -101,9 +99,6 @@ import { messageScope, nextMessage } from "../core/checklists";
 import { withReplyFile } from "../core/file-names";
 import { setFileLinkHost } from "./file-links";
 import { addChatFile, chatCopies, chatFiles, dropChatFiles, inboxCopies, isProjectChat, keptCopies, moveChatPaths, noteSentCopies, rewindChatFiles, samePath, withdrawAttached } from "../core/chat-files";
-import { agyQuotaRefreshable, agyQuotaUsed, refreshAgyQuotaNow, refreshAntigravityPlanUsage, refreshClaudePlanOnline } from "./usage";
-import { agyHeadless } from "../core/terms";
-import { OPENROUTER_STALE_MS, USAGE_TEXT, agyContextLine, usageLine, type ChatUsage, type SeenUsage, type UsageLine } from "../core/chat-usage";
 import { PREVIEW_STRINGS, SCREEN_STRINGS, withSelection, emptyScreen, filePreview, itemPreview, keepShots, afterSent, autoShare, folderPicks, foldersByThemselves, nextScreen, noImagesReason, screenItems, screenLabel, screenPayload, seesImages, short, screenWaits, shotPaths, tabPicks, tabsByThemselves, windowPicks, withFolders, withTabs, withWindows, withoutItem, type ExplorerPeek, type PickEntry, type PendingScreen, type PreviewBlock, type ScreenItem } from "../core/screen";
 import { MAX_PASTE_BYTES, PASTE_STRINGS, pasteAction, pastedFiles, pastedName } from "../core/paste";
 import { picturesFor, picturesGo, picturesWaiting } from "../core/photos-ahead";
@@ -116,16 +111,16 @@ import { LISTEN_COLOR, LISTEN_STRINGS, activeWatches, answersInChat, firedTitle,
 import { LISTENING_STRINGS, buildListeningPanel, listeningButtonTitle, neededText, watchTile } from "./listening";
 import { addHeard, addPending, dropHeard, heardIn, heardLine, markAsked, markSent, placeHeard, seenChat, unsentOnOpen, waitingElsewhere, wavesLit, type HeardLine } from "../core/heard";
 import { blocksOf, draftKey, draftOf, isWorkshopChat, latestDraft, type ToolDraft, type ToolInfo } from "../core/tools";
-import { CONTEXT_STRINGS } from "../core/context-usage";
 import { FORGE_STRINGS, buildForgePanel, linkSaved, savedLink } from "./forge";
 import { buildPlanStrip } from "./plan-strip";
 import { planAskSteps } from "./plan-ask";
 import { planKey } from "../core/agent-plan";
-import { SLASH_STRINGS, lumoCommand, slashCommands, slashMatches, slashQuery, toolAsk, toolCommand, type SlashAction, type SlashCommand } from "../core/slash";
+import { lumoCommand, slashCommands, slashMatches, slashQuery, toolAsk, toolCommand, type SlashAction, type SlashCommand } from "../core/slash";
 import { AGY, COMPUTER_ICON, PICTURE_FILE, attachGroup, attachRow, fileDetail, saveSettings } from "./chat-attach";
 import { splitFix } from "./chat-fix";
 import { buildFilesPanel } from "./chat-files-panel";
 import { buildPermissionsPanel, keptPermissions } from "./chat-permissions";
+import { buildUsageRing } from "./chat-usage-ring";
 import { orchestratorName, parseOrchestrator } from "../core/orchestrator";
 import { cliModelName } from "../core/model-names";
 import { KeptRows, setChildren } from "./kept-rows";
@@ -135,49 +130,7 @@ import { lendChats, type AgainRefused } from "./chat-door";
 import { shownSoFar } from "./chat-messages";
 import { buildOrchestra } from "./orchestra";
 import { Orchestra, type OrchestraAttached } from "../core/orchestra-bridge";
-import { AUTO_COMPACT_PCT, COMPACT_ICON, COMPACT_STRINGS, FILLED_ICONS, HOLD_TEXT, MAX_LISTEN_ASKS, RESTART_ON_EDIT, STRINGS, effortLabel } from "./chat-strings";
-
-// ── Usage ring ────────────────────────────────────────────────────────────────
-
-/**
- * A ring that fills clockwise from the top as a limit is used, in its colour,
- * like a spinner standing still. It moves to a new value in a short ease.
- */
-function usageRingSvg(): { el: SVGSVGElement; set(pct: number | null, color: string | null): void } {
-  const NS = "http://www.w3.org/2000/svg";
-  const R = 5.25;
-  const LEN = 2 * Math.PI * R;
-  const el = document.createElementNS(NS, "svg");
-  el.setAttribute("viewBox", "0 0 14 14");
-  el.setAttribute("width", "14");
-  el.setAttribute("height", "14");
-  el.setAttribute("aria-hidden", "true");
-  el.classList.add("usage-ring");
-  const circle = (cls: string) => {
-    const c = document.createElementNS(NS, "circle");
-    c.setAttribute("cx", "7");
-    c.setAttribute("cy", "7");
-    c.setAttribute("r", String(R));
-    c.classList.add(cls);
-    return c;
-  };
-  const track = circle("usage-ring-track");
-  const arc = circle("usage-ring-arc");
-  arc.setAttribute("stroke-dasharray", `${LEN} ${LEN}`);
-  arc.setAttribute("stroke-dashoffset", String(LEN));
-  el.append(track, arc);
-  return {
-    el,
-    set(pct, color) {
-      const used = pct == null ? 0 : Math.max(0, Math.min(100, pct));
-      // A sliver even at 0 %, so a known plan never looks like an empty ring.
-      const shown = pct == null ? 0 : Math.max(used, 4);
-      arc.setAttribute("stroke-dashoffset", String(LEN * (1 - shown / 100)));
-      arc.style.stroke = color ?? "";
-      el.classList.toggle("unknown", pct == null);
-    },
-  };
-}
+import { AUTO_COMPACT_PCT, COMPACT_STRINGS, FILLED_ICONS, HOLD_TEXT, MAX_LISTEN_ASKS, RESTART_ON_EDIT, STRINGS, effortLabel } from "./chat-strings";
 
 // What the rest of Lumo and the tests ask of views/chat.ts, wherever it lives now.
 export {
@@ -369,10 +322,31 @@ export function buildPrompt(
   const listenBtn = h("button", { class: "tool-btn listen-btn", title: tl("Listening"), "aria-label": tl("Listening") },
     svg(ICONS.waves, 13, { stroke: 1.8 }), listenBadge);
   // What the provider has used, when the option is on and it is known: a ring
-  // that fills, and its menu.
-  const usageRing = usageRingSvg();
-  const usageEl = h("button", { class: "tool-btn chat-usage" }, usageRing.el);
-  usageEl.style.display = "none";
+  // that fills, and its menu. In a project, what the member on screen has.
+  const usageRing = buildUsageRing({
+    member: () => orchestra.usageOf(),
+    messages: () => (orchestra.inProject() ? orchestra.memberMessages() : State.chatHistory),
+    answering: () => (orchestra.inProject() ? orchestra.answering() != null : runs.has(State.chatId)),
+    // A project's member is asked in its own chat; it answers to it, not to the coordinator.
+    ask: (command) => void (orchestra.inProject() ? orchestra.send(command) : submit(command)),
+    compact: () => void compactChat(),
+    // A project member's: compacted when nearly full, as this chat would be (views/orchestra.ts).
+    contextSeen: (c) => orchestra.contextSeen(c.chat, c.used, c.total, c.estimate),
+    openSettings,
+    closeOthers: () => {
+      if (picker.isOpen) picker.close();
+      closeHistory();
+      closeScreen();
+      permissions.close();
+      closeListening();
+    },
+    toggled: (open) => {
+      if (open) coverLog();
+      body.classList.toggle("metering", open);
+      panelChanged();
+    },
+    resized: () => panelChanged(),
+  });
   // The Plan island (island/plan.ts): its icon, left of the ring, opens and folds it.
   const planBtn = h("button", {
     class: "tool-btn plan-btn", title: tl("Plan"), "aria-label": tl("Plan"),
@@ -558,7 +532,7 @@ export function buildPrompt(
   const modelRow = h("div", { class: "model-row" },
     planStrip.el,
     h("div", { class: "chat-tools" }, newBtn, historyBtn, filesBtn, listenBtn),
-    h("div", { class: "model-side" }, planBtn, planStrip.chip, usageEl, modelBtn));
+    h("div", { class: "model-side" }, planBtn, planStrip.chip, usageRing.button, modelBtn));
 
   const body = h("div", { class: "chat-body" });
   // The projects (views/orchestra.ts): a coordinator and its threads, in place of the conversation.
@@ -611,12 +585,12 @@ export function buildPrompt(
       closeHistory();
       closeScreen();
       permissions.close();
-      closeUsage();
+      usageRing.close();
       closeListening();
     }
     panelChanged();
     drawModelButton();
-    drawUsage();
+    usageRing.draw();
   }, openSettings, () => setChatModel(State.chatId, State.settings.chatProvider, activeModel(State.settings), chatEffortOf(State.settings)));
 
   /** An open list gets the chat's full height; closing it gives the room back. */
@@ -626,7 +600,7 @@ export function buildPrompt(
     const hearing = body.classList.contains("hearing");
     // The usage menu holds the context and the limits: as much room as Listening.
     // A local model's four modes (an API provider's too) want more room than the CLIs' three.
-    const tall = (body.classList.contains("metering") && usageList.querySelector(".usage-ctx") != null)
+    const tall = usageRing.isTall
       || body.classList.contains("screening")
       || (body.classList.contains("authorizing") && usesLumoTools(State.settings.chatProvider));
     if (open === State.chatPanelOpen && hearing === State.listeningOpen && tall === State.chatPanelTall) return;
@@ -662,7 +636,7 @@ export function buildPrompt(
       closeHistory();
       closeScreen();
       permissions.close();
-      closeUsage();
+      usageRing.close();
       closeListening();
     },
     toggled: (open) => {
@@ -682,7 +656,7 @@ export function buildPrompt(
       if (picker.isOpen) picker.close();
       closeHistory();
       closeScreen();
-      closeUsage();
+      usageRing.close();
       closeListening();
     },
     toggled: (open) => {
@@ -691,9 +665,6 @@ export function buildPrompt(
       panelChanged();
     },
   });
-  const usageTitle = h("div", { class: "picker-title" });
-  const usageList = h("div", { class: "picker-list usage-list" });
-  const usagePanel = h("div", { class: "picker usage-panel usage-new" }, usageTitle, usageList);
   // What Lumo is listening to, and what it heard; a row of another chat opens it.
   const listening = buildListeningPanel({
     activeChat: () => listeningChat(),
@@ -733,7 +704,7 @@ export function buildPrompt(
     },
     back: () => openTools(),
   });
-  body.append(forge.head, chipRow, log, picker.el, historyEl, filesPanel.el, listening.el, screenEl, permissions.el, usagePanel, slashEl, queueEl, holdEl, askEl, planAsk, listenAsk, heardBar, modelRow, bar, toEnd);
+  body.append(forge.head, chipRow, log, picker.el, historyEl, filesPanel.el, listening.el, screenEl, permissions.el, usageRing.el, slashEl, queueEl, holdEl, askEl, planAsk, listenAsk, heardBar, modelRow, bar, toEnd);
   // Its rail (or its reader) over the left side, its member's header and conversation where the chat's are.
   body.insertBefore(orchestra.doc, body.firstChild);
   body.insertBefore(orchestra.rail, orchestra.doc);
@@ -788,7 +759,7 @@ export function buildPrompt(
     if (filesPanel.isOpen && !inside(filesPanel.el, filesBtn)) filesPanel.close();
     if (body.classList.contains("screening") && !inside(screenEl, screenBtn)) closeScreen();
     if (permissions.isOpen && !inside(permissions.el, permBtn)) permissions.close();
-    if (body.classList.contains("metering") && !inside(usagePanel, usageEl)) closeUsage();
+    if (usageRing.isOpen && !inside(usageRing.el, usageRing.button)) usageRing.close();
     if (body.classList.contains("hearing") && !inside(listening.el, listenBtn)) closeListening();
     // The field too: a press on it closes the commands (see the field's mousedown).
     if (slashOpen() && !inside(slashEl)) closeSlash();
@@ -875,268 +846,6 @@ export function buildPrompt(
   let editing: number | null = null;
   /** What the send button shows now: "send" or "stop". */
   let sendShows = "send";
-
-  // ── Remaining usage ───────────────────────────────────────────────────────
-
-  /** The last numbers each provider came back with (Anthropic, OpenAI, OpenRouter). */
-  const seenUsage = new Map<string, SeenUsage>();
-  /** A local model's context, per chat: each chat shows its own, not the last one answered. */
-  const seenContext = new Map<string, SeenUsage>();
-  let usageKey = "";
-  let usageSetup = false;
-  /** The chat was on screen with OpenRouter and the option on, at the last sync. */
-  let openRouterShown = false;
-  let openRouterAsking = false;
-  /** The same for Antigravity CLI, whose quotas are asked of agy (antigravity_plan.rs). */
-  let antigravityShown = false;
-  const antigravityUsage = () => State.settings.chatShowUsage && State.settings.chatProvider === "antigravity-cli";
-
-  let usageLineShown: UsageLine | null = null;
-
-  /**
-   * Whose usage the ring shows: the chat's, or on the orchestra the member on
-   * screen's (views/orchestra.ts), its own chat and the model playing it.
-   */
-  function usageScope(): { settings: Settings; chatId: string; orchestra: boolean } {
-    const member = orchestra.usageOf();
-    if (!member) return { settings: State.settings, chatId: State.chatId, orchestra: false };
-    const settings: Settings = { ...State.settings, chatProvider: member.provider as Settings["chatProvider"], chatEffort: member.effort, chatModels: { ...State.settings.chatModels, [member.provider]: member.model } };
-    if (member.provider === "anthropic") settings.model = member.model;
-    // Lumo started again since its last answer: how full it was then, until its next one says.
-    if (member.chat && member.context && !seenContext.has(member.chat)) {
-      seenContext.set(member.chat, { provider: member.provider, context: { chat: member.chat, used: member.context.used, total: member.context.total }, at: 0 });
-    }
-    return { settings, chatId: member.chat, orchestra: true };
-  }
-
-  function drawUsage(now = Date.now()) {
-    const { settings, chatId } = usageScope();
-    const local = Boolean(providerDef(settings.chatProvider).urlField);
-    const seen = local ? seenContext.get(chatId) : seenUsage.get(settings.chatProvider);
-    // A provider called by its API: this chat's context too, next to its limits.
-    const context = isApiProvider(settings.chatProvider) ? seenContext.get(chatId) : undefined;
-    // Antigravity CLI over ACP tells no quotas: the ring is how full the chat is.
-    const line = settings.chatProvider === "antigravity-cli" && !agyHeadless()
-      ? agyContextLine(settings, seenContext.get(chatId), chatId, agyContextWindow(activeModel(settings)),
-        settings.agyPlanRelayInstalled ? State.antigravityPlanUsage : null, now)
-      : usageLine(settings, State.planUsage, seen, now, State.antigravityPlanUsage, chatId, context);
-    // The countdowns move once a minute: the ring and its menu are redrawn when they do.
-    const key = line ? `${JSON.stringify(line)}\t${Math.floor(now / 60_000)}` : "";
-    if (key === usageKey) return;
-    usageKey = key;
-    usageLineShown = line;
-    usageEl.style.display = line ? "" : "none";
-    if (!line) closeUsage();
-    usageSetup = Boolean(line?.setup);
-    usageEl.classList.toggle("setup", usageSetup);
-    // A title the text already starts with ("Context: 11.7K of 64K", then "Context") is said once.
-    usageEl.title = line ? [line.text, line.live ?? "", line.title && !line.text.startsWith(line.title) ? line.title : ""].filter(Boolean).join("\n") : "";
-    usageEl.setAttribute("aria-label", line?.text ?? "");
-    usageRing.set(line?.pct ?? null, line?.color ?? null);
-    if (body.classList.contains("metering")) drawUsageMenu();
-  }
-
-  /** The menu: each limit with how much is used, its bar and when it resets. */
-  function drawUsageMenu() {
-    const line = usageLineShown;
-    const scope = usageScope();
-    const { settings, chatId } = scope;
-    // A local model's ring is its context: the menu says only that. So does
-    // an API provider's that tells no limits (Google's).
-    const local = providerDef(settings.chatProvider).urlField !== null || Boolean(line?.context);
-    usageTitle.textContent = USAGE_TEXT.title;
-    clear(usageList);
-    if (!line) return;
-    // The context as one split bar, then the limits as bars (views/usage-panel.ts).
-    usageTitle.textContent = local ? t(CONTEXT_STRINGS.title) : USAGE_TEXT.title;
-    // A project's member: the /context it answered in its own chat, as a chat's;
-    // else the one Lumo asked by itself as the menu opened, while no answer came since.
-    const messages = scope.orchestra ? orchestra.memberMessages() : State.chatHistory;
-    const report = lastContextReport(messages) ?? askedContext(chatId, messages);
-    // Claude Code's answers say how full the conversation is (claude_code.rs, chat-usage).
-    const filled = local ? null : seenContext.get(chatId)?.context ?? null;
-    // Antigravity CLI says only the tokens: its model's window comes from its name, and the figure is about.
-    const agy = settings.chatProvider === "antigravity-cli";
-    const total = filled ? (filled.total > 0 ? filled.total : agy ? agyContextWindow(activeModel(settings)) ?? 0 : 0) : 0;
-    const fill = filled && total > 0 ? { used: filled.used, total, estimate: agy } : null;
-    drawNewUsage(usageList, {
-      line, local, report, fill,
-      // A member at work would read it mid-turn as words: only between its turns.
-      askContext: settings.chatProvider === "claude-code" && !report?.fresh && !(scope.orchestra && orchestra.answering()) && !askingContext.has(chatId) ? () => {
-        closeUsage();
-        // A project's member is asked in its own chat; it answers to it, not to the coordinator.
-        if (scope.orchestra) void orchestra.send("/context");
-        else void submit("/context");
-      } : null,
-    });
-    // Taller while it holds the context (the menu may be open as /context lands).
-    if (body.classList.contains("metering")) panelChanged();
-    // A local model's context, or an API provider's: /compact from here, under its bar.
-    // Not on the orchestra: its members' chats are compacted by their own turns.
-    if (!scope.orchestra && (local || isApiProvider(settings.chatProvider)) && State.chatHistory.length > 0) {
-      const compact = h("button", { class: "usage-compact", title: t(SLASH_STRINGS.compact), onclick: () => void compactChat() },
-        svg(COMPACT_ICON, 12, { stroke: 1.8 }), h("span", { text: t(COMPACT_STRINGS.action) }));
-      usageList.append(h("div", { class: "usage-compact-row" }, compact));
-    }
-    // Antigravity CLI's quotas, refreshed in the background: Refresh opens a hidden agy for them at once (views/usage.ts).
-    if (agy && line.rows.length > 0 && agyQuotaRefreshable(settings)) {
-      const label = h("span", { text: tl("Refresh") });
-      const refresh = h("button", { class: "usage-compact", type: "button" }, svg(ICONS.arrowClockwise, 12, { stroke: 1.8 }), label);
-      refresh.addEventListener("click", () => {
-        const asked = refreshAgyQuotaNow();
-        if (!asked) return;
-        refresh.toggleAttribute("disabled", true);
-        label.textContent = tl("Refreshing…").toString();
-        void asked.then((came) => {
-          // Came: the menu is drawn again with them. Not: said a moment, then Refresh again.
-          refresh.toggleAttribute("disabled", false);
-          label.textContent = came ? tl("Refresh").toString() : t("Antigravity CLI did not answer");
-          if (!came) window.setTimeout(() => (label.textContent = tl("Refresh").toString()), 3000);
-        });
-      });
-      usageList.append(h("div", { class: "usage-compact-row" }, refresh));
-    }
-  }
-
-  /** The /context Lumo asked by itself, by chat, with how many answers the chat had then. */
-  const contextAsked = new Map<string, { text: string; answers: number }>();
-  /** Chats whose /context is being asked now: the menu shows the total meanwhile. */
-  const askingContext = new Set<string>();
-  const answersIn = (messages: readonly { role: string }[]) => messages.filter((m) => m.role === "assistant").length;
-  /** The /context asked by Lumo for `chatId`, while no answer came since. */
-  function askedContext(chatId: string, messages: readonly { role: string; content: string }[]) {
-    const asked = contextAsked.get(chatId);
-    if (!asked || asked.answers !== answersIn(messages)) return null;
-    const report = lastContextReport([{ role: "assistant", content: asked.text }]);
-    return report ? { report: report.report, fresh: true } : null;
-  }
-  /**
-   * Claude Code says only how full the conversation is with each answer: what
-   * fills it comes from its /context. Asked by Lumo as the menu opens, with no
-   * line in the chat, when the chat's Claude Code waits between two turns.
-   */
-  function askContextQuietly() {
-    const scope = usageScope();
-    const { settings, chatId } = scope;
-    if (settings.chatProvider !== "claude-code" || !chatId || askingContext.has(chatId)) return;
-    const messages = scope.orchestra ? orchestra.memberMessages() : State.chatHistory;
-    if (messages.length === 0 || lastContextReport(messages)?.fresh || askedContext(chatId, messages)) return;
-    if (scope.orchestra ? orchestra.answering() : runs.has(chatId)) return;
-    const answers = answersIn(messages);
-    askingContext.add(chatId);
-    void Bridge.chatContextReport(chatId).then((text) => {
-      if (text) contextAsked.set(chatId, { text, answers });
-    }).finally(() => {
-      askingContext.delete(chatId);
-      if (body.classList.contains("metering")) drawUsageMenu();
-    });
-  }
-
-  function openUsage() {
-    const { settings } = usageScope();
-    // Asked of Anthropic when turned on (at most every 3 minutes).
-    if (settings.chatProvider === "claude-code") refreshClaudePlanOnline();
-    // agy is asked again when its numbers are more than a minute old.
-    if (settings.chatProvider === "antigravity-cli" && settings.chatShowUsage) refreshAntigravityPlanUsage();
-    if (picker.isOpen) picker.close();
-    closeHistory();
-    closeScreen();
-    permissions.close();
-    closeListening();
-    askContextQuietly();
-    drawUsageMenu();
-    coverLog();
-    body.classList.add("metering");
-    usageEl.classList.add("open");
-    panelChanged();
-  }
-
-  function closeUsage() {
-    if (!body.classList.contains("metering")) return;
-    body.classList.remove("metering");
-    usageEl.classList.remove("open");
-    panelChanged();
-  }
-
-  usageEl.addEventListener("click", () => {
-    // Without the relay there is nothing to show yet: the ring leads to Settings.
-    if (usageSetup) {
-      openSettings();
-      return;
-    }
-    if (body.classList.contains("metering")) closeUsage();
-    else openUsage();
-  });
-
-  /** What the ring said of a chat before its answer's live count, by chat (null: nothing). */
-  const liveFrom = new Map<string, SeenUsage | null>();
-
-  /**
-   * The answer of `chat` ended: a live count still on the ring (Stop, a
-   * failure: the server never said its own) goes back to what it said before.
-   */
-  function settleLive(chat: string) {
-    if (!seenContext.get(chat)?.context?.live) return;
-    const before = liveFrom.get(chat);
-    liveFrom.delete(chat);
-    if (before) seenContext.set(chat, before);
-    else seenContext.delete(chat);
-    if (body.classList.contains("metering")) drawUsageMenu();
-    State.notify();
-  }
-
-  function keepUsage(u: ChatUsage | null | undefined) {
-    if (!u || typeof u.provider !== "string") return;
-    // An API provider's model whose context Rust doesn't know: its list's, when the picker has it.
-    if (u.context && !(u.context.total > 0) && isApiProvider(u.provider)) {
-      const total = localCapsOf(u.provider)?.maxContext ?? 0;
-      if (total > 0) u = { ...u, context: { ...u.context, total } };
-    }
-    seenUsage.set(u.provider, { ...u, at: Date.now() });
-    if (u.context && typeof u.context.chat === "string") {
-      const chat = u.context.chat;
-      // Live while a local model's answer runs (local_chat.rs filling): what
-      // the ring said before is kept, for an answer that ends without its count.
-      const before = seenContext.get(chat);
-      if (u.context.live && !before?.context?.live) liveFrom.set(chat, before ?? null);
-      if (!u.context.live) liveFrom.delete(chat);
-      seenContext.set(chat, { ...u, at: Date.now() });
-      // A project member's: compacted when nearly full, as this chat would be
-      // (views/orchestra.ts). Not by a live count: its answer's count says.
-      if (!u.context.live) orchestra.contextSeen(chat, u.context.used, u.context.total, u.context.estimate);
-    }
-    // The usage menu open on this chat shows how full it now is.
-    if (body.classList.contains("metering")) drawUsageMenu();
-    State.notify();
-  }
-
-  /**
-   * OpenRouter's key credits: asked when the chat opens on OpenRouter (unless
-   * asked less than a minute ago) and after each of its answers. Never on a timer.
-   */
-  function askOpenRouter(force: boolean) {
-    if (openRouterAsking || State.paused) return;
-    if (!State.settings.chatShowUsage || State.settings.chatProvider !== "openrouter") return;
-    const seen = seenUsage.get("openrouter");
-    if (!force && seen && Date.now() - seen.at < OPENROUTER_STALE_MS) return;
-    openRouterAsking = true;
-    void Bridge.chatUsage()
-      .then(keepUsage)
-      .finally(() => {
-        openRouterAsking = false;
-      });
-  }
-
-  // Anthropic and OpenAI: read off each answer by Rust, only while the option is on.
-  void onEvent<ChatUsage>("chat-usage", keepUsage);
-  // sync() only runs while the chat is on screen: leaving it is seen here, so
-  // coming back counts as opening the chat again.
-  State.subscribe(() => {
-    if (State.view !== "prompt" || State.mode !== "expanded") {
-      openRouterShown = false;
-      antigravityShown = false;
-    }
-  });
 
   function drawModelButton() {
     picker.refreshCaps();
@@ -1505,7 +1214,7 @@ export function buildPrompt(
     filesPanel.close();
     closeScreen();
     permissions.close();
-    closeUsage();
+    usageRing.close();
     coverLog();
     body.classList.add("hearing");
     listenBtn.classList.add("open");
@@ -1849,7 +1558,7 @@ export function buildPrompt(
     closeHistory();
     filesPanel.close();
     permissions.close();
-    closeUsage();
+    usageRing.close();
     closeListening();
     coverLog();
     body.classList.add("screening");
@@ -2067,7 +1776,7 @@ export function buildPrompt(
     closeHistory();
     filesPanel.close();
     permissions.close();
-    closeUsage();
+    usageRing.close();
     closeListening();
     if (body.classList.contains("screening")) closeScreen();
     screenTicket++;
@@ -2653,7 +2362,7 @@ export function buildPrompt(
     filesPanel.close();
     closeScreen();
     permissions.close();
-    closeUsage();
+    usageRing.close();
     closeListening();
     editing = null;
     const back = parkedUi[State.chatSlot];
@@ -2831,7 +2540,7 @@ export function buildPrompt(
     filesPanel.close();
     closeScreen();
     permissions.close();
-    closeUsage();
+    usageRing.close();
     closeListening();
     historySearch.value = "";
     drawHistory();
@@ -4497,10 +4206,7 @@ export function buildPrompt(
           }, () => {});
         } else nameByAi(run);
       }
-      askOpenRouter(true);
-      // An answer from agy used some of its quota: asked again (at most once a minute).
-      if (run.provider === "antigravity-cli") agyQuotaUsed();
-      if (antigravityUsage()) refreshAntigravityPlanUsage();
+      usageRing.answered(run.provider);
       outcome = reply.stopped ? null : "finished";
       // Answered while another chat was on screen: Past chats say so until it is opened.
       if (!reply.stopped && recorded && !run.forgotten) markAway(run.chatId, "unread", content || t(COMPACT_TEXT.answered, { helper: runSpeaker(run).who }));
@@ -4538,7 +4244,7 @@ export function buildPrompt(
     } finally {
       clearTimeout(run.timer);
       runs.delete(run.chatId);
-      settleLive(run.chatId);
+      usageRing.settle(run.chatId);
       if (outcome === "finished" && !run.forgotten) noteFinishedChat(run);
       // Its chat was deleted meanwhile: its CLI, back to waiting, ends now.
       if (run.forgotten) void Bridge.chatClose(run.chatId);
@@ -5323,7 +5029,7 @@ export function buildPrompt(
     // the turns just asked). By itself, before a question, submit holds it already.
     const own = auto == null || after;
     if (own) preparing = true;
-    closeUsage();
+    usageRing.close();
     compactingLabel = auto == null ? t(COMPACT_STRINGS.working) : t(after ? COMPACT_STRINGS.autoAfter : COMPACT_STRINGS.auto, { pct: auto });
     drawIslandActivity();
     const row = typingDots(compactingLabel);
@@ -5334,7 +5040,7 @@ export function buildPrompt(
       const done = await Bridge.chatCompact(chatId);
       if (done) {
         setCompact(chatId, { upto: done.upto, summary: done.summary });
-        estimateContext(chatId, done.before, done.after, done.next);
+        usageRing.compacted(chatId, done.before, done.after, done.next);
         // The line where it was compacted shows at once.
         if (chatId === State.chatId) renderedCount = -1;
       }
@@ -5372,28 +5078,12 @@ export function buildPrompt(
   }
 
   /**
-   * After a compaction the ring shows an estimate until the next answer says:
-   * for a local model, what its next question starts from (`next`, chat.rs
-   * compact); else what the chat filled, less the history the summary
-   * replaced (about three characters a token, as local_chat.rs counts).
-   */
-  function estimateContext(chatId: string, before: number, after: number, next?: number) {
-    const seen = seenContext.get(chatId);
-    const c = seen?.context;
-    if (!seen || !c || !(c.total > 0)) return;
-    // The count before took in the last answer's own reasoning and whole tool
-    // results, which never go again: taken from it, the summary left the ring nearly full.
-    const used = next != null && next > 0 ? next : Math.max(Math.round(after / 3), Math.round(c.used - (before - after) / 3));
-    seenContext.set(chatId, { ...seen, context: { ...c, used, estimate: true }, at: Date.now() });
-  }
-
-  /**
    * A local model's or API provider's chat over 80 % full, with "Compact by itself" on:
    * how full (%) when it should be compacted before the next question, else null.
    */
   function autoCompactAt(): number | null {
     if (State.settings.chatAutoCompact === false || !usesLumoTools(State.settings.chatProvider)) return null;
-    const c = seenContext.get(State.chatId)?.context;
+    const c = usageRing.context(State.chatId);
     if (!c || c.estimate || c.live || !(c.total > 0) || State.chatHistory.length === 0) return null;
     const pct = Math.round((c.used / c.total) * 100);
     return pct >= AUTO_COMPACT_PCT ? pct : null;
@@ -5585,7 +5275,7 @@ export function buildPrompt(
       const files = [...(file ? [file] : []), ...moreFiles];
       const items = screenItems(screen);
       // Mantissa reads a photo while its question is typed; a question on its way takes them first.
-      if (!preparing) picturesWaiting(picturesFor(usageScope().settings.chatProvider, files, screen.shots));
+      if (!preparing) picturesWaiting(picturesFor(usageRing.provider(), files, screen.shots));
       const pictures = files.map((f) => (PICTURE_FILE.test(f.name) ? filePicturesHere.get(f.path) ?? "" : ""));
       const attached = files.length + items.length;
       const filesKey = [
@@ -5788,15 +5478,7 @@ export function buildPrompt(
 
       micBtn.classList.toggle("lit", State.liveActive);
       drawModelButton();
-      const openRouter = State.mode === "expanded" && State.view === "prompt"
-        && State.settings.chatShowUsage && State.settings.chatProvider === "openrouter";
-      if (openRouter && !openRouterShown) askOpenRouter(false);
-      openRouterShown = openRouter;
-      // agy: asked when the chat opens on it (stale numbers only), as for OpenRouter.
-      const agyShown = State.mode === "expanded" && State.view === "prompt" && antigravityUsage();
-      if (agyShown && !antigravityShown) refreshAntigravityPlanUsage();
-      antigravityShown = agyShown;
-      drawUsage();
+      usageRing.sync();
 
       input.placeholder = workshop
         ? t(FORGE_STRINGS.placeholder)
