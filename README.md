@@ -16,9 +16,6 @@
 
 </div>
 
-> [!IMPORTANT]
-> **Antigravity CLI is headless again (since 0.25.0).** Since December 1, 2026 Google's terms let apps like Lumo run the official, unmodified Antigravity CLI with your Google account, headless or over ACP. So Lumo runs agy as it did before 0.24.0, with one change kept: agy names the chat in its first answer. The ACP way of 0.24.0 stays in the code behind one switch. [Details](windows/README.md#chat-with-your-google-account-antigravity-cli)
-
 ## What is it?
 
 You start Claude Code, Codex or another AI agent, then go do something else. Lumo sits at the top of the screen as a small island with two eyes: it shows what the agent is doing, lights up when the agent needs you, and lets you answer with one click (or `Y` / `N`) from wherever you are.
@@ -61,7 +58,7 @@ Open the same chats on your phone, tablet or another computer: what you ask ther
 
 ### …and more
 
-Your own tools for the agents · agents that browse the web in hidden tabs · Lumo listening to GitHub, a file or a web page · your email and Google Calendar on the island · a voice call with Gemini Live · Claude Code and Antigravity using the computer, every action approved · 11 languages. All in the **[full guide](windows/README.md)**.
+Your own tools for the agents · agents that browse the web in hidden tabs · Lumo listening to GitHub, a file or a web page · your email and Google Calendar on the island · a voice call with Gemini Live · any AI using the computer, every action approved · 11 languages. All in the **[full guide](windows/README.md)**.
 
 ## Install
 
