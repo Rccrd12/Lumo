@@ -151,9 +151,16 @@ test("a heading's own hashes are part of its title, closing ones are not", () =>
 });
 
 test("a link or a long sentence in a bullet is not a row", () => {
-  const cards = parseCards("", "## A\n- https://example.com/x\n- [Docs](https://a.b): read them\n## B");
-  assert.deepEqual(cards.cards[0].fields, []);
-  assert.equal(cards.cards[0].text.length, 2);
+  const cards = parseCards(
+    "",
+    "## A\n- https://example.com/x\n- [Docs](https://a.b): read them\n- Bip generati al volo: nessun file audio da scaricare\n- Tempo di cottura: 20 min\n- **Bip generati al volo**: si\n## B",
+  );
+  assert.deepEqual(cards.cards[0].fields, [
+    ["Tempo di cottura", "20 min"],
+    ["Bip generati al volo", "si"],
+  ]);
+  assert.equal(cards.cards[0].text.length, 3);
+  assert.equal(cards.cards[0].text[2], "• Bip generati al volo: nessun file audio da scaricare");
 });
 
 test("icons: a character or two, an emoji, or a planet", () => {
