@@ -673,6 +673,7 @@ button.rm-row:active { transform: scale(0.975); }
 /* Nothing scrolls under a finger here: one that slides a little still presses. */
 #lumo .rm-screen :is(.rm-now, .rm-hold, .rm-stop, .rm-screen-top .rm-round) { touch-action: none; }
 .rm-window:focus-visible { box-shadow: inset 0 0 0 2px var(--light); }
+.rm-pane { position: absolute; inset: 0; overflow: hidden; }
 .rm-stage { position: absolute; top: 0; left: 0; transition: filter 0.25s; }
 .rm-stage.glide { transition: filter 0.25s, transform 0.4s cubic-bezier(0.2, 0.7, 0.2, 1), width 0.4s cubic-bezier(0.2, 0.7, 0.2, 1), height 0.4s cubic-bezier(0.2, 0.7, 0.2, 1); }
 .rm-stage canvas { display: block; width: 100%; height: 100%; }
@@ -771,7 +772,12 @@ button.rm-row:active { transform: scale(0.975); }
 .full .rm-screen-row { padding: 10px 14px 0; }
 /* Nothing over the picture but the way out. */
 .full.bare :is(.rm-captions, .rm-screen-row, .rm-comp) { display: none; }
+.full.bare .rm-who { visibility: hidden; }
 .keys-up .full .rm-screen-row { padding-top: 8px; }
+/* A tablet lying down: the picture would go up to the top, under the buttons. */
+@media (orientation: landscape) and (min-height: 521px) {
+  .full .rm-pane { top: calc(var(--rm-top) + 60px); }
+}
 /* A phone lying down: the messages beside the screen, or as big as the page the plan, Stop and the field on one line. */
 @media (orientation: landscape) and (max-height: 520px) {
   .rm-chat:not(.full):has(> .rm-screen:not([hidden])) {
@@ -782,7 +788,11 @@ button.rm-row:active { transform: scale(0.975); }
   .rm-chat:not(.full) > .rm-bar { grid-column: 1 / -1; }
   .rm-chat:not(.full) > .rm-screen { grid-area: 2 / 1 / -1 / 2; align-self: start; }
   .rm-screen:not([hidden]) ~ :is(.rm-scroll, .rm-end, .rm-comp) { grid-column: 2; }
-  .full .rm-screen-top { background: none; }
+  /* The picture goes between the buttons on top, not under them, and who is at work down its side, as far as a message written to it (164px from the foot). */
+  .full .rm-pane { left: calc(max(16px, env(safe-area-inset-left, 0px)) + 52px); right: calc(max(16px, env(safe-area-inset-right, 0px)) + 52px); }
+  .full .rm-screen-top { bottom: 164px; grid-template-rows: 44px minmax(0, 1fr); gap: 10px 0; padding-bottom: 0; background: none; }
+  .full .rm-screen-top > :last-child { grid-area: 1 / 3; }
+  .full .rm-who { grid-area: 2 / 3; align-self: start; width: 34px; height: auto; max-height: 100%; padding: 12px 0 14px; writing-mode: vertical-rl; }
   .full .rm-captions { padding-inline: max(14px, env(safe-area-inset-left, 0px)) max(14px, env(safe-area-inset-right, 0px)); }
   .rm-captions p { max-width: 60%; }
   .full .rm-screen-row { width: 50%; height: 74px; padding: 8px 6px 14px max(14px, env(safe-area-inset-left, 0px)); }
