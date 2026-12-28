@@ -1,4 +1,4 @@
-// Records the README's main video (docs/media/hero.gif) on a real Windows
+// Records a video like the README's main one (docs/media/hero.webp) on a real Windows
 // desktop: the running Lumo, a pretend Claude Code session sent through the
 // real lumo-hook.exe, the real mouse clicking Allow, and ffmpeg recording the
 // top of the screen. Nothing real runs: the "npm test" Lumo is asked about is

@@ -12,7 +12,7 @@
 
 **[Download for Windows](https://github.com/Rccrd12/Lumo/releases/download/windows-latest/Lumo-Windows-setup.exe)** · [Full guide](windows/README.md) · [What's new](CHANGELOG.md)
 
-<img src="docs/media/hero.gif" width="760" alt="On the Windows desktop: Claude Code at work on the closed island, a permission request opening it, Allow clicked, and Done">
+<img src="docs/media/hero.webp" width="760" alt="On the Windows desktop: Claude Code at work on the closed island, a permission request opening it, Allow clicked, the tests running on the home, and Claude Code finished">
 
 </div>
 
@@ -29,23 +29,39 @@ You start Claude Code, Codex or another AI agent, then go do something else. Lum
 
 Claude Code, Codex, Copilot CLI, Antigravity, Cursor, OpenCode, Amp and more, each session on one home with what it reads, edits and runs, and a green **Done** when it finishes. Timers, music, your calendar and email sit beside them.
 
-<img src="docs/media/home.gif" width="760" alt="The closed island opening on the home: a permission waiting, two sessions, a timer, music, calendar and email; Y allows it">
+<img src="docs/media/home.webp" width="760" alt="The island open on the home: a permission waiting, two sessions, music, calendar and email; a click on Y allows it, another starts a 10-minute timer">
 
 ### ✅ Approve without switching windows
 
 Permissions, questions and plans come up as a card. **Allow** or **Deny** with a click; nothing is ever allowed without it.
 
-<img src="docs/media/plan.gif" width="760" alt="Claude Code asking to start a four-step plan, Approve clicked, the steps ticking off on the home">
+<img src="docs/media/question.webp" width="760" alt="Claude Code asking how people should sign in, with three answers to pick from; Email link clicked, and Claude Code going on with it">
 
 ### 💬 Chat with any AI
 
 Claude, Gemini, ChatGPT, OpenRouter or a model on your own PC, with an API key or the Claude, ChatGPT or Google plan you already have. Drop files, share your screen, and get charts, formulas and checklists right in the answer.
 
-<img src="docs/media/chat.gif" width="760" alt="A question typed in the island's chat and the answer streaming in with a bar chart">
+<img src="docs/media/chat.webp" width="760" alt="A question typed in the island's chat and the answer streaming in with a line chart">
+
+Ask for a bigger job and the AI makes a plan: its steps tick off as it works.
+
+<img src="docs/media/plan.webp" width="760" alt="A chat asked to plan an app's launch: the plan's four steps ticking off one by one, then the answer">
+
+### 🤝 Put several agents on it
+
+Any AI in the chat can start agents that work at the same time, each on its own part. One card shows what each is doing, then the answer brings their results together.
+
+<img src="docs/media/agents.webp" width="760" alt="Three agents checking a website for bugs, speed and accessibility at the same time on one card, then one answer with what they found">
+
+### 📱 Continue from your phone
+
+Open the same chats on your phone, tablet or another computer: what you ask there shows on the PC as it is answered. It is off until you turn it on ([how](windows/README.md#lumo-on-your-other-devices)).
+
+<img src="docs/media/phone.webp" width="760" alt="The same chat on the PC and on a phone: a question sent from the phone appears on both, and the answer is written on both at once">
 
 ### …and more
 
-Agents of their own for every AI, on one card · your own tools for the agents · agents that browse the web in hidden tabs · Lumo listening to GitHub, a file or a web page · your email and Google Calendar on the island · a voice call with Gemini Live · Claude Code and Antigravity using the computer, every action approved · 11 languages. All in the **[full guide](windows/README.md)**.
+Your own tools for the agents · agents that browse the web in hidden tabs · Lumo listening to GitHub, a file or a web page · your email and Google Calendar on the island · a voice call with Gemini Live · Claude Code and Antigravity using the computer, every action approved · 11 languages. All in the **[full guide](windows/README.md)**.
 
 ## Install
 
