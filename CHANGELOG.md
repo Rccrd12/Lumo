@@ -16,6 +16,7 @@
 - **Updates that reach the end**: a download that drops is tried again by itself up to 4 times, a server gone silent no longer leaves it hanging, and a beta is found as soon as it is out
 - **A restored chat answers again**: a question sent as a screenshot or a file alone made Claude refuse every message after it ("user messages must have non-empty content")
 - **Your files are safer**: uninstalling keeps the chats' files unless you ask to delete the app's data, and changing the backups' folder moves all of them or none
+- **Lumo starts in Windows Sandbox**: it stopped at "Could not find the WebView2 Runtime" where Windows names a version of WebView2 that isn't on the disk; it now uses the one that is
 - **Text typed in Windows 11's Notepad arrives as it was sent**: it came out garbled while the AI was told it had been typed. Lumo now reads it back, and says so when it isn't there
 - **Code and cards in the answers**: a command written on the opening line of a code block shows as code instead of an empty block, code in a steps card takes the card's whole width, and a sentence with a colon in it is no longer taken for a card's field
 - **Chat backups** no longer shows an empty card while the backups are counted: it says it is reading them
