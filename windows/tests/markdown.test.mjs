@@ -34,6 +34,10 @@ test("a fenced code block keeps its lines as they are, language apart", () => {
   ]);
   // An unclosed fence runs to the end, as while an answer is still streaming.
   assert.deepEqual(parseMarkdown("```\nlet x"), [{ kind: "code", lang: "", code: "let x" }]);
+  // A closed empty fence with spaces on its opening line is code written on the fence line.
+  assert.deepEqual(parseMarkdown("```pip install pygame\n```"), [{ kind: "code", lang: "", code: "pip install pygame" }]);
+  assert.deepEqual(parseMarkdown("```python\n```"), [{ kind: "code", lang: "python", code: "" }]);
+  assert.deepEqual(parseMarkdown("```diff src/a.ts\n```"), [{ kind: "code", lang: "diff src/a.ts", code: "" }]);
 });
 
 test("lists keep their markers and nesting", () => {
