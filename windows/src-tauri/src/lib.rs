@@ -128,6 +128,7 @@ mod web_image;
 mod web_search;
 mod webview_drop;
 mod webview_memory;
+mod webview_runtime;
 mod window_control;
 mod workspace;
 
@@ -1818,6 +1819,7 @@ pub fn run() {
     migrate::engine();
     migrate::keys();
     migrate::registry();
+    webview_runtime::ensure();
     let mut loaded = settings::load();
     // Mantissa where it is installed now, so nobody points Lumo there by hand.
     if mantissa::follow_install(&mut loaded) {
