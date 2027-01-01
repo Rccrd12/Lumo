@@ -155,6 +155,20 @@ pub(crate) fn user_message(first: bool, context: Option<&ChatContext>, query: &s
     json!({ "role": "user", "content": leading })
 }
 
+/// The question, under the note of the chat's working folder when it has one to say (chat::cwd_note).
+fn with_cwd(mut user: Value, note: Option<String>) -> Value {
+    let Some(note) = note else { return user };
+    user["content"] = match user["content"].take() {
+        Value::String(text) => json!(format!("{note}\n\n{text}")),
+        Value::Array(mut parts) => {
+            parts.insert(0, json!({ "type": "text", "text": note }));
+            json!(parts)
+        }
+        other => other,
+    };
+    user
+}
+
 /// Screenshots and files the user shared (screen.rs): image parts, and the
 /// text of a text file, ahead of the message's text, on whichever turn they
 /// were added.
@@ -357,7 +371,7 @@ pub async fn send(
     }
     let turn = chat.begin(p.id);
     let pdf = if matches!(p.id, "openai" | "openrouter") { PdfAs::File } else { PdfAs::TextAndPages { pages: MAX_PDF_PAGES, chars: MAX_PDF_CHARS } };
-    let user = with_images(user_message(turn.first, context.as_ref(), &query, pdf), images, pdf);
+    let user = with_cwd(with_images(user_message(turn.first, context.as_ref(), &query, pdf), images, pdf), chat::cwd_note(chat.id(), &turn.history));
     // Lumo's email tools, usable only while this turn runs.
     let mail = crate::mail::ai_tools(app);
     let _mail = (!mail.is_empty()).then(crate::mail::agent_turn);
@@ -377,7 +391,7 @@ pub async fn send(
     let system = format!(
         "{}{}{}{browsing}{plan}{}{}",
         chat::system_prompt_in(chat, web, true),
-        chat::api_tools_note(chat.id(), mail),
+        chat::api_tools_note(mail),
         if web { crate::web_search::NOTE } else { "" },
         crate::api_agents::NOTE,
         crate::orchestra::note(chat.id(), true)
@@ -1685,6 +1699,15 @@ mod tests {
 
     fn p(id: &str) -> &'static Provider {
         provider(id).unwrap()
+    }
+
+    #[test]
+    fn the_working_folder_is_said_above_the_question() {
+        let note = Some("(Lumo: here)".to_string());
+        assert_eq!(with_cwd(json!({ "role": "user", "content": "q" }), note.clone())["content"], "(Lumo: here)\n\nq");
+        let parts = with_cwd(json!({ "role": "user", "content": [{ "type": "text", "text": "q" }] }), note);
+        assert_eq!(parts["content"], json!([{ "type": "text", "text": "(Lumo: here)" }, { "type": "text", "text": "q" }]));
+        assert_eq!(with_cwd(json!({ "role": "user", "content": "q" }), None)["content"], "q");
     }
 
     #[test]
