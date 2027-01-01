@@ -169,39 +169,43 @@ fn without_cache(body: &mut Value) {
         b.insert("system".into(), json!(text));
     }
     if let Some(messages) = b.get_mut("messages").and_then(Value::as_array_mut) {
-        for m in messages {
-            if let Some(blocks) = m.get_mut("content").and_then(Value::as_array_mut) {
-                for block in blocks {
-                    if let Some(obj) = block.as_object_mut() {
-                        obj.remove("cache_control");
-                    }
-                }
-            }
+        without_marks(messages);
+    }
+}
+
+/// Takes the `cache_control` breakpoints off `messages`.
+fn without_marks(messages: &mut [Value]) {
+    for block in messages.iter_mut().filter_map(|m| m["content"].as_array_mut()).flatten() {
+        if let Some(obj) = block.as_object_mut() {
+            obj.remove("cache_control");
         }
     }
 }
 
-/// Moves the message-level `cache_control` breakpoint to the last content block
-/// of the last message so prompt caching stays warm across long tool loops.
+/// Moves the message-level `cache_control` breakpoints, so the next request
+/// reads from the cache all that it has in common with this one. The API
+/// writes the cache only where a breakpoint is, and from each looks back over
+/// 20 blocks at most for what an earlier request wrote. So one goes on:
+///   * the last message, which the next round goes on from;
+///   * the question being answered, which stays as it is when the rounds after
+///     it change (`keep_last_screenshots`, `prune_old_tool_results`);
+///   * when the question is the last message, the user's message before it, the
+///     last one asked with before its answer, which may be more than 20 blocks.
+///
+/// With the instructions' that is three at most: the API takes four.
 fn refresh_cache_control(body: &mut Value) {
     if !cached(body) {
         return;
     }
     let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else { return };
-    for m in messages.iter_mut() {
-        if let Some(blocks) = m.get_mut("content").and_then(Value::as_array_mut) {
-            for block in blocks {
-                if let Some(obj) = block.as_object_mut() {
-                    obj.remove("cache_control");
-                }
-            }
-        }
-    }
-    if let Some(last) = messages.last_mut() {
-        if let Some(blocks) = last.get_mut("content").and_then(Value::as_array_mut) {
-            if let Some(obj) = blocks.last_mut().and_then(Value::as_object_mut) {
-                obj.insert("cache_control".into(), json!({ "type": "ephemeral" }));
-            }
+    without_marks(messages);
+    let Some(last) = messages.len().checked_sub(1) else { return };
+    let has_results = |m: &Value| m["content"].as_array().is_some_and(|b| b.iter().any(|b| b["type"] == "tool_result"));
+    let question = messages.iter().rposition(|m| m["role"] == "user" && !has_results(m));
+    let before = question.filter(|q| *q == last).and_then(|q| messages[..q].iter().rposition(|m| m["role"] == "user"));
+    for at in [Some(last), question, before].into_iter().flatten() {
+        if let Some(obj) = messages[at]["content"].as_array_mut().and_then(|b| b.last_mut()).and_then(Value::as_object_mut) {
+            obj.insert("cache_control".into(), json!({ "type": "ephemeral" }));
         }
     }
 }
@@ -288,9 +292,40 @@ fn is_thinking_signature_error(error: &str) -> bool {
         || e.contains("bound to a different conversation")
 }
 
+/// The most pictures a request carries, the user's with the tools': past 20,
+/// the API takes only smaller ones.
+const MAX_PICTURES: usize = 18;
+/// The most the tools' pictures weigh in a request (base64), of the API's 32 MB.
+const MAX_PICTURES_BYTES: usize = 12 * 1024 * 1024;
+
+/// How many pictures the request carries, the user's and the tools', and what the tools' weigh.
+fn pictures_in(body: &Value) -> (usize, usize, usize) {
+    let (mut users, mut tools, mut bytes) = (0, 0, 0);
+    for block in body["messages"].as_array().into_iter().flatten().filter_map(|m| m["content"].as_array()).flatten() {
+        users += usize::from(block["type"] == "image");
+        for part in block["content"].as_array().into_iter().flatten().filter(|p| block["type"] == "tool_result" && p["type"] == "image") {
+            tools += 1;
+            bytes += part["source"]["data"].as_str().map_or(0, str::len);
+        }
+    }
+    (users, tools, bytes)
+}
+
+/// Keeps the request under the API's limits in a long turn: once it carries
+/// more than `MAX_PICTURES` pictures, or they weigh too much, only the
+/// newest `KEEP_PICTURES` screenshots stay. They go all at once, never one a
+/// round: taking one out changes the conversation where it was, and the API
+/// reads all that follows again instead of from its cache.
+fn spare_screenshots(body: &mut Value) {
+    let keep = lumo_local::guard::KEEP_PICTURES;
+    let (users, tools, bytes) = pictures_in(body);
+    if tools > MAX_PICTURES.saturating_sub(users).max(keep) || bytes > MAX_PICTURES_BYTES {
+        keep_last_screenshots(body, keep);
+    }
+}
+
 /// Only the newest `keep` screenshots of the tools' answers stay in the
-/// request, so a long turn stays under the API's limits (its size, and the
-/// size each picture may have past 20); the older ones are said in words.
+/// request; the older ones are said in words.
 /// Any `thinking` / `redacted_thinking` blocks in assistant messages after the
 /// first modified message are stripped so Anthropic's signature binding stays valid.
 fn keep_last_screenshots(body: &mut Value, keep: usize) {
@@ -468,6 +503,31 @@ fn paused_tail(messages: &[Value], from: usize) -> Vec<Value> {
     let slice = messages.get(from..).unwrap_or_default();
     let tail = slice.iter().rev().take_while(|m| m["role"] == "assistant").count();
     assistant_blocks(&slice[slice.len() - tail..])
+}
+
+/// The conversation as it was sent, `messages` (a turn that began after
+/// `from`), then `answer`: what the next question goes after while the cache
+/// lasts (`Chat::keep_sent`). The pieces of an answer that paused are in `answer`.
+fn as_sent(mut messages: Vec<Value>, from: usize, answer: Value) -> Vec<Value> {
+    while messages.len() > from && messages.last().is_some_and(|m| m["role"] == "assistant") {
+        messages.pop();
+    }
+    without_marks(&mut messages);
+    messages.push(json!({ "role": "assistant", "content": answer }));
+    messages
+}
+
+/// What a request is asked with besides the conversation: with any of it
+/// changed the API's cache is of no use, and the reasoning it signed isn't
+/// taken back.
+fn asked_with(key: &str, model: &str, system: &str, tools: &[(String, String, Value)], effort: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (key, model, system, effort).hash(&mut h);
+    for (id, description, schema) in tools {
+        (id, description, schema.to_string()).hash(&mut h);
+    }
+    h.finish()
 }
 
 /// A server tool's result (web_search_tool_result, code_execution_tool_result…),
@@ -824,7 +884,7 @@ async fn agent_turn(app: &AppHandle, chat_id: &str, l: &Launch, task: crate::api
                 messages.push(json!({ "role": "user", "content": results }));
             }
         }
-        keep_last_screenshots(&mut body, lumo_local::guard::KEEP_PICTURES);
+        spare_screenshots(&mut body);
     }
 }
 
@@ -918,10 +978,7 @@ pub async fn send(
     let key = secrets::get(KEY).ok_or_else(|| t("API key missing. Open settings."))?;
     let endpoint = endpoint()?;
 
-    let turn = chat.begin(chat::ANTHROPIC);
-    let mut content = image_blocks(images);
-    content.extend(user_content(turn.first, context.as_ref(), &query));
-    let user = json!({ "role": "user", "content": content });
+    let mut turn = chat.begin(chat::ANTHROPIC);
     // Lumo's email tools, usable only while this turn runs.
     let mail = crate::mail::ai_tools(app);
     let _mail = (!mail.is_empty()).then(crate::mail::agent_turn);
@@ -970,20 +1027,35 @@ pub async fn send(
     let system = format!(
         "{}{}{browsing}{plan}{}{}",
         chat::system_prompt_in(chat, true, true),
-        chat::api_tools_note(chat.id(), mail),
+        chat::api_tools_note(mail),
         crate::api_agents::NOTE,
         crate::orchestra::note(chat.id(), true)
     );
     let system = if use_computer { format!("{}{}", crate::computer::with_note(&system, grid, true), crate::computer_handoff::note(chat.id(), hands)) } else { system };
     let computer_turn = use_computer.then(|| crate::computer::OtherTurn::begin(app, chat::ANTHROPIC, chat.id(), "anthropic", mode, grid));
-    let mut body = with_user_tools(request_body(model, &system, &turn.history, &user, known.max_tokens), &tools);
-    if NO_CACHE.load(Ordering::Relaxed) {
-        without_cache(&mut body);
-    }
     // The effort picked, when the model takes it (its list says which; one
     // that refuses it after all is asked again at its own). One picked for
     // another provider (Claude Code's) that this model doesn't take: its own.
-    if known.efforts.iter().any(|e| e == effort) {
+    let effort = known.efforts.iter().any(|e| e == effort).then_some(effort);
+    // While the cache lasts the question goes after the very messages it
+    // holds; later, after what the chat keeps of them, which is shorter.
+    let with = asked_with(&key, model, &system, &tools, effort.unwrap_or_default());
+    let again = if NO_CACHE.load(Ordering::Relaxed) { None } else { chat.sent_again(with) };
+    let sent_as_it_was = again.is_some();
+    if let Some(messages) = again {
+        turn.history = messages;
+    }
+    let mut content = image_blocks(images);
+    content.extend(chat::cwd_note(chat.id(), &turn.history).map(|note| json!({ "type": "text", "text": note })));
+    content.extend(user_content(turn.first, context.as_ref(), &query));
+    let user = json!({ "role": "user", "content": content });
+    let mut body = with_user_tools(request_body(model, &system, &turn.history, &user, known.max_tokens), &tools);
+    // The screenshots kept as they were sent, with the pictures of this question.
+    spare_screenshots(&mut body);
+    if NO_CACHE.load(Ordering::Relaxed) {
+        without_cache(&mut body);
+    }
+    if let Some(effort) = effort {
         body["output_config"] = json!({ "effort": effort });
     }
 
@@ -993,6 +1065,8 @@ pub async fn send(
     let mut said: Vec<String> = Vec::new();
     let rounds_from = turn.history.len() + 1;
     let body_cell = Mutex::new(body);
+    // When the last request left: the cache lasts from there.
+    let asked_at = Mutex::new(Instant::now());
     let answer = async {
         let mut smaller = false;
         let mut retried = false;
@@ -1002,6 +1076,7 @@ pub async fn send(
                 refresh_cache_control(&mut b);
                 b.clone()
             };
+            *asked_at.lock().unwrap_or_else(|p| p.into_inner()) = Instant::now();
             // Each request is news (the first, a retry, the round after the tools).
             events.signal(app);
             let before = said.join("\n\n");
@@ -1102,24 +1177,37 @@ pub async fn send(
                         messages.push(json!({ "role": "user", "content": results }));
                     }
                 }
-                keep_last_screenshots(&mut b, lumo_local::guard::KEEP_PICTURES);
+                spare_screenshots(&mut b);
             }
         }
     };
     let plain = chat::plain_question(turn.first, context.as_ref(), &query);
+    // The turn just kept, as it was sent too, for a question asked before the cache is over.
+    let keep_sent = |messages: Vec<Value>, answer: Value| {
+        if NO_CACHE.load(Ordering::Relaxed) {
+            return;
+        }
+        let at = *asked_at.lock().unwrap_or_else(|p| p.into_inner());
+        chat.keep_sent(&turn, with, at, as_sent(messages, rounds_from, answer));
+        // Held no longer than it is of use: it may be many screenshots.
+        let (app, id) = (app.clone(), chat.id().to_string());
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(chat::SENT_LASTS).await;
+            if let Some(chat) = tauri::Manager::try_state::<chat::Chats>(&app).and_then(|c| c.find(&id)) {
+                chat.forget_sent();
+            }
+        });
+    };
     let Some(response) = chat.unless_stopped(answer).await else {
         // Stopped: what showed stays, in the chat and in the conversation.
         let computer = computer_turn.and_then(|t| t.finish(true));
         let shown = shown.into_inner().unwrap_or_else(|p| p.into_inner()).trim().to_string();
-        let kept = body_cell
-            .into_inner()
-            .unwrap_or_else(|p| p.into_inner())["messages"]
-            .as_array()
-            .map(|m| kept_rounds(m, rounds_from))
-            .unwrap_or_default();
+        let messages = body_cell.into_inner().unwrap_or_else(|p| p.into_inner())["messages"].as_array().cloned().unwrap_or_default();
+        let kept = kept_rounds(&messages, rounds_from);
         if !shown.is_empty() || !kept.is_empty() {
             let text = if shown.is_empty() { "(Stopped.)".to_string() } else { shown.clone() };
             chat.commit_with_rounds(&turn, user, kept, json!({ "role": "assistant", "content": text }), &plain, &shown);
+            keep_sent(messages, json!(text));
         }
         return Ok(ChatReply { computer, ..ChatReply::stopped(shown, None) });
     };
@@ -1148,11 +1236,19 @@ pub async fn send(
         // An answer cut while it was still writing a tool call keeps only its
         // text: the call never ran, and left open it would break the chat.
         let content = if calls_left_open(&whole) { json!(said_now) } else { json!(whole) };
-        chat.commit(&turn, user, json!({ "role": "assistant", "content": content }), &plain, &text);
+        // Reasoning signed after messages the chat keeps shorter doesn't go with those.
+        let stored = match &content {
+            Value::Array(blocks) if sent_as_it_was => json!(without_thinking(blocks.clone())),
+            _ => content.clone(),
+        };
+        chat.commit(&turn, user, json!({ "role": "assistant", "content": stored }), &plain, &text);
+        keep_sent(messages, content);
         return Ok(ChatReply { computer, ..ChatReply::answer(text, None) });
     }
     said.push(text);
     let text = said.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
+    let answered = !calls_left_open(&whole) && response_text(&whole).is_some();
+    let sent_answer = answered.then(|| json!(whole.clone()));
     let final_msg = if has_server_blocks(&whole) && !calls_left_open(&whole) {
         json!(without_thinking(whole))
     } else if said_now.trim().is_empty() {
@@ -1161,6 +1257,7 @@ pub async fn send(
         json!(said_now)
     };
     chat.commit_with_rounds(&turn, user, kept, json!({ "role": "assistant", "content": final_msg }), &plain, &text);
+    keep_sent(messages, sent_answer.unwrap_or(final_msg));
     Ok(ChatReply { computer, ..ChatReply::answer(text, None) })
 }
 
@@ -2320,11 +2417,118 @@ mod tests {
         assert_eq!(body["messages"][0]["content"][0]["cache_control"], json!({"type":"ephemeral"}));
         body["messages"].as_array_mut().unwrap().push(json!({"role":"assistant","content":[{"type":"tool_use","id":"1","name":"pc_read","input":{}}]}));
         body["messages"].as_array_mut().unwrap().push(json!({"role":"user","content":[tool_result("1", "ok".into(), false, None)]}));
+        body["messages"].as_array_mut().unwrap().push(json!({"role":"assistant","content":[{"type":"tool_use","id":"2","name":"pc_read","input":{}}]}));
+        body["messages"].as_array_mut().unwrap().push(json!({"role":"user","content":[tool_result("2", "ok".into(), false, None)]}));
         refresh_cache_control(&mut body);
-        assert!(body["messages"][0]["content"][0].get("cache_control").is_none(), "moved off older message");
-        assert_eq!(body["messages"][2]["content"][0]["cache_control"], json!({"type":"ephemeral"}));
+        assert_eq!(marked(&body), [0, 4], "the question and the last round, not the one between");
         without_cache(&mut body);
-        assert!(body["messages"][2]["content"][0].get("cache_control").is_none(), "without_cache strips message breakpoints too");
+        assert!(marked(&body).is_empty(), "without_cache strips message breakpoints too");
+    }
+
+    /// The messages with a cache breakpoint.
+    fn marked(body: &Value) -> Vec<usize> {
+        let has = |m: &Value| m["content"].as_array().is_some_and(|b| b.iter().any(|b| b.get("cache_control").is_some()));
+        body["messages"].as_array().unwrap().iter().enumerate().filter(|(_, m)| has(m)).map(|(i, _)| i).collect()
+    }
+
+    #[test]
+    fn a_new_question_finds_the_cache_past_a_long_answer() {
+        // An answer with a web search is made of many blocks, more than the 20 the API looks back over.
+        let answer: Vec<Value> = (0..30).map(|i| json!({ "type": "text", "text": format!("cited {i}") })).collect();
+        let history = [
+            json!({ "role": "user", "content": [{ "type": "text", "text": "first" }] }),
+            json!({ "role": "assistant", "content": [{ "type": "tool_use", "id": "1", "name": "pc_read", "input": {} }] }),
+            json!({ "role": "user", "content": [tool_result("1", "ok".into(), false, None)] }),
+            json!({ "role": "assistant", "content": answer }),
+        ];
+        let mut body = request_body("claude-x", "sys", &history, &json!({ "role": "user", "content": [{ "type": "text", "text": "second" }] }), 1000);
+        refresh_cache_control(&mut body);
+        // With the instructions', and the one the API puts on the last block: four at most.
+        assert_eq!(marked(&body), [2, 4]);
+    }
+
+    #[test]
+    fn screenshots_go_many_at_once_so_most_rounds_read_the_cache() {
+        let round = |n: usize| {
+            [
+                json!({ "role": "assistant", "content": [{ "type": "thinking", "thinking": "t", "signature": "s" }, { "type": "tool_use", "id": format!("t{n}"), "name": "screenshot", "input": {} }] }),
+                json!({ "role": "user", "content": [tool_result(&format!("t{n}"), format!("Screen {n}"), false, Some(format!("P{n}")))] }),
+            ]
+        };
+        let mut body = json!({ "messages": [{ "role": "user", "content": [{ "type": "text", "text": "go" }] }] });
+        let mut changed = 0;
+        for n in 1..=60 {
+            let before = body["messages"].as_array().unwrap().clone();
+            body["messages"].as_array_mut().unwrap().extend(round(n));
+            spare_screenshots(&mut body);
+            let (_, pictures, _) = pictures_in(&body);
+            assert!((1..=MAX_PICTURES).contains(&pictures), "{pictures} at round {n}");
+            changed += usize::from(!body["messages"].as_array().unwrap().starts_with(&before));
+        }
+        assert_eq!(changed, 3, "60 screenshots: the conversation changed three times, not 57");
+
+        // The user's own pictures count, and heavy ones go before they are many.
+        let mut with_users = json!({ "messages": [{ "role": "user", "content": vec![json!({ "type": "image" }); 12] }] });
+        for n in 1..=7 {
+            with_users["messages"].as_array_mut().unwrap().extend(round(n));
+            spare_screenshots(&mut with_users);
+        }
+        assert_eq!(pictures_in(&with_users), (12, 3, 6));
+        let heavy = "P".repeat(MAX_PICTURES_BYTES / 4);
+        let mut body = json!({ "messages": [] });
+        for n in 1..=5 {
+            body["messages"].as_array_mut().unwrap().push(json!({ "role": "user", "content": [tool_result(&format!("t{n}"), "s".into(), false, Some(heavy.clone()))] }));
+            spare_screenshots(&mut body);
+        }
+        assert_eq!(pictures_in(&body).1, 3);
+    }
+
+    #[test]
+    fn the_next_question_goes_after_the_very_messages_sent() {
+        let with = asked_with("k", "m", "sys", &[], "high");
+        let chat = Chat::new("as-sent");
+        let ask = |text: &str| json!({ "role": "user", "content": [{ "type": "text", "text": text }] });
+        let thought = |id: &str| json!({ "type": "thinking", "thinking": "hm", "signature": id });
+        // A question answered after a tool whose result the chat keeps shorter.
+        let turn = chat.begin(chat::ANTHROPIC);
+        let mut body = request_body("m", "sys", &turn.history, &ask("one"), 1000);
+        let round = [
+            json!({ "role": "assistant", "content": [thought("s1"), { "type": "tool_use", "id": "1", "name": "pc_read", "input": {} }] }),
+            json!({ "role": "user", "content": [tool_result("1", "r".repeat(KEPT_RESULT_CHARS + 1), false, Some("iVBOR".into()))] }),
+        ];
+        body["messages"].as_array_mut().unwrap().extend(round);
+        refresh_cache_control(&mut body);
+        let messages = body["messages"].as_array().unwrap().clone();
+        let answer = json!([thought("s2"), { "type": "text", "text": "done" }]);
+        chat.commit_with_rounds(&turn, ask("one"), kept_rounds(&messages, 1), json!({ "role": "assistant", "content": "done" }), "one", "done");
+        chat.keep_sent(&turn, with, Instant::now(), as_sent(messages.clone(), 1, answer.clone()));
+
+        // The next one, in time: all that was sent is there, as it was.
+        let history = chat.sent_again(with).expect("the cache lasts");
+        let mut next = request_body("m", "sys", &history, &ask("two"), 1000);
+        let mut before = messages;
+        without_marks(&mut before);
+        without_marks(next["messages"].as_array_mut().unwrap());
+        assert_eq!(next["messages"].as_array().unwrap()[..3], before[..]);
+        assert_eq!(next["messages"][3]["content"], answer, "the answer with its reasoning");
+        // With anything else changed the cache is of no use: the chat's shorter one goes.
+        for other in [asked_with("k2", "m", "sys", &[], "high"), asked_with("k", "m2", "sys", &[], "high"), asked_with("k", "m", "sys2", &[], "high"), asked_with("k", "m", "sys", &[("t".into(), "d".into(), json!({}))], "high"), asked_with("k", "m", "sys", &[], "")] {
+            assert!(chat.sent_again(other).is_none());
+        }
+        let kept = chat.begin(chat::ANTHROPIC).history;
+        assert!(!json!(kept).to_string().contains("iVBOR") && !json!(kept).to_string().contains("signature"));
+    }
+
+    #[test]
+    fn what_was_sent_leaves_an_answer_that_paused_to_the_answer() {
+        let messages = vec![
+            json!({ "role": "user", "content": [{ "type": "text", "text": "q", "cache_control": { "type": "ephemeral" } }] }),
+            json!({ "role": "assistant", "content": [{ "type": "text", "text": "half" }] }),
+        ];
+        let sent = as_sent(messages, 1, json!([{ "type": "text", "text": "half" }, { "type": "text", "text": " and half" }]));
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0]["content"][0], json!({ "type": "text", "text": "q" }));
+        assert_eq!(sent[1]["content"].as_array().unwrap().len(), 2);
     }
 
     #[test]

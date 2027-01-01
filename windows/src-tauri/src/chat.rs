@@ -14,6 +14,7 @@ use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::Poll;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -243,7 +244,26 @@ struct Conversation {
     /// `kept_rounds`). Not in `plain`, so `native` and `plain` stay turn for
     /// turn; gone with another provider, an edit before them, a new chat.
     rounds: std::collections::BTreeMap<usize, Vec<Value>>,
+    /// The conversation word for word as the provider was last sent it, for
+    /// as long as its cache holds it (`Chat::keep_sent`).
+    sent: Option<Sent>,
 }
+
+/// A conversation as a provider was last sent it, with the answer it gave.
+struct Sent {
+    /// When it was last asked.
+    at: Instant,
+    /// What it was asked with (the model, the instructions, the tools).
+    with: u64,
+    /// The turns of `plain` it covers.
+    turns: usize,
+    messages: Vec<Value>,
+}
+
+/// How long what was sent is worth sending again as it was: the five minutes
+/// a provider's cache lasts from the last request, less what the next
+/// question takes to leave.
+pub const SENT_LASTS: Duration = Duration::from_secs(290);
 
 /// How a summary goes to the model in place of the turns it sums up.
 fn summary_turns(summary: &str) -> [Value; 2] {
@@ -418,6 +438,11 @@ impl Chat {
         if c.owner.as_deref() != Some(provider) {
             c.native = c.plain.clone();
             c.rounds.clear();
+            // Another provider's words; none (a message read halfway through
+            // an answer) leaves what was sent as it was.
+            if c.owner.is_some() {
+                c.sent = None;
+            }
             c.owner = Some(provider.to_string());
         }
         Turn {
@@ -500,6 +525,7 @@ impl Chat {
         }
         c.native.truncate(keep);
         c.rounds.retain(|answer, _| *answer < keep);
+        c.sent = None;
         if c.native.len() != c.plain.len() {
             c.owner = None; // rebuilt from the plain turns on the next one
         }
@@ -569,6 +595,7 @@ impl Chat {
             return false;
         }
         c.compact = Some((upto, summary));
+        c.sent = None;
         true
     }
 
@@ -770,6 +797,7 @@ impl Chat {
             let at = c.native.len() + 1;
             c.rounds.insert(at, rounds);
         }
+        c.sent = None;
         c.native.push(user);
         c.native.push(assistant);
         let question = c.plain.len();
@@ -783,6 +811,35 @@ impl Chat {
                 // A command while it still misses turns: they go with its next question.
                 session.aside.push(question);
             }
+        }
+    }
+
+    /// Keeps the conversation as `turn`, just committed, sent it at `at`, its
+    /// answer last: the next question goes after these very messages, which the
+    /// provider then reads from its cache. What `commit_with_rounds` keeps is
+    /// shorter (no reasoning, no pictures, long results cut), so after a turn
+    /// of tools the provider would read it all again. `with`: what it was
+    /// asked with.
+    pub fn keep_sent(&self, turn: &Turn, with: u64, at: Instant, messages: Vec<Value>) {
+        let mut c = self.inner.lock().unwrap();
+        if c.epoch == turn.epoch && c.owner.as_deref() == Some(turn.provider.as_str()) {
+            c.sent = Some(Sent { at, with, turns: c.plain.len(), messages });
+        }
+    }
+
+    /// The conversation as it was last sent, for a question asked `with` the
+    /// same model, instructions and tools while the cache lasts; None once it
+    /// is over, or when the conversation changed since.
+    pub fn sent_again(&self, with: u64) -> Option<Vec<Value>> {
+        let c = self.inner.lock().unwrap();
+        c.sent.as_ref().filter(|s| s.with == with && s.turns == c.plain.len() && s.at.elapsed() < SENT_LASTS).map(|s| s.messages.clone())
+    }
+
+    /// Lets go of what was sent once its cache is over: it may hold pictures.
+    pub fn forget_sent(&self) {
+        let mut c = self.inner.lock().unwrap();
+        if c.sent.as_ref().is_some_and(|s| s.at.elapsed() >= SENT_LASTS) {
+            c.sent = None;
         }
     }
 
@@ -822,6 +879,10 @@ impl Chat {
         c.owner = None;
         c.native.clear();
         c.rounds.clear();
+        // What was sent has them already, where they were read.
+        if let Some(sent) = c.sent.as_mut().filter(|s| s.turns == old_len) {
+            sent.turns = new_len;
+        }
         for session in &mut c.cli.sessions {
             if session.seen == old_len {
                 session.seen = new_len;
@@ -1319,16 +1380,15 @@ macro_rules! listen_tool_note {
 pub(crate) use listen_tool_note;
 
 /// What the chat's API providers (claude.rs, openai_compat.rs) are told of
-/// their tools besides the timer: listening, plan tracking, PC/CLI tools with
-/// active working folder (`cwd`), GitHub, and email tools.
-pub fn api_tools_note(chat_id: &str, mail: &str) -> String {
+/// their tools besides the timer: listening, plan tracking, PC/CLI tools,
+/// GitHub, and email tools. The same for every question, or the provider
+/// would read the whole conversation again instead of its cache: the working
+/// folder, which changes, goes with the question (`cwd_note`).
+pub fn api_tools_note(mail: &str) -> String {
     let mut note = listen_tool_note!().to_string();
     note.push_str(" Before starting a task of more than one step, call update_plan with the steps (first step in_progress, the rest pending), and call update_plan again as each step finishes so Lumo's Plan island tracks your progress.");
     note.push_str(" On this Windows PC you have full CLI-grade tools: pc_read (read files with line numbers, list folders, read PDFs, and inspect images png/jpg/jpeg/webp/gif visually), pc_write (write whole files), pc_edit (targeted edits), pc_glob (find files by glob pattern), pc_grep (search text/regex across files), pc_run (run cmd or PowerShell commands, including background jobs), and pc_stop (stop or list background commands).");
-    if !chat_id.is_empty() {
-        let cwd = crate::pc_tools::chat_cwd(chat_id);
-        note.push_str(&format!(" Active working folder (cwd) for relative paths, pc_glob, pc_grep and pc_run: {}.", cwd.display()));
-    }
+    note.push_str(" Relative paths, pc_glob, pc_grep and pc_run start from the active working folder (cwd): Lumo's note in the user's message names it, and a later note replaces it when it changes.");
     if crate::github_tools::enabled() {
         note.push_str(crate::github_tools::NOTE);
     }
@@ -1344,6 +1404,22 @@ pub fn api_tools_note(chat_id: &str, mail: &str) -> String {
         }
     }
     note
+}
+
+/// How the note of the working folder begins (`cwd_note`).
+const CWD_NOTE: &str = "(Lumo: active working folder (cwd): ";
+
+/// The working folder of `chat_id` as its next question says it to a model
+/// called by its API; None when `history` says it already, and no other since.
+pub fn cwd_note(chat_id: &str, history: &[Value]) -> Option<String> {
+    let note = format!("{CWD_NOTE}{})", crate::pc_tools::chat_cwd(chat_id).display());
+    let said = |text: &str| text.lines().next().filter(|line| line.starts_with(CWD_NOTE)).map(str::to_string);
+    let last = history.iter().rev().filter(|m| m["role"] == "user").find_map(|m| match &m["content"] {
+        Value::String(text) => said(text),
+        Value::Array(blocks) => blocks.iter().rev().filter_map(|b| b["text"].as_str()).find_map(said),
+        _ => None,
+    });
+    (last.as_deref() != Some(note.as_str())).then_some(note)
 }
 
 /// More of a CLI's text added to `shown`, everything the turn wrote so far.
@@ -2345,6 +2421,55 @@ mod tests {
             json!({ "role": "assistant", "content": "", "tool_calls": [{ "id": "1" }] }),
         ] {
             assert_eq!(never_blank(&turn), turn);
+        }
+    }
+
+    #[test]
+    fn what_was_sent_goes_again_only_while_the_conversation_is_that_one() {
+        let sent = |chat: &Chat, at: Instant| {
+            let t = chat.begin(ANTHROPIC);
+            chat.commit(&t, json!({"role":"user","content":"q"}), json!({"role":"assistant","content":"a"}), "q", "a");
+            chat.keep_sent(&t, 7, at, vec![json!({"role":"user","content":"as sent"}), json!({"role":"assistant","content":"a"})]);
+        };
+        let fresh = || {
+            let chat = Chat::default();
+            sent(&chat, Instant::now());
+            assert!(chat.sent_again(7).is_some() && chat.sent_again(8).is_none());
+            chat
+        };
+        // An edited message, a summary, a new chat, another provider's turn, another turn.
+        let chat = fresh();
+        chat.rewind(2);
+        assert!(chat.sent_again(7).is_none());
+        let chat = fresh();
+        chat.set_compact(2, "s".into());
+        assert!(chat.sent_again(7).is_none());
+        let chat = fresh();
+        chat.reset();
+        assert!(chat.sent_again(7).is_none());
+        let chat = fresh();
+        chat.begin("openai");
+        assert!(chat.sent_again(7).is_none());
+        let chat = fresh();
+        let t = chat.begin(ANTHROPIC);
+        assert!(chat.sent_again(7).is_some(), "asking doesn't lose it: a question that fails is asked again");
+        chat.commit(&t, json!({"role":"user","content":"q2"}), json!({"role":"assistant","content":"a2"}), "q2", "a2");
+        assert!(chat.sent_again(7).is_none());
+        // A message read halfway through the answer splits the turn, and was sent where it was read.
+        let chat = fresh();
+        chat.apply_mid_turn(&[DeliveredMail { prefix: "half".into(), items: vec![QueuedMail { id: "m".into(), text: "and this".into(), at: 1 }] }], "a");
+        assert_eq!(chat.turns(), 4);
+        chat.begin(ANTHROPIC);
+        assert!(chat.sent_again(7).is_some());
+        // The cache is over: not sent again, and let go of.
+        let chat = fresh();
+        chat.forget_sent();
+        assert!(chat.sent_again(7).is_some());
+        if let Some(long_ago) = Instant::now().checked_sub(SENT_LASTS) {
+            sent(&chat, long_ago);
+            assert!(chat.sent_again(7).is_none());
+            chat.forget_sent();
+            assert!(chat.inner.lock().unwrap().sent.is_none());
         }
     }
 
@@ -3355,17 +3480,35 @@ mod tests {
     }
 
     #[test]
-    fn api_tools_note_lists_cli_pc_tools_and_active_cwd() {
+    fn api_tools_note_lists_cli_pc_tools_and_the_question_says_the_cwd() {
         let dir = std::env::temp_dir().join(format!("lumo-chat-cwd-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let chat_id = format!("test-api-note-{}", std::process::id());
         crate::pc_tools::set_chat_cwd(&chat_id, &dir);
-        let note = api_tools_note(&chat_id, "");
+        let note = api_tools_note("");
         for tool in ["pc_read", "pc_write", "pc_edit", "pc_glob", "pc_grep", "pc_run", "pc_stop"] {
             assert!(note.contains(tool), "missing {tool} in api_tools_note_for");
         }
         assert!(note.contains("images"), "pc_read image support should be mentioned");
-        assert!(note.contains(&dir.to_string_lossy().to_string()), "active cwd should be in note");
+        assert!(!note.contains(&dir.to_string_lossy().to_string()), "the instructions stay the same whatever the folder");
+
+        // Said with the first question, then only when it changes, or when what said it is gone (a chat opened again).
+        let said = cwd_note(&chat_id, &[]).unwrap();
+        assert!(said.contains(&dir.to_string_lossy().to_string()), "{said}");
+        let blocks = json!({ "role": "user", "content": [{ "type": "text", "text": said }, { "type": "text", "text": "q" }] });
+        let text = json!({ "role": "user", "content": format!("{said}\n\nq") });
+        let answer = json!({ "role": "assistant", "content": "a" });
+        for told in [&blocks, &text] {
+            assert_eq!(cwd_note(&chat_id, &[told.clone(), answer.clone()]), None);
+        }
+        assert_eq!(cwd_note(&chat_id, &[json!({ "role": "user", "content": "q" }), answer.clone()]), Some(said.clone()));
+        crate::pc_tools::set_chat_cwd(&chat_id, std::env::temp_dir());
+        let moved = cwd_note(&chat_id, &[blocks.clone(), answer.clone()]).unwrap();
+        assert_ne!(moved, said);
+        let then = json!({ "role": "user", "content": format!("{moved}\n\nq") });
+        assert_eq!(cwd_note(&chat_id, &[blocks.clone(), answer.clone(), then.clone(), answer.clone()]), None);
+        crate::pc_tools::set_chat_cwd(&chat_id, &dir);
+        assert_eq!(cwd_note(&chat_id, &[blocks, answer.clone(), then, answer]), Some(said), "back to the first one: said again");
 
         let file = dir.join("sample.txt");
         std::fs::write(&file, "hi").unwrap();

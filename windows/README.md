@@ -779,7 +779,9 @@ Antigravity CLI and Claude's 1M models, 240,000 with the other Claude models and
 Codex, 120,000 with the rest. The newest turns go first, and a very long pasted
 text is shortened rather than taking away what came before it. With an Anthropic API key, Lumo's
 instructions, its tools and the conversation so far are read from Claude's
-prompt cache when the next request comes within five minutes. These providers get the island's
+prompt cache when the next request comes within five minutes: until then the tools'
+rounds go again as they were sent, later a shorter record of them does, and a long
+use of the computer drops its old screenshots many at a time, past 18. These providers get the island's
 tools, the email and listening tools and your own tools. Anthropic, Google AI and OpenAI can also search the web and read a page, as the CLIs do; OpenRouter only with **Lumo's web search** turned on (Bing, with Bing News for the latest, and Wikipedia only when neither answers; Bing is asked once more when its results ignore the question, and the model is told when they still do; with Unsloth Studio, its own web search when Lumo has its key), which is off
 until you turn it on. Under it, **Search service** picks Tavily, Brave Search or Exa with your own API key (kept in Windows Credential Manager): Lumo then always asks that service first, and the free search answers only when the service gives nothing (no answer, the key refused, no credits left), the model being told so. `/compact` summarises a long chat into a short one.
 
