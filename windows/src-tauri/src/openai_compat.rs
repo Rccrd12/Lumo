@@ -24,7 +24,7 @@ use crate::chat::{self, Chat, ChatContext, ChatReply, ModelInfo, News};
 use crate::chat_usage::{self, ChatUsage};
 use crate::i18n::{t, tf};
 use crate::{net, secrets};
-use lumo_local::guard::{keep_last_pictures, pictures_message, without_pictures, KEEP_PICTURES, NO_PICTURES};
+use lumo_local::guard::{keep_last_pictures, pictures_in, pictures_message, without_pictures, KEEP_PICTURES, MAX_PICTURES, NO_PICTURES};
 use lumo_local::sse::{filter_thinking_blocks, progressive_filter, without_half_tag};
 use lumo_local::transport::AFTER_FINISH;
 
@@ -422,8 +422,8 @@ pub async fn send(
         let mut rounds = 0usize;
         let mut capped = false;
         let mut streaming = true;
-        // The model refused the browser's screenshots: it gets none again.
-        let mut blind = false;
+        // How many of the tools' screenshots a request carries at most.
+        let mut most = MAX_PICTURES;
         loop {
             let req = body_cell.lock().unwrap_or_else(|p| p.into_inner()).clone();
             // Each request is news (the first, a retry, the round after the tools).
@@ -473,7 +473,7 @@ pub async fn send(
                 Err((400 | 413, e)) if crate::claude::is_context_overflow(&e) => {
                     let pruned = {
                         let mut b = body_cell.lock().unwrap_or_else(|p| p.into_inner());
-                        prune_old_tool_results(&mut b, 2) || prune_old_tool_results(&mut b, 1) || prune_old_tool_results(&mut b, 0)
+                        fewer_pictures(&mut b) || prune_old_tool_results(&mut b, 2) || prune_old_tool_results(&mut b, 1) || prune_old_tool_results(&mut b, 0)
                     };
                     if pruned {
                         crate::log::line(format!("chat: {} {model} context overflow mid-turn: pruned old tool results and retrying", p.id));
@@ -488,13 +488,10 @@ pub async fn send(
                     body_cell.lock().unwrap_or_else(|p| p.into_inner())[p.max_tokens_field] = json!(affordable(&e));
                     continue;
                 }
-                // A model that sees no pictures refused the browser's screenshots
-                // (or the server a message of the user's after tool answers):
-                // in words instead, from now on.
-                Err((400 | 404 | 415 | 422, _)) if without_pictures(&mut body_cell.lock().unwrap_or_else(|p| p.into_inner())) => {
-                    blind = true;
-                    continue;
-                }
+                // A model that sees no pictures, or not so many or so heavy,
+                // refused the browser's screenshots (or the server a message of
+                // the user's after tool answers): fewer, then in words, from now on.
+                Err((400 | 404 | 413 | 415 | 422, _)) if refused_pictures(&mut body_cell.lock().unwrap_or_else(|p| p.into_inner()), &mut most) => continue,
                 // A model that takes no tools refuses the request: once more without them.
                 // Only on the first request: later ones carry the tools' answers,
                 // which no server takes without the tools they answer.
@@ -513,7 +510,8 @@ pub async fn send(
                 chat_usage::with_context(usage, p.id, chat.id(), n, model_context);
                 if model_context > 0 && n >= model_context * 85 / 100 {
                     let mut b = body_cell.lock().unwrap_or_else(|p| p.into_inner());
-                    if prune_old_tool_results(&mut b, 2) {
+                    let fewer = fewer_pictures(&mut b);
+                    if prune_old_tool_results(&mut b, 2) || fewer {
                         crate::log::line(format!("chat: {} {model} context above 85% mid-turn: pruned older tool results", p.id));
                     }
                 }
@@ -609,7 +607,7 @@ pub async fn send(
                 pictures.extend(image);
             }
             // The tools' answers come right after the calls; their pictures after them all.
-            add_pictures(&mut body_cell.lock().unwrap_or_else(|p| p.into_inner()), turn_messages, &pictures, blind);
+            add_pictures(&mut body_cell.lock().unwrap_or_else(|p| p.into_inner()), turn_messages, &pictures, most);
         }
     };
     let plain = chat::plain_question(turn.first, context.as_ref(), &query);
@@ -815,8 +813,8 @@ async fn agent_turn(app: &AppHandle, chat_id: &str, l: &Launch, task: crate::api
     let model_context = context_of(p, &Value::Null, &l.model);
     let mut said: Vec<String> = Vec::new();
     let (mut streaming, mut limited, mut capped) = (true, 0, false);
-    // The model refused the browser's screenshots: it gets none again.
-    let mut blind = false;
+    // How many of the tools' screenshots a request carries at most.
+    let mut most = MAX_PICTURES;
     loop {
         let sent = if streaming {
             stream_post(p, &endpoint, &l.key, &body, &mut None, |_| sink.chunk(), || sink.chunk()).await
@@ -838,7 +836,7 @@ async fn agent_turn(app: &AppHandle, chat_id: &str, l: &Launch, task: crate::api
                 without_effort(&mut body);
                 continue;
             }
-            Err((400 | 413, e)) if crate::claude::is_context_overflow(&e) && (prune_old_tool_results(&mut body, 2) || prune_old_tool_results(&mut body, 1) || prune_old_tool_results(&mut body, 0)) => {
+            Err((400 | 413, e)) if crate::claude::is_context_overflow(&e) && (fewer_pictures(&mut body) || prune_old_tool_results(&mut body, 2) || prune_old_tool_results(&mut body, 1) || prune_old_tool_results(&mut body, 0)) => {
                 crate::log::line(format!("agents: {} {} context overflow mid-turn: pruned old tool results and retrying", p.id, l.model));
                 continue;
             }
@@ -856,16 +854,14 @@ async fn agent_turn(app: &AppHandle, chat_id: &str, l: &Launch, task: crate::api
                 body[p.max_tokens_field] = json!(affordable(&e));
                 continue;
             }
-            Err((400 | 404 | 415 | 422, _)) if without_pictures(&mut body) => {
-                blind = true;
-                continue;
-            }
+            Err((400 | 404 | 413 | 415 | 422, _)) if refused_pictures(&mut body, &mut most) => continue,
             Err((_, e)) => return Err(e),
             Ok(json) => json,
         };
         if let Some(n) = chat_usage::context_tokens(&json["usage"]) {
             sink.tokens(n);
             if model_context > 0 && n >= model_context * 85 / 100 {
+                fewer_pictures(&mut body);
                 prune_old_tool_results(&mut body, 2);
             }
         }
@@ -942,15 +938,18 @@ async fn agent_turn(app: &AppHandle, chat_id: &str, l: &Launch, task: crate::api
             turn_messages.push(json!({ "role": "tool", "tool_call_id": call["id"], "content": text }));
             pictures.extend(image);
         }
-        add_pictures(&mut body, turn_messages, &pictures, blind);
+        add_pictures(&mut body, turn_messages, &pictures, most);
     }
 }
 
 /// The round's screenshots (a tool's answer can't hold a picture here): one
 /// message of the user's after its tool answers, or, for a model that refused
-/// them, words at the end of the last answer. Then only the newest stay.
-fn add_pictures(body: &mut Value, mut turn_messages: Vec<Value>, pictures: &[String], blind: bool) {
-    if !pictures.is_empty() && !blind {
+/// them (`most` is 0), words at the end of the last answer. Past `most`, only
+/// the newest `KEEP_PICTURES` stay. The older ones go all at once, never one a
+/// round: taking one out changes the conversation where it was, and the
+/// provider reads all that follows again instead of from its cache.
+fn add_pictures(body: &mut Value, mut turn_messages: Vec<Value>, pictures: &[String], most: usize) {
+    if !pictures.is_empty() && most > 0 {
         turn_messages.push(pictures_message(pictures));
     } else if !pictures.is_empty() {
         if let Some(content) = turn_messages.last_mut().filter(|m| m["role"] == "tool").and_then(|m| m.get_mut("content")) {
@@ -960,7 +959,34 @@ fn add_pictures(body: &mut Value, mut turn_messages: Vec<Value>, pictures: &[Str
     if let Some(messages) = body["messages"].as_array_mut() {
         messages.extend(turn_messages);
     }
-    keep_last_pictures(body, KEEP_PICTURES);
+    if pictures_in(body) > most {
+        fewer_pictures(body);
+    }
+}
+
+/// Leaves the newest `KEEP_PICTURES` of the tools' screenshots: whether there were more.
+fn fewer_pictures(body: &mut Value) -> bool {
+    let more = pictures_in(body) > KEEP_PICTURES;
+    if more {
+        keep_last_pictures(body, KEEP_PICTURES);
+    }
+    more
+}
+
+/// A refused request goes again with fewer of the tools' screenshots, for a
+/// model that takes only some (OpenRouter's run on many servers), then with
+/// none, for one that sees no pictures; `most` says so for the rounds after.
+/// False when it carried none.
+fn refused_pictures(body: &mut Value, most: &mut usize) -> bool {
+    if fewer_pictures(body) {
+        *most = KEEP_PICTURES;
+        return true;
+    }
+    let any = without_pictures(body);
+    if any {
+        *most = 0;
+    }
+    any
 }
 
 fn call_input(call: &Value) -> Option<Value> {
@@ -2149,7 +2175,7 @@ mod tests {
         let question = json!({ "role": "user", "content": [{ "type": "text", "text": "Hi" }, { "type": "image_url", "image_url": { "url": "data:image/png;base64,Q" } }] });
         let tool = |n: u32| json!({ "role": "tool", "tool_call_id": format!("c{n}"), "content": "ok" });
         let mut body = json!({ "messages": [question.clone()] });
-        add_pictures(&mut body, vec![tool(1)], &["iVBOR".into(), "AAAA".into()], false);
+        add_pictures(&mut body, vec![tool(1)], &["iVBOR".into(), "AAAA".into()], MAX_PICTURES);
         let pictures = &body["messages"][2];
         assert_eq!(pictures["role"], "user");
         assert_eq!(pictures["content"][1]["text"], "Screenshot 1:");
@@ -2162,16 +2188,60 @@ mod tests {
         assert_eq!(body["messages"][0], question, "the user's own pictures stay");
         assert!(!without_pictures(&mut body), "none left");
         // From then on, words only.
-        add_pictures(&mut body, vec![tool(2)], &["BBBB".into()], true);
+        add_pictures(&mut body, vec![tool(2)], &["BBBB".into()], 0);
         assert_eq!(body["messages"].as_array().unwrap().len(), 3);
         assert_eq!(body["messages"][2]["content"], format!("ok\n\n{NO_PICTURES}"));
         // A long turn keeps only the newest.
         let mut body = json!({ "messages": [question.clone()] });
         for n in 0..5 {
-            add_pictures(&mut body, vec![tool(n)], &[format!("P{n}")], false);
+            add_pictures(&mut body, vec![tool(n)], &[format!("P{n}")], 4);
         }
         let urls: Vec<&str> = body["messages"].as_array().unwrap()[1..].iter().filter_map(|m| m.pointer("/content/2/image_url/url").and_then(Value::as_str)).collect();
         assert_eq!(urls, ["data:image/png;base64,P2", "data:image/png;base64,P3", "data:image/png;base64,P4"]);
+    }
+
+    #[test]
+    fn screenshots_go_many_at_once_so_most_rounds_read_the_cache() {
+        let round = |n: usize| {
+            vec![
+                json!({ "role": "assistant", "content": null, "tool_calls": [{ "id": format!("c{n}"), "type": "function", "function": { "name": "screenshot", "arguments": "{}" } }] }),
+                json!({ "role": "tool", "tool_call_id": format!("c{n}"), "content": format!("Screen {n}") }),
+            ]
+        };
+        // How many times 60 screenshots changed what was already sent.
+        let changes = |most: usize| {
+            let mut body = json!({ "messages": [{ "role": "user", "content": "go" }] });
+            let mut changed = 0;
+            for n in 1..=60 {
+                let before = body["messages"].as_array().unwrap().clone();
+                add_pictures(&mut body, round(n), &[format!("P{n}")], most);
+                assert!((1..=most).contains(&pictures_in(&body)), "{} at round {n}", pictures_in(&body));
+                changed += usize::from(!body["messages"].as_array().unwrap().starts_with(&before));
+            }
+            changed
+        };
+        assert_eq!(changes(MAX_PICTURES), 14);
+        assert_eq!(changes(KEEP_PICTURES), 57, "one a round, as for a model that takes no more");
+    }
+
+    #[test]
+    fn a_model_that_takes_few_pictures_is_asked_again_with_fewer_then_with_none() {
+        let mut body = json!({ "messages": [{ "role": "user", "content": "go" }] });
+        let tool = |n: u32| json!({ "role": "tool", "tool_call_id": format!("c{n}"), "content": "ok" });
+        let mut most = MAX_PICTURES;
+        assert!(!refused_pictures(&mut body, &mut most) && most == MAX_PICTURES, "no pictures: refused for something else");
+        for n in 0..6 {
+            add_pictures(&mut body, vec![tool(n)], &[format!("P{n}")], most);
+        }
+        assert!(refused_pictures(&mut body, &mut most));
+        assert_eq!((pictures_in(&body), most), (KEEP_PICTURES, KEEP_PICTURES));
+        add_pictures(&mut body, vec![tool(6)], &["P6".into()], most);
+        assert_eq!(pictures_in(&body), KEEP_PICTURES, "no more than those from now on");
+        assert!(refused_pictures(&mut body, &mut most));
+        assert_eq!((pictures_in(&body), most), (0, 0));
+        add_pictures(&mut body, vec![tool(7)], &["P7".into()], most);
+        assert_eq!(pictures_in(&body), 0);
+        assert!(!refused_pictures(&mut body, &mut most));
     }
 
     #[test]
@@ -2181,7 +2251,7 @@ mod tests {
             &mut body,
             vec![json!({ "role": "tool", "tool_call_id": "c1", "content": "ok" })],
             &["iVBOR".into(), "/9j/abc".into(), "UklGRabc".into()],
-            false,
+            MAX_PICTURES,
         );
         let parts = body["messages"][2]["content"].as_array().unwrap();
         let urls: Vec<&str> = parts.iter().filter_map(|p| p.pointer("/image_url/url").and_then(Value::as_str)).collect();
@@ -2198,7 +2268,7 @@ mod tests {
             &mut body2,
             vec![json!({ "role": "tool", "tool_call_id": "c2", "content": "ok" })],
             &["R0lGODabc".into()],
-            false,
+            MAX_PICTURES,
         );
         assert_eq!(body2["messages"][2]["content"][2]["image_url"]["url"], "data:image/gif;base64,R0lGODabc");
     }

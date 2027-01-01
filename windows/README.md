@@ -1891,7 +1891,9 @@ fetches a page's text.
   don't browse.
 - A screenshot goes back to the model as a picture: to Claude Code and the
   CLIs through MCP, to the API providers and local models with the tool's
-  answer (only the newest three stay in a long answer's requests). A model
+  answer (in a long answer, once they are many, only the newest three stay,
+  the older ones leaving all at once so the provider's prompt cache still
+  serves the rest). A model
   that can't see is told to use `browser_read` instead.
 - Every agent opens its own tab and works in it: the agent's row in the
   Agents card says which site it is on, and **Watch** opens a live picture of
